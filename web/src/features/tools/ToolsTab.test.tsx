@@ -53,8 +53,7 @@ it("says there is nothing yet before the first run, and still offers Skills", as
   const tools = { ...engineTools("claude"), reported: false, groups: [{ id: "skills", count: 39, items: [] }], not_reported: ["builtin", "orbyn", "mcp", "connectors", "plugins"] };
   vi.spyOn(api, "threadTools").mockResolvedValue(tools);
   render(<ToolsTab threadId="t" engine="claude" />);
-  expect(await screen.findByText("No tools reported for this run")).toBeInTheDocument();
-  expect(screen.getByText("Claude Code reports its tools when a run starts. They appear here after the next message.")).toBeInTheDocument();
+  expect(await screen.findByText("No tools reported yet")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open Skills" })).toBeInTheDocument();
 });
 
@@ -129,7 +128,6 @@ it("tools-not-reported: says Not reported by the engine, in plain words with no 
   vi.spyOn(api, "skills").mockResolvedValue({ skills: new Array(39).fill({}) } as never);
   render(<ToolsTab threadId="t" engine="opencode" />);
   expect(await screen.findByRole("heading", { name: "Not reported by OpenCode" })).toBeInTheDocument();
-  expect(screen.getByText("OpenCode doesn’t list its tools to Orbyn, so there is nothing to show here. Orbyn’s own skills are still available.")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(await screen.findByText("Skills")).toBeInTheDocument();
@@ -171,4 +169,16 @@ it("offers Inspect artifact and Private security review in Project tools and nav
   expect(window.location.hash).toBe("#/inspect");
   await user.click(within(section).getByRole("button", { name: "Private security review" }));
   expect(window.location.hash).toBe("#/security-review");
+});
+
+it("keeps a single Tools and connectors settings control and separates count-only groups from expandable accordions", async () => {
+  vi.spyOn(api, "threadTools").mockResolvedValue(engineTools("claude"));
+  const { container } = render(<ToolsTab threadId="t" engine="claude" />);
+  await screen.findByRole("region", { name: "Connectors" });
+  expect(screen.getAllByRole("button", { name: "Tools and connectors settings" })).toHaveLength(1);
+  expect(container.querySelector(".tg-summary")).toHaveTextContent(/Orbyn\s*5/);
+  expect(container.querySelector(".tg-nochev")).toBeNull();
+  for (const toggle of container.querySelectorAll<HTMLButtonElement>(".tg-toggle")) {
+    expect(toggle).not.toBeDisabled();
+  }
 });

@@ -18,7 +18,7 @@ describe("saved-preference migration", () => {
   it("moves the old default width and turns folders on, once", async () => {
     put({ sidebarWidth: 208, projectFolders: false });
     const first = await load();
-    expect(first.getState().sidebarWidth).toBe(260);
+    expect(first.getState().sidebarWidth).toBe(224);
     expect(first.getState().projectFolders).toBe(true);
     expect(first.getState().foldersNotice).toBe(true);
     expect(localStorage.getItem(MARKER)).toBe("1");
@@ -40,7 +40,7 @@ describe("saved-preference migration", () => {
   it("migrates a 208 width silently when folders were already on", async () => {
     put({ sidebarWidth: 208, projectFolders: true });
     const ui = await load();
-    expect(ui.getState().sidebarWidth).toBe(260);
+    expect(ui.getState().sidebarWidth).toBe(224);
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
@@ -56,14 +56,14 @@ describe("saved-preference migration", () => {
   it("does not announce itself on a first run", async () => {
     const ui = await load();
     expect(ui.getState().foldersNotice).toBe(false);
-    expect(ui.getState().sidebarWidth).toBe(260);
+    expect(ui.getState().sidebarWidth).toBe(224);
     expect(localStorage.getItem(MARKER)).toBe("1");
   });
 
   it.each([["not json{"], ["[1,2]"], ['"text"'], ["null"]])("ignores corrupt or non-object prefs: %s", async (raw) => {
     localStorage.setItem(KEY, raw);
     const ui = await load();
-    expect(ui.getState().sidebarWidth).toBe(260);
+    expect(ui.getState().sidebarWidth).toBe(224);
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
@@ -85,6 +85,15 @@ describe("saved-preference migration", () => {
     vi.restoreAllMocks();
     expect(localStorage.getItem(MARKER)).toBeNull();
     // Storage works again: the migration runs on the next load.
+    expect((await load()).getState().sidebarWidth).toBe(224);
+  });
+
+  it("migrates uncustomized 260px default to 224px while keeping an explicit custom 260px", async () => {
+    localStorage.setItem(MARKER, "1");
+    put({ sidebarWidth: 260, sidebarWidthCustom: false });
+    expect((await load()).getState().sidebarWidth).toBe(224);
+
+    put({ sidebarWidth: 260, sidebarWidthCustom: true });
     expect((await load()).getState().sidebarWidth).toBe(260);
   });
 
@@ -114,11 +123,12 @@ describe("saved-preference migration", () => {
 
   it("loads saved layouts that still carry the Details card's open state, drops it, and forgets its collapsed key", async () => {
     sessionStorage.setItem("orbyn.details.collapsed", "1");
-    put({ detailsOpen: false, layouts: { "t-1": { panelTab: "diff", panelTabOrder: ["diff"], panelTabsClosed: [], detailsOpen: true, terminalOpen: false, panelMaximized: false, panelWidth: 380, sideChat: null } } });
+    put({ detailsOpen: false, leftBarView: "files", layouts: { "t-1": { panelTab: "diff", panelTabOrder: ["diff"], panelTabsClosed: [], detailsOpen: true, terminalOpen: false, panelMaximized: false, panelWidth: 380, sideChat: null } } });
     const ui = await load();
     expect(ui.getState().layouts["t-1"]?.panelTab).toBe("diff");
     expect(ui.getState().layouts["t-1"]).not.toHaveProperty("detailsOpen");
     expect(ui.getState()).not.toHaveProperty("detailsOpen");
+    expect(ui.getState()).not.toHaveProperty("leftBarView");
     expect(sessionStorage.getItem("orbyn.details.collapsed")).toBeNull();
   });
 });

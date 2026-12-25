@@ -17,23 +17,24 @@ async function search(text: string) {
 }
 
 describe("Settings in the command palette", () => {
-  it("lists the consolidated 7 Settings pages for the word settings", async () => {
+  it("lists the consolidated 8 Settings pages for the word settings", async () => {
     await search("sett");
     expect(await screen.findByText("Settings")).toBeVisible();
-    expect(screen.getByRole("button", { name: "General" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Settings · System & Shortcuts" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Settings · Vault" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "General" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Settings · System" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Settings · Keybindings" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Settings · Vault" })).toBeVisible();
   });
 
-  it("finds System & Shortcuts by the keybindings alias", async () => {
+  it("finds Keybindings by the keybindings alias", async () => {
     await search("keybindings");
-    expect(await screen.findByRole("button", { name: "Settings · System & Shortcuts" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "Settings · Keybindings" })).toBeVisible();
     expect(screen.getByText("Settings")).toBeVisible();
   });
 
   it("opens the consolidated page when the row is picked", async () => {
     const user = await search("sett");
-    await user.click(await screen.findByRole("button", { name: "Settings · System & Shortcuts" }));
+    await user.click(await screen.findByRole("option", { name: "Settings · System" }));
     expect(window.location.hash).toBe("#/settings/maintenance");
   });
 });

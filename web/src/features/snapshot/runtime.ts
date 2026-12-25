@@ -125,6 +125,11 @@ export function setSnapshotPreviewQuiet(quiet: boolean): void {
   quietPreview = quiet;
 }
 
+const INTERNAL_DIAGNOSTIC_SUFFIX = /\s*\[[A-Za-z0-9_.:]+:[^\]]*\]\s*$/;
+
+const sanitizeFailureDetail = (detail?: string): string =>
+  typeof detail === "string" ? detail.trim().replace(INTERNAL_DIAGNOSTIC_SUFFIX, "").trim() : "";
+
 const failureToast = (reason: SnapShotFailureReason, detail?: string) => {
   const copy = FAILURE_COPY[reason] ?? FAILURE_COPY.capture_error;
   const action = !SNAPSHOT_SETUP_AVAILABLE
@@ -134,8 +139,8 @@ const failureToast = (reason: SnapShotFailureReason, detail?: string) => {
       : copy.action === "setup"
         ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
         : undefined;
-  const trimmed = typeof detail === "string" ? detail.trim() : "";
-  const body = trimmed !== "" && (reason === "capture_error" || reason === "permission") ? trimmed : copy.body;
+  const cleaned = sanitizeFailureDetail(detail);
+  const body = cleaned !== "" && (reason === "capture_error" || reason === "permission") ? cleaned : copy.body;
   toast(`${copy.title}. ${body}`, "failed", action);
 };
 

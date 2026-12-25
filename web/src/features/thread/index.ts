@@ -1,4 +1,22 @@
 // Front door: the only module other features import from thread.
+import "../../styles/thread-ask.css";
+import "../../styles/composer.css";
+import "../../styles/composer/composer-git.css";
+import "../../styles/thread-panels.css";
+import "../../styles/model-picker.css";
+import "../../styles/documents.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/rich-content.css";
+import "../../styles/thread-overlays.css";
+import "../../styles/diff.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
+import "../../styles/terminalInput.css";
+import "../../styles/commandBlocks.css";
+import "../../styles/panelStrip.css";
+import "../../styles/review.css";
+import "../../styles/pages.css";
 import "./styles/thread-core.css";
 import "./styles/thread-markdown.css";
 import "./styles/thread-attachments.css";

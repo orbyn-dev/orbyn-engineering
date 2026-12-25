@@ -34,7 +34,7 @@ function securityWarningOf(detail: JsonValue): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** An approval as a work row: what it would do, then Cancel, Always allow this command, Deny and Allow. */
+/** An approval as a work row: what it would do, then Stop run, Always allow, Deny and Allow. */
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
   const connection = useConnectionKind();
   const pending = useApprovalQueue();
@@ -52,6 +52,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const engine = useWorkspace((state) => state.threads[approval.thread_id]?.engine ?? "this engine");
   const foreverText = `Allow ${commandText} for ${engine} in every project from now on`;
   const Icon = kindIcon(approval.kind);
+  const noun = kindLabel[approval.kind] ?? "tool";
   // Set when an inner call of a Code Mode script asked. Display only: no decision below reads it.
   const via = viaOf(approval);
   const queue = useViaQueue(approval, via);
@@ -179,21 +180,25 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <button
             type="button"
             className="approval-cancel"
+            title="Stop the entire run"
             disabled={busy || !!connection}
             onClick={cancelRun}
           >
-            Cancel
+            Stop run
           </button>
-          <button
-            type="button"
-            className="approval-always"
-            disabled={busy || !!connection || identityBlocked}
-            title={foreverText}
-            aria-description={foreverText}
-            onClick={() => setConfirming(true)}
-          >
-            Always allow this command
-          </button>
+          <div className="approval-always-group">
+            <button
+              type="button"
+              className="approval-always"
+              disabled={busy || !!connection || identityBlocked}
+              title={foreverText}
+              aria-description={foreverText}
+              onClick={() => setConfirming(true)}
+            >
+              Always allow this {noun}
+            </button>
+            {via ? <ViaAlways approval={approval} /> : null}
+          </div>
           <button type="button" disabled={busy || !!connection} onClick={() => void decide(false, false)}>
             Deny
           </button>
@@ -202,7 +207,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           </button>
         </div>
       )}
-      {via ? <ViaAlways approval={approval} /> : null}
       {!decided && connection ? (
         <p className="field-error" role="status">Reconnect to decide this request.</p>
       ) : null}

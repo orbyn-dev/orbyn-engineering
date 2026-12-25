@@ -80,8 +80,8 @@ it("selects the requested project from the palette", async () => {
   const user = userEvent.setup();
   const close = vi.fn();
   render(<CommandPalette start="root" onClose={close} />);
-  await user.click(await screen.findByRole("button", { name: /Project overview/ }));
-  await user.click(await screen.findByRole("button", { name: /marketing-site/ }));
+  await user.click(await screen.findByRole("option", { name: /Project overview/ }));
+  await user.click(await screen.findByRole("option", { name: /marketing-site/ }));
   expect(close).toHaveBeenCalled();
   expect(useOverviewProject.getState()).toBe("p-site");
 });

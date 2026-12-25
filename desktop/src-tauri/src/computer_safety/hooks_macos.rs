@@ -167,7 +167,6 @@ unsafe extern "C" fn tap_callback(
                     });
                 }
             }
-            K_CG_EVENT_KEY_DOWN => {}
             _ => {}
         }
         return event;

@@ -30,33 +30,6 @@ impl HeldKey {
             other => Self::KeyCode(other),
         }
     }
-
-    #[allow(dead_code)] // Used by macOS key tracking and cross-platform tests.
-    pub fn from_macos_keycode(code: u16) -> Self {
-        match code {
-            56 | 60 => Self::Shift,
-            55 | 54 => Self::Meta,
-            59 | 62 => Self::Ctrl,
-            58 | 61 => Self::Alt,
-            other => Self::KeyCode(other),
-        }
-    }
-
-    #[allow(dead_code)] // Used by ComputerSafety synthetic key tracking.
-    pub fn from_platform_key_code(code: u16) -> Self {
-        #[cfg(windows)]
-        {
-            Self::from_windows_vk(code)
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Self::from_macos_keycode(code)
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            Self::KeyCode(code)
-        }
-    }
 }
 
 /// Platform seam for synthesizing a `KeyUp` event for a held key.
@@ -93,7 +66,7 @@ impl HeldInputRelease {
     }
 
     /// Returns a snapshot of currently held keys.
-    #[allow(dead_code)] // Integration API for diagnostics and tests.
+    #[cfg(test)]
     pub fn held_keys(&self) -> Vec<HeldKey> {
         self.held
             .lock()
@@ -319,13 +292,12 @@ mod tests {
 
         assert_eq!(HeldKey::from_windows_vk(0xA0), HeldKey::Shift);
         assert_eq!(HeldKey::from_windows_vk(0xA2), HeldKey::Ctrl);
-        assert_eq!(HeldKey::from_macos_keycode(55), HeldKey::Meta);
 
         let spy = Arc::new(RecordingDispatcher::default());
         let safety = ComputerSafety::with_key_release_dispatcher(spy.clone());
         safety.mark_key_down(HeldKey::Shift);
         safety.mark_key_down(HeldKey::Alt);
-        safety.record_synthetic_key(42);
+        safety.mark_key_down(HeldKey::KeyCode(42));
         safety.mark_key_up(HeldKey::Alt);
         assert_eq!(safety.status().held_key_count, 2);
 
@@ -337,13 +309,13 @@ mod tests {
         let released = spy.released.lock().unwrap().clone();
         assert_eq!(released.len(), 2);
         assert!(released.contains(&HeldKey::Shift));
-        assert!(released.contains(&HeldKey::from_platform_key_code(42)));
+        assert!(released.contains(&HeldKey::KeyCode(42)));
 
         safety.panic_stop_inner(None);
         assert_eq!(spy.released.lock().unwrap().len(), 2);
 
-        safety.record_synthetic_key(55);
-        safety.release_synthetic_key(55);
+        safety.mark_key_down(HeldKey::Meta);
+        safety.mark_key_up(HeldKey::Meta);
         assert_eq!(safety.status().held_key_count, 0);
         safety.mark_key_down(HeldKey::Ctrl);
         assert_eq!(safety.stop_with_app(None).held_key_count, 0);

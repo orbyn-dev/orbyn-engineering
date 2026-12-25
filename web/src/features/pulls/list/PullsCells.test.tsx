@@ -443,3 +443,30 @@ it("wraps the Your review label in an inner truncating span with full title tool
   expect(mine).toHaveAttribute("title", "Your review was dismissed");
   expect(mine?.querySelector(".pull-mine-label")).toHaveTextContent("Your review was dismissed");
 });
+
+it("shows RateLimitBanner in Table view for comment_count pause without blocking non-reviewer filters, and hides it when paused is empty", async () => {
+  vi.useFakeTimers();
+  let answer!: (value: { details: ReturnType<typeof details>[]; paused: string[]; resume_at?: string }) => void;
+  vi.spyOn(pullsApi, "details").mockImplementation(
+    () => new Promise((resolve) => { answer = resolve as typeof answer; }),
+  );
+  vi.mocked(pullsApi.list).mockResolvedValue({
+    pulls: [entry(1, { title: "Alpha PR" }), entry(2, { title: "Beta PR", draft: true })],
+    failed: [],
+  });
+  render(<PullsPage initialView="table" />);
+  await settle();
+  const resumeAt = new Date(Date.now() + 60_000).toISOString();
+  await act(async () => answer({ details: [details(1), details(2)], paused: ["comment_count"], resume_at: resumeAt }));
+  expect(screen.getByText(/GitHub is limiting requests, so comment counts are paused\./)).toBeInTheDocument();
+  // Non-reviewer filters (e.g., Drafts pill) continue working normally.
+  fireEvent.click(screen.getByRole("button", { name: /^Drafts/ }));
+  expect(screen.queryByText("Alpha PR")).toBeNull();
+  expect(screen.getByText("Beta PR")).toBeInTheDocument();
+
+  // Paired negative case: once paused clears to [], the banner disappears.
+  await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+  await act(async () => answer({ details: [details(1, { comment_count: 2 }), details(2, { comment_count: 0 })], paused: [] }));
+  expect(screen.queryByText(/GitHub is limiting requests/)).toBeNull();
+  vi.useRealTimers();
+});

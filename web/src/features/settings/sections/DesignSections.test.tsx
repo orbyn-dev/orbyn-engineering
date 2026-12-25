@@ -72,7 +72,7 @@ it("s-x-licences: opens the licence lists from System & About and narrows them b
   await user.type(screen.getByRole("textbox", { name: "Find a package" }), "zzzz-no-such-package");
   expect(within(table).getAllByRole("row")).toHaveLength(1);
   expect(before).toBeGreaterThan(1);
-  await user.click(screen.getByRole("button", { name: "System & Shortcuts" }));
+  await user.click(screen.getByRole("button", { name: "System" }));
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
 });
 

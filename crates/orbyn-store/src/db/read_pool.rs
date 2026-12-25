@@ -13,15 +13,25 @@ use std::sync::{Condvar, Mutex};
 use rusqlite::Connection;
 
 use super::connect;
+use super::pragmas::{configure_reader, fast_test_sqlite};
 use crate::error::Result;
 
 /// Maximum concurrent pooled SQLite read connections.
-pub(crate) const READ_POOL_SIZE: usize = 4;
+pub(crate) const READ_POOL_SIZE: usize = 8;
+/// Connections opened eagerly on startup; additional readers open lazily up to `READ_POOL_SIZE`.
+pub(crate) const INITIAL_READ_POOL_SIZE: usize = 2;
 
-pub(crate) fn open_connections(path: &Path, capacity: usize) -> Result<Vec<Connection>> {
-    let mut connections = Vec::with_capacity(capacity);
-    for _ in 0..capacity {
-        connections.push(connect(path)?);
+fn open_reader(path: &Path, query_only: bool) -> Result<Connection> {
+    let conn = connect(path)?;
+    configure_reader(&conn, fast_test_sqlite(), query_only)?;
+    Ok(conn)
+}
+
+pub(crate) fn open_connections(path: &Path, count: usize) -> Result<Vec<Connection>> {
+    let mut connections = Vec::with_capacity(count);
+    for _ in 0..count {
+        // Pooled readers defer `query_only = ON` until existing `.reader()` write callers migrate to `.writer()`.
+        connections.push(open_reader(path, false)?);
     }
     Ok(connections)
 }
@@ -29,6 +39,7 @@ pub(crate) fn open_connections(path: &Path, capacity: usize) -> Result<Vec<Conne
 struct PoolState {
     idle: Vec<Connection>,
     checked_out: usize,
+    opening: usize,
     resetting: bool,
 }
 
@@ -39,6 +50,7 @@ struct SnapshotState {
 
 pub(crate) struct ReadPool {
     path: PathBuf,
+    max_capacity: usize,
     state: Mutex<PoolState>,
     available: Condvar,
     snapshots: Mutex<SnapshotState>,
@@ -47,11 +59,14 @@ pub(crate) struct ReadPool {
 
 impl ReadPool {
     pub(crate) fn open(path: &Path, capacity: usize) -> Result<Self> {
+        let initial = capacity.min(INITIAL_READ_POOL_SIZE);
         Ok(Self {
             path: path.to_path_buf(),
+            max_capacity: capacity,
             state: Mutex::new(PoolState {
-                idle: open_connections(path, capacity)?,
+                idle: open_connections(path, initial)?,
                 checked_out: 0,
+                opening: 0,
                 resetting: false,
             }),
             available: Condvar::new(),
@@ -82,7 +97,7 @@ impl ReadPool {
         }
         state.active += 1;
         drop(state);
-        let connection = connect(&self.path);
+        let connection = open_reader(&self.path, true);
         if connection.is_err() {
             self.release_snapshot();
         }
@@ -134,6 +149,48 @@ impl ReadPool {
                     connection: Some(connection),
                 };
             }
+            if state.checked_out + state.opening < self.max_capacity {
+                state.opening += 1;
+                drop(state);
+                let opened = open_reader(&self.path, false);
+                state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.opening -= 1;
+                match opened {
+                    Ok(connection) if !state.resetting => {
+                        state.checked_out += 1;
+                        return ReadGuard {
+                            pool: self,
+                            connection: Some(connection),
+                        };
+                    }
+                    Ok(connection) => {
+                        drop(connection);
+                        self.available.notify_all();
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::debug!(
+                            %error,
+                            "lazy ReadPool connection open failed; waiting for existing reader"
+                        );
+                        if state.resetting {
+                            self.available.notify_all();
+                        }
+                        if state.idle.is_empty()
+                            && (state.checked_out > 0 || state.opening > 0 || state.resetting)
+                        {
+                            state = self
+                                .available
+                                .wait(state)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                        continue;
+                    }
+                }
+            }
             state = self
                 .available
                 .wait(state)
@@ -172,7 +229,7 @@ impl ReadPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         state.resetting = true;
-        while state.checked_out > 0 {
+        while state.checked_out > 0 || state.opening > 0 {
             state = self
                 .available
                 .wait(state)
@@ -186,6 +243,15 @@ impl ReadPool {
             Ok(value) => value,
             Err(payload) => std::panic::resume_unwind(payload),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn live_count(&self) -> usize {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.idle.len() + state.checked_out
     }
 }
 
@@ -236,9 +302,11 @@ mod tests {
     fn one_connection_pool() -> ReadPool {
         ReadPool {
             path: PathBuf::from(":memory:"),
+            max_capacity: 1,
             state: Mutex::new(PoolState {
                 idle: vec![Connection::open_in_memory().unwrap()],
                 checked_out: 0,
+                opening: 0,
                 resetting: false,
             }),
             available: Condvar::new(),

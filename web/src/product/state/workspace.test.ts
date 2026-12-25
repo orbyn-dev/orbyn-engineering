@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import * as projectImages from "../projects/projectImages";
 import { projects } from "../../../mock/fixtures";
 import type { Approval, Project, Thread } from "../../api/types";
+import { sameData } from "./workspaceThreadMerge";
 import { useWorkspace } from "./workspace";
 
 const approval = (id: string) => ({ id }) as Approval;
@@ -389,5 +390,96 @@ describe("an unchanged poll", () => {
       allSpy.mockRestore();
       singleSpy.mockRestore();
     }
+  });
+
+  it("launches api.projects() and api.allThreads() concurrently in refreshAll and merges non-scratch threads", async () => {
+    const pDeferred = deferred<Project[]>();
+    const tDeferred = deferred<Thread[]>();
+    const pSpy = vi.spyOn(api, "projects").mockReturnValueOnce(pDeferred.promise);
+    const tSpy = vi.spyOn(api, "allThreads").mockReturnValueOnce(tDeferred.promise);
+    const aSpy = vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
+    useWorkspace.setState({ projects: { data: null, error: null, loading: false }, threadIds: {}, threads: {} });
+    try {
+      const done = useWorkspace.getState().refreshAll({ quick: true });
+      await Promise.resolve();
+      // Both requests must be in flight BEFORE projects resolves.
+      expect(pSpy).toHaveBeenCalledTimes(1);
+      expect(tSpy).toHaveBeenCalledTimes(1);
+
+      const keepThread = { id: "t-keep", project_id: "p1", title: "Keep", scratch: false, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      const scratchThread = { id: "t-scratch", project_id: "scratch-proj", title: "Scratch", scratch: true, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      const orphanThread = { id: "t-orphan", project_id: "removed", title: "Orphan", scratch: false, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      tDeferred.resolve([keepThread, scratchThread, orphanThread]);
+      pDeferred.resolve([{ ...projects[0]!, id: "p1" }]);
+      await done;
+
+      expect(useWorkspace.getState().threadIds.p1?.data).toEqual(["t-keep"]);
+      expect(useWorkspace.getState().threads["t-keep"]).toBeDefined();
+      expect(useWorkspace.getState().threads["t-scratch"]).toBeDefined();
+      expect(useWorkspace.getState().threads["t-orphan"]).toBeUndefined();
+    } finally {
+      pSpy.mockRestore();
+      tSpy.mockRestore();
+      aSpy.mockRestore();
+    }
+  });
+});
+
+describe("unchanged payload notification guards", () => {
+  it("produces 0 store notifications for unchanged refreshManaged, refreshUpdates, refreshEngines, and putThread", async () => {
+    const managedPayload = { configured: true, default_url: "https://example.test", library: null, targets: [] };
+    const updatesPayload = { library: {}, app: {}, engines: [], checked_at: null, error: null };
+    const enginesPayload = [{ id: "codex", name: "Codex", installed: true }];
+    const threadPayload = {
+      id: "t-guard",
+      project_id: "p-guard",
+      title: "Guard",
+      engine: "codex",
+      model: null,
+      cwd: "/tmp",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      active_run: null,
+      last_run_state: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    } as Thread;
+    useWorkspace.setState({
+      managed: { data: managedPayload as never, error: null, loading: false },
+      updates: { data: updatesPayload as never, error: null, loading: false },
+      engines: { data: enginesPayload as never, error: null, loading: false },
+      threads: { "t-guard": threadPayload },
+      threadIds: { "p-guard": { data: ["t-guard"], error: null, loading: false } },
+    });
+    const spies = [
+      vi.spyOn(api, "workspace").mockResolvedValue(structuredClone(managedPayload) as never),
+      vi.spyOn(api, "updates").mockResolvedValue(structuredClone(updatesPayload) as never),
+      vi.spyOn(api, "engines").mockResolvedValue(structuredClone(enginesPayload) as never),
+    ];
+    const listener = vi.fn();
+    const unsub = useWorkspace.subscribe(listener);
+    try {
+      await useWorkspace.getState().refreshManaged();
+      await useWorkspace.getState().refreshManaged({ quiet: true });
+      await useWorkspace.getState().refreshUpdates();
+      await useWorkspace.getState().refreshEngines();
+      useWorkspace.getState().putThread({ ...threadPayload });
+      expect(listener).not.toHaveBeenCalled();
+
+      useWorkspace.getState().putThread({ ...threadPayload, title: "Updated" });
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsub();
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  });
+
+  it("distinguishes mismatched undefined keys and compares Date values in sameData", () => {
+    expect(sameData({ a: undefined }, { b: undefined })).toBe(false);
+    expect(sameData({ a: undefined }, { a: undefined })).toBe(true);
+    expect(sameData(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-01T00:00:00Z"))).toBe(true);
+    expect(sameData(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-02T00:00:00Z"))).toBe(false);
+    expect(sameData(new Date("2026-12-01T00:00:00Z"), { time: 1 })).toBe(false);
   });
 });

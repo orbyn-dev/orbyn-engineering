@@ -9,7 +9,8 @@ import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Segmented } from "../../../../ui/Segmented";
 import { Button, IconButton } from "../../../../ui/controls";
 import { EditorSurface } from "../../editor/EditorSurface";
-import { FilePreview, previewKind, type PreviewKind } from "../FilePreview";
+import { FilePreview, previewKind, type PreviewKind } from "../../../../product/filePreview";
+import { Markdown, Mermaid } from "../../../content";
 import { IsolatedHtml } from "../OutsideFileViewer";
 
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -176,7 +177,7 @@ export function AttachmentViewer({
       ) : data.kind === "image" ? (
         imageUrl ? (
           <div className="file-media">
-            <img src={imageUrl} alt={name} />
+            <img src={imageUrl} alt={name} style={{ aspectRatio: "auto" }} />
           </div>
         ) : null
       ) : data.kind === "too_large" || data.kind === "binary" ? (
@@ -192,7 +193,16 @@ export function AttachmentViewer({
           </Button>
         </Empty>
       ) : preview !== null && mode === "preview" ? (
-        preview === "html" ? <IsolatedHtml text={data.text} /> : <FilePreview kind={preview} text={data.text} />
+        preview === "html" ? (
+          <IsolatedHtml text={data.text} />
+        ) : (
+          <FilePreview
+            kind={preview}
+            text={data.text}
+            renderMarkdown={(md) => <Markdown text={md} />}
+            renderMermaid={(code) => <Mermaid code={code} />}
+          />
+        )
       ) : (
         <EditorSurface path={name} text={data.text} standing="read-only" />
       )}

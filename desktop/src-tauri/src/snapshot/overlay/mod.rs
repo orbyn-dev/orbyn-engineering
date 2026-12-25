@@ -271,22 +271,12 @@ pub fn region_to_backing_pixel_rect(
     display_cg: Rect,
     img_w: u32,
     img_h: u32,
-    fallback_scale: f64,
 ) -> Option<PixelRect> {
     if !region_cg.is_valid() || !display_cg.is_valid() || img_w == 0 || img_h == 0 {
         return None;
     }
-    let fb = positive_scale(fallback_scale);
-    let sx = if display_cg.width > 0.0 {
-        f64::from(img_w) / display_cg.width
-    } else {
-        fb
-    };
-    let sy = if display_cg.height > 0.0 {
-        f64::from(img_h) / display_cg.height
-    } else {
-        fb
-    };
+    let sx = f64::from(img_w) / display_cg.width;
+    let sy = f64::from(img_h) / display_cg.height;
     let (lx, ly) = (region_cg.x - display_cg.x, region_cg.y - display_cg.y);
     let (mw, mh) = (f64::from(img_w), f64::from(img_h));
     let x0 = (lx * sx).floor().clamp(0.0, mw) as u32;
@@ -476,16 +466,16 @@ mod tests {
         let reg = r(-1800.0, -200.0, 800.0, 600.0);
         assert_eq!(select_display_for_region(reg, &[d0, d1]), Some(1));
         assert_eq!(
-            region_to_backing_pixel_rect(reg, d1, 3840, 2160, 2.0),
+            region_to_backing_pixel_rect(reg, d1, 3840, 2160),
             Some(pr(240, 200, 1600, 1200))
         );
         let ovh = r(-1950.0, 680.0, 100.0, 200.0);
         assert_eq!(
-            region_to_backing_pixel_rect(ovh, d1, 3840, 2160, 2.0),
+            region_to_backing_pixel_rect(ovh, d1, 3840, 2160),
             Some(pr(0, 1960, 140, 200))
         );
         assert_eq!(
-            region_to_backing_pixel_rect(r(500.0, 500.0, 100.0, 100.0), d1, 3840, 2160, 2.0),
+            region_to_backing_pixel_rect(r(500.0, 500.0, 100.0, 100.0), d1, 3840, 2160),
             None
         );
 

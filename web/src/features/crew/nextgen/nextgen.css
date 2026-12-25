@@ -393,7 +393,7 @@
 .cng-rec-act.primary { background: var(--color-primary); color: var(--color-onAccent); border-color: transparent; }
 .cng-rec-act.primary:hover:not(:disabled) { background: var(--color-primary); opacity: 0.86; }
 .cng-rec-act:disabled { opacity: 0.5; cursor: default; }
-.cng-dest { display: flex; flex-direction: column; gap: 12px; width: min(100%, 880px); margin: 0 auto; min-width: 0; }
+.cng-dest { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: none; margin: 0; min-width: 0; }
 .cng-dest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cng-dest-title { margin: 0; color: var(--color-text); font-size: var(--text-title); font-weight: 600; }
 .cng-dest-back { display: inline-flex; align-items: center; min-height: 26px; padding: 2px 0; border: 0; background: transparent; color: var(--color-blue); font: inherit; font-size: var(--text-small); font-weight: 550; cursor: pointer; }

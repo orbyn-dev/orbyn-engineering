@@ -183,16 +183,25 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
         wait
     });
     tokio::spawn(wait_for_stop(parent, stop.clone(), termination));
-    // Before the service answers anything. If the disk refuses, the background
-    // attempt tries again, and the service still serves what needs no library.
-    let library = tokio::select! {
-        biased;
-        () = stop.cancelled() => {
-            // Dropping provision first releases its staging and helper owners.
-            core.shutdown().await;
-            return Ok(());
+    // Cold / first-install provisioning blocks readiness so cancellation cleans staging and
+    // callers immediately find a library. Warm workspaces still run fast staging/replacement
+    // recovery pre-Ready and defer slow git/link settlement to `settle_warm()` post-Ready.
+    let warm_workspace = core.workspace.prepare_warm().unwrap_or_else(|error| {
+        tracing::warn!(%error, "warm workspace check failed; running full provision");
+        false
+    });
+    let library = if warm_workspace {
+        core.ensure_library_project()
+    } else {
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => {
+                // Dropping provision first releases its staging and helper owners.
+                core.shutdown().await;
+                return Ok(());
+            }
+            result = core.workspace.provision() => result.and_then(|()| core.ensure_library_project()),
         }
-        result = core.workspace.provision() => result.and_then(|()| core.ensure_library_project()),
     };
     if let Err(error) = library {
         tracing::error!("the skills library is not in place: {error}");
@@ -313,7 +322,33 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     }
     let library_upgrades = {
         let (core, stop) = (core.clone(), stop.clone());
-        tokio::spawn(async move { core.run_library_upgrades(stop).await })
+        tokio::spawn(async move {
+            if warm_workspace {
+                let library = tokio::select! {
+                    biased;
+                    () = stop.cancelled() => return,
+                    result = core.workspace.settle_warm() => result.and_then(|()| core.ensure_library_project()),
+                };
+                if let Err(error) = library {
+                    tracing::error!("the skills library is not in place: {error}");
+                }
+            }
+            core.run_library_upgrades(stop).await;
+        })
+    };
+    let login_path_refresh = {
+        let (core, stop) = (core.clone(), stop.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => {}
+                () = orbyn_core::host::child_env::wait_login_path_ready() => {
+                    if orbyn_core::host::child_env::has_login_path() {
+                        core.engines.invalidate().await;
+                    }
+                }
+            }
+        })
     };
     let checks = {
         let (updates, stop) = (core.updates.clone(), stop.clone());
@@ -410,6 +445,7 @@ pub(crate) async fn serve(args: ServeArgs) -> Result<(), String> {
     checks.abort();
     let _ = checks.await;
     let _ = library_upgrades.await;
+    let _ = login_path_refresh.await;
     core.shutdown().await;
     let _ = orbyn_core::app::remove_service_handle_if_owned(&handle);
     // Open streams never finish on their own; they end with the process.

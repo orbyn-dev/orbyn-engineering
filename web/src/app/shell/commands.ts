@@ -1,10 +1,18 @@
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
-import { arrangeThreads, excludeNestedSubagents, copyReference, pinThreads, settleThreads, threadsFlat, unpinThreads, unsettleThreads, useDrawnOrder } from "../../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { useDrawnOrder } from "../../features/workspace/sidebar/drawnOrder";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { arrangeThreads, threadsFlat } from "../../features/workspace/sidebar/groups";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { copyReference, pinThreads, settleThreads, unpinThreads, unsettleThreads } from "../../features/workspace/sidebar/threadActions";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { excludeNestedSubagents } from "../../features/workspace/sidebar/threadBots";
 import { toFailure } from "../../lib/useAsync";
 import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
-import { useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the full ide barrel into initial boot
+import { useIdeMode } from "../../features/ide/ideModeStore";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { beginStopRun } from "../../product/runs/stopRunRegistry";
 import { useWorkspace } from "../../product/state/workspace";
@@ -69,7 +77,7 @@ export function runShellCommand(command: string, route: Route): boolean {
   switch (command) {
     case "sidebar.toggle": {
       if (route.name === "settings") {
-        if (window.innerWidth <= 640) return false;
+        if (window.innerWidth <= 767) return false;
         ui.toggleSidebar();
         return true;
       }

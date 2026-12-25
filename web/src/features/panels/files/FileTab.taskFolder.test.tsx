@@ -235,7 +235,7 @@ it("puts a visible Exit Focus control in the title bar and returns focus to the 
   render(<App />);
   await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
   await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
-  await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+  await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
   expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
   expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Exit Focus" }));

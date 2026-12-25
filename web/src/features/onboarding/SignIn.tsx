@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
@@ -11,6 +12,7 @@ const isLoopback = (host: string) =>
 
 export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   const [key, setKey] = useState("");
+  const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const local = isLoopback(window.location.hostname);
@@ -43,20 +45,34 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
         </h1>
         <p className="standalone-lede">
           {local
-            ? "This session needs its launch link, or an access key if the service runs in remote mode."
+            ? "Open from the launch link, or enter an access key."
             : "Enter the access key set for this service."}
         </p>
         <Field label="Access key" error={error}>
           {(props) => (
-            <input
-              {...props}
-              type="password"
-              autoComplete="current-password"
-              value={key}
-              autoFocus
-              disabled={busy}
-              onChange={(event) => { setKey(event.target.value); setError(null); }}
-            />
+            <div className="sign-in-key-field">
+              <input
+                {...props}
+                type={revealed ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Paste access key"
+                value={key}
+                autoFocus
+                disabled={busy}
+                onChange={(event) => { setKey(event.target.value); setError(null); }}
+              />
+              <button
+                type="button"
+                className="icon-btn sign-in-toggle"
+                aria-label={revealed ? "Hide access key" : "Show access key"}
+                aria-pressed={revealed}
+                title={revealed ? "Hide access key" : "Show access key"}
+                disabled={busy}
+                onClick={() => setRevealed((prev) => !prev)}
+              >
+                {revealed ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+              </button>
+            </div>
           )}
         </Field>
         <NativeButton type="submit" variant="primary" busy={busy} disabled={busy || !key.trim()}>

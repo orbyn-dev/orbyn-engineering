@@ -3,6 +3,7 @@ import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
+import { ToggleSwitch } from "../../../ui/native";
 import { navigate } from "../../../product/state/route";
 import type { Lesson, LessonFilter } from "./types";
 import { dayOf } from "../autopilot/approvals/ledger";
@@ -55,7 +56,6 @@ export function LessonsList({
           <div className="cx-t14pg">
             <div className="cx-t10hd">
               <b>Lessons</b>
-              <span className="cx-cwpv">Preview</span>
               <span className="cx-rtag cx-lo">This device only</span>
               <span className="cx-t10sp">
                 <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
@@ -116,18 +116,16 @@ function SwitchRow({ read, project, name }: { read: LessonsReady; project: strin
           </small>
         ) : null}
       </div>
-      <label className="cx-toggle">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={`Use lessons in ${name}`}
+      <div className="cx-lstoggle" aria-busy={saving || undefined}>
+        <ToggleSwitch
+          className="setting-toggle-bare"
+          label={`Use lessons in ${name}`}
           checked={list.use_lessons}
           disabled={saving}
-          aria-busy={saving || undefined}
-          onChange={(event) => void save(event.target.checked)}
+          onChange={(checked) => void save(checked)}
         />
-        <span>{saving ? "Saving…" : list.use_lessons ? "On" : "Off"}</span>
-      </label>
+        <span className="cx-lstoggle-state">{saving ? "Saving…" : list.use_lessons ? "On" : "Off"}</span>
+      </div>
     </div>
   );
 }
@@ -163,6 +161,7 @@ function LessonRow({ lesson, project, hidden }: { lesson: Lesson; project: strin
       </div>
       <Button
         small
+        aria-label={`Open lesson: ${lesson.text}`}
         onClick={() => navigate({ name: "settings", section: "crew", crewPage: "lesson", id: lesson.id, repo: project })}
       >
         Open

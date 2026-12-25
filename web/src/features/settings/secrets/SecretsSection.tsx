@@ -97,7 +97,7 @@ export function SecretsSection() {
       </p>
       <p className="secrets-providers-note">
         OS keychain API keys live in{" "}
-        <a href={routeHref({ name: "settings", section: "harness" })}>Settings › Orbyn Harness</a>;
+        <a href={routeHref({ name: "settings", section: "providers", row: "harness-providers" })}>Settings › Providers &amp; Models</a>;
         use <strong>Vault › API tokens</strong> for reusable project and workflow tokens.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
@@ -110,7 +110,7 @@ export function SecretsSection() {
             checked={settings.terminal}
             onChange={(checked) => void quiet(changeSecretSurfaces({ terminal: checked }))}
             label="Terminal blocks"
-            className="setting-toggle-bare"
+            hideLabel
           />
         </SettingRow>
         <SettingRow
@@ -189,7 +189,7 @@ export function SecretsSection() {
                 checked={format.enabled}
                 onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
                 label={format.label}
-                className="setting-toggle-bare"
+                hideLabel
               />
             </SettingRow>
           ))}

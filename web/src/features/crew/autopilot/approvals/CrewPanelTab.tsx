@@ -63,7 +63,12 @@ export function CrewPanelTab() {
         ...(dashChoice ? { repo: dashChoice.repo, days: dashChoice.days } : {}),
       });
     } else if (view === "capacity") {
-      navigate({ name: "crew", tab: "review" });
+      navigate({
+        name: "settings",
+        section: "crew",
+        crewPage: "capacity",
+        ...(capProject ? { repo: capProject } : {}),
+      });
     } else {
       navigate({
         name: "settings",
@@ -136,9 +141,7 @@ export function CrewPanelTab() {
         ) : repo === "loading" ? (
           <Loading label="Reading background crews" rows={4} />
         ) : repo === null ? (
-          <Empty title="No git project">
-            <p>Background crews belong to a git project.</p>
-          </Empty>
+          <Empty title="Open a Git project" />
         ) : (
           <Crews project={repo.id} />
         )}
@@ -153,11 +156,7 @@ function Crews({ project }: { project: string }) {
   if (!read.data) return <ErrorState title="Can’t read background crews" failure={read.error!} onRetry={() => void read.reload()} />;
   const view = backgroundView(read.data, new Date());
   if (view.crews.length === 0) {
-    return (
-      <Empty title="No background crews yet">
-        <p>A background crew starts when something happens in the repo, like CI failing or a dependency update, runs the whole flow, and waits for your review.</p>
-      </Empty>
-    );
+    return <Empty title="No background crews yet" />;
   }
   return (
     <BackgroundCards

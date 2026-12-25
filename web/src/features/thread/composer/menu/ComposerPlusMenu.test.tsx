@@ -78,9 +78,50 @@ describe("composer + menu", () => {
     expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveTextContent("Opus");
     expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toBeVisible();
-    const chief = screen.getByRole("group", { name: "Chief of Staff and reply scope" });
-    expect(within(chief).getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Chief of Staff and reply scope" })).toBeNull();
+    expect(container.querySelector(".composer-plus-chief")).toBeNull();
     expect(screen.getByRole("menuitem", { name: /Stashed prompts/ })).toHaveTextContent("2");
+  });
+
+  it("resolves catalog model aliases like claude-opus-5-5 to the human label and keeps Effort visible", async () => {
+    const user = userEvent.setup();
+    const aliasCatalog: EngineModels = {
+      ...catalog,
+      models: [
+        {
+          id: "opus",
+          label: "Claude Opus",
+          description: null,
+          is_default: false,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    useModelStore.setState({ byEngine: { claude: aliasCatalog }, loading: {}, errors: {} });
+    vi.spyOn(api, "models").mockResolvedValue(aliasCatalog);
+    const aliasThread = makeThread({ model: "claude-opus-5-5" });
+    useWorkspace.setState({
+      ...useWorkspace.getState(),
+      threads: { t1: aliasThread },
+    });
+
+    render(<Composer thread={aliasThread} engine={makeEngine()} showContext />);
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    const modelItem = screen.getByRole("menuitem", { name: /^Model/ });
+    expect(modelItem).toHaveTextContent("Opus");
+    expect(modelItem).not.toHaveTextContent("opus-5-5");
+    expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
   });
 
   it("moves through the rows with arrows and closes on Escape or an outside click, returning focus to +", async () => {
@@ -237,10 +278,11 @@ describe("composer + menu", () => {
     expect(counterexamples.counterexamplesApi).toHaveBeenCalledWith("p1");
   });
 
-  it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths", () => {
+  it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths, and hides trailing empty separators", () => {
     const css = readFileSync(join(process.cwd(), "src/features/thread/composer/composerBar.css"), "utf8");
     expect(css).toMatch(/\.composer-plus-menu\s*\{[^}]*position:\s*absolute;[^}]*left:\s*0;[^}]*bottom:\s*calc\(100% \+ 6px\);[^}]*width:\s*min\(296px, calc\(100% - 4px\)\);/s);
     expect(css).toMatch(/\.composer-plus-menu\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/\.composer-plus-sep:last-child\s*\{\s*display:\s*none;\s*\}/);
     expect(css).toMatch(/@container \(max-width: 520px\)\s*\{\s*\.composer-plus-menu\s*\{\s*width:\s*min\(296px, calc\(100% - 8px\)\);\s*\}/s);
   });
 });

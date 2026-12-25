@@ -1,84 +1,116 @@
-import type { HighlighterCore } from "shiki/core";
+import { highlightLocal, languageId, type Token } from "./codeHighlightCore";
+import type { HighlightRequest, HighlightResponse } from "./codeHighlightWorker";
 
-export interface Token {
-  content: string;
-  color?: string;
+export { languageId, type Token };
+
+const WORKER_CHARS = 4096;
+const WORKER_LINES = 100;
+const WORKER_TIMEOUT_MS = 15_000;
+const MAX_CACHE = 80;
+const MAX_CHARS = 400_000;
+
+const cache = new Map<string, { lines: Token[][] | null; size: number }>();
+const inFlight = new Map<string, Promise<Token[][] | null>>();
+let cachedChars = 0;
+let worker: Worker | null = null;
+let workerUnavailable = false;
+let nextId = 0;
+const pending = new Map<number, (result: { lines: Token[][] | null; failed?: boolean }) => void>();
+
+function isLargeBlock(code: string): boolean {
+  if (code.length >= WORKER_CHARS) return true;
+  for (let lines = 0, from = 0; ;) {
+    const at = code.indexOf("\n", from);
+    if (at < 0) return false;
+    if (++lines >= WORKER_LINES - 1) return true;
+    from = at + 1;
+  }
 }
 
-const LANGUAGES: Record<string, () => Promise<unknown>> = {
-  bash: () => import("shiki/langs/bash.mjs"),
-  css: () => import("shiki/langs/css.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
-  html: () => import("shiki/langs/html.mjs"),
-  javascript: () => import("shiki/langs/javascript.mjs"),
-  json: () => import("shiki/langs/json.mjs"),
-  jsx: () => import("shiki/langs/jsx.mjs"),
-  markdown: () => import("shiki/langs/markdown.mjs"),
-  python: () => import("shiki/langs/python.mjs"),
-  rust: () => import("shiki/langs/rust.mjs"),
-  sql: () => import("shiki/langs/sql.mjs"),
-  toml: () => import("shiki/langs/toml.mjs"),
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  typescript: () => import("shiki/langs/typescript.mjs"),
-  yaml: () => import("shiki/langs/yaml.mjs"),
-};
+function writeCache(key: string, size: number, lines: Token[][] | null): void {
+  if (size > MAX_CHARS / 2) return;
+  const old = cache.get(key);
+  if (old) { cachedChars -= old.size; cache.delete(key); }
+  cache.set(key, { lines, size });
+  cachedChars += size;
+  for (const [k, entry] of cache) {
+    if (cache.size <= MAX_CACHE && cachedChars <= MAX_CHARS) break;
+    cache.delete(k);
+    cachedChars -= entry.size;
+  }
+}
 
-const ALIASES: Record<string, string> = {
-  js: "javascript",
-  md: "markdown",
-  py: "python",
-  rs: "rust",
-  sh: "bash",
-  shell: "bash",
-  ts: "typescript",
-  yml: "yaml",
-  zsh: "bash",
-};
+function dropWorker(): void {
+  const current = worker;
+  worker = null;
+  workerUnavailable = true;
+  try { current?.terminate(); } catch { /* ignore */ }
+  const waiters = [...pending.values()];
+  pending.clear();
+  for (const settle of waiters) settle({ lines: null, failed: true });
+}
 
-export const languageId = (lang: string): string | null => {
-  const id = ALIASES[lang.toLowerCase()] ?? lang.toLowerCase();
-  return id in LANGUAGES ? id : null;
-};
+function getWorker(): Worker | null {
+  if (workerUnavailable || typeof Worker === "undefined") return null;
+  if (worker) return worker;
+  try {
+    const created = new Worker(new URL("./codeHighlightWorker.ts", import.meta.url), { type: "module" });
+    created.onmessage = (event: MessageEvent<HighlightResponse>) => {
+      const settle = pending.get(event.data.id);
+      if (settle) { pending.delete(event.data.id); settle(event.data); }
+    };
+    created.onerror = dropWorker;
+    created.onmessageerror = dropWorker;
+    return (worker = created);
+  } catch { workerUnavailable = true; return null; }
+}
 
-/** Token colours resolve through CSS variables, so both themes share one grammar pass. */
-const THEME = {
-  name: "orbyn",
-  type: "dark" as const,
-  fg: "var(--code-text)",
-  bg: "transparent",
-  settings: [
-    { settings: { foreground: "var(--code-text)" } },
-    { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "var(--code-comment)" } },
-    { scope: ["string", "string.quoted"], settings: { foreground: "var(--code-string)" } },
-    { scope: ["constant.numeric", "constant.language"], settings: { foreground: "var(--code-number)" } },
-    { scope: ["keyword", "storage", "storage.type", "storage.modifier"], settings: { foreground: "var(--code-keyword)" } },
-    { scope: ["entity.name.function", "support.function"], settings: { foreground: "var(--code-function)" } },
-    { scope: ["entity.name.type", "support.type", "entity.name.class"], settings: { foreground: "var(--code-type)" } },
-    { scope: ["variable.parameter", "variable.other.property"], settings: { foreground: "var(--code-variable)" } },
-  ],
-};
+function highlightInWorker(code: string, lang: string): Promise<Token[][] | null> {
+  const instance = getWorker();
+  if (!instance) return highlightLocal(code, lang);
+  const id = ++nextId;
+  return new Promise((resolve) => {
+    const fallback = () => void highlightLocal(code, lang).then(resolve, () => resolve(null));
+    const timer = setTimeout(() => {
+      if (!pending.delete(id)) return;
+      dropWorker();
+      fallback();
+    }, WORKER_TIMEOUT_MS);
+    pending.set(id, ({ lines, failed }) => {
+      clearTimeout(timer);
+      if (failed || (lines === null && workerUnavailable)) fallback();
+      else resolve(lines);
+    });
+    try { instance.postMessage({ id, code, lang } satisfies HighlightRequest); }
+    catch { clearTimeout(timer); pending.delete(id); dropWorker(); fallback(); }
+  });
+}
 
-let highlighter: Promise<HighlighterCore> | null = null;
-const loaded = new Set<string>();
-
-const getHighlighter = () => {
-  highlighter ??= Promise.all([import("shiki/core"), import("shiki/engine/javascript")]).then(
-    ([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
-      createHighlighterCore({ themes: [THEME], langs: [], engine: createJavaScriptRegexEngine() }),
-  );
-  return highlighter;
-};
+export function resetCodeHighlightForTest(): void {
+  cache.clear();
+  cachedChars = 0;
+  inFlight.clear();
+  const waiters = [...pending.values()];
+  pending.clear();
+  for (const settle of waiters) settle({ lines: null, failed: true });
+  const current = worker;
+  worker = null;
+  workerUnavailable = false;
+  try { current?.terminate(); } catch { /* ignore */ }
+}
 
 /** Lines of coloured tokens, or null for a language without a grammar here. */
 export async function highlight(code: string, lang: string): Promise<Token[][] | null> {
   const id = languageId(lang);
-  const load = id ? LANGUAGES[id] : undefined;
-  if (!id || !load) return null;
-  const core = await getHighlighter();
-  if (!loaded.has(id)) {
-    const grammar = (await load()) as { default: Parameters<HighlighterCore["loadLanguage"]>[0] };
-    await core.loadLanguage(grammar.default);
-    loaded.add(id);
-  }
-  return core.codeToTokensBase(code, { lang: id as never, theme: "orbyn" });
+  if (!id) return null;
+  const key = `${id}\0${code}`;
+  const hit = cache.get(key);
+  if (hit) { cache.delete(key); cache.set(key, hit); return hit.lines; }
+  const active = inFlight.get(key);
+  if (active) return active;
+  const job = (isLargeBlock(code) ? highlightInWorker(code, id) : highlightLocal(code, id))
+    .then((lines) => { if (lines !== null) writeCache(key, code.length, lines); return lines; })
+    .finally(() => { if (inFlight.get(key) === job) inFlight.delete(key); });
+  inFlight.set(key, job);
+  return job;
 }

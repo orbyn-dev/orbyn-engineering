@@ -59,7 +59,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("ChiefWorkLogView", () => {
   it("shows empty state when no work log runs exist", () => {
     render(<ChiefWorkLogView threadId="t1" activeRunId={null} />);
-    expect(screen.getByText("No Chief work log yet")).toBeVisible();
+    expect(screen.getByText("No work log yet")).toBeVisible();
   });
 
   it("renders per-run headers, private scratchpad with truncation badge, reasoning, tools, wakes, bot results, and comms", async () => {
@@ -69,7 +69,7 @@ describe("ChiefWorkLogView", () => {
 
     const run2 = screen.getByRole("region", { name: "Run #2" });
     expect(run2).toHaveAttribute("data-open", "true");
-    expect(within(run2).getByText("Tool-only comms")).toBeVisible();
+    expect(within(run2).queryByText("Tool-only comms")).toBeNull();
     expect(within(run2).getByText("Private scratchpad")).toBeVisible();
     expect(within(run2).getByText("Truncated at 256 KiB")).toBeVisible();
     expect(within(run2).getByText(/Check callers of resolveSettings/)).toBeVisible();
@@ -78,7 +78,9 @@ describe("ChiefWorkLogView", () => {
     expect(within(run2).getByText("Builder completed (42/42 tests)")).toBeVisible();
     expect(within(run2).getByText("Builder")).toBeVisible();
     expect(within(run2).getByText("All 42 preference tests pass.")).toBeVisible();
-    expect(within(run2).getByText("crew_tell_user")).toBeVisible();
+    expect(within(run2).getByText("Chief message")).toBeVisible();
+    expect(within(run2).queryByText("crew_tell_user")).toBeNull();
+    expect(within(run2).queryByText("chief.internal_text")).toBeNull();
     expect(within(run2).getByText("Final")).toBeVisible();
     expect(within(run2).getByText("Explicit local choices now survive team default syncs.")).toBeVisible();
 
@@ -119,10 +121,10 @@ describe("ChiefWorkLogView", () => {
     await user.click(within(filters).getByRole("radio", { name: "Scratchpad" }));
     expect(screen.getByText("Private scratchpad")).toBeVisible();
     expect(screen.getByText("Thought")).toBeVisible();
-    expect(screen.queryByText("crew_tell_user")).toBeNull();
+    expect(screen.queryByText("Chief message")).toBeNull();
 
     await user.click(within(filters).getByRole("radio", { name: "Comms" }));
-    expect(screen.getByText("crew_tell_user")).toBeVisible();
+    expect(screen.getByText("Chief message")).toBeVisible();
     expect(screen.queryByText("Private scratchpad")).toBeNull();
 
     await user.click(within(filters).getByRole("radio", { name: "Failures" }));
@@ -135,7 +137,7 @@ describe("ChiefWorkLogView", () => {
     const search = screen.getByRole("searchbox", { name: "Search work log" });
     await user.type(search, "resolveSettings");
     expect(screen.getByText("Private scratchpad")).toBeVisible();
-    expect(screen.queryByText("crew_tell_user")).toBeNull();
+    expect(screen.queryByText("Chief message")).toBeNull();
 
     await user.clear(search);
     await user.type(search, "no-such-string-xyz");
@@ -149,7 +151,7 @@ describe("ChiefWorkLogView", () => {
     const scrollToMessage = vi.fn().mockReturnValue(true);
     const unregister = registerTranscript("t1", { entries: () => [], root: () => null, reveal: async () => null, scrollToMessage });
     const view = render(<ChiefWorkLogView threadId="t1" activeRunId={null} />);
-    await user.click(screen.getByRole("button", { name: "Jump to chat" }));
+    await user.click(screen.getByRole("button", { name: /Jump to chat/ }));
     expect(scrollToMessage).toHaveBeenCalledExactlyOnceWith("r2:chief-msg-r2-1");
     expect(useUi.getState().panelOpen).toBe(true);
     view.unmount();
@@ -162,7 +164,7 @@ describe("ChiefWorkLogView", () => {
     })));
     try {
       const phoneView = render(<ChiefWorkLogView threadId="t1" activeRunId={null} />);
-      await user.click(screen.getByRole("button", { name: "Jump to chat" }));
+      await user.click(screen.getByRole("button", { name: /Jump to chat/ }));
       expect(useUi.getState().panelOpen).toBe(false);
       phoneView.unmount();
     } finally {
@@ -172,7 +174,7 @@ describe("ChiefWorkLogView", () => {
 
     useUi.setState({ panelOpen: true, panelTab: "activity", messageReveal: null });
     render(<><Transcript threadId="t1" active={false} /><ChiefWorkLogView threadId="t1" activeRunId={null} /></>);
-    await user.click(screen.getByRole("button", { name: "Jump to chat" }));
+    await user.click(screen.getByRole("button", { name: /Jump to chat/ }));
     expect(useUi.getState().messageReveal).toBeNull();
   });
 
@@ -196,7 +198,7 @@ describe("ChiefWorkLogView", () => {
     expect(screen.queryByText(/GhostBot|LateBot/)).toBeNull();
     const commsCard = document.querySelector('[data-worklog-entry="comms"]')!;
     expect(commsCard).not.toHaveAttribute("data-tool-name", "crew_tell_user");
-    expect(within(commsCard as HTMLElement).getByText("fallback")).toBeVisible();
+    expect(within(commsCard as HTMLElement).getByText("Fallback")).toBeVisible();
     expect(within(commsCard as HTMLElement).getByText("Promoted fallback")).toBeVisible();
     first.unmount();
 
@@ -215,7 +217,7 @@ describe("ChiefWorkLogView", () => {
     render(<ChiefWorkLogView threadId="t1" activeRunId={null} />);
     const forkedRun = screen.getByRole("region", { name: "Run #1" });
     expect(forkedRun).toHaveAttribute("data-worklog-run", "orig-r1");
-    expect(within(forkedRun).getByText("Tool-only comms")).toBeVisible();
+    expect(within(forkedRun).queryByText("Tool-only comms")).toBeNull();
     expect(within(forkedRun).getByText("Forked private thought.")).toBeVisible();
     expect(within(forkedRun).getByText("Forked final reply.")).toBeVisible();
   });

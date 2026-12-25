@@ -477,4 +477,28 @@ describe("the refresh button", () => {
     await screen.findByText("Pull 1");
     expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
   });
+
+  it("shows RateLimitBanner in ReviewWorkspace mode when comment_count is paused and omits it when paused is empty", async () => {
+    setViewportWidth(1440);
+    vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
+    vi.spyOn(pullsApi, "detail").mockReturnValue(new Promise(() => {}));
+    vi.mocked(pullsApi.details).mockResolvedValue({
+      details: [{ project_id: "p", number: 1 } as never],
+      paused: ["comment_count"],
+      resume_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const first = render(<PullsPage />);
+    expect(await screen.findByText(/GitHub is limiting requests, so comment counts are paused\./)).toBeVisible();
+    first.unmount();
+
+    forgetKept();
+    vi.mocked(pullsApi.details).mockResolvedValue({
+      details: [{ project_id: "p", number: 1, comment_count: 3 } as never],
+      paused: [],
+    });
+    render(<PullsPage />);
+    await screen.findByRole("option", { name: /Pull 1/ });
+    await settle();
+    expect(screen.queryByText(/GitHub is limiting requests/)).toBeNull();
+  });
 });

@@ -33,7 +33,7 @@ export type CrewHomeTab = "team" | "activity" | "inbox";
 
 export interface CrewHomeProps {
   initialTab?: CrewHomeTab;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
   initialView?: CrewReviewView;
   initialTaskId?: string;
   initialProjectId?: string;
@@ -227,7 +227,7 @@ function CrewHomeContent({
     setRequestId?.(undefined);
     redirect({
       name: "crew", tab, ...(repo ? { repo } : {}),
-      ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+      ...(tab === "activity" && (filter === "reviewer" || filter === "watches") ? { filter } : {}),
       ...(tab === "activity" && initialView !== undefined ? { view: initialView } : {}),
     });
   };
@@ -371,7 +371,7 @@ function CrewActivityPanel({
   initialTaskId,
 }: {
   project: Project | null;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
   initialTaskId?: string;
 }): JSX.Element {
   const flowCrews = useFlowCrews();

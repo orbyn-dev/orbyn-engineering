@@ -45,11 +45,10 @@ describe("Settings › Secrets", () => {
     // Terminal blocks are masked by the service (store.rs `a_secret_printed_across_two_reads_is_never_stored_or_answered`): nothing says "not applied yet".
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
     expect(screen.getByText("Automatically hides API keys and secrets in terminal output and agent inputs.")).toBeVisible();
-    const harnessLink = screen.getByRole("link", { name: "Settings › Orbyn Harness" });
-    expect(harnessLink).toHaveAttribute("href", "#/settings/harness");
-    expect(parseRoute(harnessLink.getAttribute("href") ?? "")).toEqual({ name: "settings", section: "harness" });
+    const harnessLink = screen.getByRole("link", { name: "Settings › Providers & Models" });
+    expect(harnessLink).toHaveAttribute("href", "#/settings/providers/harness-providers");
+    expect(parseRoute(harnessLink.getAttribute("href") ?? "")).toEqual({ name: "settings", section: "providers", row: "harness-providers" });
     expect(screen.getByText(/reusable project and workflow tokens/i)).toBeVisible();
-    expect(screen.queryByRole("link", { name: /Providers & Models/i })).toBeNull();
     expect(screen.queryByText(/Looking for API keys\?/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();

@@ -126,6 +126,8 @@ export function BreadcrumbBar({
     }
   };
 
+  if (parts.length <= 1 && !actions) return null;
+
   return (
     <div className="code-crumb" aria-label="Breadcrumb">
       <nav className="code-crumb-nav" aria-label="File path">

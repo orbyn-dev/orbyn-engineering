@@ -1,8 +1,10 @@
 //! Quick Jump searches only step titles in current, trusted project sessions.
+use std::collections::HashMap;
+
 use orbyn_contracts::{
     SessionPlanStep, SessionPlanStepMatch, SessionPlanStepResults, SessionPlanStepSearch,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use super::Store;
 use crate::error::{CoreError, Result};
@@ -56,28 +58,40 @@ impl Store {
             matches: Vec::new(),
             partial: candidates.len() > SESSION_LIMIT,
         };
-        // Fetch only the step array of the last revision (at most 100 steps).
-        // Do not filter away a tombstone until after selecting that revision.
-        let mut read = tx.prepare_cached(
-            "SELECT r.plan_id, r.revision, json_extract(r.payload, '$.steps')
-             FROM threads t JOIN session_plan_revisions r ON r.thread_id=t.id
-               AND r.revision=(SELECT MAX(v.revision) FROM session_plan_revisions v WHERE v.thread_id=t.id)
-             WHERE t.id=?1 AND t.project_id=?2 AND r.project_id=?2 AND r.payload IS NOT NULL
-               AND t.archived_at IS NULL AND t.removed_project_name IS NULL AND t.scratch=0
-               AND t.parent_thread_id IS NULL AND t.relation IS NOT 'subagent'
-               AND NOT EXISTS(SELECT 1 FROM crew_runs WHERE worker_thread_id=t.id)
-               AND NOT EXISTS(SELECT 1 FROM crew_background_runs WHERE id=t.id)",
-        )?;
+        // Fetch only the step array of the last revision for eligible candidates in one batch query.
+        let batch: Vec<&str> = candidates
+            .iter()
+            .take(SESSION_LIMIT)
+            .map(String::as_str)
+            .collect();
+        let mut by_thread: HashMap<String, (String, u32, String)> = HashMap::new();
+        if !batch.is_empty() {
+            let marks = (2..=batch.len() + 1)
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            self.count_batch_query();
+            let mut stmt = tx.prepare(&format!(
+                "SELECT t.id, r.plan_id, r.revision, json_extract(r.payload, '$.steps')
+                 FROM threads t JOIN session_plan_revisions r ON r.thread_id=t.id
+                   AND r.revision=(SELECT MAX(v.revision) FROM session_plan_revisions v WHERE v.thread_id=t.id)
+                 WHERE t.id IN ({marks}) AND t.project_id=?1 AND r.project_id=?1 AND r.payload IS NOT NULL
+                   AND t.archived_at IS NULL AND t.removed_project_name IS NULL AND t.scratch=0
+                   AND t.parent_thread_id IS NULL AND t.relation IS NOT 'subagent'
+                   AND NOT EXISTS(SELECT 1 FROM crew_runs WHERE worker_thread_id=t.id)
+                   AND NOT EXISTS(SELECT 1 FROM crew_background_runs WHERE id=t.id)"
+            ))?;
+            let mut rows = stmt.query(params_from_iter(std::iter::once(project).chain(batch)))?;
+            while let Some(row) = rows.next()? {
+                by_thread.insert(row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?));
+            }
+        }
         for thread in candidates.into_iter().take(SESSION_LIMIT) {
-            let row: Option<(String, u32, String)> = read
-                .query_row(params![thread, project], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .optional()?;
-            let Some((plan_id, revision, steps)) = row else {
+            let Some((plan_id, revision, steps)) = by_thread.get(&thread) else {
                 continue;
             };
-            for step in serde_json::from_str::<Vec<SessionPlanStep>>(&steps)? {
+            let revision = *revision;
+            for step in serde_json::from_str::<Vec<SessionPlanStep>>(steps)? {
                 if !step.title.to_lowercase().contains(&needle) {
                     continue;
                 }

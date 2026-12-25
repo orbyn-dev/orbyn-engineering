@@ -113,8 +113,8 @@ export function PermissionsSafetySection() {
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
         </SettingRow>
         {computerUse ? <>
-          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch className="setting-toggle-bare" label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
-          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch className="setting-toggle-bare" label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
+          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch hideLabel label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
+          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch hideLabel label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
         </> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
@@ -131,7 +131,6 @@ export function PermissionsSafetySection() {
         <SettingRow settingId="safety-guardrails" title="Stall & crash-loop protection" description="Continuous watchdog pauses runaway worker loops automatically and preserves your worktree state."><StatusPill tone="done" label="Active" /></SettingRow>
         <SettingRow title="Chief wake ceiling" description={projectId ? (crewError ?? "Maximum consecutive automatic Chief of Staff wakes for this project before pausing for your check-in.") : `Configured per project under Crew & Bots (default ${DEFAULT_CHIEF_WAKE_CEILING} automatic wakes before pausing).`}>
           {projectId ? (crewError ? <><StatusPill tone="failed" label="Load failed" /><NativeButton size="sm" variant="secondary" onClick={() => setCrewAttempt((n) => n + 1)}>Retry</NativeButton></> : <span className="unit-field"><input type="number" min={1} max={200} disabled={!crewReady} aria-label="Chief wake ceiling" value={wakeDraft} onChange={(e) => { const raw = e.target.value; setWakeDraft(raw); const n = Number(raw); if (crewReady && raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 200) saveProjectProfile(projectId, { ...(scopedProfile ?? {}), status: scopedProfile?.status ?? "unconfigured", chiefWakeCeiling: n, useGlobalDefaults: false }); }} onBlur={() => setWakeDraft(String(wakeCeiling))} /><span className="t3">wakes</span></span>) : <StatusPill tone="idle" label={`Default ${DEFAULT_CHIEF_WAKE_CEILING} wakes / project`} />}
-          <LinkButton small href={routeHref({ name: "settings", section: "crew" })} onClick={go({ name: "settings", section: "crew" })}>Crew &amp; Bots</LinkButton>
         </SettingRow>
       </SettingGroup>
     </>

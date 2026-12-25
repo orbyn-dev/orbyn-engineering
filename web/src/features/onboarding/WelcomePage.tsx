@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { EngineStatus } from "../../api/types";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
-import { navigate, routeHref } from "../../product/state/route";
+import { routeHref } from "../../product/state/route";
 import { reopenWelcome } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
@@ -98,7 +98,6 @@ export function WelcomePage() {
       pushToast(`Couldn't change the engine. ${failure instanceof Error ? failure.message : toFailure(failure).message}`);
     }
   };
-  const open = (id: string, trusted: boolean) => navigate(trusted ? { name: "new", projectId: id } : { name: "trust", projectId: id, threadId: null });
   return (
     <div className="welcome-page" data-trackers={trackers.rows !== null || undefined}>
       <header>
@@ -126,7 +125,10 @@ export function WelcomePage() {
           <ul className="welcome-project-list">
             {recent.map(({ project, lastAt, threads: count }) => (
               <li key={project.id}>
-                <div className="welcome-project-row" role="link" tabIndex={0} onClick={() => open(project.id, project.trusted)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(project.id, project.trusted); } }}>
+                <a
+                  className="welcome-project-row"
+                  href={routeHref(project.trusted ? { name: "new", projectId: project.id } : { name: "trust", projectId: project.id, threadId: null })}
+                >
                   <ProjectBadge name={project.name} project={project} />
                   <span className="welcome-project-name">
                     <b>{project.name}</b>
@@ -134,7 +136,7 @@ export function WelcomePage() {
                   </span>
                   <span className="welcome-quiet">{relativeTime(lastAt)}</span>
                   <span className="welcome-quiet">{count} {count === 1 ? "thread" : "threads"}</span>
-                </div>
+                </a>
               </li>
             ))}
           </ul>

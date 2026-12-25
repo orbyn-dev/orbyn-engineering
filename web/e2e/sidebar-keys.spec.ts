@@ -357,7 +357,7 @@ test.describe("jump-number hints", () => {
 
 test("keeps Search chats on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
   const workspace = page.getByRole("navigation", { name: "Workspace" });
-  await expect(workspace).toHaveCSS("width", "260px");
+  await expect(workspace).toHaveCSS("width", "224px");
   await workspace.getByRole("link", { name: "Archived chats" }).click();
   await expect(page).toHaveURL(/#\/archive$/);
   await expect(workspace.getByRole("link", { name: "Back to Chat" })).toHaveCount(0);

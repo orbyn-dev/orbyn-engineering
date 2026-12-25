@@ -2,7 +2,8 @@ import { acceptsCommand, inCode } from "./navigation/surface";
 import { dataChanged, shellChanged, threadNotice } from "../../api/shell";
 import type { ShellEvent } from "../../api/types";
 import { goToHash, parseRoute } from "../../product/state/route";
-import { useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the full ide barrel into initial boot
+import { useIdeMode } from "../../features/ide/ideModeStore";
 import { useUi } from "../../product/state/ui";
 import { runHandlers } from "../../product/shell/shortcuts";
 import { runShellCommand } from "./commands";

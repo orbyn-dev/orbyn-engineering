@@ -373,6 +373,15 @@
 .native-btn-icon { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .native-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
+@media (max-width: 640px), (pointer: coarse) {
+  .native-btn-sm,
+  .native-btn-md,
+  .native-btn-lg {
+    height: auto;
+    min-height: var(--hit);
+  }
+}
+
 /* ToggleSwitch */
 .native-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-toggle-row[data-disabled="true"] { opacity: 0.52; }
@@ -424,6 +433,13 @@
 .native-select-option:focus-visible { background: var(--color-rowHover); outline: none; }
 .native-select-option[data-selected="true"] { background: var(--color-selected); font-weight: 500; }
 .native-select-option:disabled { opacity: 0.44; cursor: not-allowed; }
+@media (max-width: 640px), (pointer: coarse) {
+  .native-select-trigger,
+  .native-select-option {
+    height: auto;
+    min-height: var(--hit);
+  }
+}
 .native-select-option-icon { display: inline-flex; color: var(--color-muted); flex: 0 0 auto; }
 .native-select-option-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .native-select-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

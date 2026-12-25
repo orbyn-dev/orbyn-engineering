@@ -92,6 +92,7 @@ describe("ProjectFilter", () => {
     expect(option("All projects")).toHaveAttribute("aria-selected", "true");
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
     expect(option("Beta")).toHaveAttribute("aria-selected", "false");
+    expect(option("Alpha").querySelector("button")).toBeNull();
 
     fireEvent.change(input, { target: { value: "  BETA  " } });
     expect(option("Beta")).toBeVisible();

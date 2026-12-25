@@ -241,7 +241,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
           onChange={(checked) => void inUse.set(account.id, checked)}
           label={`Use ${account.name}`}
           disabled={inUse.blocked}
-          className="setting-toggle-bare"
+          hideLabel
         />
         {instance ? (
           <>

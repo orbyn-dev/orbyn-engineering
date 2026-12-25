@@ -1,4 +1,8 @@
 import { FileCode, Sparkles, X } from "lucide-react";
+import "../../../styles/composer.css";
+import "../../../styles/composer/composer-git.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useIdeMode } from "../ideModeStore";
 import { useChatDropOffer } from "../tools/chatDrop";
@@ -51,6 +55,8 @@ export function DockedThreadBar({ threadId, narrow = false, onClose }: DockedThr
       document.querySelector<HTMLTextAreaElement>(".ide-thread-pane .composer textarea")?.focus();
     });
   };
+
+  if (narrow && !activeFile) return null;
 
   return (
     <div className="ide-dock-bar" aria-label="Docked thread context">

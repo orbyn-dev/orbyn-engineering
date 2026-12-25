@@ -15,6 +15,7 @@ import type { SwitchBranch } from "../../generated/SwitchBranch";
 import type { TerminalAnswerYesNo } from "../../generated/TerminalAnswerYesNo";
 import type { TerminalAttentionAnswer } from "../../generated/TerminalAttentionAnswer";
 import type { TerminalAttentionOpen } from "../../generated/TerminalAttentionOpen";
+import type { ThreadBotsResponse } from "../../generated/ThreadBotsResponse";
 import type { ThreadSetup } from "../../generated/ThreadSetup";
 import type { ThreadTurnTotals } from "../../generated/ThreadTurnTotals";
 import type { WorkflowScript } from "../../generated/WorkflowScript";
@@ -270,3 +271,31 @@ export const threadEndpoints = {
   restoreWorkspace: (threadId: string, runId: string, point: RestorePoint) =>
     request<void>("POST", `/api/threads/${q(threadId)}/restore`, { run_id: runId, point }),
 };
+
+export type ThreadBotsSummaryResult =
+  | { status: "ok"; threads: Record<string, ThreadBotsResponse> }
+  | { status: "not_found" }
+  | { status: "unavailable" };
+
+/** Fetches delegated bot summaries for up to 50 threads in one GET; `not_found` lets callers fall back. */
+export async function readCrewThreadBotsSummarySafe(
+  threadIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<ThreadBotsSummaryResult> {
+  const unique = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))].slice(0, 50);
+  if (unique.length === 0) return { status: "ok", threads: {} };
+  try {
+    const query = unique.map(encodeURIComponent).join(",");
+    const data = await request<{ threads: Record<string, ThreadBotsResponse> }>(
+      "GET",
+      `/api/crew/threads/bots-summary?ids=${query}`,
+      undefined,
+      signal,
+      { share: true },
+    );
+    return { status: "ok", threads: data?.threads ?? {} };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    return error instanceof ApiFailure && error.status === 404 ? { status: "not_found" } : { status: "unavailable" };
+  }
+}

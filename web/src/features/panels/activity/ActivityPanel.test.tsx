@@ -393,7 +393,7 @@ it("keeps a same-day call range compact", () => {
   load([at(1, "Tool: Read", new Date(2026, 11, 13, 9).toISOString()),
     at(2, "Tool: Read", new Date(2026, 11, 13, 13, 31).toISOString())]);
   render(<ActivityPanel threadId="t" />);
-  expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 09:00–13:31");
+  expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 4h 31m · 09:00–13:31");
 });
 
 describe("contextual links from Activity rows", () => {

@@ -404,8 +404,8 @@ impl MacCapturer {
             .rgba_data()
             .map_err(|e| fail_sc("CGImage::rgba_data", &e.to_string()))?;
 
-        let crop = region_to_backing_pixel_rect(region_cg, display_cg, img_w, img_h, monitor_scale)
-            .ok_or_else(|| {
+        let crop =
+            region_to_backing_pixel_rect(region_cg, display_cg, img_w, img_h).ok_or_else(|| {
                 warn_err(
                     "region_to_backing_pixel_rect",
                     "Selected region fell outside the captured display bounds.",

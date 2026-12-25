@@ -191,11 +191,10 @@ it("changes-staged: with Ignore whitespace on, disables Unstage hunk with a tip 
   }
 });
 
-it("changes-staged: an empty Staged scope says Nothing is staged and offers Working tree", async () => {
+it("changes-staged: an empty Staged scope says No staged changes and offers Working tree", async () => {
   const user = userEvent.setup();
   await openStaged(user, { stagedFiles: [] });
-  expect(await screen.findByText("No changes in Staged.")).toBeInTheDocument();
-  expect(screen.getByText("Nothing is staged.")).toBeInTheDocument();
+  expect(await screen.findByText("No staged changes")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Working tree changes" }));
   await screen.findByRole("button", { name: "Scope: Working tree" });
 });

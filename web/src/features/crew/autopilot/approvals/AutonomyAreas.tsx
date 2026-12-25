@@ -1,5 +1,5 @@
 // Settings › Crew › Autopilot by area (Crew Designs v39, frames `autonomy-*`): each area of the code with the ceiling, the mode it is on now and
-// its record, why it moved, the way back, and a person's override. Every figure comes from the areas read; the thresholds are shown as Proposed.
+// its record, why it moved, the way back, and a person's override. Every figure comes from the areas and thresholds reads.
 import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAsync } from "../../../../lib/useAsync";
@@ -47,7 +47,7 @@ function ModeChip({ mode, ceiling, now }: { mode: AutopilotAreaRow["now"]; ceili
   return <Chip tone={quiet(mode, ceiling, now === true) ? "dim" : "plain"}>{modeName(mode)}</Chip>;
 }
 
-function AreaRow({ row, view, open }: { row: AutopilotAreaRow; view: RowView; open(row: AutopilotAreaRow, anchor: HTMLElement): void }) {
+function AreaRow({ row, view, showEscapes, open }: { row: AutopilotAreaRow; view: RowView; showEscapes: boolean; open(row: AutopilotAreaRow, anchor: HTMLElement): void }) {
   return (
     <div className="ar-row" role="row" data-state={row.state}>
       <span role="cell" className="ar-area"><b>{row.area}</b></span>
@@ -57,11 +57,13 @@ function AreaRow({ row, view, open }: { row: AutopilotAreaRow; view: RowView; op
         {row.state === "overridden" ? <OverrideButton onOpen={(anchor) => open(row, anchor)} /> : null}
       </span>
       <span role="cell" className="ar-rev">{view.measured ? null : <span className="ar-n">Reverted: </span>}<b>{view.reverted}</b>{view.measured ? <span className="ar-n"> reverted</span> : null}</span>
-      <span role="cell" className="ar-esc">
-        <span className="ar-n">Escaped: </span>
-        <b>{row.record.escapes !== null && row.record.escapes !== undefined ? row.record.escapes : "Not measured"}</b>
-        {row.record.escapes !== null && row.record.escapes !== undefined ? <span className="ar-n"> escaped</span> : null}
-      </span>
+      {showEscapes ? (
+        <span role="cell" className="ar-esc">
+          <span className="ar-n">Escaped: </span>
+          <b>{row.record.escapes !== null && row.record.escapes !== undefined ? row.record.escapes : "—"}</b>
+          {row.record.escapes !== null && row.record.escapes !== undefined ? <span className="ar-n"> escaped</span> : null}
+        </span>
+      ) : null}
       <span role="cell" className="ar-win">{view.days}<small>{view.merges}</small></span>
     </div>
   );
@@ -181,18 +183,19 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
   }, [project.id, areas]);
 
   const rows = areas.rows;
+  const showEscapes = rows.some((row) => row.record.escapes !== null && row.record.escapes !== undefined);
   const allThin = rows.length > 0 && rows.every((row) => row.state === "not_enough_data");
   const footerTarget = rows.find(isLowered);
   const hasRestored = rows.some((row) => recentRestore(trail[row.area_key], areas.as_of, t.window_days) !== null && row.state === "follows");
   const hasPromoted = rows.some((row) => recentPromotion(trail[row.area_key], areas.as_of, t.window_days) !== null && row.state === "follows");
+  const columns = showEscapes ? ["Area", "Now", "Reverted", "Escaped", "Window"] : ["Area", "Now", "Reverted", "Window"];
   return (
     <section className="ap-set ar" aria-labelledby="ar-title" data-frame={override.frame ?? frameOf(rows, hasRestored, hasPromoted)}>
       <header className="ap-set-head">
         <h2 id="ar-title">Crew › Autopilot by area</h2>
-        <Chip tone="plain">Preview</Chip>
       </header>
       <p className="ap-lead">
-        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.{t.proposed ? " Thresholds are Proposed." : ""}
+        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.
       </p>
       <div className="ar-chips">
         <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
@@ -200,11 +203,11 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         <span className="ar-mk">Window: {plural(t.window_days, "day")}</span>
       </div>
       <small className="ar-sub">As of {asOf(areas.as_of)}</small>
-      <div className="ar-table" role="table" aria-label="Autopilot by area" data-empty={rows.length === 0 ? "" : undefined}>
+      <div className="ar-table" role="table" aria-label="Autopilot by area" data-empty={rows.length === 0 ? "" : undefined} data-no-escapes={showEscapes ? undefined : ""}>
         <div className="ar-row ap-head" role="row">
-          {["Area", "Now", "Reverted", "Escaped", "Window"].map((name) => <span key={name} role="columnheader">{name}</span>)}
+          {columns.map((name) => <span key={name} role="columnheader">{name}</span>)}
         </div>
-        {rows.map((row) => <AreaRow key={row.area_key} row={row} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days) ?? recentPromotion(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
+        {rows.map((row) => <AreaRow key={row.area_key} row={row} showEscapes={showEscapes} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days) ?? recentPromotion(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
       </div>
       {allThin ? (
         <Panel title={`Not enough data: each area has fewer than ${t.min_merges} merges`}>

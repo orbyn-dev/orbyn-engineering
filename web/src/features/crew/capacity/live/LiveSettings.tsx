@@ -4,6 +4,7 @@ import { toFailure } from "../../../../lib/useAsync";
 import type { CapacitySampling } from "../../../../generated/CapacitySampling";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
+import { ToggleSwitch } from "../../../../ui/native";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
@@ -11,6 +12,7 @@ import { CoverageLink } from "./CoverageLink";
 import { capacityApi } from "./api";
 import { changes, notSampled } from "./model";
 import { useCapacityState } from "./useCapacity";
+import "./capacity-live.css";
 
 /** What the person has typed and not saved yet: the limit, the sampling choice and the pause switch. */
 type Draft = { limit: number; sampling: CapacitySampling; pause_enabled: boolean };
@@ -175,15 +177,12 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
             </small>
           </div>
           {draft ? (
-            <label className="cx-toggle">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={draft.pause_enabled}
-                onChange={(event) => setDraft({ ...draft, pause_enabled: event.target.checked })}
-              />
-              <span>Pause new Low-priority starts</span>
-            </label>
+            <ToggleSwitch
+              className="cx-cap-toggle"
+              label="Pause new Low-priority starts"
+              checked={draft.pause_enabled}
+              onChange={(pause_enabled) => setDraft({ ...draft, pause_enabled })}
+            />
           ) : (
             <span className="cx-sv cx-ro">{pauseValue(state)}</span>
           )}
@@ -297,7 +296,6 @@ export function LiveSettings({ project }: { project: string }) {
       <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`}>
         <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
           Crew › Review capacity
-          <span className="cx-cwpv">Preview</span>
         </h3>
         <p style={{ margin: 0, color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           Set how many unreviewed changes may wait before Crew slows new background starts. Never stops merges or limits what you review.

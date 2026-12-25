@@ -51,8 +51,8 @@ for (const [width, route, reading] of [
     await page.setViewportSize({ width, height: 820 });
     await page.goto("/__mock/scenario/default");
     await page.goto(`/#/settings/${route}`);
-    // Settings docks its sidebar above 640px. Reading mode starts with it folded.
-    if (!reading) await page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
+    // Settings docks its sidebar from 768px. Reading mode and <= 767px start with it folded.
+    if (!reading && width >= 768) await page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
     await expect(page.locator('.shell[data-nav="hidden"] > .titlebar[data-bar="float"]')).toBeVisible();
     const title = page.locator(".settings-head .settings-title");
     const body = page.locator(".settings-body");
@@ -64,9 +64,10 @@ for (const [width, route, reading] of [
     await expect(controls.first()).toBeVisible();
     const first = route === "appearance/theme-editor" ? page.locator(".settings-crumbs a").first() : title;
     if (width === 1440) {
-      // The wide title or breadcrumb fits beside the floating buttons without an extra row.
+      // Settings stays flush-left with its body below the floating title bar.
       await expect(first).toBeVisible();
-      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", "0px");
+      const titlebarH = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h").trim());
+      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", titlebarH);
     }
     await expect.poll(async () => {
       const rect = await first.boundingBox();

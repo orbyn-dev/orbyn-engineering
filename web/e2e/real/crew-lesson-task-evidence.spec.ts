@@ -152,7 +152,7 @@ test("the lesson two real crew tasks wrote draws a link to each task, and each l
   await expect(page.getByRole("heading", { name: `This repository · ${projectName}` })).toBeVisible({ timeout: PAGE_READY });
   const row = page.locator(".cx-lsrow");
   await expect(row).toHaveCount(1, { timeout: PAGE_READY });
-  await row.getByRole("button", { name: "Open", exact: true }).click();
+  await row.getByRole("button", { name: /^Open lesson:/ }).click();
   await expect(page.getByRole("heading", { name: /^Crew › Lesson/ })).toBeVisible({ timeout: PAGE_READY });
 
   // The card's Source row names both tasks, each a link.

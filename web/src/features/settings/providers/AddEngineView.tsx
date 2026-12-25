@@ -5,7 +5,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
 import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { addRegistryEntry, api, listRegistry } from "../api";
@@ -233,7 +233,7 @@ export function AddProviderView({
 
   const hasTableRows = hasProviderRows || registryEntries.length > 0;
   const hasAny = hasTableRows || showHarnessLink;
-  const harnessHref = routeHref({ name: "settings", section: "harness" });
+  const harnessHref = routeHref({ name: "settings", section: "providers", row: "harness-providers" });
 
   return (
     <>
@@ -319,7 +319,6 @@ export function AddProviderView({
                     <span role="cell">
                       <span className="prov-name-row">
                         <span className="name">{engine.name}</span>
-                        {isPreviewProvider(engine) ? <StatusPill tone="preview" label="Preview" /> : null}
                       </span>
                       {(engine.instance_of ?? engine.id) === "deepseek" ? (
                         <>
@@ -398,7 +397,6 @@ export function AddProviderView({
                     key={family.id}
                     id={family.id}
                     name={name}
-                    preview={isPreviewProvider({ id: family.id, name })}
                     note={note}
                     isCantStart={isCantStart}
                     emptyLabel="Not installed"
@@ -438,7 +436,6 @@ export function AddProviderView({
                   key={entry.id}
                   id={entry.id}
                   name={entry.name}
-                  preview={isPreviewProvider({ id: entry.id, name: entry.name })}
                   note={entry.note ?? null}
                   isCantStart={entry.labels.includes("cant_start")}
                   emptyLabel={LABEL_TEXT.not_found}
@@ -500,7 +497,7 @@ export function AddProviderView({
                 onClick={(event) => {
                   if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
                     event.preventDefault();
-                    navigate({ name: "settings", section: "harness" });
+                    navigate({ name: "settings", section: "providers", row: "harness-providers" });
                   }
                 }}
               >

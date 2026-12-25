@@ -1,4 +1,6 @@
 import { Bot, GitFork, MessageSquare } from "lucide-react";
+import "../../styles/panelTabs.css";
+import "../../styles/panelStrip.css";
 import { useRef, type KeyboardEvent } from "react";
 import type { Thread } from "../../api/types";
 import type { CrewBotRole } from "../../generated/CrewBotRole";

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "../../styles/thread-ask.css";
 import type { AccountDevice } from "../../generated/AccountDevice";
 import type { AccountView } from "../../generated/AccountView";
 import { Dialog } from "../../ui/Dialog";

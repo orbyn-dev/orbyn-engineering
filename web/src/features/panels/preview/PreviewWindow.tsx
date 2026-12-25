@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import "../../../styles/browser.css";
+import "../../../styles/pages.css";
 import { api } from "../api";
 import { matchesKey, runHandlers, whenHolds } from "../../../product/shell/shortcuts";
 import { useAsync } from "../../../lib/useAsync";

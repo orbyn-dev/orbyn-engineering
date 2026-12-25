@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mergeOptionEnv, optionEnvDigest, parseCompactCommand, withTimeout } from "../shared.mjs";
+import { createTtlCache, digestValue, mergeOptionEnv, optionEnvDigest, parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
   ASK_EVERYTHING,
   HISTORY_BUDGET_BYTES,
@@ -31,25 +31,12 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
   return {
     name: "opencode",
     sdk: { name: "@opencode/client", version: SDK_VERSION },
-    capabilities: [
-      "steer",
-      "fork",
-      "models",
-      "usage",
-      "limits",
-      "skills",
-      "commands",
-      "oneShot",
-      "readHistory",
-      "stopTask",
-      "background",
-      "backgroundReport",
-      "backgroundHold",
-    ],
+    capabilities: ["steer", "fork", "models", "usage", "limits", "skills", "commands", "oneShot", "readHistory", "stopTask", "background", "backgroundReport", "backgroundHold"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const servers = new Map(); // server key -> Promise<server>
       const pending = new Map(); // requestId -> {kind: "permission" | "question", sessionId, engineSessionId, ...}
+      const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 64 });
       let sdkPromise;
       const sdk = () => (sdkPromise ??= loadSdk());
 
@@ -180,6 +167,24 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         return promise;
       };
 
+      const requestOptions = (request) => ({
+        ...(request.options ?? {}),
+        ...(request.opencodePath !== undefined ? { opencodePath: request.opencodePath } : {}),
+        ...(request.serverUrl !== undefined ? { serverUrl: request.serverUrl } : {}),
+        ...(request.serverPassword !== undefined ? { serverPassword: request.serverPassword } : {}),
+      });
+      const modelsCacheKey = (request) => {
+        if (request.sessionId === undefined) {
+          const options = requestOptions(request);
+          if (options.serverUrl !== undefined && request.confinement?.argvPrefix !== undefined) throw hostError("UnsupportedServer", "Attaching to a running OpenCode server cannot carry a confinement prefix.", "unsupported");
+          optionEnvDigest(options.env, { skipKeys: skipPasswordKeys, makeError: hostError });
+          return `m:${digestValue({ serverKey: serverKeyFor(request.confinement, options), cwd: request.cwd ?? null })}`;
+        }
+        const session = sessionOf(request.sessionId);
+        if (!session.server) throw hostError("OpenCodeServerLost", "OpenCode stopped. Open the session again.", "session_lost");
+        return `m:${digestValue({ sessionServerKey: session.server.key, cwd: request.cwd ?? null })}`;
+      };
+
       const withServer = async (request, fn) => {
         if (request.sessionId !== undefined) {
           const session = sessionOf(request.sessionId);
@@ -193,12 +198,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
             session.server.busy--;
           }
         }
-        const options = {
-          ...(request.options ?? {}),
-          ...(request.opencodePath !== undefined ? { opencodePath: request.opencodePath } : {}),
-          ...(request.serverUrl !== undefined ? { serverUrl: request.serverUrl } : {}),
-          ...(request.serverPassword !== undefined ? { serverPassword: request.serverPassword } : {}),
-        };
+        const options = requestOptions(request);
         const own = request.confinement !== undefined || options.opencodePath !== undefined || options.serverUrl !== undefined || options.env !== undefined;
         let server;
         let temporary = false;
@@ -470,7 +470,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               return null;
             }
             case "models":
-              return withServer(request, async (server) => {
+              return modelsCache.get(modelsCacheKey(request), () => withServer(request, async (server) => {
                 const input = request.cwd ? { location: { directory: request.cwd } } : {};
                 const [list, fallback] = await Promise.all([
                   withTimeout(server.client.model.list(input), MODELS_TIMEOUT_MS, () => hostError("OpenCodeTimeout", "Timed out reading OpenCode's models.", "network")),
@@ -478,7 +478,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
                 ]);
                 const chosen = fallback?.data;
                 return list.data.map((m) => modelEntry(m, chosen != null && chosen.id === m.id && chosen.providerID === m.providerID));
-              });
+              }), { bypass: request.refresh === true });
             case "skills":
               return withServer(request, (server) => listSkills(server.client, request.cwd ?? request.directory));
             case "commands":
@@ -515,7 +515,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
                 }
                 let maxTokens = null;
                 if (info.model) {
-                  const list = await withTimeout(client.model.list({ location: { directory: session.cwd } }), MODELS_TIMEOUT_MS, () => new Error("timeout")).catch(() => null);
+                  const list = await modelsCache.get(`l:${digestValue({ serverKey: session.server.key, cwd: session.cwd ?? null })}`, () => withTimeout(client.model.list({ location: { directory: session.cwd } }), MODELS_TIMEOUT_MS, () => new Error("timeout")).catch(() => null), { shouldCache: (v) => v !== null });
                   const m = list?.data?.find((x) => x.id === info.model.id && x.providerID === info.model.providerID);
                   if (m) maxTokens = m.limit?.input ?? m.limit?.context ?? null;
                 }
@@ -582,10 +582,10 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
           }
         },
         async close() {
+          modelsCache.clear();
           for (const session of [...sessions.values()]) {
             if (session.mcpRegistered?.length && session.server?.client) {
-              const toRemove = session.mcpRegistered.splice(0);
-              await removeSessionMcp(session.server.client, toRemove, ctx);
+              await removeSessionMcp(session.server.client, session.mcpRegistered.splice(0), ctx);
             }
           }
           for (const promise of servers.values()) {

@@ -10,6 +10,20 @@ import { HOLD_MS, isQuitKey, quitTracker, type QuitMode, type QuitState } from "
 const MODES: readonly QuitMode[] = ["direct", "hold", "double_press"];
 const RELOAD_EVENT = "orbyn:quit-confirmation";
 
+let cachedThreads: Record<string, unknown> | null = null;
+let cachedActiveRunCount = 0;
+
+function selectActiveRunCount(state: { threads: Record<string, { active_run?: unknown }> }): number {
+  if (state.threads === cachedThreads) return cachedActiveRunCount;
+  let count = 0;
+  for (const id in state.threads) {
+    if (state.threads[id]?.active_run) count += 1;
+  }
+  cachedThreads = state.threads;
+  cachedActiveRunCount = count;
+  return count;
+}
+
 /**
  * In the macOS desktop app, `Cmd+Q` is the page's when quitting needs a hold or a
  * second press; the menu keeps it only for a direct quit.
@@ -19,7 +33,7 @@ export function QuitConfirmation() {
   const mode = useRef<QuitMode>("direct");
   const pushToast = useUi((ui) => ui.pushToast);
   // Counted from the threads the sidebar has loaded; there is no separate running-agent feed.
-  const working = useWorkspace((state) => Object.values(state.threads).filter((thread) => thread.active_run).length);
+  const working = useWorkspace(selectActiveRunCount);
   // Settings saves the mode in this window; read it again at once rather than on focus.
   useCommand("quitConfirmation.reload", () => {
     window.dispatchEvent(new Event(RELOAD_EVENT));

@@ -1,4 +1,6 @@
 import { lazy } from "react";
+import "../../styles/toolcalls.css";
+import "../../styles/pages.css";
 
 // Front door: the only module other features and app import from memory.
 export { AddMemoryDialog } from "./AddMemoryDialog";

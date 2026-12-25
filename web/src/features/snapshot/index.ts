@@ -1,4 +1,5 @@
 import { lazy } from "react";
+import "../../styles/pages.css";
 
 export { SnapshotRuntime } from "./SnapshotRuntime";
 export { SnapshotSettingsSection } from "./SnapshotSettingsSection";

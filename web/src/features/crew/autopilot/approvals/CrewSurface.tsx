@@ -1,4 +1,15 @@
 import { useEffect, useState } from "react";
+import "../../../../styles/thread-ask.css";
+import "../../../../styles/thread-panels.css";
+import "../../../../styles/panels/panel-surface.css";
+import "../../../../styles/model-picker.css";
+import "../../../../styles/diff.css";
+import "../../../../styles/toolcalls.css";
+import "../../../../styles/detailsCard.css";
+import "../../../../styles/panelTabs.css";
+import "../../../../styles/panelStrip.css";
+import "../../../../styles/review.css";
+import "../../../../styles/pages.css";
 import { canonicalCrewRoute, navigate, routeHref, useRoute, type CrewTab } from "../../../../product/state/route";
 import { LinkButton } from "../../../../ui/controls";
 import { useBoardFocus } from "../../board/focus";

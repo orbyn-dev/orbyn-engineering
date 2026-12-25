@@ -239,12 +239,12 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(container.querySelector(".ide-workspace-pane")).not.toHaveAttribute("hidden");
     expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("hidden");
 
-    // Verify >=44px touch targets, 104px close-button clearance, and zero-overflow guards in stylesheets.
+    // Verify >=44px touch targets, full-bleed narrow sheet (zero clipped slivers), and zero-overflow guards in stylesheets.
     const dockCss = readFileSync(join(process.cwd(), "src/features/ide/chrome/ideDock.css"), "utf8");
     const ideCss = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8");
     expect(dockCss).toMatch(/\.ide-narrow-tab\s*\{[^}]*min-height:\s*44px;/s);
     expect(dockCss).toMatch(/\.ide-dock-fix\s*\{[^}]*min-height:\s*44px;/s);
-    expect(ideCss).toMatch(/calc\(100% - 104px\)/);
+    expect(ideCss).toMatch(/\.code-grid\[data-narrow\] \.code-tools\s*\{[^}]*width:\s*100% !important;/s);
     expect(ideCss).toMatch(/\.code-narrow-close\s*\{[^}]*min-height:\s*44px;/s);
     expect(ideCss).toMatch(/@media \(max-width: 720px\)\s*\{[^}]*overflow-x:\s*clip;/s);
   });
