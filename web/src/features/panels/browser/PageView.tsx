@@ -1,3 +1,4 @@
+import "../../../styles/browser.css";
 import {
   useEffect,
   useRef,
