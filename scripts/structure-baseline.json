@@ -351,7 +351,7 @@
     "web/src/features/workspace/app-chrome": 17,
     "web/src/features/workspace/explorer": 20,
     "web/src/features/workspace/palette": 27,
-    "web/src/features/workspace/sidebar": 45,
+    "web/src/features/workspace/sidebar": 44,
     "web/src/lib": 40,
     "web/src/product/composer": 17,
     "web/src/product/state": 34,

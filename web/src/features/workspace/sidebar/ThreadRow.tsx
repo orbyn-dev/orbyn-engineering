@@ -13,7 +13,7 @@ import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import type { DropVerb, SidebarSection } from "./groups";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
-import { threadRunState } from "./RunState";
+import { threadRunState } from "./groups";
 import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
 import { delegatedSubtitle, deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";

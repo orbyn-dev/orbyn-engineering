@@ -1,4 +1,8 @@
-import type { Project, Thread, UpdateThread } from "../../../api/types";
+import type { Project, RunState, Thread, UpdateThread } from "../../../api/types";
+
+/** The server's current state for a thread. The UI derives nothing further. */
+export const threadRunState = (thread: Thread): RunState | null =>
+  thread.active_run?.state ?? thread.last_run_state;
 
 const DAY_MS = 86_400_000;
 
