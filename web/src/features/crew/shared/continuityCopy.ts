@@ -116,7 +116,6 @@ const STOP_CODE_LABELS: Record<CrewStopCode, { label: string; tone: StopTone }> 
   stalled: { label: "Stopped · stalled", tone: "warn" },
   stopped_by_you: { label: "Stopped · Stopped by you", tone: "warn" },
   restart_interrupted: { label: "Restart interrupted", tone: "warn" },
-  paused_for_owner: { label: "Paused for owner", tone: "warn" },
   failed: { label: "Failed", tone: "danger" },
   stopped: { label: "Stopped", tone: "muted" },
   wake_ceiling_reached: { label: "Wake ceiling reached", tone: "warn" },

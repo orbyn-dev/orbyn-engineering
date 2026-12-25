@@ -88,7 +88,6 @@ pub(crate) fn actions_for(
             // Locate executable is only offered for external providers.
             match source {
                 RuntimeSource::External => push(ReadinessAction::LocateExecutable),
-                RuntimeSource::Bundled => push(ReadinessAction::Repair),
                 RuntimeSource::Unknown => {}
             }
             push(ReadinessAction::Recheck);
@@ -107,8 +106,6 @@ pub(crate) fn actions_for(
                 Some(EngineStartIssueKind::SignedOut)
             ) {
                 push(ReadinessAction::SignIn);
-            } else if source == RuntimeSource::Bundled {
-                push(ReadinessAction::Repair);
             }
             push(ReadinessAction::Recheck);
         }
@@ -125,7 +122,6 @@ pub(crate) fn record_key(
     generation: u64,
 ) -> String {
     let source = match runtime.source {
-        RuntimeSource::Bundled => "bundled",
         RuntimeSource::External => "external",
         RuntimeSource::Unknown => "unknown",
     };

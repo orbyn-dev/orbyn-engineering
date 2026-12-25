@@ -32,8 +32,6 @@ async fn session_and_bots_project_continuous_policy_and_live_turns() {
     let view = f.core.crew_thread_session(&f.parent).await.unwrap();
     let policy = view.policy.clone().expect("project policy read");
     assert_eq!(policy.effective_policy, CrewExecutionPolicy::continuous());
-    assert!(!policy.fallback);
-    assert_eq!(policy.turn_budget, 20);
     assert_eq!(policy.chief_wake_ceiling, 20);
     assert_eq!(policy.saved_policy, Some(CrewExecutionPolicy::continuous()));
     let worker = view
@@ -82,7 +80,6 @@ async fn unknown_saved_policy_stays_continuous_without_fallback() {
         .unwrap();
     let view = f.core.crew_thread_session(&f.parent).await.unwrap();
     let policy = view.policy.clone().expect("policy read");
-    assert!(!policy.fallback);
     assert_eq!(policy.effective_policy, CrewExecutionPolicy::continuous());
     assert_eq!(policy.saved_policy.as_ref().map(|p| p.version), Some(2));
     let worker = view.workers.iter().find(|w| w.bot_id == "builder").unwrap();

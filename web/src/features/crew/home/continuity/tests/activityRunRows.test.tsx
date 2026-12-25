@@ -19,7 +19,7 @@ vi.mock("../../crewChannelApi", () => ({ getThreadBots: (...args: unknown[]) => 
 const emptyBots = { thread_id: "t-1", state: "idle", bots: [], goal: null, goal_status: null, policy: null };
 
 const continuous = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
-  saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 20, ...over,
+  saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, chief_wake_ceiling: 20, ...over,
 });
 const goal = (over: Partial<CrewGoal> = {}): CrewGoal => ({ state: "active", summary: null, ...over } as CrewGoal);
 const worker = (over: Partial<SessionWorker> = {}): SessionWorker => ({ bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", queue_depth: 0, source: "channel", worker_thread_id: "w", turns_used: 24, ...over });
