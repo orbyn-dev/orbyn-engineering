@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
-import { useSessionPlan } from "../../session/useSessionPlan";
+import { useSessionPlan } from "../../session/reads/useSessionPlan";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { WorkflowPlanActions } from "../../../crew";

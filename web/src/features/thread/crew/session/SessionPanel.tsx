@@ -10,7 +10,7 @@ import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { api } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
-import { useSessionPlan } from "../../session/useSessionPlan";
+import { useSessionPlan } from "../../session/reads/useSessionPlan";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";

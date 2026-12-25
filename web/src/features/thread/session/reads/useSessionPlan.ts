@@ -1,6 +1,6 @@
-import type { SessionPlanState } from "../../../generated/SessionPlanState";
-import { AWAKE, registerRefresh, topics } from "../../../lib/dataRefresh";
-import { onSessionPlanChanged, readChatHint, readSessionPlan } from "../api";
+import type { SessionPlanState } from "../../../../generated/SessionPlanState";
+import { AWAKE, registerRefresh, topics } from "../../../../lib/dataRefresh";
+import { onSessionPlanChanged, readChatHint, readSessionPlan } from "../../api";
 import { createThreadRead } from "./threadRead";
 
 const usePlan = createThreadRead<SessionPlanState>(

@@ -3,7 +3,7 @@ import { NETWORK_ERROR } from "../../../../api/client";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { connectionKind, useConnection, useConnectionKind } from "../../../../product/state/connection";
 import { AWAKE, registerRefresh, topics } from "../../../../lib/dataRefresh";
-import { createThreadRead } from "../../session/threadRead";
+import { createThreadRead } from "../../session/reads/threadRead";
 import { useSessionTaskFocus } from "./sessionNotices";
 import { getThreadSession } from "./sessionViewApi";
 

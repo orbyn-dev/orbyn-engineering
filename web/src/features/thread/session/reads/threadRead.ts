@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { create } from "zustand";
-import type { ApiFailure } from "../../../api/client";
-import { isAbortError, toFailure } from "../../../lib/useAsync";
+import type { ApiFailure } from "../../../../api/client";
+import { isAbortError, toFailure } from "../../../../lib/useAsync";
 
 interface Snapshot<T> {
   data: T | null;

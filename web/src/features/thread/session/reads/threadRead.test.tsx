@@ -1,13 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { dataChanged } from "../../../api/shell";
-import type { ThreadSessionView } from "../../../generated/ThreadSessionView";
-import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
-import * as api from "../api";
-import * as sessions from "../crew/session/sessionViewApi";
-import { useThreadSessionView } from "../crew/session/useThreadSessionView";
-import { useSessionFollow } from "./SessionFollow";
+import { dataChanged } from "../../../../api/shell";
+import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
+import { COALESCE_MS, startDataRefresh } from "../../../../lib/dataRefresh";
+import * as api from "../../api";
+import * as sessions from "../../crew/session/sessionViewApi";
+import { useThreadSessionView } from "../../crew/session/useThreadSessionView";
+import { useSessionFollow } from "../SessionFollow";
 import { useSessionPlan } from "./useSessionPlan";
 
 const view = (id: string, revision: number): ThreadSessionView => ({

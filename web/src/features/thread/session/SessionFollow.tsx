@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
-import { useSessionPlan } from "./useSessionPlan";
+import { useSessionPlan } from "./reads/useSessionPlan";
 import { eligiblePlanThread, usePlanStepTarget } from "../../../product/state/planStep";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
