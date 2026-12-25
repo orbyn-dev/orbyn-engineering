@@ -488,8 +488,9 @@ impl GuestDesktopBackend for BarrierBackend {
     }
 }
 
-#[test]
-fn concurrent_take_control_drains_live_in_flight_action_and_teardown_releases_lease_on_error() {
+#[tokio::test]
+async fn concurrent_take_control_drains_live_in_flight_action_and_teardown_releases_lease_on_error()
+{
     let dir = crate::testing::TempDir::new();
     let leases = Arc::new(WorkerWorkspaceLeaseManager::new(dir.path().to_path_buf()));
     let takeovers = Arc::new(BrowserTakeoverCoordinator::new());
@@ -509,25 +510,27 @@ fn concurrent_take_control_drains_live_in_flight_action_and_teardown_releases_le
     ));
     let ga = alloc(&coord, "worker-drain", "Drain");
 
-    let c1 = Arc::clone(&coord);
-    let ws1 = ga.workspace_id.clone();
-    let gen1 = ga.generation;
-    let now_s = unix_now();
-    let ts = now_ms();
+    let (c1, ws1, gen1) = (Arc::clone(&coord), ga.workspace_id.clone(), ga.generation);
+    let (now_s, ts) = (unix_now(), now_ms());
+    let mut signal_rx = coord.subscribe_lease_signal(&ga.workspace_id).unwrap();
     let worker = std::thread::spawn(move || {
         c1.dispatch_worker_action(PROJECT_A, &ws1, gen1, &mv(50.0, 50.0), now_s, ts)
     });
 
     entered.wait();
-    let c2 = Arc::clone(&coord);
-    let ws2 = ga.workspace_id.clone();
+    let (c2, ws2) = (Arc::clone(&coord), ga.workspace_id.clone());
     let takeover_thread =
         std::thread::spawn(move || c2.take_control(PROJECT_A, &ws2, "human-drain", ts + 10));
+    let drain = std::time::Duration::from_secs(5);
+    tokio::time::timeout(drain, signal_rx.wait_for(|s| s.paused))
+        .await
+        .expect("take_control should enter drain and pause worker signal")
+        .unwrap();
     release.wait();
 
     worker.join().unwrap().unwrap();
     let lease = takeover_thread.join().unwrap().unwrap();
-    assert!(lease.drained_in_flight <= 1);
+    assert_eq!(lease.drained_in_flight, 1);
     assert!(matches!(
         coord.teardown_guest(PROJECT_A, &ga.workspace_id, "cleanup"),
         Err(GuestControlError::Backend(
