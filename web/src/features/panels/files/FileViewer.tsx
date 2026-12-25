@@ -1,5 +1,5 @@
 import { AppWindow, Code2, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -34,8 +34,8 @@ interface FileBodyDraftHandle {
   clear(): void;
 }
 
-/** Reads a file by what it holds, with the source a click away and edits saved safely. */
-function FileBody({
+/** Reads a file by what it holds, with the source a click away and edits saved safely. Exported for direct draft-state testing. */
+export function FileBody({
   threadId,
   path,
   file,
@@ -66,28 +66,53 @@ function FileBody({
 }) {
   const kind = previewKind(path);
   const [mode, setMode] = useState<"preview" | "source" | "edit">(kind && !line ? "preview" : "source");
-  const [text, setText] = useState(file.content);
-  // What the draft started from: its text and the revision it will be saved against. A newer read of the file replaces a clean
-  // draft with what it holds; a draft with edits keeps its own text and revision, so saving it still meets a change made since.
-  const [base, setBase] = useState({ content: file.content, revision: file.revision });
-  const [seen, setSeen] = useState({ content: file.content, revision: file.revision });
-  if (seen.content !== file.content || seen.revision !== file.revision) {
-    setSeen({ content: file.content, revision: file.revision });
-    if (text === base.content) {
-      setText(file.content);
-      setBase({ content: file.content, revision: file.revision });
-    }
-  }
+  // Unsaved edits keep their own text and base revision across newer reads; a clean viewer derives straight from `file`
+  // (or from the just-saved snapshot until `onSaved()` delivers the refreshed `file`).
+  const [draft, setDraft] = useState<{ text: string; baseContent: string; baseRevision: string | null } | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<{
+    content: string;
+    revision: string | null;
+    fromContent: string;
+    fromRevision: string | null;
+  } | null>(null);
+  const activeSaved =
+    savedSnapshot !== null &&
+    savedSnapshot.fromContent === file.content &&
+    savedSnapshot.fromRevision === file.revision
+      ? savedSnapshot
+      : null;
+  useEffect(() => {
+    if (savedSnapshot !== null && activeSaved === null) setSavedSnapshot(null);
+  }, [savedSnapshot, activeSaved]);
+  const base = draft
+    ? { content: draft.baseContent, revision: draft.baseRevision }
+    : activeSaved
+      ? { content: activeSaved.content, revision: activeSaved.revision }
+      : { content: file.content, revision: file.revision };
+  const text = draft ? draft.text : base.content;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const modified = text !== base.content;
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
+  const updateText = (next: string) => {
+    if (next === base.content && base.content === file.content && base.revision === file.revision) {
+      setDraft(null);
+      return;
+    }
+    setDraft({ text: next, baseContent: base.content, baseRevision: base.revision });
+  };
   const save = async (): Promise<boolean> => {
     setSaving(true);
     setError(null);
     try {
       const saved = await saveThreadFile(threadId, { path, content: text, base_revision: base.revision, ...(repoId === undefined ? {} : { repo_id: repoId }) });
-      setBase({ content: text, revision: saved.revision });
+      setSavedSnapshot({
+        content: text,
+        revision: saved.revision,
+        fromContent: file.content,
+        fromRevision: file.revision,
+      });
+      setDraft(null);
       setMode(kind ? "preview" : "source");
       onSaved();
       return true;
@@ -102,10 +127,11 @@ function FileBody({
   const saveRef = useRef(save);
   saveRef.current = save;
   const clearDraft = () => {
-    setText(base.content);
+    setDraft(null);
     setError(null);
   };
-  if (draftRef) {
+  useLayoutEffect(() => {
+    if (!draftRef) return;
     draftRef.current = {
       dirty: modified,
       text,
@@ -113,7 +139,7 @@ function FileBody({
       revision: base.revision,
       clear: clearDraft,
     };
-  }
+  });
   const bridgeId = `file-viewer:${JSON.stringify([threadId, cwd, path, repoId ?? ""])}`;
   useEffect(() => {
     if (!modified && !saving) {
@@ -142,12 +168,15 @@ function FileBody({
       saving,
       save: () => saveRef.current(),
       discard: () => {
-        setText(base.content);
+        setDraft(null);
         setError(null);
       },
       restore: (snapshot) => {
-        setText(snapshot.text);
-        setBase({ content: snapshot.saved, revision: snapshot.revision ?? "" });
+        setDraft({
+          text: snapshot.text,
+          baseContent: snapshot.saved,
+          baseRevision: snapshot.revision ?? "",
+        });
       },
     });
   }, [bridgeId, modified, saving, projectId, threadId, repoId, repoFolder, repoName, cwd, path, text, base.content, base.revision]);
@@ -186,7 +215,7 @@ function FileBody({
         path={path} revision={file.revision} repoId={repoId} repoName={repoName} text={file.content} revealedLine={line} /> : null}
       {mode === "edit" && !readOnly ? (
         <div className="file-editor">
-          <textarea aria-label={`Edit ${path}`} readOnly={saving} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
+          <textarea aria-label={`Edit ${path}`} readOnly={saving} value={text} spellCheck={false} onChange={(event) => updateText(event.target.value)} />
           {error ? (
             <p className="field-error" role="alert">
               {error}
