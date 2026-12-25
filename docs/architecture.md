@@ -204,6 +204,11 @@ share one transaction; a failed unwind transaction is returned to the caller. Af
 
 ## Thread lifecycle
 
+Hovering or focusing a sidebar thread can start a bounded read of its event log.
+Opening the thread takes over that read and cancels its expiry timer. Leaving
+the chat releases the listener immediately, including when returning to Inbox.
+A failed read retries on open. An unused preview expires after ten seconds.
+
 Settling removes a pin and ends a snooze; it needs no active run and closes the
 thread's terminals. Un-settling returns a thread to the top and holds off automatic
 settling until new activity. Archiving hides a thread and refuses new runs. Your

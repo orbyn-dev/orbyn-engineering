@@ -453,7 +453,12 @@ export async function verifyInboxThreadSwitch(page: Page, longId: string, seed: 
   await expect(page.getByText("Reply 24").last()).toBeVisible({ timeout: 60_000 });
   await quietFrames(page, 250);
   const { savedScroll, seededComposer } = await seedReadingPosition(page, original, transcript);
-  await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+  // The sidebar started the read. Leaving the thread must release it before the preview timer expires.
+  const released = reconnect && page.waitForResponse((response) =>
+    response.ok() && response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/unsubscribe") &&
+    response.request().postDataJSON()?.topic === `thread:${longId}`, { timeout: 5_000 });
+  await Promise.all([released, page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click()]);
   const row = page.locator(`li[data-request-id="${seed.row_id}"]`);
   await expect(row).toBeVisible({ timeout: 30_000 });
 

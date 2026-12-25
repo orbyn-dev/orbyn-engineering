@@ -489,15 +489,10 @@ for (const reconnect of [false, true]) {
   test(`Crew Inbox <-> chat across threads with a delayed plan response${reconnect ? " and reconnect" : ""}`, async () => {
     const { browser, page } = await fresh();
     try {
-      if (reconnect) {
-        // A sidebar hover starts a separate ten-second prefetch. Isolate the visible subscriber here.
-        await installInboxInterruption(page, inboxThreadSeed.thread_id);
-        await page.goto(`${service.page}#/threads/${threadLong}`);
-      } else {
-        await page.goto(service.page);
-        await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
-        await openThread(page, threadLong, "Kernel long thread", false);
-      }
+      if (reconnect) await installInboxInterruption(page, inboxThreadSeed.thread_id);
+      await page.goto(service.page);
+      await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
+      await openThread(page, threadLong, "Kernel long thread", false);
       report[reconnect ? "crew_inbox_reconnect" : "crew_inbox_switch"] =
         await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed, reconnect);
     } finally {
