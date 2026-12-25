@@ -15,7 +15,6 @@ use crate::tools::mcp::McpBinding;
 
 impl Core {
     /// Runs a member lease tool for the MCP service.
-    /// Runs a member lease tool for the MCP service.
     pub(in crate::crew) async fn crew_lease_tool(
         self: &std::sync::Arc<Self>,
         binding: &McpBinding,
