@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import * as sse from "../../../api/sse";
-import type { EngineModels, EngineStatus, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
+import type { EngineModels, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -24,6 +24,7 @@ import type { DelegatedBotSummaryExt } from "../crew/botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../crew/useBotSessionTranscript";
 import { parseWorkerPrompt } from "../crew/drawer/workerPromptFormat";
 import { QuestionCard } from "../prompts/QuestionCard";
+import { makeTestEngine } from "../tests/threadFixtures";
 import { TopBar } from "./ThreadTopBar";
 
 const RAW_WORKER_PROMPT = [
@@ -99,17 +100,16 @@ const SAMPLE_PROJECT: Project = {
   created_at: "2026-12-20T00:00:00Z",
 };
 
-const SAMPLE_ENGINE = {
+const SAMPLE_ENGINE = makeTestEngine({
   id: "claude",
   name: "Claude",
-  installed: true,
   capabilities: {
     managed: true,
     permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
     approvals: true,
     skill_delivery: [],
   },
-} as unknown as EngineStatus;
+});
 
 const SAMPLE_CATALOG: EngineModels = {
   favorites: [],

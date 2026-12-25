@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimelineRow } from "../timeline/items";
 import { TimelineThread } from "../timeline/timelineThread";
 import { rangesIn } from "../view/ThreadFind";
-import type { ToolItem } from "../../../product/timeline/types";
+import type { ThreadItem, ToolItem } from "../../../product/timeline/types";
 import { entryText } from "../view/threadSearch";
 import { callFindText } from "../tools/toolCalls";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
@@ -579,12 +579,12 @@ describe("Expand all and Collapse all", () => {
     make("Grep", { pattern: "q" }, { outcome: "success" }),
     make("Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" }, { outcome: "success" }),
   ];
-  const turn = (items: ToolItem[], said: readonly [string, string] = ["go", "done"]) => [
+  const turn = (items: ThreadItem[], said: readonly [string, string] = ["go", "done"]): ThreadItem[] => [
     { kind: "message" as const, key: "u", seq: 0, runId: "r", ts: "", role: "user", text: said[0], done: true },
     ...items,
     { kind: "message" as const, key: "a", seq: 99, runId: "r", ts: "", role: "assistant", text: said[1], done: true },
   ];
-  const renderTurn = (items: ToolItem[], live = false, said?: readonly [string, string]) =>
+  const renderTurn = (items: ThreadItem[], live = false, said?: readonly [string, string]) =>
     render(
       <TimelineThread value="t1">
         <OpenStateScope value="t1">
@@ -609,7 +609,7 @@ describe("Expand all and Collapse all", () => {
     const reasoning = { kind: "reasoning" as const, key: "think", seq: 3, runId: "r", ts: "", text: "hm", done: true };
     const a = make("Read", { file_path: "/p/a.ts" }, { outcome: "success" });
     const b = make("Read", { file_path: "/p/b.ts" }, { outcome: "success" });
-    renderTurn([a, reasoning, b, make("Bash", { command: "x" }, { exitCode: 0 }), make("Grep", { pattern: "q" }, { outcome: "success" })] as never);
+    renderTurn([a, reasoning, b, make("Bash", { command: "x" }, { exitCode: 0 }), make("Grep", { pattern: "q" }, { outcome: "success" })]);
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
     expect(screen.getByText("4 tool calls · 4 succeeded")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Expand all" }));

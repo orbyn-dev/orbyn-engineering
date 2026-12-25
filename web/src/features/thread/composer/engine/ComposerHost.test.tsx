@@ -4,16 +4,18 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
-import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
+import type { EngineModels, Thread } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { setEngineHostApi } from "../../../enginehost";
+import { makeTestEngine, makeTestThread } from "../../tests/threadFixtures";
 import { Composer } from "../Composer";
 
-const engineOf = (id: string, name: string) => ({ id, name, installed: true, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } }) as unknown as EngineStatus;
-const threadOf = (engine: string): Thread => ({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", worktree: null, skill_profile: null,
-  scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "supervised" } }) as unknown as Thread;
+const engineOf = (id: string, name: string) =>
+  makeTestEngine({ id, name, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } });
+const threadOf = (engine: string): Thread =>
+  makeTestThread({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", created_at: "", updated_at: "" });
 const catalog = (engine: string): EngineModels => ({ favorites: [], engine, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "m", label: "Model", description: null, is_default: true, custom: false, options: [] }], options: [], agents: [], output_styles: [] });
 
