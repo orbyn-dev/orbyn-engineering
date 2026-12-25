@@ -344,7 +344,7 @@ describe("CrewProjectSetup", () => {
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "codex");
     await pickModel(user, "Builder model", "Antigravity");
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "antigravity");
-    await pickModel(user, "Builder model", "Claude SDK", "Opus");
+    await pickModel(user, "Builder model", "Claude Code", "Opus");
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "claude");
     expect(builderTrigger).toHaveAttribute("data-model", "opus");
     await user.click(screen.getByLabelText("Builder effort"));
@@ -474,7 +474,7 @@ describe("CrewProjectSetup", () => {
     const chiefTrigger = screen.getByRole("button", { name: "Chief of Staff model" });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-fake-model");
     await user.click(chiefTrigger);
-    const claudeGroup = within(screen.getByRole("dialog", { name: "Chief of Staff model" })).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Chief of Staff model" })).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("option", { name: "legacy-fake-model (unrecognized)" })).toHaveAttribute("aria-selected", "true");
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     expect(within(claudeGroup).getByRole("option", { name: "Claude Opus 4.6" })).toBeInTheDocument();
