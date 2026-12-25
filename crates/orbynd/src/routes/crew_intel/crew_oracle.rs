@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 
+use super::crew_capacity::project;
 use crate::http::{ApiJson, ApiResult, AppState, QueryMap};
 
 pub fn reads() -> Router<AppState> {
@@ -26,14 +27,6 @@ pub fn writes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/oracle/settings", post(set_settings))
         .route("/api/crew/oracle/tasks/{id}/run", post(run_task))
-}
-
-fn project(query: &QueryMap) -> Result<String, CoreError> {
-    query
-        .0
-        .get("project")
-        .cloned()
-        .ok_or_else(|| CoreError::Invalid("project is required".into()))
 }
 
 fn days(query: &QueryMap) -> Result<Option<u32>, CoreError> {

@@ -192,7 +192,7 @@
     "crates/orbynd/src/bin/orbyn_fake_engine/claude.rs": 670,
     "crates/orbynd/src/bin/orbyn_fake_engine/codex/turn.rs": 814,
     "crates/orbynd/src/routes/account/account_tests.rs": 649,
-    "crates/orbynd/src/routes/crew/crew_tests.rs": 1433,
+    "crates/orbynd/src/routes/crew/crew_tests.rs": 1396,
     "crates/orbynd/src/routes/crew_intel/crew_lessons_tests.rs": 987,
     "crates/orbynd/src/routes/crew_ops/crew_escapes_tests.rs": 907,
     "crates/orbynd/src/routes/crew_tasks/crew_background_tests.rs": 889,

@@ -48,7 +48,7 @@ struct WindowCapacityPauseInput {
     reason: Option<String>,
 }
 
-fn project(query: &QueryMap) -> Result<String, CoreError> {
+pub(super) fn project(query: &QueryMap) -> Result<String, CoreError> {
     query
         .0
         .get("project")
