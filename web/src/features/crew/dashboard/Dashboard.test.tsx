@@ -158,6 +158,8 @@ describe("a repository with few or no merges", () => {
     expect(tile("Autonomy")).toHaveTextContent("3 of 5");
     expect(tile("Autonomy")).toHaveTextContent("5 merges · too few for a rate");
     expect(tile("Cycle time")).toHaveTextContent("55 minmedian");
+    expect(tile("Cycle time")).toHaveTextContent("5 merges · last 60 days");
+    expect(tile("Cycle time").textContent).not.toContain("a median needs at least");
     expect(tile("Revert rate")).toHaveTextContent("0 of 5");
     expect(tile("Revert rate")).toHaveTextContent("5 merges · too few for a rate");
     expect(tile("Autonomy").textContent).not.toContain("%");

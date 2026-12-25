@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
@@ -90,5 +90,38 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     render(<LiveEscapes view="possible" />);
     await screen.findByText(/2 possible escapes\./);
     expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("blocks duplicate clicks on one row and tracks per-row busy independently across rows", async () => {
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    const resolvers = new Map<string, () => void>();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        calls.push({ url, init });
+        await new Promise<void>((resolve) => { resolvers.set(url, resolve); });
+        return new Response(JSON.stringify(row({ state: "confirmed" })), { status: 200 });
+      }
+      return baseFetch(input, init);
+    });
+    render(<LiveEscapes view="possible" />);
+    await screen.findByText(/2 possible escapes\./);
+    const confirmButtons = screen.getAllByRole("button", { name: "Confirm" });
+    expect(confirmButtons).toHaveLength(2);
+    // Double-click row A synchronously before re-render: only one POST fires for row A.
+    fireEvent.click(confirmButtons[0]!);
+    fireEvent.click(confirmButtons[0]!);
+    // Clicking row B while row A is in flight keeps BOTH rows disabled.
+    fireEvent.click(confirmButtons[1]!);
+    await waitFor(() => expect(posts(calls)).toHaveLength(2));
+    expect(confirmButtons[0]).toBeDisabled();
+    expect(confirmButtons[1]).toBeDisabled();
+    // Settling row A re-enables row A while keeping row B disabled.
+    const [firstUrl, secondUrl] = [...resolvers.keys()];
+    await act(async () => { resolvers.get(firstUrl!)?.(); });
+    await waitFor(() => expect(confirmButtons[0]).toBeEnabled());
+    expect(confirmButtons[1]).toBeDisabled();
+    await act(async () => { resolvers.get(secondUrl!)?.(); });
+    await waitFor(() => expect(confirmButtons[1]).toBeEnabled());
   });
 });
