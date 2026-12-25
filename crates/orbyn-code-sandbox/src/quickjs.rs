@@ -506,7 +506,7 @@ async fn execute<'js>(
     );
     let promise: Promise = match ctx.eval_promise(source).catch(ctx) {
         Ok(promise) => promise,
-        Err(caught) => return Err(classify(&caught, shared)),
+        Err(caught) => return Err(classify_caught(&caught, shared)),
     };
     let settled = promise.into_future::<rquickjs::Value>().await.catch(ctx);
     drop(script_clock);
