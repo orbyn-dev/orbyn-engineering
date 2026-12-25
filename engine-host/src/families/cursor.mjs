@@ -110,6 +110,7 @@ function protocolError(name, message, kind) {
 
 export function cursorFamily({
   loadSdk,
+  probeSdk: probeSdkImpl,
   env = process.env,
   fetch: fetchImpl = globalThis.fetch,
   platform = process.platform,
@@ -117,12 +118,13 @@ export function cursorFamily({
   readFile,
   now = Date.now,
 }) {
-  let probed;
+  let sdkPromise;
+  const load = () => (sdkPromise ??= Promise.resolve().then(loadSdk));
   return {
     name: "cursor",
     sdk: { name: "@cursor/sdk", version: env.ORBYN_CURSOR_SDK_VERSION ?? "1.5.5" },
     capabilities: CAPABILITIES,
-    probeSdk: () => (probed ??= Promise.resolve().then(loadSdk).then(() => true, () => false)),
+    probeSdk: typeof probeSdkImpl === "function" ? () => probeSdkImpl() : () => load().then(() => true, () => false),
     create(ctx) {
       const sessions = new Map(); // sessionId -> {id, agent, cwd, run, backgroundShells, lastUsage, store, checkpointStore}
       const runs = new Map(); // sendId -> session
@@ -134,16 +136,13 @@ export function cursorFamily({
         return key;
       };
       const envKey = typeof env.CURSOR_API_KEY === "string" && env.CURSOR_API_KEY !== "" ? trackSecret(env.CURSOR_API_KEY) : undefined;
-      if (typeof env.CURSOR_AUTH_TOKEN === "string" && env.CURSOR_AUTH_TOKEN !== "") {
-        trackSecret(env.CURSOR_AUTH_TOKEN);
-      }
-      let sdkPromise;
-      const sdk = () => (sdkPromise ??= loadSdk());
-      const auth = createCursorAuthManager({ loadSdk: sdk, env, now, homeDir });
+      if (typeof env.CURSOR_AUTH_TOKEN === "string" && env.CURSOR_AUTH_TOKEN !== "") trackSecret(env.CURSOR_AUTH_TOKEN);
+      const auth = createCursorAuthManager({ loadSdk: load, env, now, homeDir });
       const resolveKey = async (opts) => trackSecret(await auth.resolveApiKey(opts));
       const readerOptions = { fetch: fetchImpl, env, apiKey: envKey, resolveApiKey: resolveKey, now };
       const readCatalog = createCatalogReader(readerOptions);
       const readLimits = createLimitsReader(readerOptions);
+      const invalidateReaders = () => (readCatalog.invalidate?.(), readLimits.invalidate?.());
 
       const redact = (text) => {
         let out = String(text);
@@ -333,7 +332,7 @@ export function cursorFamily({
                 local: localOptions,
               };
 
-              const sdkModule = await sdk().catch(fail);
+              const sdkModule = await load().catch(fail);
               const { Agent } = sdkModule;
               let agent;
               try {
@@ -479,7 +478,7 @@ export function cursorFamily({
               const session = sessions.get(request.sessionId);
               if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               if (session.run) throw protocolError("RunInProgress", "cannot rollback while a run is in progress", "invalid_request");
-              const sdkModule = await sdk().catch(fail);
+              const sdkModule = await load().catch(fail);
               return await rewindSessionAfterRun({
                 agent: session.agent,
                 agentId: session.agent.agentId,
@@ -507,7 +506,7 @@ export function cursorFamily({
             }
             case "models": {
               const call = requestEnv(request);
-              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env }).catch(fail);
+              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true }).catch(fail);
             }
             case "usage": {
               let session;
@@ -516,16 +515,16 @@ export function cursorFamily({
                 if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               }
               const call = requestEnv(request);
-              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env }) };
+              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true }) };
             }
             case "limits": {
               const call = requestEnv(request);
-              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env });
+              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true });
             }
             case "skills":
               return { skills: await discoverCursorSkills({ cwd: request.cwd, env, homeDir }) };
             case "one_shot": {
-              const sdkModule = await sdk().catch(fail);
+              const sdkModule = await load().catch(fail);
               const call = requestEnv(request);
               const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env });
               return await runCursorOneShot({
@@ -559,9 +558,9 @@ export function cursorFamily({
                     ...(request.instanceId ? { instanceId: request.instanceId } : {}),
                   });
                 },
-              }).catch(fail);
+              }).then((res) => (invalidateReaders(), res), fail);
             case "auth/logout":
-              return await auth.authLogout({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+              return await auth.authLogout({ instanceId: request.instanceId, stateDir: request.stateDir }).then((res) => (invalidateReaders(), res), fail);
             case "auth/cancel":
               return auth.authCancel({ instanceId: request.instanceId, stateDir: request.stateDir, requestId: request.requestId });
             case "closeSession": {
@@ -585,6 +584,7 @@ export function cursorFamily({
         },
         async close() {
           auth.close();
+          invalidateReaders();
           const all = [...sessions.values()];
           sessions.clear();
           await Promise.all(all.map(async (s) => {
