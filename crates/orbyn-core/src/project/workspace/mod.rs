@@ -136,9 +136,13 @@ impl Workspace {
         bundle: Option<PathBuf>,
     ) -> Result<Self> {
         let default_url = migrate_library_url(&default_url).unwrap_or(default_url);
-        let state = store
-            .setting(STATE_KEY)?
-            .and_then(|text| serde_json::from_str(&text).ok());
+        let state = match store.setting(STATE_KEY)? {
+            Some(text) => Some(serde_json::from_str(&text).map_err(|error| {
+                tracing::warn!(%error, "corrupt persisted workspace state in settings");
+                CoreError::StoredDataDamaged("workspace state is corrupted".into())
+            })?),
+            None => None,
+        };
         let skill_library = Arc::new(crate::tools::skills_refresh::SkillLibraryStore::open(
             &data_dir,
         ));
@@ -300,5 +304,28 @@ impl Drop for RemovalFence<'_> {
         if let Some(at) = removing.iter().position(|root| *root == self.root) {
             removing.swap_remove(at);
         }
+    }
+}
+
+#[cfg(test)]
+mod state_error_tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn workspace_new_fails_closed_on_corrupt_persisted_state() {
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap());
+        store.set_setting(STATE_KEY, "{not valid json").unwrap();
+        let err = match Workspace::new(
+            store,
+            dir.path().to_path_buf(),
+            "https://example.com".into(),
+            None,
+        ) {
+            Ok(_) => panic!("expected corrupt workspace state to return Err"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, CoreError::StoredDataDamaged(_)), "{err:?}");
     }
 }
