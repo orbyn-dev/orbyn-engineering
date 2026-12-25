@@ -507,3 +507,6 @@ fn unknown_auth_allows_live_models_ready_but_never_stamps_last_good_at() {
         "Unknown auth must not stamp last_good_at"
     );
 }
+
+#[path = "readiness_cancel_tests.rs"]
+mod cancel_tests;
