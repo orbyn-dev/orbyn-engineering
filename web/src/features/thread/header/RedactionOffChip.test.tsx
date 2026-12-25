@@ -55,7 +55,7 @@ describe("redact-off-indicator", () => {
     expect(screen.queryByText("Redaction off")).toBeNull();
   });
 
-  it("shows a neutral Redaction off chip beside the branch when redaction is off for that project, and navigates to Settings › Secrets › Manage", async () => {
+  it("shows a neutral Redaction off link in the thread title and opens the project settings", async () => {
     const user = userEvent.setup();
     await changeSecretProject("p-app", false);
     draw();
@@ -67,11 +67,10 @@ describe("redact-off-indicator", () => {
     expect(chip).toHaveClass("page-sub-item", "redact-off-chip");
     expect(chip.className).not.toMatch(/(^|[-_\s])(danger|err|error|red)($|[-_\s])/i);
 
-    const row = chip.parentElement!;
-    expect([...row.children].slice(0, 2).map((node) => node.textContent?.trim())).toEqual([
-      "fix/login",
-      "Redaction off",
-    ]);
+    expect(chip.closest("[data-topbar-slot]")).toHaveAttribute("data-topbar-slot", "title");
+    const branch = screen.getByText("fix/login");
+    expect(branch).toBeVisible();
+    expect(branch.closest("[data-topbar-slot]")).toHaveAttribute("data-topbar-slot", "branch-diff");
 
     await user.click(chip);
     expect(window.location.hash).toBe("#/settings/secrets/projects-off");
