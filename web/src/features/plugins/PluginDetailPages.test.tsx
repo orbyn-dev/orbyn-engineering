@@ -297,16 +297,15 @@ describe("Plugin detail pages", () => {
     );
   });
 
-  it("renders browser-safe fallback label on Computer Use when desktop shell is absent", async () => {
+  it("renders browser-safe fallback notice on Computer Use when desktop shell is absent", async () => {
     render(<PluginsPage plugin="computer_use" />);
     expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
     await waitForOverviewSettled();
-    await waitFor(() =>
-      expect(screen.getAllByText("Requires desktop app").length).toBeGreaterThanOrEqual(3),
-    );
+    const permSection = screen.getByRole("region", { name: "System permissions" });
+    expect(within(permSection).getByText(/Desktop app required/i)).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Open System Settings for Accessibility" }),
-    ).toBeDisabled();
+      within(permSection).queryByRole("button", { name: "Open System Settings for Accessibility" }),
+    ).toBeNull();
   });
 
   it("stops unbounded GET /api/engines retries on failure and recovers on Retry", async () => {
