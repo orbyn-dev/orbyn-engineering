@@ -296,39 +296,10 @@ pub(crate) fn action_error(error: RunError, platform: DevicePlatform) -> CoreErr
     }
 }
 
-/// The whole log line for one action: no body, image, path or tool output has a
-/// field here, so none can reach the log.
-#[derive(Debug)]
-pub(crate) struct ActionLog<'a> {
-    action: &'a str,
-    device: &'a str,
-    exit: Option<i32>,
-    duration_ms: u64,
-}
-
-impl<'a> ActionLog<'a> {
-    pub(crate) fn new(
-        action: &'a str,
-        device: &'a str,
-        exit: Option<i32>,
-        duration: Duration,
-    ) -> Self {
-        Self {
-            action,
-            device,
-            exit,
-            duration_ms: duration.as_millis() as u64,
-        }
-    }
-
-    pub(crate) fn fields(&self) -> (&'a str, &'a str, Option<i32>, u64) {
-        (self.action, self.device, self.exit, self.duration_ms)
-    }
-}
-
+/// Logs only the action name, device id, exit code and duration — never bodies, images, paths, or
+/// tool output.
 pub(crate) fn log_action(action: &str, device: &str, exit: Option<i32>, duration: Duration) {
-    let entry = ActionLog::new(action, device, exit, duration);
-    let (action, device, exit, duration_ms) = entry.fields();
+    let duration_ms = duration.as_millis() as u64;
     tracing::info!(
         action,
         device,

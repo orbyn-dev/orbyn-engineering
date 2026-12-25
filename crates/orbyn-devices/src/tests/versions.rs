@@ -65,22 +65,3 @@ async fn a_version_read_failure_is_not_raw_output() {
     assert!(!format!("{adb:?}").contains(CANARY), "{adb:?}");
     assert!(!format!("{tools:?}").contains(CANARY), "{tools:?}");
 }
-
-#[test]
-fn an_action_log_holds_only_the_action_device_exit_and_duration() {
-    let entry = ActionLog::new(
-        "screenshot",
-        "android:Pixel_8",
-        Some(0),
-        Duration::from_millis(7),
-    );
-    let (action, device, exit, duration_ms) = entry.fields();
-    assert_eq!(action, "screenshot");
-    assert_eq!(device, "android:Pixel_8");
-    assert_eq!(exit, Some(0));
-    assert_eq!(duration_ms, 7);
-    // The builder has no field for a request body, a screenshot, a path or tool output.
-    let shown = format!("{entry:?}");
-    assert!(!shown.contains("image"), "{shown}");
-    assert!(!shown.contains("body"), "{shown}");
-}
