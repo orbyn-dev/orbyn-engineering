@@ -26,15 +26,15 @@ const isInvoiceThread = (thread: Thread, scenario: string): boolean =>
 function exactSourceJobs(): SessionJob[] {
   const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
     kind: "shell", state: "finished", started_at: "2026-12-17T10:00:00.000Z", ended_at: "2026-12-17T10:00:38.000Z",
-    elapsed_secs: 38 as unknown as bigint, stoppable: false, ...over,
+    elapsed_secs: big(38), stoppable: false, ...over,
   });
   return [
-    job({ task_id: "job-k2", title: "npm test -- keyboard", state: "running", ended_at: null, elapsed_secs: 120 as unknown as bigint, stoppable: true, worker_thread_id: "w-trace-replay-1" }),
-    job({ task_id: "job-k5", title: "vitest run settings", state: "running", ended_at: null, elapsed_secs: 240 as unknown as bigint, stoppable: true }),
-    job({ task_id: "job-k6", title: "docs link check", state: "running", ended_at: null, elapsed_secs: 360 as unknown as bigint }),
-    ...Array.from({ length: 6 }, (_, index) => job({ task_id: "job-c" + index, title: "job " + (index + 1), elapsed_secs: (38 + index) as unknown as bigint })),
-    ...Array.from({ length: 2 }, (_, index) => job({ task_id: "job-f" + index, title: "lint workspace " + (index + 1), state: "failed", elapsed_secs: 12 as unknown as bigint, exit_code: (index === 0 ? 1 : 2) as unknown as bigint, failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts", output_available: index === 0, output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null })),
-    job({ task_id: "job-s0", title: "fixture upload", state: "stopped", elapsed_secs: 180 as unknown as bigint }),
+    job({ task_id: "job-k2", title: "npm test -- keyboard", state: "running", ended_at: null, elapsed_secs: big(120), stoppable: true, worker_thread_id: "w-trace-replay-1" }),
+    job({ task_id: "job-k5", title: "vitest run settings", state: "running", ended_at: null, elapsed_secs: big(240), stoppable: true }),
+    job({ task_id: "job-k6", title: "docs link check", state: "running", ended_at: null, elapsed_secs: big(360) }),
+    ...Array.from({ length: 6 }, (_, index) => job({ task_id: "job-c" + index, title: "job " + (index + 1), elapsed_secs: big(38 + index) })),
+    ...Array.from({ length: 2 }, (_, index) => job({ task_id: "job-f" + index, title: "lint workspace " + (index + 1), state: "failed", elapsed_secs: big(12), exit_code: big(index === 0 ? 1 : 2), failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts", output_available: index === 0, output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null })),
+    job({ task_id: "job-s0", title: "fixture upload", state: "stopped", elapsed_secs: big(180) }),
   ];
 }
 
@@ -121,13 +121,11 @@ export function createCrewSessionMock() {
   let extraDeliverables = new Map<string, SessionDeliverable[]>();
   let removedPaths = new Map<string, Set<string>>();
   let restoreOverrides = new Map<string, Record<string, unknown>>();
-  let restoreSelectionSeq = 0;
 
   const reset = () => {
     extraDeliverables = new Map();
     removedPaths = new Map();
     restoreOverrides = new Map();
-    restoreSelectionSeq = 0;
   };
 
   const restoreStateFor = (threadId: string, scenario: string, workerId: string): Record<string, unknown> | null => {
@@ -295,7 +293,7 @@ export function createCrewSessionMock() {
         if (totalBytes > 12288) return restoreError(422, "restore_over_cap", "Selection is " + totalBytes.toLocaleString("en-US") + " bytes; the limit is 12,288 bytes. Nothing was trimmed.");
         const items = restoreItemsFor(ids);
         const requested = {
-          state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId || "sel-restore-" + (++restoreSelectionSeq), actor: "person",
+          state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId, actor: "person",
           requested_at: ctx.now, applied_at: null, item_count: items.length, bytes: totalBytes, items, reason: null, note: RESTORE_NOTE,
         };
         restoreOverrides.set(thread.id + ":" + workerId, requested);
