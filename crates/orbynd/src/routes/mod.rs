@@ -119,7 +119,7 @@ mod media;
 mod memory;
 mod plugins;
 #[path = "system/precompressed.rs"]
-mod precompressed;
+pub(crate) mod precompressed;
 #[path = "devices/preview.rs"]
 mod preview;
 #[path = "account/profiles.rs"]
@@ -168,7 +168,7 @@ mod text_generators;
 mod threads;
 mod tools;
 #[path = "system/ui.rs"]
-mod ui;
+pub(crate) mod ui;
 #[path = "system/updates.rs"]
 mod updates;
 #[path = "engines/usage.rs"]
