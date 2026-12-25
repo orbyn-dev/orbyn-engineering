@@ -2,7 +2,7 @@ import { ArrowLeft, BookOpen, Brain, FileSearch, Library, Plug, RefreshCw, Setti
 import "../../styles/toolcalls.css";
 import "../../styles/tools.css";
 import { useState } from "react";
-import { api } from "./api";
+import { api } from "../../api/client";
 import { topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWaited } from "../../lib/motion";

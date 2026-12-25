@@ -1,18 +1,22 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { engineTools } from "../../../mock/fixtures";
+import { engines, engineTools } from "../../../mock/fixtures";
 import { api, ApiFailure } from "../../api/client";
-import type { Thread } from "../../api/types";
+import type { EngineStatus, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { ToolsRow } from "./ToolsRow";
 
 const thread = (engine: string) => ({ id: `t-${engine}`, engine }) as Thread;
+const testEngines: EngineStatus[] = [
+  ...engines.filter((engine) => engine.id === "claude" || engine.id === "codex"),
+  { ...engines[0]!, id: "opencode", name: "OpenCode" },
+];
 
 beforeEach(() => {
   useWorkspace.setState({
-    engines: { data: [{ id: "claude", name: "Claude Code" }, { id: "codex", name: "Codex" }, { id: "opencode", name: "OpenCode" }] as never, error: null, loading: false },
+    engines: { data: testEngines, error: null, loading: false },
   });
 });
 afterEach(() => vi.restoreAllMocks());
