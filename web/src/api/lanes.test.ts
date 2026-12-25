@@ -48,6 +48,11 @@ describe("laneFor", () => {
   it("sends the slow reads to the slow lane", () => {
     for (const path of [
       "/api/pulls?state=open&q=",
+      "/api/crew/needs-you?limit=1",
+      "/api/tasks",
+      "/api/tasks/t1/history",
+      "/api/threads/t1/session",
+      "/api/threads/t1/session-plan?limit=1",
       "/api/engines/claude/models",
       "/api/engines/claude/models?refresh=true",
       "/api/threads/t1/tools",
@@ -64,6 +69,9 @@ describe("laneFor", () => {
 
   it("keeps the fast reads and every write interactive", () => {
     expect(laneFor("GET", "/api/projects")).toBe("interactive");
+    expect(laneFor("POST", "/api/crew/tasks")).toBe("interactive");
+    expect(laneFor("PATCH", "/api/tasks/t1")).toBe("interactive");
+    expect(laneFor("GET", "/api/threads/t1/messages")).toBe("interactive");
     expect(laneFor("GET", "/api/forges")).toBe("interactive");
     expect(laneFor("GET", "/api/workspace")).toBe("interactive");
     expect(laneFor("GET", "/api/updates")).toBe("interactive");
