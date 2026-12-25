@@ -316,7 +316,7 @@
   background: var(--color-dangerSoft);
 }
 .pw-callout-ok {
-  border-color: var(--color-green);
+  border-color: var(--color-borderStrong);
 }
 
 .pw-box {
@@ -386,8 +386,8 @@
   color: var(--color-muted);
 }
 .pw-step-ico-ready {
-  border-color: var(--color-green);
-  color: var(--color-green);
+  border-color: var(--color-borderStrong);
+  color: var(--color-text);
 }
 .pw-step-ico-failed {
   border-color: var(--color-danger);

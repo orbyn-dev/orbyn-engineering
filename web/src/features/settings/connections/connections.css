@@ -50,8 +50,8 @@
 }
 
 .conn-def-pill[data-status="connected"] {
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  background: var(--color-selected);
+  color: var(--color-text);
 }
 
 .conn-def-pill[data-status="disconnected"] {

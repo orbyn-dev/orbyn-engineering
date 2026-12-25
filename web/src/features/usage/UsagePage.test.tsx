@@ -346,7 +346,7 @@ it("usage-claude-windows: renders Claude Code reported windows when available an
   expect(screen.queryByText("Not reported")).toBeNull();
 });
 
-it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
+it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, amber at near-limit and red at the cap", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const soon = new Date(Date.now() + 38 * 60_000);
@@ -368,15 +368,14 @@ it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex windo
     const five = await screen.findByRole("group", { name: "5-hour window" });
     expect(five).toHaveTextContent("93% used");
     expect(five).toHaveTextContent("Resets in 38 min");
-    expect(five).toHaveTextContent("Near the limit");
+    expect(five).toHaveTextContent("Near the limit"); expect(five).toHaveAttribute("data-limit-tone", "warn");
     const week = screen.getByRole("group", { name: "Weekly limit" });
     expect(week).toHaveTextContent("100% used");
-    expect(week).toHaveTextContent("Limit reached");
+    expect(week).toHaveTextContent("Limit reached"); expect(week).toHaveAttribute("data-limit-tone", "danger");
     expect(week).toHaveTextContent(/Resets (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2} [A-Z][a-z]{2}/);
-    // Only the one Not reported row is Claude Code's.
     expect(screen.getAllByText("Not reported")).toHaveLength(1);
     const css = (await import("node:fs")).readFileSync("src/features/usage/usage.css", "utf8");
-    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 899px)"))).not.toMatch(/warn|amber/);
+    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 899px)"))).toMatch(/data-limit-tone="warn"[^\n]*--color-amberSolid/);
   } finally {
     vi.useRealTimers();
   }
