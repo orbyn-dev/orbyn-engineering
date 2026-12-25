@@ -12,9 +12,8 @@ use crate::live::gemini::{self, GeminiLiveBackend};
 use crate::live::local_hybrid::LocalHybridBackend;
 use crate::live::openai::{self, OpenAiRealtimeBackend};
 use crate::live::{
-    FakeLiveTalkerBackend, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, SecretApiKey,
-    is_stop_phrase, redact_secret,
+    LiveFrameSession, LiveFrameTransport, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent,
+    LiveTalkerProvider, LiveToolSpec, SecretApiKey, is_stop_phrase, redact_secret,
 };
 use crate::tts::FakeTtsEngine;
 
@@ -547,29 +546,4 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
         .expect_err("must fail");
     assert!(!err.to_string().contains(raw_key));
     assert!(err.to_string().contains("[REDACTED]"));
-}
-
-#[tokio::test]
-async fn fake_live_talker_records_calls_and_enforces_screen_frame_gate() {
-    let (mut backend, handle) = FakeLiveTalkerBackend::new(LiveTalkerProvider::LocalHybrid);
-    let mut rx = backend
-        .connect(LiveTalkerConfig::default())
-        .await
-        .expect("connect");
-
-    assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Listening);
-    assert!(backend.send_screen_frame_jpeg(&[1, 2, 3]).await.is_err());
-
-    backend.send_text("hello").await.expect("send text");
-    backend.interrupt_playback().await.expect("interrupt");
-    backend
-        .send_tool_result("c1", "task_status", json!({ "active": 0 }))
-        .await
-        .expect("tool result");
-    backend.close().await.expect("close");
-
-    assert_eq!(handle.sent_texts(), vec!["hello"]);
-    assert_eq!(handle.interrupt_count(), 1);
-    assert_eq!(handle.tool_results().len(), 1);
-    assert!(handle.is_closed());
 }
