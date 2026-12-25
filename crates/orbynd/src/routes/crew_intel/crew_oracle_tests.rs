@@ -1,13 +1,12 @@
 //! Independent oracle HTTP route tests (#2745): preview flag gate, local_only, person key enforcement,
 //! read/write separation, and settings/report round-trip.
 
-use std::ops::Deref;
 use std::sync::Arc;
 
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::crew::oracle::{GateHook, Language, NOT_INSTALLED_MESSAGE, ScriptedGate};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::crew_tasks_tests::seed_task;
 use super::fixture;
@@ -16,49 +15,9 @@ use crate::http::access::Access;
 const SETTINGS: &str = "/api/crew/oracle/settings";
 const RUN_TASK: &str = "/api/crew/oracle/tasks/t-1/run";
 
-struct Served {
-    inner: fixture::Served,
-}
-
-impl Deref for Served {
-    type Target = fixture::Served;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    serve_with(name, preview, remote, fixture::default_access()).await
-}
-
-async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let inner = fixture::serve_crew_with(&format!("orbynd-oracle-{name}"), preview, remote, access);
-    Served { inner }
-}
-
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        token: bool,
-    ) -> (u16, Value) {
-        self.inner
-            .call_as(method, path, body, token.then_some("token"), None)
-            .await
-    }
-
-    async fn post(&self, path: &str, body: Value, token: bool, key: Option<&str>) -> (u16, Value) {
-        self.inner
-            .call_as("POST", path, Some(body), token.then_some("token"), key)
-            .await
-    }
-}
-
 #[tokio::test]
 async fn oracle_settings_and_report_roundtrip_and_neutral_missing_tool() {
-    let app = serve("flow", true, false).await;
+    let app = fixture::serve_crew("orbynd-oracle-flow", true, false);
     let project_dir = app.dir.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::write(
@@ -75,12 +34,7 @@ async fn oracle_settings_and_report_roundtrip_and_neutral_missing_tool() {
     })));
 
     let (status, state) = app
-        .call(
-            "GET",
-            &format!("/api/crew/oracle?project={project}"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/oracle?project={project}"))
         .await;
     assert_eq!(
         (status, &state["enabled"], &state["status_label"]),
@@ -88,10 +42,9 @@ async fn oracle_settings_and_report_roundtrip_and_neutral_missing_tool() {
     );
 
     let (status, saved) = app
-        .call(
-            "POST",
+        .post_json(
             SETTINGS,
-            Some(json!({
+            json!({
                 "project": project,
                 "enabled": true,
                 "runner_kind": "mutation_runner",
@@ -99,8 +52,7 @@ async fn oracle_settings_and_report_roundtrip_and_neutral_missing_tool() {
                 "tool_command": null,
                 "gate_enabled": true,
                 "rounds": 2
-            })),
-            true,
+            }),
         )
         .await;
     assert_eq!(
@@ -119,12 +71,9 @@ async fn oracle_settings_and_report_roundtrip_and_neutral_missing_tool() {
     );
 
     let (status, report) = app
-        .call(
-            "GET",
-            &format!("/api/crew/oracle/report?project={project}&days=60"),
-            None,
-            true,
-        )
+        .get(&format!(
+            "/api/crew/oracle/report?project={project}&days=60"
+        ))
         .await;
     assert_eq!(
         (status, &report["enabled"], &report["total_runs"]),
@@ -145,13 +94,12 @@ async fn oracle_writes_require_person_key_and_store_nothing_without_it() {
         assert!(!changes_crew_state(path), "{path}");
     }
 
-    let app = serve_with(
-        "oracle-key",
+    let app = fixture::serve_crew_with(
+        "orbynd-oracle-oracle-key",
         true,
         false,
         Access::new("token", vec![], None).with_person_key(Some("the-key")),
-    )
-    .await;
+    );
     let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
     let (task, _) = seed_task(&app.core, "oracle");
     let run_path = format!("/api/crew/oracle/tasks/{task}/run");
@@ -167,11 +115,11 @@ async fn oracle_writes_require_person_key_and_store_nothing_without_it() {
 
     for (path, payload) in [(SETTINGS, body.clone()), (run_path.as_str(), json!({}))] {
         let (status, _) = app
-            .post(path, payload.clone(), false, Some("the-key"))
+            .call_as("POST", path, Some(payload.clone()), None, Some("the-key"))
             .await;
         assert_eq!(status, 401, "{path}");
         for key in [None, Some("wrong")] {
-            let (status, reply) = app.post(path, payload.clone(), true, key).await;
+            let (status, reply) = app.post_json_person(path, payload.clone(), key).await;
             assert_eq!(
                 (status, &reply["code"]),
                 (403, &json!("person_required")),
@@ -181,19 +129,14 @@ async fn oracle_writes_require_person_key_and_store_nothing_without_it() {
     }
 
     let (_, before) = app
-        .call(
-            "GET",
-            &format!("/api/crew/oracle?project={project}"),
-            None,
-            true,
-        )
+        .get(&format!("/api/crew/oracle?project={project}"))
         .await;
     assert_eq!(
         (&before["enabled"], &before["settings_saved"]),
         (&json!(false), &json!(false))
     );
 
-    let (status, saved) = app.post(SETTINGS, body, true, Some("the-key")).await;
+    let (status, saved) = app.post_json_person(SETTINGS, body, Some("the-key")).await;
     assert_eq!(
         (status, &saved["enabled"], &saved["settings_saved"]),
         (200, &json!(true), &json!(true))
@@ -204,13 +147,12 @@ async fn oracle_writes_require_person_key_and_store_nothing_without_it() {
 async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_project() {
     use orbyn_contracts as wire;
 
-    let app = serve_with(
-        "oracle-run",
+    let app = fixture::serve_crew_with(
+        "orbynd-oracle-oracle-run",
         true,
         false,
         Access::new("token", vec![], None).with_person_key(Some("the-key")),
-    )
-    .await;
+    );
     let repo = app.dir.join("repo");
     fixtures::git(&repo, &["init", "-q"]);
     std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
@@ -277,7 +219,7 @@ async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_p
         installed_version: Some("25.0.0".into()),
     })));
     let (status, _) = app
-        .post(
+        .post_json_person(
             SETTINGS,
             json!({
                 "project": project.id,
@@ -288,7 +230,6 @@ async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_p
                 "gate_enabled": true,
                 "rounds": 2
             }),
-            true,
             Some("the-key"),
         )
         .await;
@@ -297,7 +238,9 @@ async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_p
     let run_path = format!("/api/crew/oracle/tasks/{task_id}/run");
 
     // 1. Untrusted project refuses execution even with a valid person key.
-    let (status, err_body) = app.post(&run_path, json!({}), true, Some("the-key")).await;
+    let (status, err_body) = app
+        .post_json_person(&run_path, json!({}), Some("the-key"))
+        .await;
     assert_eq!(
         (status, &err_body["code"]),
         (403, &json!("folder_untrusted")),
@@ -306,7 +249,9 @@ async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_p
 
     // 2. Trusting the project allows POST /run with a valid person key to succeed.
     app.core.store.trust_project(&project.id, "user").unwrap();
-    let (status, run) = app.post(&run_path, json!({}), true, Some("the-key")).await;
+    let (status, run) = app
+        .post_json_person(&run_path, json!({}), Some("the-key"))
+        .await;
     assert_eq!(status, 200, "{run}");
     assert_eq!(run["task_id"], json!(task_id));
     assert_eq!(run["status"], json!("passed"));
