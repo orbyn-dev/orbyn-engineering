@@ -54,7 +54,7 @@ pub(super) async fn run_one_shot(
     let (rpc, mut inbound) = RpcClient::start(_process.stdin, _process.stdout, true);
     let slot = driver.sign_in_slot();
     tokio::time::timeout(ONE_SHOT_TIMEOUT, async move {
-        let (session_id, session, init) = open_raw(&rpc, dir.path(), None, dir.path(), &slot)
+        let (session_id, session, init) = open_raw(&rpc, dir.path(), &slot)
             .await
             .map_err(|failure| *failure.error)?;
         let result = async {
