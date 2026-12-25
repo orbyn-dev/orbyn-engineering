@@ -89,14 +89,4 @@
     max-width: calc(100% - 26px);
     white-space: normal;
   }
-  .eh-line-actions {
-    flex: 0 1 calc(100% - 26px);
-    margin-left: 26px;
-    justify-content: flex-start;
-    max-width: calc(100% - 26px);
-  }
-  .eh-line-actions > button {
-    max-width: 100%;
-    white-space: normal;
-  }
 }

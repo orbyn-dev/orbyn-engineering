@@ -4,7 +4,6 @@ import type { Approval, LimitsOverview, Project, RunState, Thread } from "../../
 import {
   buildPopoverGroups,
   buildQuickLauncherModel,
-  formatPlanUsage,
   orderProjectsForLauncher,
   popoverAge,
   quickLauncherConflictText,
@@ -98,7 +97,7 @@ describe("Pass 514 shortcut formatting", () => {
   });
 });
 
-describe("popoverAge & formatPlanUsage", () => {
+describe("popoverAge & extractPlanUsage", () => {
   it("formats relative ages in minutes, hours, days, and now", () => {
     expect(popoverAge(new Date(NOW - 10_000).toISOString(), NOW)).toBe("now");
     expect(popoverAge(minutesAgo(2), NOW)).toBe("2 min");
@@ -124,9 +123,9 @@ describe("popoverAge & formatPlanUsage", () => {
         },
       ],
     };
-    expect(formatPlanUsage(withPlan)).toBe("Pro · 38% of weekly limit");
-    expect(formatPlanUsage({ pooled: [], engines: [], unavailable: [] })).toBe("Free / local engines");
-    expect(formatPlanUsage(null)).toBe("Free / local engines");
+    expect(extractPlanUsage(withPlan).text).toBe("Pro · 38% of weekly limit");
+    expect(extractPlanUsage({ pooled: [], engines: [], unavailable: [] }).text).toBe("Free / local engines");
+    expect(extractPlanUsage(null).text).toBe("Free / local engines");
   });
 
   it("extracts structured plan usage, clamping, and reset labels", () => {

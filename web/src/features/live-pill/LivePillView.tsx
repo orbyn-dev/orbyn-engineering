@@ -204,12 +204,16 @@ export function LivePillView({
     }
   };
 
+  const sendAction = (action: Parameters<typeof emitLivePillAction>[0]) => {
+    void emitLivePillAction(action).catch(() => undefined);
+  };
+
   const handleControlComputer = () => {
     hasLiveUpdateRef.current = true;
     setState((prev) => ({ ...prev, mode: "approval", computerActive: true }));
     onControlComputer?.();
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "control_computer" });
+      sendAction({ kind: "control_computer" });
     }
   };
 
@@ -225,7 +229,7 @@ export function LivePillView({
     }));
     onStartVoice?.();
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "voice_start" });
+      sendAction({ kind: "voice_start" });
     }
   };
 
@@ -235,7 +239,7 @@ export function LivePillView({
     setState((prev) => ({ ...prev, voiceMuted: nextMuted }));
     onToggleMute?.(nextMuted);
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "voice_toggle_mute", muted: nextMuted });
+      sendAction({ kind: "voice_toggle_mute", muted: nextMuted });
     }
   };
 
@@ -245,7 +249,7 @@ export function LivePillView({
     setState((prev) => ({ ...prev, speakerMuted: nextMuted }));
     onToggleSpeaker?.(nextMuted);
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "speaker_toggle_mute", muted: nextMuted });
+      sendAction({ kind: "speaker_toggle_mute", muted: nextMuted });
     }
   };
 
@@ -262,7 +266,7 @@ export function LivePillView({
     }));
     onEndVoice?.();
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "voice_end" });
+      sendAction({ kind: "voice_end" });
     }
   };
 
@@ -270,7 +274,7 @@ export function LivePillView({
     hasLiveUpdateRef.current = true;
     onDismiss?.();
     if (!disableBridge) {
-      void emitLivePillAction({ kind: "dismiss" });
+      sendAction({ kind: "dismiss" });
       void invokeLivePillHide();
     }
   };
@@ -290,6 +294,13 @@ export function LivePillView({
         appId: approval.appId ?? null,
         bundleOrAumid: approval.bundleOrAumid ?? null,
         displayName: approval.appName,
+      }).catch(() => {
+        setBusyApprovalId((current) => (current === approval.id ? null : current));
+        setState((prev) =>
+          prev.pendingApproval?.id === approval.id
+            ? { ...prev, decisionError: "Couldn't send decision to Orbyn. Try again." }
+            : prev,
+        );
       });
     }
   };
@@ -308,8 +319,15 @@ export function LivePillView({
       pauseReason: null,
     }));
     if (!disableBridge) {
-      void invokePillComputerPanicStop();
-      void emitLivePillAction({ kind: "computer_panic_stop" });
+      void invokePillComputerPanicStop().catch(() => {
+        setState((prev) => ({
+          ...prev,
+          mode: "approval",
+          computerActive: true,
+          decisionError: "Couldn't send panic stop. Try pressing Esc twice.",
+        }));
+      });
+      sendAction({ kind: "computer_panic_stop" });
     }
   };
 
@@ -324,10 +342,10 @@ export function LivePillView({
     onPauseToggle?.(nextPaused);
     if (!disableBridge) {
       if (nextPaused) {
-        void invokePillComputerSafetyStop();
-        void emitLivePillAction({ kind: "computer_pause" });
+        void invokePillComputerSafetyStop().catch(() => undefined);
+        sendAction({ kind: "computer_pause" });
       } else {
-        void emitLivePillAction({ kind: "computer_resume" });
+        sendAction({ kind: "computer_resume" });
       }
     }
   };
@@ -566,6 +584,10 @@ export function LivePillView({
               </div>
             ) : null}
           </>
+        ) : state.decisionError ? (
+          <p className="lp-approval-error" role="alert">
+            {state.decisionError}
+          </p>
         ) : null}
       </section>
     </div>

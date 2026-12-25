@@ -52,7 +52,6 @@ export function listenBridgeEvent(
 
   let disposed = false;
   let unregistered = false;
-  let listenStarted = false;
   let resolvedEventId: number | null = null;
 
   const callbackId = transform.call(internals, (message) => {
@@ -76,18 +75,23 @@ export function listenBridgeEvent(
       .catch(() => undefined);
   };
 
-  void Promise.resolve()
-    .then(() => {
-      if (disposed) return undefined;
-      listenStarted = true;
-      return invoke.call(internals, "plugin:event|listen", {
-        event: eventName,
-        target: { kind: "Any" },
-        handler: callbackId,
-      });
-    })
+  let listenCall: unknown;
+  try {
+    listenCall = invoke.call(internals, "plugin:event|listen", {
+      event: eventName,
+      target: { kind: "Any" },
+      handler: callbackId,
+    });
+  } catch {
+    unregister();
+    return () => {
+      disposed = true;
+      unregister();
+    };
+  }
+
+  void Promise.resolve(listenCall)
     .then((result) => {
-      if (!listenStarted) return;
       const eventId = typeof result === "number" ? result : callbackId;
       if (disposed) detach(eventId);
       else resolvedEventId = eventId;
