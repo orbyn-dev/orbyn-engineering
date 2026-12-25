@@ -158,11 +158,6 @@ impl BoundedVerificationHost {
         self.commands_enabled && self.confinement.is_supported()
     }
 
-    /// Alias for [`Self::is_capability_advertised`].
-    pub fn advertise_command_execution(&self) -> bool {
-        self.is_capability_advertised()
-    }
-
     fn record_audit(
         &self,
         ctx: &AuditCtx<'_>,
@@ -426,13 +421,17 @@ impl BoundedVerificationHost {
 
         // 7. Finalize durable step receipt with redacted summary.
         let (final_state, summary) = outcome_receipt_summary(&outcome);
-        let _ = self.receipts.record_outcome(
+        if let Err(err) = self.receipts.record_outcome(
             &key,
             &receipt.request_digest,
             final_state,
             Some(&summary),
             None,
-        );
+        ) {
+            return VerificationOutcome::Unknown {
+                reason: format!("failed to finalize verification step receipt: {err}"),
+            };
+        }
         outcome
     }
 }

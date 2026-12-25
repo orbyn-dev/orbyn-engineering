@@ -215,7 +215,7 @@ fn route_revert_a_to_b_to_a_and_auth_mode_change_fail_closed_across_restart() {
         INSTANCE_ENV_DEV_SERVICE,
     )));
     let mgr2 = HarnessConnectionsManager::new(store2, resolver2.clone());
-    assert_eq!(mgr2.hydrate_bound_credentials(), 0);
+    assert_eq!(mgr2.hydrate_bound_credentials().unwrap(), 0);
     let after_restart = mgr2.get_profile("moving").unwrap();
     assert!(!after_restart.has_credential);
     assert_eq!(
@@ -260,7 +260,7 @@ fn route_revert_a_to_b_to_a_and_auth_mode_change_fail_closed_across_restart() {
             .is_none(),
         "auth_mode change must clear persisted connection_binding"
     );
-    assert_eq!(mgr2.hydrate_bound_credentials(), 0);
+    assert_eq!(mgr2.hydrate_bound_credentials().unwrap(), 0);
     assert_eq!(
         resolver2.resolve(&plan_for(&changed_auth)).unwrap_err(),
         CredentialError::BindingMismatch

@@ -284,7 +284,7 @@ async fn reconcile_prior_run_transitions_dispatched_to_unknown_and_blocks_replay
         &edit_args,
         Some(rev),
     );
-    let prior = reconcile_prior_run(&core.store, &thread_id, &run2_id);
+    let prior = reconcile_prior_run(&core.store, &thread_id, &run2_id).unwrap();
     assert!(
         prior
             .context_notice
@@ -352,7 +352,7 @@ async fn reconcile_prior_run_blocks_unknown_verify_command_replay() {
         &verify_args,
         None,
     );
-    let prior = reconcile_prior_run(&core.store, &thread_id, &run2_id);
+    let prior = reconcile_prior_run(&core.store, &thread_id, &run2_id).unwrap();
     assert!(
         prior
             .context_notice
@@ -396,4 +396,65 @@ async fn reconcile_prior_run_blocks_unknown_verify_command_replay() {
         ToolOutcome::Failed { reason } => assert!(reason.contains("Unknown"), "{reason}"),
         other => panic!("expected Failed(Unknown) verify replay block, got {other:?}"),
     }
+}
+
+#[test]
+fn reconcile_prior_run_propagates_receipt_store_errors() {
+    use crate::store::{NewProject, NewThread};
+
+    let dir = TempDir::new();
+    let db_path = dir.path().join("orbyn.sqlite3");
+    let store = Arc::new(Store::open(&db_path, "epoch-1").expect("open store"));
+    let project = store
+        .add_project(NewProject {
+            path: dir.path().to_str().unwrap(),
+            name: "p",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .expect("project");
+    store.trust_project(&project.id, "t").expect("trust");
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id,
+            title: "t".into(),
+            engine: ORBYN_HARNESS_ENGINE_ID.into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .expect("thread");
+    let run1 = store
+        .admit_run(Admission {
+            thread_id: &thread.id,
+            prompt: "first",
+            actor: "t",
+        })
+        .expect("run1");
+    store
+        .finish_run(&run1.id, RunState::Completed, None)
+        .expect("finish run1");
+    let run2 = store
+        .admit_run(Admission {
+            thread_id: &thread.id,
+            prompt: "second",
+            actor: "t",
+        })
+        .expect("run2");
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch("DROP TABLE harness_step_receipts")
+        .unwrap();
+
+    let err = reconcile_prior_run(&store, &thread.id, &run2.id)
+        .expect_err("reconcile_prior_run must propagate receipt store errors");
+    assert!(
+        matches!(err, crate::error::CoreError::Store(_)),
+        "expected CoreError::Store, got {err:?}"
+    );
 }

@@ -135,7 +135,7 @@ fn keychain_save_restart_hydration_url_change_fail_closed_revoke_and_delete() {
     assert!(!mgr2.get_profile("openai-main").unwrap().has_credential);
 
     // Startup hydration restores revision binding for matching non-revoked route.
-    assert_eq!(mgr2.hydrate_bound_credentials(), 1);
+    assert_eq!(mgr2.hydrate_bound_credentials().unwrap(), 1);
     assert!(mgr2.get_profile("openai-main").unwrap().has_credential);
     assert_eq!(
         resolver2.resolve(&plan_v1).unwrap().unwrap().expose(),
@@ -167,7 +167,7 @@ fn keychain_save_restart_hydration_url_change_fail_closed_revoke_and_delete() {
     // Even after another restart, hydration MUST NOT bind mismatched route!
     let resolver3 = Arc::new(InstanceSecretHarnessResolver::new(secrets2.clone()));
     let mgr3 = HarnessConnectionsManager::new(Arc::clone(&store2), resolver3.clone());
-    assert_eq!(mgr3.hydrate_bound_credentials(), 0);
+    assert_eq!(mgr3.hydrate_bound_credentials().unwrap(), 0);
     assert_eq!(
         resolver3.resolve(&plan_v2).unwrap_err(),
         CredentialError::BindingMismatch
@@ -434,4 +434,24 @@ async fn discover_models_uses_bound_profile_key_only_on_matching_route() {
 
     stop.cancel();
     task.abort();
+}
+
+#[test]
+fn hydrate_bound_credentials_propagates_load_state_errors() {
+    let dir = TempDir::new();
+    let db_path = dir.path().join("orbyn.sqlite3");
+    let store = Arc::new(Store::open(&db_path, "epoch-1").expect("open store"));
+    let resolver = Arc::new(crate::agents::driver::harness::MemoryHarnessCredentialResolver::new());
+    let mgr = HarnessConnectionsManager::new(store, resolver);
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch("DROP TABLE settings").unwrap();
+
+    let err = mgr
+        .hydrate_bound_credentials()
+        .expect_err("store error during load_state must propagate from hydrate_bound_credentials");
+    assert!(
+        matches!(err, HarnessConnectionError::Storage(_)),
+        "expected HarnessConnectionError::Storage, got {err:?}"
+    );
 }

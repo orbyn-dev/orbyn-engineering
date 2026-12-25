@@ -392,8 +392,9 @@ impl HarnessConnectionsManager {
                     let next_ver = entry.capabilities.version.saturating_add(1);
                     entry.verification = outcome.verification_state;
                     entry.endpoint_capabilities = outcome.capabilities;
-                    entry.capabilities =
-                        outcome.to_capability_snapshot(entry.capabilities.max_context_tokens);
+                    entry.capabilities = outcome
+                        .capabilities
+                        .to_snapshot(entry.capabilities.max_context_tokens);
                     entry.capabilities.version = next_ver;
                     entry.tools_permitted = entry.capabilities.tools_verified(entry.verification);
                     if !entry.allowed_models.iter().any(|m| m == &entry.model_id) {
