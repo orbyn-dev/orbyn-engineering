@@ -204,9 +204,9 @@ impl Core {
         let Some(project) = projects.iter().find(|p| p.path == path) else {
             return Ok(());
         };
-        let live = self.store.list_threads(Some(&project.id), false)?;
-        let archived = self.store.list_threads(Some(&project.id), true)?;
-        if live.is_empty() && archived.is_empty() {
+        // Check thread existence with an indexed EXISTS query instead of loading and hydrating
+        // every live and archived thread just to test emptiness.
+        if !self.store.project_has_threads(&project.id)? {
             self.store.delete_project(&project.id)?;
         }
         Ok(())
