@@ -1,9 +1,12 @@
 .terminal-host .xterm {
-  background-color: var(--color-raised);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  background-color: var(--color-background);
 }
 .terminal-host .xterm-viewport {
   overscroll-behavior: contain;
-  background-color: var(--color-raised) !important;
+  background-color: var(--color-background) !important;
 }
 .side-chat-panel {
   display: flex;

@@ -181,6 +181,8 @@ describe("control radii (Orbyn Components)", () => {
     expect(block(allCss["styles/pages.css"]!, ".segment button")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment")).toContain("border-radius: var(--radius-10)");
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment button")).toContain("border-radius: var(--radius-7)");
+    expect(block(allCss["features/ide/ideMode.css"]!, ".ide-mode-switch")).toContain("border-radius: var(--radius-10)");
+    expect(block(allCss["features/ide/ideMode.css"]!, ".ide-mode-switch .ide-mode-btn")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["app/shell/styles/shell-chrome.css"]!, ".route-tabs button")).toContain("border-radius: var(--radius-md)");
     expect(block(allCss["styles/base.css"]!, ".menu")).toContain("border-radius: var(--radius-14)");
   });

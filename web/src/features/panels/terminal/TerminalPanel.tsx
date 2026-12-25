@@ -140,7 +140,7 @@ const isDarkTheme = () =>
 export const terminalTheme = (): ITheme => {
   const dark = isDarkTheme();
   const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const bg = solid("--color-raised", baseBg, baseBg);
+  const bg = solid("--color-background", baseBg, baseBg);
   const fg = solid("--color-text", bg, dark ? "#f0f0f0" : "#111111");
   const ansi = dark ? ANSI_FALLBACK.dark : ANSI_FALLBACK.light;
   return {
@@ -171,7 +171,7 @@ export const terminalTheme = (): ITheme => {
 export function terminalSearchMarks() {
   const dark = isDarkTheme();
   const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const back = solid("--color-raised", baseBg, baseBg);
+  const back = solid("--color-background", baseBg, baseBg);
   const match = solid("--color-selected", back);
   const text = solid("--color-textSoft", back, dark ? "#cccccc" : "#444444");
   return {
@@ -240,6 +240,7 @@ export function TerminalPanel({
   statusSlot?: HTMLElement | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const fitHost = useRef<HTMLDivElement>(null);
   const focusOnOpen = useRef(autoFocus);
   focusOnOpen.current = autoFocus;
   const [connection, setConnection] = useState<Connection>("connecting");
@@ -257,7 +258,8 @@ export function TerminalPanel({
 
   useEffect(() => {
     const element = host.current;
-    if (!element) return;
+    const fitElement = fitHost.current;
+    if (!element || !fitElement) return;
     let disposed = false;
     let cleanup = () => {};
     setConnection("connecting");
@@ -284,7 +286,7 @@ export function TerminalPanel({
       terminal.loadAddon(fit);
       const search = new SearchAddon();
       terminal.loadAddon(search);
-      terminal.open(element);
+      terminal.open(fitElement);
       applyThemeRef.current = () => {
         terminal.options.theme = terminalTheme();
       };
@@ -535,7 +537,9 @@ export function TerminalPanel({
   return (
     <div className="terminal-panel">
       {statusSlot ? createPortal(statusControls, statusSlot) : <div className="panel-bar">{statusControls}</div>}
-      <div ref={host} className="terminal-host" role="group" aria-label="Terminal" />
+      <div ref={host} className="terminal-host" role="group" aria-label="Terminal">
+        <div ref={fitHost} className="terminal-fit" />
+      </div>
       {!observe && connection === "open" && showInput ? <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} /> : null}
     </div>
   );

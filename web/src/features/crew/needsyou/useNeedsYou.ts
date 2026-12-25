@@ -92,6 +92,7 @@ export type NeedsState =
 const NO_HOLD = () => null;
 const NO_ANSWER = async () => false;
 const NO_OP = () => undefined;
+const NO_ANSWERING: Record<string, { busy: boolean; error: string | null }> = {};
 
 const watchedStepItems = (remote: boolean, watches: Awaited<ReturnType<typeof stepWatchApi.needs>> | null | undefined): NeedsItem[] =>
   !remote && watches
@@ -186,7 +187,7 @@ export function useNeedsYouSummary(): NeedsState {
   let next: NeedsState;
   if (checking && !items.length && !failed.length) next = { status: "loading" };
   else if (failed.length === readCount && !items.length) next = { status: "error", failure: failed[0]!.error as ApiFailure, checkedAt, retry };
-  else next = { status: "ready", checkedAt, checking, items, globalCount: items.length, hold: NO_HOLD, partial, noticeFailure: notices.failure, dismissFailure: null, answering: {}, answer: NO_ANSWER, retry, reloadAreas: NO_OP, dismiss: NO_OP, areas: NO_AREA_ROWS };
+  else next = { status: "ready", checkedAt, checking, items, globalCount: items.length, hold: NO_HOLD, partial, noticeFailure: notices.failure, dismissFailure: null, answering: NO_ANSWERING, answer: NO_ANSWER, retry, reloadAreas: NO_OP, dismiss: NO_OP, areas: NO_AREA_ROWS };
   const latest = useRef<NeedsState>(next);
   if (!sameFields(latest.current, next)) latest.current = next;
   return latest.current;

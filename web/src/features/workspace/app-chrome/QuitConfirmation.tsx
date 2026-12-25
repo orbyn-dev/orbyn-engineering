@@ -1,4 +1,3 @@
-import { onAwake } from "../../../lib/dataRefresh";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION } from "../../../lib/motion";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -11,6 +10,20 @@ import { HOLD_MS, isQuitKey, quitTracker, type QuitMode, type QuitState } from "
 const MODES: readonly QuitMode[] = ["direct", "hold", "double_press"];
 const RELOAD_EVENT = "orbyn:quit-confirmation";
 
+let cachedThreads: Record<string, unknown> | null = null;
+let cachedActiveRunCount = 0;
+
+function selectActiveRunCount(state: { threads: Record<string, { active_run?: unknown }> }): number {
+  if (state.threads === cachedThreads) return cachedActiveRunCount;
+  let count = 0;
+  for (const id in state.threads) {
+    if (state.threads[id]?.active_run) count += 1;
+  }
+  cachedThreads = state.threads;
+  cachedActiveRunCount = count;
+  return count;
+}
+
 /**
  * In the macOS desktop app, `Cmd+Q` is the page's when quitting needs a hold or a
  * second press; the menu keeps it only for a direct quit.
@@ -19,6 +32,8 @@ export function QuitConfirmation() {
   const [state, setState] = useState<QuitState>({ prompt: null });
   const mode = useRef<QuitMode>("direct");
   const pushToast = useUi((ui) => ui.pushToast);
+  // Counted from the threads the sidebar has loaded; there is no separate running-agent feed.
+  const working = useWorkspace(selectActiveRunCount);
   // Settings saves the mode in this window; read it again at once rather than on focus.
   useCommand("quitConfirmation.reload", () => {
     window.dispatchEvent(new Event(RELOAD_EVENT));
@@ -56,7 +71,7 @@ export function QuitConfirmation() {
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", tracker.stop);
-    const stopWake = onAwake(refresh);
+    window.addEventListener("focus", refresh);
     window.addEventListener(RELOAD_EVENT, refresh);
     return () => {
       window.removeEventListener(RELOAD_EVENT, refresh);
@@ -65,7 +80,7 @@ export function QuitConfirmation() {
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", tracker.stop);
-      stopWake();
+      window.removeEventListener("focus", refresh);
     };
   }, [pushToast]);
 
@@ -92,12 +107,6 @@ export function QuitConfirmation() {
   }, [fill]);
 
   const prompt = state.prompt ?? (fill === "releasing" ? "hold" : null);
-  const working = useWorkspace(({ threads }) => {
-    if (!prompt) return 0;
-    let count = 0;
-    for (const id in threads) if (threads[id]?.active_run) count++;
-    return count;
-  });
   if (!prompt) return null;
   const agents = `${working} ${working === 1 ? "agent is" : "agents are"} working`;
   const holdNote = `${working > 0 ? `${agents}. ` : ""}Keep holding ⌘Q.`;

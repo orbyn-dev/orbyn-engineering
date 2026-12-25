@@ -154,11 +154,11 @@ function useWaitingCount(enabled: boolean): number {
 }
 
 /** The window's top line: the brand, the page it is on and page-level status. */
-export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean }) {
+export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; drawerOpen?: boolean; code?: boolean; settings?: boolean }) {
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
-  const settingsWide = useMediaQuery("(min-width: 641px)");
+  const settingsWide = useMediaQuery("(min-width: 768px)");
   const narrowIde = useMediaQuery("(max-width: 720px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
@@ -287,20 +287,20 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
         </button>
       ) : null}
       {!code && (small || phone) && !(useDrawer && shown && !settings) ? (
-        <button type="button" className="tbi" aria-label="Search chats" title="Search chats" onClick={() => setPalette("root")}>
+        <button type="button" className="tbi" aria-label="Search chats" title="Search chats" inert={drawerOpen} onClick={() => setPalette("root")}>
           <Search size={16} aria-hidden />
         </button>
       ) : null}
-      {!code ? <>
-      <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} onClick={() => trail.back && goBack()}>
+      {!code && !phone ? <>
+      <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} inert={drawerOpen} onClick={() => trail.back && goBack()}>
         <ChevronLeft size={16} aria-hidden />
       </button>
-      <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} onClick={() => trail.forward && goForward()}>
+      <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} inert={drawerOpen} onClick={() => trail.forward && goForward()}>
         <ChevronRight size={16} aria-hidden />
       </button>
       </> : null}
       {code ? <CodeTopBar layout={layout} narrow={narrowIde} /> : null}
-      <span ref={end} className="titlebar-end">
+      <span ref={end} className="titlebar-end" inert={drawerOpen}>
         {account && (small || phone) ? <SyncTitleButton view={account.view} reload={account.reload} /> : null}
         <EnvironmentIdentity />
         {!code && ledger && waiting > 0 ? (

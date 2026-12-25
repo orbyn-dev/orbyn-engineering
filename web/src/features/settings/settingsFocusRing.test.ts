@@ -74,7 +74,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
-    const phone = media(pages, 640);
+    const phone = media(pages, 767);
     const body = (() => {
       for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (selectors.trim() === ".settings-body") return decls;
@@ -114,26 +114,18 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 });
 
-describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () => {
-  it("draws the 260px drawer and scrim inside the 640px breakpoint with tokens and an inset row ring", () => {
-    const phone = media(pages, 640);
+describe("the narrow settings horizontal category strip (UX-060)", () => {
+  it("hides the sidebar inside the 767px breakpoint and keeps strip targets >= 44px with inset focus rings", () => {
+    const narrow = media(pages, 767);
     const block = (selector: string) => {
-      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === selector) return body;
+      for (const [, selectors = "", body = ""] of narrow.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.replace(/\s+/g, " ").trim() === selector) return body;
       return "";
     };
-    const drawer = block(".settings-page > .settings-side");
-    expect(drawer).toMatch(/position:\s*absolute/);
-    expect(drawer).toMatch(/inset:\s*0 auto 0 0/);
-    expect(drawer).toMatch(/z-index:\s*3/);
-    expect(drawer).toMatch(/width:\s*var\(--sidebar-w, 260px\)/);
-    expect(drawer).toMatch(/max-width:\s*82%/);
-    expect(drawer).toMatch(/box-shadow:\s*16px 0 44px var\(--color-shadow\)/);
-    expect(drawer).toMatch(/visibility:\s*hidden/);
-    expect(block('.settings-page[data-nav-open="true"] > .settings-side')).toMatch(/visibility:\s*visible/);
-    expect(rule(pages, ".settings-scrim")).toMatch(/background:\s*var\(--color-backdrop\)/);
-    expect(rule(pages, ".settings-narrow-bar")).toMatch(/padding:\s*8px 16px/);
-    expect(rule(pages, ".settings-nav a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
-    expect(phone).not.toMatch(/\.settings-nav\s*\{[^}]*flex-direction:\s*row/);
-    expect(phone).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(block(".settings-page > .settings-side, .settings-page > .sidebar-rail-wrap")).toMatch(/display:\s*none/);
+    expect(rule(pages, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto/);
+    expect(rule(pages, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none/);
+    expect(rule(pages, ".settings-nav-strip a")).toMatch(/min-height:\s*44px/);
+    expect(rule(pages, ".settings-nav-strip a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
+    expect(narrow).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

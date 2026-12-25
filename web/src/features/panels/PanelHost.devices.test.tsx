@@ -106,7 +106,7 @@ it("does not show the Devices entry on a phone", async () => {
   await user.keyboard("{Escape}");
 });
 
-it("panel-workflow-more: exposes a waiting device request when its tab is hidden", async () => {
+it("panel-workflow-more: exposes a waiting device request in the single + picker when its tab overflows", async () => {
   setAgentApi(createAgentDeviceApiMock({ access: true, request: { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" } }));
   setDevicesApi(createDevicesMock());
   setDevicesPlannedApi(createDevicesPlannedMock());
@@ -115,9 +115,10 @@ it("panel-workflow-more: exposes a waiting device request when its tab is hidden
   });
   try {
     host();
-    const more = await screen.findByRole("button", { name: "More tabs" });
-    await waitFor(() => expect(more).toHaveAccessibleDescription(/attention needed/));
-    await userEvent.setup().click(more);
+    const plus = await screen.findByRole("button", { name: "Open a tab" });
+    await waitFor(() => expect(plus).toHaveAccessibleDescription(/Attention needed/));
+    expect(screen.queryByRole("button", { name: "More tabs" })).toBeNull();
+    await userEvent.setup().click(plus);
     expect(screen.getByRole("menuitem", { name: "Devices, 1 request waiting" })).toHaveTextContent("Waiting");
   } finally {
     width.mockRestore();

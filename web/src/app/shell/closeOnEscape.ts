@@ -1,4 +1,79 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+import { tabbables } from "../../ui/focusReturn";
+
+const OVERLAY_BLOCKER_SELECTOR =
+  "dialog[open], [aria-modal='true']:not(.sidebar-drawer), [data-menu-root]:not([data-closing]):not([inert]), [data-popover-root]:not([data-closing]):not([inert])";
+
+function hasOverlayBlocker(): boolean {
+  return document.querySelector(OVERLAY_BLOCKER_SELECTOR) !== null;
+}
+
+/**
+ * Keeps keyboard focus inside the narrow/phone navigation drawer and its toggle button while open,
+ * moving initial focus into the drawer on open and closing when a destination link is activated.
+ */
+export function useDrawerFocusTrap(
+  active: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+  onDismiss: () => void,
+) {
+  useEffect(() => {
+    if (active && containerRef.current) tabbables(containerRef.current)[0]?.focus();
+  }, [active, containerRef]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (event.defaultPrevented || event.isComposing || hasOverlayBlocker()) return;
+        event.preventDefault();
+        onDismiss();
+        return;
+      }
+      if (event.key !== "Tab" || !containerRef.current) return;
+      if (event.defaultPrevented || hasOverlayBlocker()) return;
+      const toggle = document.querySelector<HTMLElement>("[data-sidebar-toggle]");
+      const items = [...(toggle ? [toggle] : []), ...tabbables(containerRef.current)];
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const focused = document.activeElement as HTMLElement | null;
+      const index = focused ? items.indexOf(focused) : -1;
+      if (event.shiftKey) {
+        if (index <= 0) {
+          event.preventDefault();
+          last.focus();
+        } else if (focused === items[1]) {
+          // Jump straight back over inert TitleBar controls between toggle and drawer.
+          event.preventDefault();
+          first.focus();
+        }
+      } else if (index === -1 || index === items.length - 1) {
+        event.preventDefault();
+        first.focus();
+      } else if (focused === first && items.length > 1) {
+        // Jump straight over inert TitleBar controls between toggle and drawer.
+        event.preventDefault();
+        items[1]!.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [active, containerRef, onDismiss]);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!active || !node) return undefined;
+    const onClick = (event: MouseEvent) => {
+      if ((event.target as Element).closest("a[href]")) onDismiss();
+    };
+    node.addEventListener("click", onClick);
+    return () => node.removeEventListener("click", onClick);
+  }, [active, containerRef, onDismiss]);
+}
 
 /**
  * Escape closes Settings while the page that owns the key is not on the page yet.

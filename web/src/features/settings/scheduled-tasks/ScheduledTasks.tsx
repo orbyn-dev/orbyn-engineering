@@ -1,4 +1,3 @@
-import { useProjectThreads } from "../../../product/state/threads/projectThreads";
 import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
 export { ScheduledTaskDefaults };
 import "../rows/advancedGroup.css";
@@ -6,6 +5,7 @@ import { chooseDraftEngine } from "../../../product/engines/draftEngine";
 import { AlertTriangle, Check, ChevronRight, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { NETWORK_ERROR, deleteScheduledTask, saveScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask, WebhookFilter } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -193,7 +193,11 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     maxAge: task?.max_age_seconds ? String(task.max_age_seconds) : "",
     timestamp: task?.timestamp_path ?? "",
   });
-  const threads = useProjectThreads(project);
+  const threads = useWorkspace(
+    useShallow((state) =>
+      project ? Object.values(state.threads).filter((thread) => thread.project_id === project) : [],
+    ),
+  );
   const [after, setAfter] = useState(task?.schedule.after_thread ?? "");
   const [onlySuccess, setOnlySuccess] = useState(task?.schedule.only_on_success ?? false);
   const [error, setError] = useState<string | null>(null);

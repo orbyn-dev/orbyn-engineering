@@ -592,8 +592,7 @@ for (const width of [380, 320]) {
     const before = await slots(page);
     expect(before.length).toBeGreaterThan(2);
     for (const slot of before) {
-      if (slot.name === "More tabs") expect([slot.w, slot.h]).toEqual([44, 28]);
-      else if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
+      if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
         expect(slot.w).toBeGreaterThanOrEqual(90);
         expect(slot.h).toBeGreaterThanOrEqual(26);
@@ -601,7 +600,7 @@ for (const width of [380, 320]) {
       }
     }
     const geometry = (list: typeof before) => list.map(({ name, x, w }) => ({ name, x, w }));
-    const tabs = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!));
+    const tabs = before.filter((slot) => slot.name !== "Open a tab");
     for (const tab of tabs) {
       await page.getByRole("tab", { name: tab.name! }).click();
       await expect(page.getByRole("tab", { name: tab.name! })).toHaveAttribute("aria-selected", "true");
@@ -611,15 +610,14 @@ for (const width of [380, 320]) {
   });
 }
 
-test("90px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
+test("90px min-width labelled tabs scroll horizontally at 320px with single + picker, and all five fit when wide", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
   await resize(page, 320);
   await expect(page.getByRole("tab", { name: "Tools" })).toHaveAttribute("aria-selected", "true");
   const shown = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(shown.length).toBeGreaterThanOrEqual(1);
-  expect(shown.length).toBeLessThan(FIVE.length);
-  await expect(page.getByRole("button", { name: "More tabs" })).toBeVisible();
+  expect(shown).toEqual(["Changes", "Browser", "Review", "Activity", "Tools"]);
+  await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
   await resize(page, 640);
@@ -629,29 +627,24 @@ test("90px min-width labelled tabs overflow at 320px into the ... menu, and all 
 });
 
 for (const width of [380, 320]) {
-  test(`at ${width}px a tab picked from More tabs takes the last visible slot, and the open tab always shows`, async ({ page }) => {
+  test(`at ${width}px a tab picked from Open a tab activates and stays visible without reordering`, async ({ page }) => {
     await openPanel(page);
     await resize(page, 640);
     await openTabs(page, FIVE);
     await page.getByRole("tab", { name: "Changes" }).click();
     await resize(page, width);
     const before = await slots(page);
-    const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
-    expect(visible).toEqual(["Changes", "Browser"]);
-    await page.getByRole("button", { name: "More tabs" }).click();
-    const menu = page.getByRole("menu", { name: "More tabs" });
-    await expect(menu.getByRole("menuitem")).toHaveText(["Review", "Activity", "Tools"]);
-    await menu.getByRole("menuitem", { name: "Activity" }).click();
+    await page.getByRole("button", { name: "Open a tab" }).click();
+    const menu = page.getByRole("menu", { name: "Open a tab" });
+    await menu.getByRole("menuitem", { name: /^Activity/ }).click();
     await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
     const after = await slots(page);
-    expect(after.map((slot) => slot.name)).toEqual(["Changes", "Activity", "More tabs", "Open a tab"]);
-    // Only the last visible slot changed hands; every slot sits where it did.
-    expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
-    // Escape closes the menu and gives focus back to the "..." button.
-    await page.getByRole("button", { name: "More tabs" }).click();
+    expect(after.map((slot) => slot.name)).toEqual(before.map((slot) => slot.name));
+    // Escape closes the menu and gives focus back to the "+" button.
+    await page.getByRole("button", { name: "Open a tab" }).click();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Open a tab" })).toBeFocused();
   });
 }
 

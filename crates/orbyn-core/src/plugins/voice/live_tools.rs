@@ -5,9 +5,14 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     ApprovalState, ComputerMode, ComputerUseConfig, LiveTalkerProvider as ContractLiveProvider,
-    Run, VoiceConfig,
+    LiveTurnDetectionMode as ContractLiveTurnDetectionMode,
+    LiveTurnEagerness as ContractLiveTurnEagerness, Run, VoiceConfig,
 };
-use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerProvider as VoiceLiveProvider, LiveToolSpec};
+use orbyn_voice::live::{
+    LiveTalkerConfig, LiveTalkerProvider as VoiceLiveProvider, LiveToolSpec,
+    LiveTurnDetectionMode as VoiceLiveTurnDetectionMode,
+    LiveTurnEagerness as VoiceLiveTurnEagerness,
+};
 use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
 use serde_json::{Map, Value, json};
 
@@ -87,6 +92,7 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
                 },
                 "required": ["prompt"]
             }),
+            non_blocking: true,
         },
         LiveToolSpec {
             name: "task_status".to_owned(),
@@ -99,6 +105,7 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
                     "thread_id": { "type": "string", "description": "Optional thread id to inspect." }
                 }
             }),
+            non_blocking: false,
         },
         LiveToolSpec {
             name: "stop_task".to_owned(),
@@ -109,6 +116,7 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
                     "thread_id": { "type": "string", "description": "Optional thread id to cancel." }
                 }
             }),
+            non_blocking: false,
         },
     ];
 
@@ -119,6 +127,7 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
             description: "Perform a policy-gated Computer Use desktop action (opt-in only)."
                 .to_owned(),
             parameters: computer_act_parameters_from_mcp(&mcp_specs),
+            non_blocking: true,
         });
         tools.push(LiveToolSpec {
             name: "computer_draw".to_owned(),
@@ -126,6 +135,7 @@ pub fn build_talker_tools(computer_use_enabled: bool) -> Vec<LiveToolSpec> {
                 "Render a non-intrusive guidance annotation on the Computer Use overlay (opt-in only)."
                     .to_owned(),
             parameters: computer_draw_parameters_from_mcp(&mcp_specs),
+            non_blocking: true,
         });
     }
 
@@ -157,12 +167,18 @@ pub fn build_live_config(
         .or(voice_cfg.tts_rate)
         .map(orbyn_contracts::clamp_voice_tts_rate);
     let turn_end_silence_ms = Some(voice_cfg.effective_turn_end_silence_ms());
+    let model = resolve_compatible_live_model(contract_provider, voice_cfg.effective_live_model());
+    let turn_detection = to_voice_turn_detection(voice_cfg.effective_live_turn_detection());
+    let turn_eagerness = to_voice_turn_eagerness(voice_cfg.effective_live_turn_eagerness());
     LiveTalkerConfig {
         provider,
         locale,
+        model,
         voice_name,
         tts_rate,
         turn_end_silence_ms,
+        turn_detection,
+        turn_eagerness,
         tools: build_talker_tools(computer_use_enabled),
         enable_screen_frames: computer_use_enabled && req.enable_screen_frames.unwrap_or(false),
         ..LiveTalkerConfig::default()
@@ -373,6 +389,55 @@ pub(super) fn from_voice_provider(provider: VoiceLiveProvider) -> ContractLivePr
     }
 }
 
+pub(super) fn to_voice_turn_detection(
+    mode: ContractLiveTurnDetectionMode,
+) -> VoiceLiveTurnDetectionMode {
+    match mode {
+        ContractLiveTurnDetectionMode::SemanticVad => VoiceLiveTurnDetectionMode::SemanticVad,
+        ContractLiveTurnDetectionMode::ServerVad => VoiceLiveTurnDetectionMode::ServerVad,
+    }
+}
+
+fn resolve_compatible_live_model(
+    provider: ContractLiveProvider,
+    raw: Option<&str>,
+) -> Option<String> {
+    let trimmed = raw.map(str::trim).filter(|v| !v.is_empty())?;
+    let lower = trimmed.to_ascii_lowercase();
+    match provider {
+        ContractLiveProvider::GeminiLive => {
+            if lower.starts_with("gpt-")
+                || lower.starts_with("o1-")
+                || lower.starts_with("o3-")
+                || lower.starts_with("o4-")
+            {
+                return None;
+            }
+            orbyn_voice::live::validate_live_model_id(trimmed, true).ok()
+        }
+        ContractLiveProvider::OpenAiRealtime => {
+            if lower.starts_with("gemini-") || lower.starts_with("models/gemini-") {
+                return None;
+            }
+            orbyn_voice::live::validate_live_model_id(trimmed, false).ok()
+        }
+        ContractLiveProvider::LocalHybrid => {
+            orbyn_voice::live::validate_live_model_id(trimmed, true).ok()
+        }
+    }
+}
+
+pub(super) fn to_voice_turn_eagerness(
+    eagerness: ContractLiveTurnEagerness,
+) -> VoiceLiveTurnEagerness {
+    match eagerness {
+        ContractLiveTurnEagerness::Low => VoiceLiveTurnEagerness::Low,
+        ContractLiveTurnEagerness::Auto => VoiceLiveTurnEagerness::Auto,
+        ContractLiveTurnEagerness::Medium => VoiceLiveTurnEagerness::Medium,
+        ContractLiveTurnEagerness::High => VoiceLiveTurnEagerness::High,
+    }
+}
+
 pub(super) fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -438,5 +503,96 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn talker_tools_mark_async_actions_non_blocking_and_controls_blocking() {
+        let off_tools = build_talker_tools(false);
+        let is_non_blocking = |tools: &[LiveToolSpec], name: &str| {
+            tools
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("missing tool `{name}`"))
+                .non_blocking
+        };
+        assert!(is_non_blocking(&off_tools, "delegate_task"));
+        assert!(!is_non_blocking(&off_tools, "task_status"));
+        assert!(!is_non_blocking(&off_tools, "stop_task"));
+
+        let on_tools = build_talker_tools(true);
+        assert!(is_non_blocking(&on_tools, "delegate_task"));
+        assert!(!is_non_blocking(&on_tools, "task_status"));
+        assert!(!is_non_blocking(&on_tools, "stop_task"));
+        assert!(is_non_blocking(&on_tools, "computer_act"));
+        assert!(is_non_blocking(&on_tools, "computer_draw"));
+    }
+
+    #[test]
+    fn build_live_config_maps_turn_detection_eagerness_and_model_from_voice_config() {
+        let req = LiveTalkerStartRequest::default();
+
+        let defaults = build_live_config(&VoiceConfig::default(), &req, false);
+        assert_eq!(
+            defaults.turn_detection,
+            VoiceLiveTurnDetectionMode::SemanticVad
+        );
+        assert_eq!(defaults.turn_eagerness, VoiceLiveTurnEagerness::Auto);
+        assert_eq!(defaults.model, None);
+
+        let custom_cfg = VoiceConfig {
+            live_provider: ContractLiveProvider::OpenAiRealtime,
+            live_turn_detection: Some(ContractLiveTurnDetectionMode::ServerVad),
+            live_turn_eagerness: Some(ContractLiveTurnEagerness::High),
+            live_model: Some("  gpt-realtime-mini  ".into()),
+            ..VoiceConfig::default()
+        };
+        let mapped = build_live_config(&custom_cfg, &req, false);
+        assert_eq!(mapped.provider, VoiceLiveProvider::OpenAiRealtime);
+        assert_eq!(mapped.turn_detection, VoiceLiveTurnDetectionMode::ServerVad);
+        assert_eq!(mapped.turn_eagerness, VoiceLiveTurnEagerness::High);
+        assert_eq!(mapped.model.as_deref(), Some("gpt-realtime-mini"));
+
+        let blank_model_cfg = VoiceConfig {
+            live_model: Some("   ".into()),
+            ..VoiceConfig::default()
+        };
+        assert_eq!(build_live_config(&blank_model_cfg, &req, false).model, None);
+
+        // Cross-provider mismatch guard: OpenAI models are ignored on GeminiLive and vice versa.
+        for openai_model in [
+            "gpt-realtime",
+            "GPT-4o-realtime",
+            "o1-mini",
+            "o3-pro",
+            "o4-mini",
+        ] {
+            let cfg = VoiceConfig {
+                live_provider: ContractLiveProvider::GeminiLive,
+                live_model: Some(openai_model.into()),
+                ..VoiceConfig::default()
+            };
+            assert_eq!(build_live_config(&cfg, &req, false).model, None);
+        }
+        for gemini_model in [
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/custom-voice",
+        ] {
+            let cfg = VoiceConfig {
+                live_provider: ContractLiveProvider::OpenAiRealtime,
+                live_model: Some(gemini_model.into()),
+                ..VoiceConfig::default()
+            };
+            assert_eq!(build_live_config(&cfg, &req, false).model, None);
+        }
+        let gemini_ok = VoiceConfig {
+            live_provider: ContractLiveProvider::GeminiLive,
+            live_model: Some("models/gemini-2.5-flash-native-audio-preview-12-2025".into()),
+            ..VoiceConfig::default()
+        };
+        assert_eq!(
+            build_live_config(&gemini_ok, &req, false).model.as_deref(),
+            Some("models/gemini-2.5-flash-native-audio-preview-12-2025")
+        );
     }
 }

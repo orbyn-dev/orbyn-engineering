@@ -495,13 +495,34 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 }
 /* Narrow drawer over the thread (ux-sidebar-calm-narrow, #3811). */
 .shell[data-nav-mode="drawer"] .sidebar {
+  min-width: min(264px, 82%);
   max-width: 82%;
   border-right: 1px solid var(--color-border);
   box-shadow: 16px 0 48px var(--color-panelShadow);
 }
-@media (pointer: coarse) {
-  .sidebar-slim .nav-row, .sidebar .nav-row, .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+@media (max-width: 640px), (pointer: coarse) {
+  .sidebar-slim .nav-row,
+  .sidebar .nav-row,
+  .sidebar .sidebar-top .sidebar-search-trigger,
+  .sidebar .sidebar-top .sidebar-new-chat,
+  .sidebar .sidebar-ws-disclosure .native-disclosure-trigger,
+  .sidebar .teammate-row {
     min-height: 44px;
   }
-  .sidebar-slim .nav-row { width: 44px; }
+  .sidebar .sidebar-top .sidebar-search-trigger,
+  .sidebar .sidebar-top .sidebar-new-chat {
+    height: 44px;
+  }
+  .sidebar .sidebar-top .sidebar-new-chat,
+  .sidebar-slim .nav-row {
+    min-width: 44px;
+    width: 44px;
+  }
+  .sidebar-hd-ic,
+  .sidebar-proj-hd .sidebar-proj-ctrls .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { TaskRun } from "../api/types";
 import * as fixtures from "../../mock/fixtures";
+import { startDataRefresh } from "../lib/dataRefresh";
 import { useUi } from "../product/state/ui";
 import { useTaskRunNotifications } from "./taskNotifications";
 
@@ -121,28 +122,47 @@ it("s-x-task-notify: offers View, which opens the task, and sends a system notic
   vi.unstubAllGlobals();
 });
 
-it("pauses hidden task reads and catches up once when visible again", async () => {
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  const tasks = vi.spyOn(api, "tasks").mockResolvedValue([task("first")]);
-  const history = vi.spyOn(api, "taskRuns").mockResolvedValue([run("active", "running")]);
-  const { unmount } = render(<Probe />);
-  await poll(90_000);
-  expect(tasks).not.toHaveBeenCalled();
-  const visible = async (show: boolean) => {
-    hidden.mockReturnValue(!show);
+it("pauses polling while document.hidden and resumes once on visibilitychange / AWAKE without duplicate timers", async () => {
+  let hidden = true;
+  const hiddenSpy = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const list = vi.spyOn(api, "tasks").mockResolvedValue([]);
+  const stopRefresh = startDataRefresh();
+  const view = render(<Probe />);
+  try {
+    await poll(60_000);
+    expect(list).not.toHaveBeenCalled();
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // Coalesced AWAKE from dataRefresh shortly after must not trigger a duplicate poll.
+    await poll(300);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // Normal 30s cadence resumes while visible.
+    await poll(30_000);
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // Hiding cancels the pending timer and skips ticks again.
+    hidden = true;
     document.dispatchEvent(new Event("visibilitychange"));
-    await poll(0);
-  };
-  await visible(true);
-  expect(history).toHaveBeenCalledTimes(1);
-  await visible(false);
-  history.mockResolvedValue([run("active", "completed")]);
-  await poll(90_000);
-  expect(tasks).toHaveBeenCalledTimes(1);
-  await visible(true);
-  expect(tasks).toHaveBeenCalledTimes(2);
-  expect(texts()).toEqual(["Task “Daily review” finished."]);
-  unmount();
-  await visible(true);
-  expect(tasks).toHaveBeenCalledTimes(2);
+    await poll(60_000);
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // Becoming visible + AWAKE fires a single catch-up poll.
+    hidden = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    stopRefresh();
+    hiddenSpy.mockRestore();
+  }
 });
