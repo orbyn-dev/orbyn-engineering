@@ -23,7 +23,6 @@ pub(crate) fn console(mode: &str, args: &[String]) {
     }
 }
 
-/// Lets a test watch this process's lifetime.
 /// Lets a test assert how an engine was launched.
 pub(crate) fn record_launch(mode: &str, args: &[String]) {
     if let Ok(path) = std::env::var("ORBYN_FAKE_LAUNCH_FILE") {

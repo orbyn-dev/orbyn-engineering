@@ -19,18 +19,7 @@ pub async fn compress_json(request: Request, next: Next) -> Response {
     if !is_api || !is_json(&res) {
         return res;
     }
-    let has_vary = res
-        .headers()
-        .get_all(header::VARY)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .any(|v| v == "*" || v.eq_ignore_ascii_case("accept-encoding"));
-    if !has_vary {
-        res.headers_mut()
-            .append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-    }
+    super::ensure_vary_accept_encoding(res.headers_mut());
     let compressible_len = res
         .body()
         .size_hint()

@@ -195,7 +195,6 @@ async fn local_only(
     Ok(next.run(request).await)
 }
 
-/// Looks for a confirmation for this device without using it up; the handler uses it.
 /// The header a confirmed action sends back: what "Confirm it's you" answered with. Only the window
 /// that typed the password has it, so a caller holding only the service token cannot send it.
 const CONFIRM_HEADER: &str = "x-orbyn-confirm";

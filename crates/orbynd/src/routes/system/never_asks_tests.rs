@@ -203,7 +203,7 @@ async fn the_notice_reads_for_anyone_and_is_acknowledged_by_the_person_once() {
     let (_, read) = app.call("GET", &path, json!(null), false).await;
     assert_eq!(read, first);
     assert_eq!(app.audits("engine_notice.acknowledge"), 1);
-    // Nothing secret is in it: the only fields are the five of the contract.
+    // Nothing secret is in it: the only fields are the four of the contract.
     let mut keys: Vec<_> = first.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(

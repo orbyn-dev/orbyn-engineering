@@ -120,7 +120,7 @@ const PERSON_PARTS: &[&[PersonEntry]] = &[
     threads::PERSON,
 ];
 
-const fn person_len(parts: &[&[PersonEntry]]) -> usize {
+pub(super) const fn slices_len<T>(parts: &[&[T]]) -> usize {
     let mut len = 0;
     let mut i = 0;
     while i < parts.len() {
@@ -130,8 +130,8 @@ const fn person_len(parts: &[&[PersonEntry]]) -> usize {
     len
 }
 
-const fn concat_person<const N: usize>(parts: &[&[PersonEntry]]) -> [PersonEntry; N] {
-    let mut out = [("", "", ""); N];
+pub(super) const fn concat_slices<T: Copy, const N: usize>(parts: &[&[T]], fill: T) -> [T; N] {
+    let mut out = [fill; N];
     let mut out_i = 0;
     let mut p = 0;
     while p < parts.len() {
@@ -147,8 +147,9 @@ const fn concat_person<const N: usize>(parts: &[&[PersonEntry]]) -> [PersonEntry
     out
 }
 
-const PERSON_LEN: usize = person_len(PERSON_PARTS);
-static PERSON_DATA: [PersonEntry; PERSON_LEN] = concat_person::<PERSON_LEN>(PERSON_PARTS);
+const PERSON_LEN: usize = slices_len(PERSON_PARTS);
+static PERSON_DATA: [PersonEntry; PERSON_LEN] =
+    concat_slices::<PersonEntry, PERSON_LEN>(PERSON_PARTS, ("", "", ""));
 
 /// `(method, path, why)` for each `Person` route.
 pub static PERSON: &[(&str, &str, &str)] = &PERSON_DATA;

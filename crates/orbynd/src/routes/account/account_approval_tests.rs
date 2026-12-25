@@ -304,7 +304,9 @@ async fn the_choices_that_overwrite_need_the_password_for_that_choice() {
             400
         );
     }
-    let nonce = served.nonce_for_policy("use_account").await;
+    let nonce = served
+        .nonce_for_route("connect_settings", None, Some("use_account"))
+        .await;
     // Not for the other choice, and not without the nonce.
     assert_eq!(
         served
