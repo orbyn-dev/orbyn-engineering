@@ -273,7 +273,7 @@
     "web/src/features/issues/IssueDetail.test.tsx": 861,
     "web/src/features/issues/IssueEdit.test.tsx": 676,
     "web/src/features/library/LibraryPanel.test.tsx": 616,
-    "web/src/features/onboarding/onboarding.css": 749,
+    "web/src/features/onboarding/onboarding.css": 740,
     "web/src/features/panels/PanelHost.tabs.test.tsx": 1200,
     "web/src/features/panels/diff/DiffPanel.test.tsx": 1057,
     "web/src/features/panels/terminal/TerminalDrawerBody.test.tsx": 932,
@@ -293,7 +293,6 @@
     "web/src/features/workspace/sidebar/nestedBots.test.tsx": 1569,
     "web/src/product/timeline/projection.test.ts": 1105,
     "web/src/styles/composer.css": 634,
-    "web/src/styles/thread-panels.css": 602,
     "web/src/styles/toolcalls.css": 655,
     "web/tools/pr-preview/catalog.mjs": 1543
   },

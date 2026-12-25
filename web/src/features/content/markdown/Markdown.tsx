@@ -9,7 +9,7 @@ import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
 import { ExternalLink, FileLink, MarkdownProjectContext, MarkdownSourceContext, ThreadLink } from "./MarkdownLink";
-import { inlineText, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
+import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
 import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { createBlockParser } from "./stream/streamBlocks";
@@ -22,8 +22,6 @@ import { Tex } from "./Tex";
  * also support mailto, thread, and repository file targets. Partial input is
  * fine, which is what streaming produces.
  */
-
-export { safeHref };
 
 /** Off, the source stays as the person would have typed it. */
 function InlineMath({ source }: { source: string }) {
@@ -354,7 +352,7 @@ const MarkdownBlock = memo(
 
 /** Cached, unverified text may describe links or media, but must never activate them. */
 export function MarkdownPreview({ text }: { text: string }) {
-  const blocks = useMemo(() => createBlockParser()(text), [text]);
+  const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
   return <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at), true))}</div>;
 }
 

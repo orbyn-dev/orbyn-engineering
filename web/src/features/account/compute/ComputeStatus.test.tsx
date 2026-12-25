@@ -20,8 +20,8 @@ async function account() {
   return accountApi.view();
 }
 
-function page(view: AccountView, stale = false) {
-  return <SignedInPage view={view} stale={stale} devices={null} onChanged={vi.fn()} onError={vi.fn()}
+function page(view: AccountView) {
+  return <SignedInPage view={view} stale={false} devices={null} onChanged={vi.fn()} onError={vi.fn()}
     onOpenDevices={vi.fn()} onConnect={vi.fn()} onSignOut={vi.fn()} onSignOutEverywhere={vi.fn()} />;
 }
 
