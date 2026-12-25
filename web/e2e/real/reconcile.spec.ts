@@ -115,11 +115,11 @@ test("the palette finds a thread by project and offers settings", async ({ page 
   const commands = page.getByRole("dialog", { name: "Command palette" });
   await page.keyboard.press("ControlOrMeta+p");
   await commands.getByRole("combobox", { name: "Search" }).fill("README");
-  await commands.getByRole("button", { name: /README\.md/ }).click();
+  await commands.getByRole("option", { name: /README\.md/ }).click();
   await expect(page.locator(".file-preview")).toContainText("Repo");
   await page.keyboard.press("ControlOrMeta+Shift+f");
   await commands.getByRole("combobox", { name: "Search" }).fill("Repo");
-  await expect(commands.getByRole("button", { name: /README\.md:1/ })).toBeVisible();
+  await expect(commands.getByRole("option", { name: /README\.md:1/ })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 

@@ -60,8 +60,8 @@ async function search(value: string) {
 it("keeps same-title thread context visible and keyboard selectable at 375px", async () => {
   vi.stubGlobal("innerWidth", 375);
   const user = await search("invoice dates");
-  const first = screen.getByRole("button", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });
-  const second = screen.getByRole("button", { name: /Check invoice dates marketing-site · fix\/receipts/ });
+  const first = screen.getByRole("option", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });
+  const second = screen.getByRole("option", { name: /Check invoice dates marketing-site · fix\/receipts/ });
   expect(first).toHaveAttribute("data-active");
   expect(second.querySelector("small")).toHaveTextContent("marketing-site · fix/receipts");
   await user.keyboard("{ArrowDown}");
@@ -74,7 +74,7 @@ it("reads only active-project summaries after two characters and jumps to the ow
   const user = await search("e");
   expect(planReads()).toEqual([]);
   await user.type(screen.getByRole("combobox"), "xports");
-  expect(await screen.findByRole("button", { name: /Improve invoice exports Open session · orbyn-engineering-app · Check invoice dates 1\/3/ })).toBeVisible();
+  expect(await screen.findByRole("option", { name: /Improve invoice exports Open session · orbyn-engineering-app · Check invoice dates 1\/3/ })).toBeVisible();
   expect(planReads()).toEqual([planPath]);
   await user.keyboard("{Enter}");
   expect(window.location.hash).toBe("#/threads/t-done");
@@ -130,7 +130,7 @@ it("shows recent primary chats before projects and commands and opens a project 
   const field = screen.getByRole("combobox");
   expect(field).toHaveAttribute("aria-activedescendant", "palette-entry-0");
   await user.type(field, "marketing-site");
-  await user.click(screen.getByRole("button", { name: /^marketing-site / }));
+  await user.click(screen.getByRole("option", { name: /^marketing-site / }));
   expect(window.location.hash).toBe("#/projects/p-site");
 });
 
@@ -138,7 +138,7 @@ it("distinguishes equal chat titles even in projects with the same name", async 
   const duplicated = projects.map((project) => ({ ...project, name: "checkout" }));
   useWorkspace.setState({ projects: ready(duplicated) });
   await search("invoice dates");
-  const rows = screen.getAllByRole("button", { name: /Check invoice dates checkout/ });
+  const rows = screen.getAllByRole("option", { name: /Check invoice dates checkout/ });
   expect(rows).toHaveLength(2);
   for (const item of [site, invoice]) {
     const path = duplicated.find((project) => project.id === item.project_id)!.path;
@@ -156,7 +156,7 @@ it("disambiguates repeated chat titles with human timestamps instead of raw thre
     threadIds: { "p-app": ready([repeatedA.id, repeatedB.id, repeatedBad.id]) },
   });
   await search("Fix login redirect");
-  const rows = screen.getAllByRole("button", { name: /^Fix login redirect/ });
+  const rows = screen.getAllByRole("option", { name: /^Fix login redirect/ });
   expect(rows).toHaveLength(3);
   const subtitles = rows.map((row) => row.querySelector("small")?.textContent ?? "");
   for (const sub of subtitles) {

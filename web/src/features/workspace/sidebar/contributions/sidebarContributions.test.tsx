@@ -70,7 +70,7 @@ describe("sidebar work & palette contributions", () => {
       await waitSettled();
       const list = dialog.querySelector<HTMLElement>("#palette-list")!;
       for (const core of ["Toggle theme", "New chat", "New chat in...", "Add project"]) {
-        expect(within(list).getByRole("button", { name: core })).toBeVisible();
+        expect(within(list).getByRole("option", { name: core })).toBeVisible();
       }
       return [...list.querySelectorAll("button")].map((b) => b.textContent);
     };

@@ -20,7 +20,7 @@ async function openEditor(page: Page, name: string, text: string) {
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill(name);
-  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+  await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   const viewer = page.locator(".files-viewer");
   const code = viewer.getByRole("textbox", { name: `Edit ${name}` });
   await expect(code).toHaveValue(text);
@@ -39,7 +39,7 @@ test("file ranges become editable review chips and reach the persisted prompt", 
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("review-source.md");
-  await palette.getByRole("button", { name: /review-source\.md/ }).first().click();
+  await palette.getByRole("option", { name: /review-source\.md/ }).first().click();
   const viewer = page.locator(".files-viewer");
   // A Markdown file opens as its preview; its source is where lines are commented on. Plain text files open in the editor (Engineer Designs v106), whose line threads are not built yet.
   await viewer.getByRole("radio", { name: "Source" }).click();
@@ -106,7 +106,7 @@ test("a plain text file takes line comments from the editor's gutter, as the sam
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("editor-source.txt");
-  await palette.getByRole("button", { name: /editor-source\.txt/ }).first().click();
+  await palette.getByRole("option", { name: /editor-source\.txt/ }).first().click();
   const viewer = page.locator(".files-viewer");
   await expect(viewer.getByRole("textbox", { name: "Edit editor-source.txt" })).toHaveValue(original);
   const gutter = viewer.locator(".ed-gutw");

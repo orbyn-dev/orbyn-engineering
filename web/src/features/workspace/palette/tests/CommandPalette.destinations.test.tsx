@@ -35,7 +35,7 @@ it("lists all top-level destinations in root palette", async () => {
   const dialog = await screen.findByRole("dialog");
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
   for (const dest of DESTINATIONS) {
-    expect(within(list).getByRole("button", { name: new RegExp(`^${dest.label}`) })).toBeVisible();
+    expect(within(list).getByRole("option", { name: new RegExp(`^${dest.label}`) })).toBeVisible();
   }
 });
 
@@ -47,7 +47,7 @@ it.each(DESTINATIONS)("filters by '$query' and navigates to $hash when selecting
   const input = within(dialog).getByRole("combobox");
   await user.type(input, query);
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
-  const button = within(list).getByRole("button", { name: new RegExp(`^${label}`) });
+  const button = within(list).getByRole("option", { name: new RegExp(`^${label}`) });
   expect(button).toBeVisible();
   await user.click(button);
   expect(onClose).toHaveBeenCalledTimes(1);

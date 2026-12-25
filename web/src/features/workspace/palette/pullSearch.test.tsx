@@ -30,14 +30,14 @@ describe("pull requests in the command palette", () => {
     const first = await firstPull();
     await search(first.word);
     expect(await screen.findByText("Pull requests")).toBeVisible();
-    expect(screen.getByRole("button", { name: new RegExp(`#${first.pull.number}$`) })).toBeVisible();
+    expect(screen.getByRole("option", { name: new RegExp(`#${first.pull.number}$`) })).toBeVisible();
     expect(window.localStorage.getItem(KEY)).toBeNull();
   });
 
   it("remembers a picked pull request by id and time only", async () => {
     const first = await firstPull();
     const user = await search(first.word);
-    await user.click(await screen.findByRole("button", { name: new RegExp(`#${first.pull.number}$`) }));
+    await user.click(await screen.findByRole("option", { name: new RegExp(`#${first.pull.number}$`) }));
     const stored = window.localStorage.getItem(KEY) ?? "";
     expect(JSON.parse(stored)).toHaveProperty([`pull:${first.project_id}:${first.pull.number}`]);
     expect(stored).not.toContain(first.pull.title);
@@ -69,7 +69,7 @@ describe("while the pull request list is read, and when it cannot be (palette-pr
     expect(await screen.findByText("Looking for pull requests…")).toBeVisible();
     expect(screen.getByText("Pull requests")).toBeVisible();
     expect(screen.queryByText("No results")).toBeNull();
-    expect(screen.getAllByRole("button", { name: /New chat/ })[0]).toBeVisible();
+    expect(screen.getAllByRole("option", { name: /New chat/ })[0]).toBeVisible();
   });
 
   it("says what failed and that the rest works, with Retry that reads the list once more", async () => {
@@ -80,7 +80,7 @@ describe("while the pull request list is read, and when it cannot be (palette-pr
     await user.type(await screen.findByRole("combobox"), "ne");
     const line = await screen.findByText("Couldn’t read pull requests. Threads and commands still work.");
     expect(line).toBeVisible();
-    expect(screen.getAllByRole("button", { name: /New chat/ })[0]).toBeVisible();
+    expect(screen.getAllByRole("option", { name: /New chat/ })[0]).toBeVisible();
     const before = mock.length;
     fail = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -141,7 +141,7 @@ describe("while the pull request list is read, and when it cannot be (palette-pr
     render(<CommandPalette start="root" onClose={() => undefined} />);
     await user.type(await screen.findByRole("combobox"), first.word);
     // The rows that did arrive draw the group's heading; the note under them says the rest could not be read.
-    expect(await screen.findByRole("button", { name: new RegExp(`#${first.pull.number}$`) })).toBeVisible();
+    expect(await screen.findByRole("option", { name: new RegExp(`#${first.pull.number}$`) })).toBeVisible();
     expect(await screen.findByText("Couldn’t read pull requests. Threads and commands still work.")).toBeVisible();
     expect(screen.getAllByText("Pull requests", { exact: true })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();

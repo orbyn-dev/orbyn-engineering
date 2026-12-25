@@ -88,7 +88,7 @@ test("palette-prs-narrow: command palette width, truncated PR title, whole #numb
 
   await dialog.getByRole("combobox", { name: "Search" }).fill("project icon");
   await expect(dialog.getByText("Pull requests", { exact: true })).toBeVisible({ timeout: 20_000 });
-  const pullRow = dialog.getByRole("button", { name: /Show the project icon/ });
+  const pullRow = dialog.getByRole("option", { name: /Show the project icon/ });
   await expect(pullRow).toBeVisible({ timeout: 20_000 });
   await expect(pullRow).toContainText("#142");
 

@@ -74,7 +74,7 @@ test("the palette finds a message in another thread and opens at it", async ({ p
   const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("combobox", { name: "Search" }).fill("zebrafish");
   await expect(palette.getByText("Messages")).toBeVisible();
-  await palette.getByRole("button", { name: /zebrafish/ }).first().click();
+  await palette.getByRole("option", { name: /zebrafish/ }).first().click();
   await expect(page).toHaveURL(new RegExp(`/threads/${id}`));
   await expect(page.locator("[data-revealed]")).toContainText("zebrafish");
 });
