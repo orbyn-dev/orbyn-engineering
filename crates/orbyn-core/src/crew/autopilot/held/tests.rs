@@ -260,3 +260,45 @@ fn a_racing_approve_and_deny_have_exactly_one_winner() {
         assert_eq!(wins, 1);
     }
 }
+
+#[tokio::test]
+async fn store_error_in_live_worker_does_not_expire_open_hold() {
+    use crate::app::{Core, CoreConfig};
+    use crate::error::CoreError;
+
+    let dir = crate::testing::TempDir::new();
+    let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+    cfg.crew_preview = true;
+    cfg.crew_confine_workers = false;
+    let core = Core::open(cfg).unwrap();
+    let (lines, _rx) = tokio::sync::mpsc::unbounded_channel();
+    core.shell.attach(lines);
+    let now = 1_000_000;
+    let hold_id = match core.held_book().add(new_hold("make deploy", "w-1"), now) {
+        Added::New(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let nonce = "test-presence-nonce";
+    core.held_grant_for_test(&hold_id, nonce, now);
+
+    // Drop `crew_runs` so `crew_task_for_worker` fails with a store error rather than `Ok(None)`.
+    let db_path = dir.path().join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_runs")
+        .unwrap();
+
+    assert!(core.live_worker("w-1").is_err());
+    core.held_sweep(now + 1);
+    assert_eq!(core.held_book().get(&hold_id).unwrap().stage, Stage::Held);
+
+    let facts = core.presence_facts(&hold_id, now + 1);
+    assert_eq!(facts.unwrap_err(), "unavailable");
+    assert_eq!(core.held_book().get(&hold_id).unwrap().stage, Stage::Held);
+
+    let approved = core
+        .autopilot_approve_once_at(&hold_id, Some(nonce), now + 1)
+        .await;
+    assert!(matches!(approved, Err(CoreError::Store(_))), "{approved:?}");
+    assert_eq!(core.held_book().get(&hold_id).unwrap().stage, Stage::Held);
+}
