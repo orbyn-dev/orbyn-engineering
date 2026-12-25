@@ -5,7 +5,8 @@ import { LimitBanner } from "./banners/ThreadBanners";
 import { TimelineRow } from "./timeline/items";
 import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
-import { ArchivedBanner, CompactingStep, useCompacting, useThreadChip } from "./ThreadStates";
+import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
+import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 
 const thread: Thread = { id: "t", project_id: "p", title: "T", engine: "codex", model: null,

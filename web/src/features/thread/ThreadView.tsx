@@ -31,7 +31,7 @@ import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { ChiefWorkLogView } from "./crew/chiefComms/ChiefWorkLogView";
-import { hasChiefWorkLogData } from "./crew/chiefComms/chiefWorkLogModel";
+import { hasChiefWorkLogData, isChiefEligibleThread } from "./crew/chiefComms/chiefWorkLogModel";
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock } from "./crew/todos/ChiefPlanDock";
@@ -58,8 +58,6 @@ import { ThreadFind } from "./view/ThreadFind";
 import { BackgroundWorkLine, GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
 import { useProactivePanels } from "./view/useProactivePanels";
-
-export { TopBar } from "./view/ThreadTopBar";
 
 function DraftHero({
   project,
@@ -366,7 +364,6 @@ export function ThreadView({ id }: { id: string }) {
           key={`${thread.project_id}:${thread.id}`}
           thread={thread}
           project={project}
-          detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           focused={focused}
           ideIntegrated={ideIntegrated}
@@ -520,14 +517,7 @@ export function ThreadView({ id }: { id: string }) {
           )}
           activitySections={{
             workLog:
-              (crewPreview
-                && thread.lifecycle?.relation !== "crew"
-                && thread.lifecycle?.relation !== "subagent"
-                && thread.lifecycle?.relation !== "side"
-                && thread.imported_at === undefined
-                && !thread.scratch
-                && !thread.project_removed)
-              || hasWorkLogData ? (
+              (crewPreview && isChiefEligibleThread(thread)) || hasWorkLogData ? (
                 <ChiefWorkLogView threadId={thread.id} activeRunId={thread.active_run?.id ?? null} />
               ) : undefined,
             details: <DetailsPanel thread={thread} project={project} />,

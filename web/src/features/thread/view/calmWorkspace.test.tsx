@@ -309,7 +309,6 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
       <TopBar
         thread={SAMPLE_THREAD}
         project={SAMPLE_PROJECT}
-        detailsShown={false}
         panelShown={false}
         onToggleDetails={() => undefined}
         onTogglePanel={() => undefined}
@@ -336,7 +335,6 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
       <TopBar
         thread={SAMPLE_THREAD}
         project={SAMPLE_PROJECT}
-        detailsShown={false}
         panelShown={false}
         focused
         onToggleDetails={() => undefined}

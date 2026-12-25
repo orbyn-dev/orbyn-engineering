@@ -22,7 +22,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useHostLine } from "../../enginehost";
-import { useCompacting } from "../ThreadStates";
+import { useCompacting } from "../useCompacting";
 import { api } from "../api";
 import { useComposerCrew } from "../crew/useComposerCrew";
 import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";

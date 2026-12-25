@@ -12,7 +12,7 @@ import type { MessageItem, NoticeItem, ToolItem } from "../../../product/timelin
 import { installMockFetch } from "../../../test-support";
 import { setCursorThreadApi } from "../../cursorthread";
 import { Composer } from "../composer/Composer";
-import { TopBar } from "../ThreadView";
+import { TopBar } from "../view/ThreadTopBar";
 import { Transcript } from "../Transcript";
 
 vi.mock("../header/GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
@@ -177,7 +177,6 @@ describe("unmanaged-thread-open (Pass 508)", () => {
         <TopBar
           thread={existingThread}
           project={null}
-          detailsShown={false}
           panelShown={false}
           onToggleDetails={() => {}}
           onTogglePanel={() => {}}
