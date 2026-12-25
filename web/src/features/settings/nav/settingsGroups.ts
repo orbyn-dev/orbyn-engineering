@@ -1,6 +1,6 @@
 import {
   Archive, Bot, Brain, ChartColumn, Clock, Cpu, KeyRound, Puzzle,
-  ShieldCheck, SlidersHorizontal, Sparkles, Wallet, Wrench, type LucideIcon,
+  ShieldCheck, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
@@ -11,7 +11,7 @@ export const groups: Group[] = [
   {
     label: "Settings",
     icon: SlidersHorizontal,
-    sections: ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"],
+    sections: ["general", "crew", "providers", "safety", "secrets", "maintenance"],
   },
 ];
 
@@ -32,6 +32,5 @@ export const sectionIcons: Record<SettingsSection, LucideIcon> = {
   providers: Cpu,
   safety: ShieldCheck,
   secrets: KeyRound,
-  budgets: Wallet,
   maintenance: Wrench,
 };

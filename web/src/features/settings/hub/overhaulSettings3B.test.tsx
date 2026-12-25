@@ -50,14 +50,16 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "General", "Crew & Bots", "Orbyn Harness", "Providers & Models", "Permissions & Safety", "Vault", "Usage & Budgets", "System & Shortcuts",
+      "General", "Crew & Bots", "Providers & Models", "Permissions & Safety", "Vault", "System & Shortcuts",
     ]);
     for (const [hash, expected] of [
       ["#/settings/appearance", { name: "settings", section: "general" }], ["#/settings/chat", { name: "settings", section: "general" }],
+      ["#/settings/harness", { name: "settings", section: "providers" }],
       ["#/settings/git", { name: "settings", section: "providers", tab: "git-prs" }], ["#/settings/source-control?tab=worktrees", { name: "settings", section: "providers", tab: "worktrees" }],
       ["#/settings/diffs/constructor", { name: "settings", section: "providers", tab: "git-prs", row: "constructor" }],
       ["#/settings/privacy", { name: "settings", section: "secrets" }], ["#/settings/vault", { name: "settings", section: "secrets" }],
-      ["#/settings/permissions", { name: "settings", section: "safety" }], ["#/settings/usage", { name: "settings", section: "budgets" }],
+      ["#/settings/permissions", { name: "settings", section: "safety" }],
+      ["#/settings/budgets", { name: "usage" }], ["#/settings/usage", { name: "usage" }], ["#/settings/usage-budgets", { name: "usage" }],
       ["#/settings/keybindings", { name: "settings", section: "maintenance" }], ["#/settings/projects", { name: "settings", section: "maintenance" }],
       ["#/settings/account", { name: "settings", section: "maintenance" }], ["#/settings/system", { name: "settings", section: "maintenance" }],
     ] as const) expect(parseRoute(hash)).toEqual(expected);
@@ -111,10 +113,11 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     const f2 = render(<BotFace role="chief_of_staff" />); expect(f2.container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull(); f2.unmount();
   });
 
-  it("updates Dollar Spend Caps, Protected apps, Shortcuts + Scope switcher, and Point & Chat tip", async () => {
+  it("updates Dollar Spend Caps inline on Usage, Protected apps, Shortcuts + Scope switcher, and Point & Chat tip", async () => {
     const user = userEvent.setup();
-    const budgets = render(<SettingsPage section="budgets" onClose={() => undefined} />);
-    expect(await screen.findByRole("progressbar", { name: /Monthly budget usage/ })).toBeVisible();
+    const usageView = render(<UsagePage />);
+    expect(await screen.findByRole("progressbar", { name: /Spend budget usage/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit budget" }));
     await user.type(screen.getByRole("spinbutton", { name: "Daily cap ($)" }), "15"); await user.tab();
     expect(useUi.getState().spendCaps.dailyCapUsd).toBe(15);
     const monthly = screen.getByRole("spinbutton", { name: "Monthly cap ($)" });
@@ -122,10 +125,9 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     expect(useUi.getState().spendCaps.monthlyCapUsd).toBe(120);
     await user.click(screen.getByRole("radio", { name: "90%" }));
     expect(useUi.getState().spendCaps.alertAtPercent).toBe(90);
-    expect(screen.queryByRole("switch", { name: "Pause Crew runs at 100%" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Budgets" })).toBeNull();
     useUi.getState().setPrefs({ spendCaps: { ...useUi.getState().spendCaps, monthlyCapUsd: 1 } });
-    await waitFor(() => expect(monthly).toHaveValue(1)); budgets.unmount();
-    const usageView = render(<UsagePage />); expect(await screen.findByRole("progressbar", { name: /Spend budget usage/ })).toBeVisible(); usageView.unmount();
+    await waitFor(() => expect(monthly).toHaveValue(1)); usageView.unmount();
 
     const safety = render(<SettingsPage section="safety" onClose={() => undefined} />);
     expect(await screen.findByText("Stall & crash-loop protection")).toBeVisible();

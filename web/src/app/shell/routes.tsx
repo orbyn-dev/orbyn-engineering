@@ -270,6 +270,14 @@ function ArchiveRoute() {
   );
 }
 
+function UsageRoute() {
+  const route = useRoute();
+  useEffect(() => {
+    if (/^#\/settings\/(?:budgets|usage|usage-budgets)(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "usage" });
+  }, [route]);
+  return <UsagePage />;
+}
+
 function TasksRoute({ route }: { route: Extract<PageRoute, { name: "tasks" }> }) {
   useEffect(() => {
     if (/^#\/settings\/tasks(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
@@ -295,7 +303,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "issues":
       return <IssuesPage />;
     case "usage":
-      return <UsagePage />;
+      return <UsageRoute />;
     case "welcome":
       return <WelcomePage />;
     case "skills":

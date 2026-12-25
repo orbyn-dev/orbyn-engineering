@@ -25,7 +25,6 @@ export const labels: Record<SettingsSection, string> = {
   providers: "Providers & Models",
   safety: "Permissions & Safety",
   secrets: "Vault",
-  budgets: "Usage & Budgets",
   maintenance: "System & Shortcuts",
 };
 
@@ -36,7 +35,6 @@ const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   providers: ["providers", "models", "engines", "ai", "harness", "orbyn harness", "api key", "openai", "anthropic", "deepseek", "deepseek api", "gemini", "gemini api", "openrouter", "ollama", "local model", "custom endpoint", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
   safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],
   secrets: ["vault", "keychain", "secrets", "secret", "api token", "env secret", "redaction", "masking", "privacy"],
-  budgets: ["usage", "budget", "budgets", "spend", "cost", "caps", "limits"],
   maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses", "shortcut", "shortcuts", "keybindings", "keyboard shortcuts", "projects", "account", "sync"],
 };
 

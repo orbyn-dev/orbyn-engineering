@@ -17,7 +17,6 @@ const ALL_SECTIONS: readonly SettingsSection[] = [
   "providers",
   "safety",
   "secrets",
-  "budgets",
   "maintenance",
 ];
 

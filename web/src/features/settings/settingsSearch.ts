@@ -115,9 +115,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "keywords": "snapshot snap shot screen capture permissions macos tcc"},
   {"id": "safety-protected-apps", "title": "Protected apps blocklist", "section": "safety", "keywords": "excluded apps blocklist password manager keychain"},
   {"id": "safety-guardrails", "title": "Safety guardrails", "section": "safety", "keywords": "wake ceiling stall crash loop panic abort"},
-  {"id": "budgets-daily-cap", "title": "Daily spend cap", "section": "budgets", "keywords": "budget dollars usd limit cost cap spend"},
-  {"id": "budgets-monthly-cap", "title": "Monthly spend cap", "section": "budgets", "keywords": "budget dollars usd limit cost cap spend"},
-  {"id": "budgets-alert-threshold", "title": "Spend alert threshold", "section": "budgets", "keywords": "budget warn alert 80 percent cost"},
   { id: "appearance-panel-animations", title: "Reduce motion", section: "general", keywords: "motion reduce animations panel slide speed" },
   { id: "harness-default-model", title: "Orbyn Harness status", section: "providers", keywords: "orbyn harness built-in rust coding agent default model scope readiness status" },
   { id: "harness-providers", title: "Orbyn Harness API providers", section: "providers", keywords: "orbyn harness api key openai anthropic deepseek api gemini api openrouter ollama local model custom endpoint connect" },
@@ -136,7 +133,7 @@ export function settingSearchId(section: SettingsSection, title: string): string
 
 const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
   general: "general", crew: "crew & bots", providers: "providers & models",
-  safety: "permissions & safety", secrets: "vault", budgets: "usage & budgets", maintenance: "system & shortcuts",
+  safety: "permissions & safety", secrets: "vault", maintenance: "system & shortcuts",
 };
 
 const wordMatches = (text: string, word: string) =>
