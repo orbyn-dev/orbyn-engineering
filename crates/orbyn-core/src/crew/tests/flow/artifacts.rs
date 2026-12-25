@@ -157,7 +157,7 @@ async fn a_checkout_git_cannot_read_answers_why_there_is_no_head() {
     // is on, and the read says why instead of guessing one. The checks are stored, so the bar still answers without it.
     let empty = crate::testing::TempDir::new();
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_runs SET worktree=?2 WHERE task_id=?1",
             rusqlite::params![subject, empty.path().to_string_lossy()],
@@ -652,7 +652,7 @@ async fn artifact_diff_reports_absent_cases_and_truncates_large_diffs() {
 
     // 3. Clearing base_commit reports no_base
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_runs SET base_commit = NULL WHERE task_id = ?1",
             rusqlite::params![subject],

@@ -216,7 +216,7 @@ pub(in crate::crew::tests) async fn fake(setup: &Setup) -> (Arc<Mutex<RemoteStat
                 if s.withdraw_on_read != 0 && s.pull_reads == s.withdraw_on_read {
                     // The person withdraws the check at this exact point of the merge, straight in the store.
                     core.store
-                        .reader()
+                        .writer_for_test()
                         .execute(
                             "UPDATE crew_escape_checks SET state = 'withdrawn' WHERE task_id = ?1",
                             [&task],
@@ -784,10 +784,9 @@ async fn person_comment_admits_a_scoped_fix_through_the_normal_fake_engine() {
     .await;
 }
 
-/// A check row for the task, as a proven check of its own escape (the foreign key to the escape log is off on this connection: the
-/// merge side reads only the check and the task record).
+/// Seed a proven check without a parent escape. Restore foreign keys before returning the writer.
 pub(in crate::crew::tests) fn make_proven_check(s: &Setup, commit: &str) {
-    let conn = s.w.core.store.reader();
+    let conn = s.w.core.store.writer_for_test();
     conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
     conn.execute(
         "INSERT INTO crew_escape_check_tasks (task_id, escape_id, created_unix) VALUES (?1, 'esc_forge', 1)",
@@ -800,6 +799,7 @@ pub(in crate::crew::tests) fn make_proven_check(s: &Setup, commit: &str) {
         rusqlite::params!["f".repeat(40), s.task, commit, "0".repeat(64)],
     )
     .unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
 }
 
 #[tokio::test]

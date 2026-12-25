@@ -71,7 +71,7 @@ async fn resume(w: &World, token: &str, task: &str) -> (Value, bool) {
 fn set_times(w: &World, task: &str, created: i64, updated: i64) {
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET created_at = ?2, updated_at = ?3 WHERE id = ?1",
             rusqlite::params![

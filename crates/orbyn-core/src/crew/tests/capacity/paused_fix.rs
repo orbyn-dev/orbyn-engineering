@@ -80,7 +80,7 @@ fn wait_for_a_person(w: &World, task: &str) {
 fn capacity_frees(w: &World) {
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
         )

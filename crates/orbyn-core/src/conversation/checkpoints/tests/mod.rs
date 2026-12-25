@@ -319,7 +319,7 @@ impl EngineDriver for BreakHandoff {
         _turn: &str,
     ) -> Result<Option<String>> {
         self.store
-            .reader()
+            .writer_for_test()
             .execute(
                 "INSERT INTO thread_events (thread_id, seq, run_id, ts, event)
                  SELECT id, next_seq, NULL, '2026-01-01T00:00:00Z', 'not json'

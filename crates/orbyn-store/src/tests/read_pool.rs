@@ -152,3 +152,24 @@ fn lazy_pool_scales_from_initial_to_max_and_resets_cleanly() {
     assert_eq!(post_reset.len(), READ_POOL_SIZE);
     assert_eq!(f.store.read.live_count(), READ_POOL_SIZE);
 }
+
+#[test]
+fn pooled_readers_reject_writes_before_and_after_reset() {
+    let f = fixture();
+    for reset in [false, true] {
+        if reset {
+            f.store.reset_in_place(&f.path).unwrap();
+        }
+        // Keep all guards alive to exercise both pre-opened and lazy connections.
+        let readers: Vec<_> = (0..READ_POOL_SIZE).map(|_| f.store.reader()).collect();
+        for reader in readers {
+            let error = reader
+                .execute("CREATE TABLE blocked_write (id INTEGER)", [])
+                .unwrap_err();
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ReadOnly)
+            );
+        }
+    }
+}

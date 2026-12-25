@@ -20,6 +20,7 @@ pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
 pub(crate) mod read_pool;
 pub(crate) mod revisions;
+mod security_review;
 pub(crate) mod tool_call_hygiene;
 #[cfg(test)]
 mod tool_call_hygiene_tests;

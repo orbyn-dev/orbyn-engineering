@@ -333,7 +333,7 @@ async fn task_gates_endpoint_returns_provenance_and_withholds_reason_until_final
 
     // Open task: H1 withholds every gate `reason`, while keeping provenance fields.
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_tasks SET state = 'verifying' WHERE id = ?1",
             rusqlite::params![subject],

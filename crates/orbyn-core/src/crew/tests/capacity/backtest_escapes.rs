@@ -63,7 +63,7 @@ fn found_at(rig: &Rig, task: &str, unix: i64) {
     rig.w
         .core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_escapes SET found_unix = ?1 WHERE merge_task_id = ?2",
             rusqlite::params![unix, task],
@@ -383,7 +383,7 @@ async fn an_unreadable_log_is_not_measured_never_partial() {
     rig.w
         .core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(&format!(
             "PRAGMA ignore_check_constraints = ON;
              UPDATE crew_escapes SET state = 'bogus' WHERE merge_task_id = '{}';

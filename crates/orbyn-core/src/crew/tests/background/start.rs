@@ -382,7 +382,7 @@ async fn review_capacity_pauses_a_background_start_and_leaves_nothing_behind() {
     // Once the waiting merges are reviewed, the same press starts the run and the held row reads as started.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
         )
@@ -536,7 +536,7 @@ async fn a_project_that_is_not_trusted_is_refused_and_nothing_is_made() {
     let id = crew(&w).await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE projects SET trusted = 0")
         .unwrap();
     let before = threads(&w);
@@ -637,7 +637,7 @@ async fn the_refusals_that_are_not_low_disk_still_leave_no_run_row() {
     let id = crew(&w).await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE projects SET trusted = 0")
         .unwrap();
     let threads_before = threads(&w);
@@ -809,7 +809,7 @@ async fn a_removed_project_is_refused_and_nothing_is_made() {
     let id = crew(&w).await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE projects SET removed_at = '2026-01-01T00:00:00Z'")
         .unwrap();
     let before = threads(&w);

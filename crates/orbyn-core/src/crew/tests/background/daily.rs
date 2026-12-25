@@ -225,7 +225,7 @@ async fn a_new_event_is_refused_with_the_reset_time_and_never_queued() {
     let (yesterday, _) = local_day_and_reset(OFFSET, crate::util::unix_now() - 86_400).unwrap();
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_background_daily SET day = ?2 WHERE background_id = ?1",
             [&id, &yesterday],
@@ -364,7 +364,7 @@ async fn a_daily_budget_that_cannot_be_read_refuses_the_start_instead_of_allowin
     let id = crew_daily(&w, "Unreadable", 5, 100).await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_background_daily")
         .unwrap();
     let before = threads(&w);
@@ -390,7 +390,7 @@ async fn a_turn_that_cannot_be_counted_stops_the_run_instead_of_letting_it_go_on
     // The write that counts a daily turn fails (it is audited in the same transaction), as under a brief database lock.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_daily_count BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.daily.spend' BEGIN SELECT RAISE(ABORT, 'locked'); END;",
@@ -429,7 +429,7 @@ async fn a_late_turn_that_cannot_be_counted_leaves_the_ended_run_and_its_task_al
     let before = (w.task(&task.id).state, results(&w), run_of(&w, &id));
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER refuse_daily_count BEFORE INSERT ON audit_events
              WHEN NEW.action = 'crew.background.daily.spend' BEGIN SELECT RAISE(ABORT, 'locked'); END;",

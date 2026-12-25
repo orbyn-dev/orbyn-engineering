@@ -437,7 +437,7 @@ async fn a_task_without_a_checkout_or_without_a_key_is_a_plain_error() {
     // No key: rows cannot be taken away through the store, so one is taken away behind its back.
     let dir = checkout(&w, "keyless");
     let keyless = task_in(&w.core, &dir, &["exit 0"], "stopped").await;
-    let removed = w.core.store.reader().execute(
+    let removed = w.core.store.writer_for_test().execute(
         "DELETE FROM crew_answer_keys WHERE task_id = ?1",
         [&keyless],
     );

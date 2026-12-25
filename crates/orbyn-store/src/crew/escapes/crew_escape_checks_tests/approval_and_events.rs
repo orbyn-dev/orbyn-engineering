@@ -132,7 +132,7 @@ fn the_tick_finds_writing_checks_with_no_task_and_withdrawn_checks_still_queued(
     let (_dir, store, _task, id2) = confirmed();
     let task2 = format!("sha256:{:064x}", 0xbb);
     store
-        .reader()
+        .writer()
         .execute(
             "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES (?1, 'crew-1', 'run-bb', 't', 't')",
             [&task2],
@@ -234,7 +234,7 @@ fn a_withdraw_is_refused_while_the_merge_lands_and_nothing_changes() {
     let (_dir, store, _task, id) = confirmed();
     let task2 = format!("sha256:{:064x}", 0xcc);
     store
-        .reader()
+        .writer()
         .execute(
             "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES (?1, 'crew-1', 'run-cc', 't', 't')",
             [&task2],

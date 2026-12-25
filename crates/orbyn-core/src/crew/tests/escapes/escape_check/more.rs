@@ -254,7 +254,7 @@ async fn a_failed_check_is_not_queueable_and_an_unreadable_one_fails_closed() {
     // A check row that cannot be read refuses, with a plain reason, and nothing is queued.
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE crew_escape_checks SET proof = '{\"x\":1}'")
         .unwrap();
     for answer in r.queue_attempts(&task).await {
@@ -485,7 +485,7 @@ async fn a_recorded_task_fails_closed_when_the_record_cannot_be_read() {
     assert_eq!(r.finish().await, EscapeCheckState::Proven);
     r.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("ALTER TABLE crew_escape_check_tasks RENAME TO crew_escape_check_tasks_gone")
         .unwrap();
     for answer in r.queue_attempts(&task).await {
