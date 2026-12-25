@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { readAssignments } from "../../../api/planAssignments";
+import { readAssignments } from "../../../api/endpoints/threads";
 import { blockedHelp, dependencyLabel, ready } from "../../../lib/sessionPlanSteps";
 import type { StepWatch } from "../../../generated/StepWatch";
 import { ApiFailure } from "../../../api/client";

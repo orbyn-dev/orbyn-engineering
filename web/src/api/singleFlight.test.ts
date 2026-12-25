@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { JOIN_WINDOW_MS, resetSharedReadsForTests } from "./singleFlight";
+import { forgetSharedReads, JOIN_WINDOW_MS } from "./singleFlight";
 import { holdFetch } from "./tests/test-support";
 
 // Flush pending microtasks without waiting on a real timer.
@@ -11,7 +11,7 @@ const tick = async () => {
 const shared = <T>(url: string, signal?: AbortSignal) =>
   request<T>("GET", url, undefined, signal, { share: true });
 
-beforeEach(resetSharedReadsForTests);
+beforeEach(forgetSharedReads);
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

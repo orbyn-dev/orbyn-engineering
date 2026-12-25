@@ -9,6 +9,7 @@ import type { ResolvedThreadPath } from "../../generated/ResolvedThreadPath";
 import type { ResolveThreadPath } from "../../generated/ResolveThreadPath";
 import type { RetryPreparation } from "../../generated/RetryPreparation";
 import type { RewindResult } from "../../generated/RewindResult";
+import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { StartRun } from "../../generated/StartRun";
 import type { SteerResult } from "../../generated/SteerResult";
 import type { SwitchBranch } from "../../generated/SwitchBranch";
@@ -271,6 +272,10 @@ export const threadEndpoints = {
   restoreWorkspace: (threadId: string, runId: string, point: RestorePoint) =>
     request<void>("POST", `/api/threads/${q(threadId)}/restore`, { run_id: runId, point }),
 };
+
+export function readAssignments(threadId: string, signal?: AbortSignal) {
+  return request<SessionPlanAssignment[]>("GET", `/api/threads/${q(threadId)}/session-plan/assignments`, undefined, signal);
+}
 
 export type ThreadBotsSummaryResult =
   | { status: "ok"; threads: Record<string, ThreadBotsResponse> }

@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
-import * as assignments from "../../../api/planAssignments";
+import * as assignments from "../../../api/endpoints/threads";
 import { dataChanged } from "../../../api/shell";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { startDataRefresh } from "../../../lib/dataRefresh";

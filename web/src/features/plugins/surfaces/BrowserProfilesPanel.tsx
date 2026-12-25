@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { listBrowserProfiles } from "../../../api/endpoints/plugins";
 import type { BrowserProfile } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -11,7 +12,6 @@ import {
   clearBrowserProfile,
   createBrowserProfile,
   deleteBrowserProfile,
-  listBrowserProfiles,
   renameBrowserProfile,
 } from "../api";
 
