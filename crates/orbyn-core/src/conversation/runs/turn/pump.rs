@@ -255,8 +255,8 @@ impl RunManager {
                                     tool_heartbeat.as_mut(),
                                     tool_deadline.as_mut(),
                                 );
-                                if let Some(core) = state.crew.clone() {
-                                    state.native_reads.observe(&event, own_turn, &core, &scope.run_id, thread);
+                                if let Some(core) = &state.crew {
+                                    state.native_reads.observe(&event, own_turn, core, &scope.run_id, thread);
                                 }
                                 if let Some(outcome) = state.handle_agui_event(self, thread, scope, event, own_turn) {
                                     break outcome;
