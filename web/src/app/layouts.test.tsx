@@ -353,7 +353,7 @@ describe("the phone's panel button", () => {
 
     const ctxTab = /\.ctx-tab\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(ctxTab).toMatch(/gap:\s*3px;/);
-    expect(ctxTab).toMatch(/flex:\s*0 1 148px;/);
+    expect(ctxTab).toMatch(/flex:\s*0 0 auto;/);
     expect(ctxTab).toMatch(/min-width:\s*90px;/);
     expect(ctxTab).toMatch(/max-width:\s*176px;/);
     expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);

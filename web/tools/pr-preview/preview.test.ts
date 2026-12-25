@@ -168,7 +168,7 @@ describe("the catalog", () => {
       expect(frame?.steps).toContainEqual(expect.objectContaining({ do: "fill", label: "Edit crates/orbyn-core/src/approvals.rs" }));
       expect(frame?.steps?.at(-1)).toEqual({ do: "resizePanel", width });
     }
-    for (const [id, name] of [["more", "More tabs"], ["add", "Open a tab"]]) {
+    for (const [id, name] of [["more", "Open a tab"], ["add", "Open a tab"]]) {
       const steps = catalog[`panel-workflow-${id}`]?.steps ?? [];
       expect(steps.slice(0, -1)).toEqual(catalog["panel-workflow-380"]?.steps);
       expect(steps.at(-1)).toMatchObject({ do: "click", role: "button", name });
