@@ -79,24 +79,6 @@ pub(super) fn merge(current: &mut Map<String, Value>, patch: &Map<String, Value>
     Ok(())
 }
 
-enum Policy {
-    Inherit,
-    Explicit(Option<i64>),
-}
-
-fn policy(value: &Value) -> Result<Policy> {
-    validate(value)?;
-    Ok(match value.get("mode").and_then(Value::as_str) {
-        Some("off") => Policy::Explicit(None),
-        Some("custom") => Policy::Explicit(
-            value
-                .pointer("/rules/settled_after_days")
-                .and_then(Value::as_i64),
-        ),
-        _ => Policy::Inherit,
-    })
-}
-
 /// The same snapshot-current precedence owns runtime cleanup and Custom capture.
 fn effective_age(snapshot: &SettingsSnapshot, project: Option<&str>) -> Result<Option<i64>> {
     let environment: Value = snapshot
@@ -111,9 +93,9 @@ fn effective_age(snapshot: &SettingsSnapshot, project: Option<&str>) -> Result<O
         .map(|value| serde_json::from_str(value))
         .transpose()?
         .unwrap_or_else(|| json!({}));
-    let inherited = match policy(&environment)? {
-        Policy::Explicit(days) => days,
-        Policy::Inherit => legacy
+    let inherited = match explicit_days(&environment, "settled_after_days")? {
+        Some(days) => days,
+        None => legacy
             .get("worktree_settled_after_days")
             .and_then(Value::as_i64)
             .filter(|days| (0..=3650).contains(days)),
@@ -122,9 +104,9 @@ fn effective_age(snapshot: &SettingsSnapshot, project: Option<&str>) -> Result<O
         .and_then(|id| snapshot.overrides.get(id))
         .and_then(|values| values.get("worktree_cleanup"));
     match local {
-        Some(value) => match policy(&serde_json::from_str(value)?)? {
-            Policy::Explicit(days) => Ok(days),
-            Policy::Inherit => Ok(inherited),
+        Some(value) => match explicit_days(&serde_json::from_str(value)?, "settled_after_days")? {
+            Some(days) => Ok(days),
+            None => Ok(inherited),
         },
         None => Ok(inherited),
     }
@@ -308,7 +290,7 @@ mod tests {
             json!({"mode":"custom","rules":null}),
             json!({"mode":"custom","rules":{"settled_after_days":"0"}}),
         ] {
-            assert!(policy(&value).is_err());
+            assert!(explicit_days(&value, "settled_after_days").is_err());
         }
         let mut current = json!({"mode":"custom","future":7,"rules":{"future_rule":8}})
             .as_object()
