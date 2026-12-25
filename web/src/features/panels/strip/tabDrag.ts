@@ -121,9 +121,9 @@ export function useTabDrag({
       const last = held.metrics[held.metrics.length - 1];
       const lastRight = last ? last.left + last.width : 0;
       const insertLeft =
-        to >= latest.current.shown.length - 1 || gap >= held.metrics.length
+        gap >= held.metrics.length
           ? lastRight
-          : (held.metrics[to]?.left ?? lastRight);
+          : (held.metrics[gap]?.left ?? lastRight);
       setDrag({
         id: held.id,
         from: held.from,

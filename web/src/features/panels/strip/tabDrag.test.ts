@@ -87,6 +87,12 @@ describe("where a dragged tab lands", () => {
       expect(screen.getByTestId("drag-state")).toHaveTextContent("activity:1->2:w=140:ins=334");
       fireEvent.pointerUp(window, { pointerId: 2, clientX: listLeft + 350, clientY: 15 });
       expect(onMove).toHaveBeenCalledWith("activity", 2);
+
+      // Dragging tab 0 ("diff") right past tab 1's center (172) into gap=2 (to=1) puts insertLeft at metrics[2].left (244).
+      fireEvent.pointerDown(screen.getByRole("tab", { name: "diff" }), { button: 0, pointerId: 4, clientX: listLeft + 50, clientY: 15 });
+      fireEvent.pointerMove(window, { pointerId: 4, clientX: listLeft + 210, clientY: 15 });
+      expect(screen.getByTestId("drag-state")).toHaveTextContent("diff:0->1:w=100:ins=244");
+      fireEvent.pointerUp(window, { pointerId: 4, clientX: listLeft + 210, clientY: 15 });
     } finally {
       spy.mockRestore();
     }

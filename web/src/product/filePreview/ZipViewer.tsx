@@ -1,5 +1,5 @@
 import { ChevronRight, Download, File, Folder } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { useUi } from "../state/ui";
@@ -116,6 +116,8 @@ export function ZipViewer({
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [view, setView] = useState<EntryView>({ status: "idle" });
   const [mode, setMode] = useState<"preview" | "source">("source");
+  const openSeq = useRef(0);
+  useEffect(() => () => { openSeq.current += 1; }, [threadId, path, repoId]);
   const pushToast = useUi((state) => state.pushToast);
   const read = archive.data?.read;
   const tree = useMemo(() => (read?.ok ? buildZipTree(read.entries) : []), [read]);
@@ -131,13 +133,16 @@ export function ZipViewer({
 
   const openEntry = async (entry: ZipEntry) => {
     if (!archive.data) return;
+    const seq = ++openSeq.current;
     setView({ status: "loading", entry });
     setMode(previewKind(entry.path) ? "preview" : "source");
     try {
       const bytes = await readEntryBytes(archive.data.bytes, entry);
+      if (openSeq.current !== seq) return;
       const binary = looksBinary(bytes);
       setView({ status: "ready", entry, binary, text: binary ? "" : decodeEntryText(bytes), bytes });
     } catch (failure) {
+      if (openSeq.current !== seq) return;
       setView({
         status: "error",
         entry,

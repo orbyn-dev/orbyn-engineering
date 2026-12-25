@@ -2,6 +2,8 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Viewer } from "../files/FileViewer";
+import { applyTabIndent } from "./CodeEditor";
+import { EditorLoading } from "./EditorShell";
 import { useEditorSessions } from "./editorSessions";
 import { useWorkspace } from "../../../product/state/workspace";
 import { mib } from "./LargeFile";
@@ -380,4 +382,16 @@ it("editor-large: an open in full that fails is shown with the reason and can be
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue(CSV);
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("applyTabIndent indents and outdents line 1 when start === 0 and value begins with a newline", () => {
+  expect(applyTabIndent("\nabc", 0, 1, false)).toEqual({ next: "  \nabc", start: 2, end: 3 });
+  expect(applyTabIndent("\nabc", 0, 4, false)).toEqual({ next: "  \n  abc", start: 2, end: 8 });
+  expect(applyTabIndent("  \n  abc", 0, 8, true)).toEqual({ next: "\nabc", start: 0, end: 4 });
+});
+
+it("EditorLoading disables Find and Go to line buttons while loading", () => {
+  render(<EditorLoading path="src/app.ts" />);
+  expect(screen.getByRole("button", { name: /^Find/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Go to line/ })).toBeDisabled();
 });

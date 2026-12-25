@@ -1,9 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ZipViewer } from "../../../product/filePreview/ZipViewer";
 import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
 import { METHOD_DEFLATED, METHOD_STORED } from "../../../product/filePreview/zipArchive";
+import * as zipArchive from "../../../product/filePreview/zipArchive";
 import { Markdown } from "../../content";
 
 afterEach(() => vi.restoreAllMocks());
@@ -161,4 +162,32 @@ it("reads the archive through the raw route, which carries the token", async () 
   expect(url.searchParams.get("path")).toBe("a folder/bundle.zip");
   expect(url.searchParams.get("token")).toBe("secret");
   sessionStorage.clear();
+});
+
+it("ignores a slow earlier zip entry read when the user switches to another entry", async () => {
+  const archive = buildZipArchive([
+    { name: "slow.txt", data: Buffer.from("slow content"), method: METHOD_STORED },
+    { name: "fast.txt", data: Buffer.from("fast content"), method: METHOD_STORED },
+  ]);
+  stubArchive(archive);
+  let resolveSlow!: (bytes: Uint8Array<ArrayBuffer>) => void;
+  const realRead = zipArchive.readEntryBytes;
+  vi.spyOn(zipArchive, "readEntryBytes").mockImplementation((bytes, entry) => {
+    if (entry.path === "slow.txt") {
+      return new Promise<Uint8Array<ArrayBuffer>>((resolve) => { resolveSlow = resolve; });
+    }
+    return realRead(bytes, entry);
+  });
+  const user = userEvent.setup();
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(text) => <Markdown text={text} />} />);
+  await user.click(await screen.findByRole("button", { name: /slow\.txt/ }));
+  await user.click(screen.getByRole("button", { name: /fast\.txt/ }));
+  expect(await screen.findByText("fast content")).toBeVisible();
+
+  await act(async () => {
+    resolveSlow(new TextEncoder().encode("slow content"));
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+  });
+  expect(screen.getByText("fast content")).toBeVisible();
+  expect(screen.queryByText("slow content")).toBeNull();
 });

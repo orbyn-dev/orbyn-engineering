@@ -42,6 +42,7 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [newest, setNewest] = useState<CommandBlock[]>([]);
   const [earlier, setEarlier] = useState<CommandBlock[]>([]);
+  const [earlierError, setEarlierError] = useState(false);
   const [before, setBefore] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -58,6 +59,7 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
     if (lastCleared.current === cleared) return;
     lastCleared.current = cleared;
     setEarlier([]);
+    setEarlierError(false);
     setBefore(null);
     setTopRead((value) => value + 1);
   }, [cleared]);
@@ -112,12 +114,13 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   const showEarlier = useCallback(async () => {
     if (paging.current || before === null) return;
     paging.current = true;
+    setEarlierError(false);
     try {
       const answer = await api.list(terminal, { before }, new AbortController().signal);
       setEarlier((old) => [...answer.blocks, ...old]);
       setBefore(answer.next_before);
     } catch {
-      setLoad({ status: "error" });
+      setEarlierError(true);
     } finally {
       paging.current = false;
     }
@@ -160,9 +163,12 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   return (
     <div className="cb-list" role="group" aria-label="Command blocks">
       {before === null ? null : (
-        <Button small tone="quiet" onClick={() => void showEarlier()}>
-          Show earlier commands
-        </Button>
+        <>
+          <Button small tone="quiet" onClick={() => void showEarlier()}>
+            Show earlier commands
+          </Button>
+          {earlierError ? <span className="field-error" role="alert">Couldn’t load earlier commands.</span> : null}
+        </>
       )}
       {blocks.map((block) =>
         isRunning(block) && block.fullscreen ? (

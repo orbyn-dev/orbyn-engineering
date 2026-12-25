@@ -221,7 +221,7 @@ export function FileBody({
               {error}
             </p>
           ) : null}
-          <Button small disabled={saving || text === file.content} onClick={() => void save()}>
+          <Button small disabled={saving || !modified} onClick={() => void save()}>
             Save
           </Button>
         </div>
