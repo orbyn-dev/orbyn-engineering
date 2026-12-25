@@ -199,7 +199,7 @@ describe("the sidebar command", () => {
     expect(useSidebarDrawer.getState().open).toBe(true);
   });
 
-  it("leaves the empty-home sheet closed before there are any projects", () => {
+  it("opens the phone's sidebar sheet on empty home before there are any projects", () => {
     setViewportWidth(390);
     useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
     expect(runShellCommand("sidebar.toggle", route("#/"))).toBe(true);

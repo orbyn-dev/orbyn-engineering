@@ -136,7 +136,12 @@ function IssuesList({ trackers, place, wide, detail }: {
   };
   const filtered = query.text !== "" || query.labels.length > 0 || query.assignee !== "any";
   const who = query.tracker !== null ? trackerName(query.tracker) : connected.length === 1 ? trackerName(connected[0]!.tracker) : "the tracker";
-  const where = picked?.connected && picked.scope ? `${picked.scope} on ${trackerName(picked.tracker)}` : connected.length === 1 ? `${connected[0]!.scope ?? ""} on ${trackerName(connected[0]!.tracker)}` : "your trackers";
+  const targetTracker = picked?.connected ? picked : connected.length === 1 ? connected[0]! : null;
+  const where = targetTracker
+    ? targetTracker.scope
+      ? `${targetTracker.scope} on ${trackerName(targetTracker.tracker)}`
+      : trackerName(targetTracker.tracker)
+    : "your trackers";
   const failure = read.status === "error" && !read.data;
   const failed = read.data?.failed ?? [];
   // The trackers the query asks: the picked one, or every connected tracker. The whole list failed only when all of them

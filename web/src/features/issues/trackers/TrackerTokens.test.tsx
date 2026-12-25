@@ -443,3 +443,20 @@ it("Retry on a connection that is not working reads the trackers again and write
   await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
   expect(mock.writes).toEqual([]);
 });
+
+it("Enter with an invalid Linear team key does not wipe the token or save", async () => {
+  const mock = createIssuesMock({ trackers: none });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueTrackersSettings />);
+  await table();
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  const dialog = await screen.findByRole("dialog");
+  const tokenInput = within(dialog).getByLabelText("API token") as HTMLInputElement;
+  const teamInput = within(dialog).getByLabelText("Team key");
+  await user.type(tokenInput, TOKEN);
+  await user.type(teamInput, "bad-key!{Enter}");
+  expect(within(dialog).getByRole("button", { name: "Save token" })).toBeDisabled();
+  expect(mock.writes).toEqual([]);
+  expect(tokenInput.value).toBe(TOKEN);
+});
