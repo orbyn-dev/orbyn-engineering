@@ -4,9 +4,10 @@ use std::sync::Arc;
 use orbyn_contracts::{
     ActionKind, AutopilotSecondEngineNotice, AutopilotSecondEngineNotices, ModelSelection,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::agents::driver::ApprovalSpec;
+use crate::crew::tests::autopilot::approvals::one_event_body;
 use crate::crew::tests::autopilot::support::{events, request, words};
 use crate::crew::tests::support::harness::{
     ApprovalTurn, KEY_MARKER, Turn, World, brief, key, world_tiered,
@@ -31,14 +32,6 @@ fn short_spec() -> ApprovalSpec {
         max_reported_tokens: 2048,
         estimated_spend_stop_usd: 0.05,
     }
-}
-
-/// The body of the one event of `kind` the task recorded: the read filters by kind, so a test asserts a
-/// single row instead of reading a place in the list.
-fn one_event_body(w: &World, task: &str, kind: &str) -> Value {
-    let rows = events(w, task, kind);
-    assert_eq!(rows.len(), 1, "one {kind} event: {rows:?}");
-    rows.into_iter().next().unwrap().body
 }
 
 /// The approval spec the engine was handed for the task's request, found by engine id: a request asks

@@ -34,7 +34,7 @@ fn delivered_to<'a>(sent: &'a Value, to: &str) -> &'a Value {
 #[tokio::test]
 async fn a_flood_of_held_messages_costs_no_prompt() {
     let d = duo().await;
-    let (wa, wb) = (d.w.worker(&d.a), d.w.worker(&d.b));
+    let wb = d.w.worker(&d.b);
     // A holds 14 messages for the lead (idle); the lead holds 14 for B (its engine takes no input).
     // (The lead's own calls would collect what is held for it, so its messages go first.)
     for n in 0..14 {
@@ -85,7 +85,7 @@ async fn a_flood_of_held_messages_costs_no_prompt() {
     assert!((1..14).contains(&left), "the rest stay held: {left}");
 
     // Queuing a retry preserves the person's prompt and acknowledges no held messages.
-    let (task, _) = (d.w.task(&d.b), ());
+    let task = d.w.task(&d.b);
     d.w.core.send_to_worker(&task, "retry now").unwrap();
     let queued = d.queued(&wb);
     assert_eq!(queued, ["retry now"], "the retry is the one prompt queued");
@@ -139,7 +139,6 @@ async fn a_flood_of_held_messages_costs_no_prompt() {
         (1..before_launch).contains(&held(&d.mb)),
         "the rest stay pending"
     );
-    let _ = wa;
 }
 
 /// Stale board writes are not stored, so they cost no post; the lead is told of a conflict once
