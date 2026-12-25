@@ -83,7 +83,11 @@ export function DiffViewerPane({
   const diffWrapLines = useUi((state) => state.diffWrapLines);
   const setPrefs = useUi((state) => state.setPrefs);
 
-  const [loadFull, setLoadFull] = useState(false);
+  // A refresh can replace a patch at the same path. Guard the first render of the replacement, too.
+  const [expanded, setExpanded] = useState<{ session: CodeSession; scope: DiffScope; diff: FileDiff } | null>(null);
+  const loadFull = expanded?.session === session && expanded.scope === diffScope
+    && expanded.diff.path === diff.path && expanded.diff.repo_id === diff.repo_id && expanded.diff.patch === diff.patch;
+  const showFull = () => setExpanded({ session, scope: diffScope, diff });
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [undoEntry, setUndoEntry] = useState<{ path: string; before: string; revision: string } | null>(null);
@@ -95,7 +99,10 @@ export function DiffViewerPane({
   useEffect(() => () => clearTimeout(undoTimerRef.current), []);
 
   useEffect(() => {
-    setLoadFull(false);
+    if (expanded && !loadFull) setExpanded(null);
+  }, [expanded, loadFull]);
+
+  useEffect(() => {
     setActionError("");
   }, [diff.path, diffScope]);
 
@@ -428,7 +435,7 @@ export function DiffViewerPane({
             Large diff ({formatByteSize(stats.bytes)}
             {stats.exceedsLines ? `, >${LARGE_DIFF_LINES.toLocaleString("en-US")} lines` : `, ${stats.lines.toLocaleString("en-US")} lines`}) — showing preview. Load full diff to inspect all lines or revert/unstage individual hunks.
           </span>
-          <Button small tone="quiet" onClick={() => setLoadFull(true)}>
+          <Button small tone="quiet" onClick={showFull}>
             Load full diff
           </Button>
         </div>
@@ -487,7 +494,7 @@ export function DiffViewerPane({
               current={null}
               full={loadFull}
               split={splitAllowed}
-              onShowAll={() => setLoadFull(true)}
+              onShowAll={showFull}
               actions={patchActions}
               staging={diffScope === "worktree" ? diff.hunk_staging : undefined}
               narrow={paneWidth > 0 && paneWidth < 460}

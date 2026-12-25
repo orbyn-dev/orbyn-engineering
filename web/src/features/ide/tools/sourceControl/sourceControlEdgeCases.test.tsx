@@ -8,6 +8,7 @@ import { startDataRefresh } from "../../../../lib/dataRefresh";
 import { useUi } from "../../../../product/state/ui";
 import { Workbench } from "../../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../../session/codeSession";
+import { DiffViewerPane, LARGE_DIFF_BYTES } from "./DiffViewerPane";
 import { sourceControlApi } from "./sourceControlApi";
 
 const apiMocks = vi.hoisted(() => ({
@@ -114,6 +115,22 @@ afterEach(() => {
 });
 
 describe("SourceControl Round-2 hardening regressions", () => {
+  it("requires a fresh opt-in when the patch changes at the same path", () => {
+    const session = sessionFor({ projectId: `scm-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    const view = (suffix: string) => (
+      <DiffViewerPane session={session} diff={makeDiff("src/a.ts", { patch: `${SAMPLE_PATCH}\n+${"x".repeat(LARGE_DIFF_BYTES)}${suffix}\n` })}
+        diffScope="worktree" otherScopeAvailable={false} locked={false} browserReadOnly={false}
+        onSelectScope={vi.fn()} onAfterMutation={vi.fn()} onJumpToLine={vi.fn()} onOpenFile={vi.fn()} onClose={vi.fn()} />
+    );
+    const { rerender } = render(view("first"));
+    fireEvent.click(screen.getByText("Load full diff"));
+    rerender(view("first"));
+    expect(screen.queryByText("Load full diff")).toBeNull();
+    rerender(view("second"));
+    expect(screen.getByText("Load full diff")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Revert hunk" })).toBeNull();
+  });
+
   it("preserves stageAll action errors across partial bumpSessionVersion and live explorer refreshes", async () => {
     const projectId = `err-keep-${++seq}`;
     const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });

@@ -117,6 +117,32 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     health.assertNoPageErrors();
   });
 
+  test("Source Control windows 12,000 additions and reaches the last line", async ({ page }) => {
+    const health = attachPageHealth(page);
+    const body = Array.from({ length: 12_000 }, (_, i) => `+const line_${i} = "${"x".repeat(45)}";`).join("\n");
+    const patch = `diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,12000 @@\n-previous\n${body}\n`;
+    await page.route("**/worktrees/*/diff?*", async (route) => {
+      const response = await route.fetch();
+      const entries = (await response.json()) as Array<{ path: string }>;
+      const json = entries.map((entry) => entry.path === "README.md" ? { ...entry, patch, additions: 12_000, deletions: 1 } : entry);
+      await route.fulfill({ response, json });
+    });
+    await bootMockApp(page, { to: "/?mock=1#/threads/t-done" });
+    await enterAppCodeWorkspace(page);
+    const code = codeRegion(page);
+    await code.getByRole("button", { name: "Source Control", exact: true }).click();
+    await code.locator('button.ide-scm-file-row[title="README.md"]').click();
+    const pane = code.locator(".ide-diff-pane");
+    await pane.getByRole("button", { name: "Load full diff" }).click();
+    const scroller = pane.locator(".ide-diff-scroll");
+    await expect(scroller.locator('[data-spacer="bottom"]')).toHaveCount(1);
+    expect(await scroller.locator(".l").count()).toBeLessThan(150);
+    await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(scroller.getByText("line_11999", { exact: false })).toBeInViewport();
+    expect(await scroller.locator(".l").count()).toBeLessThan(150);
+    health.assertNoPageErrors();
+  });
+
   test("Terminal drawer has crisp 36px tab strip, zero <select>, Dark/Light theming, and clean resize/maximize", async ({
     page,
   }) => {
