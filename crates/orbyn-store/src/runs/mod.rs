@@ -27,7 +27,7 @@ pub use harness_receipts::{
 pub use lifecycle::Admission;
 pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_state};
 pub use recovery::Recovery;
-pub use usage::CumulativeTokens;
+pub use usage::{CumulativeTokens, RunUsageUpdate};
 pub use usage_ledger::{NewUsageRequest, RunUsageContext, StoredUsageRequest};
 pub use usage_query::UsageRequestsIter;
 pub use usage_retention::{MAX_USAGE_REQUEST_ROWS, USAGE_REQUEST_RETENTION_DAYS};

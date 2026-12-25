@@ -180,29 +180,7 @@ impl RequestUsage {
         self.aggregate(inserted, pending.row.session.clone(), &pending.tokens)
     }
 
-    /// Standalone ledger path for compaction and totals that must leave the
-    /// last context gauge intact.
-    pub(super) fn record(
-        &mut self,
-        runs: &RunManager,
-        thread: &Thread,
-        scope: &RunScope,
-        usage: &ThreadUsage,
-        activity: &str,
-    ) -> Option<ThreadUsage> {
-        let pending = self.prepare(runs, thread, scope, usage, activity);
-        let inserted = pending.as_ref().and_then(|p| {
-            runs.store
-                .record_usage_request(&p.row)
-                .map_err(|error| {
-                    tracing::debug!(%error,"could not record request usage");
-                })
-                .ok()
-        });
-        self.finish_request(pending.as_ref(), inserted)
-    }
-
-    /// Stage the running total until SQLite confirms the ledger and event committed.
+    /// Stage the running total until SQLite confirms that every part of the reading committed.
     pub(super) fn record_stream(
         &mut self,
         runs: &RunManager,
@@ -210,16 +188,31 @@ impl RequestUsage {
         scope: &RunScope,
         usage: &ThreadUsage,
         activity: &str,
+        gauge: Option<&ThreadUsage>,
     ) -> Result<()> {
+        use crate::store::RunUsageUpdate;
+        use std::borrow::Cow;
+
+        let was_replay = self.replay_only();
         let mut next = self.clone();
         let pending = next.prepare(runs, thread, scope, usage, activity);
         runs.store.record_stream_usage(
             &scope.run_id,
             pending.as_ref().map(|p| &p.row),
-            usage,
+            gauge,
             |inserted| {
                 let summary = next.finish_request(pending.as_ref(), inserted);
-                (next.replay_only(), summary)
+                if next.replay_only() {
+                    // Context can arrive before a replay is identified. Only clear that
+                    // provisional reading, never a billable total already on the run.
+                    if !was_replay && gauge.is_none() {
+                        return RunUsageUpdate::ClearIf(|stored| {
+                            crate::agents::usage::provider_usage::is_context_reading(&stored.raw)
+                        });
+                    }
+                    return RunUsageUpdate::Keep;
+                }
+                RunUsageUpdate::Set(summary.map_or(Cow::Borrowed(usage), Cow::Owned))
             },
         )?;
         *self = next;

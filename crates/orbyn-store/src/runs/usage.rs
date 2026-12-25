@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::ThreadUsage;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 use super::lifecycle::guard_active;
@@ -17,6 +17,31 @@ pub struct CumulativeTokens {
     pub tokens_out: Option<u64>,
     pub tokens_cached: Option<u64>,
     pub tokens_total: Option<u64>,
+}
+
+/// How one stream reading affects the billable total, independently of the live gauge.
+pub enum RunUsageUpdate<'a> {
+    Keep,
+    Set(std::borrow::Cow<'a, ThreadUsage>),
+    /// A replay can invalidate an earlier, provisional context reading.
+    ClearIf(fn(&ThreadUsage) -> bool),
+}
+
+fn clear_run_usage_if(
+    tx: &Transaction<'_>,
+    run_id: &str,
+    matches: impl FnOnce(&ThreadUsage) -> bool,
+) -> Result<()> {
+    let text: Option<String> = tx
+        .prepare_cached("SELECT usage FROM runs WHERE id = ?1")?
+        .query_row([run_id], |row| row.get(0))?;
+    if let Some(text) = text
+        && matches(&serde_json::from_str(&text)?)
+    {
+        tx.prepare_cached("UPDATE runs SET usage = NULL WHERE id = ?1")?
+            .execute([run_id])?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -47,40 +72,43 @@ impl Store {
         })
     }
 
-    /// Commit an optional provider request, live gauge, run total and the
-    /// corresponding event together. The pure summary callback receives the
-    /// ledger deduplication result. A replay leaves the run total untouched.
-    pub fn record_stream_usage(
+    /// Apply a provider request and its deduplicated run total under one ownership check.
+    /// A supplied gauge also updates the thread and publishes a matching event. Billing-only
+    /// readings leave the previous gauge and the thread event stream alone.
+    pub fn record_stream_usage<'a>(
         &self,
         run_id: &str,
         request: Option<&crate::NewUsageRequest>,
-        usage: &ThreadUsage,
-        summarize: impl FnOnce(Option<bool>) -> (bool, Option<ThreadUsage>),
+        gauge: Option<&ThreadUsage>,
+        summarize: impl FnOnce(Option<bool>) -> RunUsageUpdate<'a>,
     ) -> Result<()> {
         self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             let inserted = request
                 .map(|row| self.insert_usage_request(tx, row))
                 .transpose()?;
-            let (replay, summary) = summarize(inserted);
-            let text = serde_json::to_string(usage)?;
-            tx.prepare_cached("UPDATE threads SET usage = ?2 WHERE id = ?1")?
-                .execute(params![guard.thread_id, text])?;
-            if !replay {
-                let summary = summary.as_ref().map(serde_json::to_string).transpose()?;
-                tx.prepare_cached("UPDATE runs SET usage = ?2 WHERE id = ?1")?
-                    .execute(params![run_id, summary.as_deref().unwrap_or(&text)])?;
+            match summarize(inserted) {
+                RunUsageUpdate::Keep => {}
+                RunUsageUpdate::Set(total) => {
+                    tx.prepare_cached("UPDATE runs SET usage = ?2 WHERE id = ?1")?
+                        .execute(params![run_id, serde_json::to_string(total.as_ref())?])?;
+                }
+                RunUsageUpdate::ClearIf(matches) => clear_run_usage_if(tx, run_id, matches)?,
             }
-            crate::insert_event(
-                tx,
-                appended,
-                &guard.thread_id,
-                Some(run_id),
-                &orbyn_contracts::AgUiEvent::Custom {
-                    name: "usage".into(),
-                    value: serde_json::to_value(usage)?,
-                },
-            )?;
+            if let Some(gauge) = gauge {
+                tx.prepare_cached("UPDATE threads SET usage = ?2 WHERE id = ?1")?
+                    .execute(params![guard.thread_id, serde_json::to_string(gauge)?])?;
+                crate::insert_event(
+                    tx,
+                    appended,
+                    &guard.thread_id,
+                    Some(run_id),
+                    &orbyn_contracts::AgUiEvent::Custom {
+                        name: "usage".into(),
+                        value: serde_json::to_value(gauge)?,
+                    },
+                )?;
+            }
             Ok(())
         })
     }
@@ -93,16 +121,7 @@ impl Store {
     ) -> Result<()> {
         self.commit(|tx, _| {
             guard_active(tx, &self.epoch, run_id)?;
-            let text: Option<String> =
-                tx.query_row("SELECT usage FROM runs WHERE id = ?1", [run_id], |row| {
-                    row.get(0)
-                })?;
-            if let Some(text) = text
-                && matches(&serde_json::from_str(&text)?)
-            {
-                tx.execute("UPDATE runs SET usage = NULL WHERE id = ?1", [run_id])?;
-            }
-            Ok(())
+            clear_run_usage_if(tx, run_id, matches)
         })
     }
 
