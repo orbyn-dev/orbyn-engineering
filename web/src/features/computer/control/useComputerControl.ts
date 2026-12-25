@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
 import { isRecord } from "../../../lib/storage";
@@ -12,7 +13,6 @@ import {
   hasComputerSafetyBridge,
   installDoubleEscListener,
   isComputerSafetyHelperOwned,
-  listenComputerEvent,
   setComputerSafetyHelperOwned,
   subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
@@ -530,13 +530,13 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
     if (disableTauriBridge) return;
     const s = useComputerControlStore.getState();
     const off = [
-      listenComputerEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
-      listenComputerEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
-      listenComputerEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
-      listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
-      listenComputerEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
-      listenComputerEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
-      listenComputerEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
+      listenBridgeEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
+      listenBridgeEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
+      listenBridgeEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
+      listenBridgeEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
+      listenBridgeEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
+      listenBridgeEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
+      listenBridgeEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
     ];
     return () => { for (const u of off) u(); };
   }, [disableTauriBridge]);

@@ -1,5 +1,4 @@
 import { bridge } from "../../../api/bridge";
-import { isRecord } from "../../../lib/storage";
 import { DOUBLE_ESC_WINDOW_MS } from "../../../product/shell/shortcutLabels";
 
 export { DOUBLE_ESC_WINDOW_MS };
@@ -13,21 +12,6 @@ export interface ComputerSafetyStartOptions {
 export interface ComputerSafetyConfigureOptions {
   pointerPause?: boolean;
   doubleEscAbort?: boolean;
-}
-
-type TauriBridge = {
-  invoke?: (command: string, args?: Record<string, unknown>) => unknown;
-  transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
-  unregisterCallback?: (id: number) => void;
-};
-
-function unwrapEventPayload(message: unknown): unknown {
-  return isRecord(message) && "payload" in message ? message.payload : message;
-}
-
-function getSafetyBridge(): TauriBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return bridge() as TauriBridge | undefined;
 }
 
 let helperOwnedSafety = false;
@@ -58,7 +42,7 @@ export function isComputerSafetyHelperOwned(): boolean {
 }
 
 export function hasComputerSafetyBridge(): boolean {
-  return typeof getSafetyBridge()?.invoke === "function";
+  return typeof bridge()?.invoke === "function";
 }
 
 function invokeSafety(
@@ -66,7 +50,7 @@ function invokeSafety(
   args?: Record<string, unknown>,
   throwOnError = false,
 ): Promise<unknown> {
-  const internals = getSafetyBridge();
+  const internals = bridge();
   if (typeof internals?.invoke !== "function") return Promise.resolve();
   try {
     const result = internals.invoke.call(internals, command, args);
@@ -115,81 +99,6 @@ export function computerSafetyPanicStop(): Promise<unknown> {
 /** Clears any active native Computer Use click-through overlay marks. */
 export function computerOverlayClear(): Promise<unknown> {
   return invokeSafety("computer_overlay_clear");
-}
-
-/**
- * Subscribes to a Tauri event via `window.__TAURI_INTERNALS__` without `@tauri-apps/*`.
- * Safely no-ops in Vitest/browsers lacking `__TAURI_INTERNALS__`.
- */
-export function listenComputerEvent(
-  eventName: string,
-  handler: (payload: unknown) => void,
-): () => void {
-  const internals = getSafetyBridge();
-  const invoke = internals?.invoke;
-  const transform = internals?.transformCallback;
-  if (typeof invoke !== "function" || typeof transform !== "function") {
-    return () => undefined;
-  }
-
-  let disposed = false;
-  let unregistered = false;
-  let resolvedEventId: number | null = null;
-
-  const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
-    handler(unwrapEventPayload(message));
-  });
-
-  const unregisterCallback = internals?.unregisterCallback;
-  const unregister = () => {
-    if (unregistered) return;
-    unregistered = true;
-    if (typeof unregisterCallback === "function") {
-      try {
-        unregisterCallback.call(internals, callbackId);
-      } catch {
-        // Ignore bridge cleanup errors after disposal.
-      }
-    }
-  };
-
-  const detach = (eventId: number) => {
-    unregister();
-    void Promise.resolve()
-      .then(() => invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }))
-      .catch(() => undefined);
-  };
-
-  void Promise.resolve()
-    .then(() =>
-      invoke.call(internals, "plugin:event|listen", {
-        event: eventName,
-        target: { kind: "Any" },
-        handler: callbackId,
-      }),
-    )
-    .then((result) => {
-      const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
-    })
-    .catch(() => {
-      unregister();
-    });
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    } else {
-      unregister();
-    }
-  };
 }
 
 /** Attaches a window-level double-Esc panic-abort keydown listener within `DOUBLE_ESC_WINDOW_MS`. */
