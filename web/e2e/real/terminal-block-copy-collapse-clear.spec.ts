@@ -1,6 +1,16 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { desktopPerson } from "./desktop-person";
-import { startProject, toggleTerminal, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import {
+  listTerminalBlocks,
+  openTerminalThread,
+  oscEndMark as end,
+  oscStartMark as start,
+  shellInput,
+  terminalBlockOutput,
+  terminalsPath,
+  type KeptBlock,
+} from "./service/terminal";
 
 /**
  * G17's Copy output, Copy command, Copy both, Collapse, Collapse all, Clear all blocks, the Send to agent chip's
@@ -26,11 +36,8 @@ let personKey = "";
 const TERMINAL = "main";
 const SK_KEY = "sk-" + "abcdefghijklmnopqrstuvwxyz0123";
 const AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP";
-const terminalsPath = (id: string) => `/api/threads/${encodeURIComponent(id)}/terminals`;
-interface KeptBlock { id: string; command: string | null; ended_at: string | null; exit_code: number | null }
-const listBlocks = () => service.api<{ blocks: KeptBlock[] }>("GET", `${terminalsPath(threadId)}/${TERMINAL}/blocks`);
-const blockOutput = (blockId: string) =>
-  service.api<{ text: string }>("GET", `${terminalsPath(threadId)}/${TERMINAL}/blocks/${encodeURIComponent(blockId)}/output`).then((read) => read.text);
+const listBlocks = () => listTerminalBlocks(service, threadId);
+const blockOutput = (blockId: string) => terminalBlockOutput(service, threadId, blockId);
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ crewPreview: true, parentStdin: true }));
@@ -46,30 +53,14 @@ test.beforeEach(async ({ page, context }) => {
   await desktopPerson(page, personKey);
 });
 
-const shellInput = (page: Page) => page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-
 async function openThread(page: Page, title: string) {
-  threadId = (await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId, engine: "codex", title, model: null, worktree: null, skill_profile: null,
-  })).id;
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible({ timeout: 30_000 });
-  await toggleTerminal(page);
-  await expect(shellInput(page)).toBeVisible();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^G17_SHELL_READY\s*$/ }).first();
-  await expect(async () => {
-    await shellInput(page).focus();
-    await page.keyboard.type("echo G17_SHELL_READY\n");
-    await expect(line).toBeVisible({ timeout: 4000 });
-  }).toPass({ timeout: 25_000 });
+  threadId = await openTerminalThread(service, projectId, page, title);
 }
 
 async function type(page: Page, text: string) {
   await shellInput(page).focus();
   await page.keyboard.type(text);
 }
-const start = (command: string) => `printf '\\033]633;E;${command}\\a\\033]133;C\\a'`;
-const end = (code: number) => `printf '\\033]133;D;${code}\\a'`;
 
 /** One marked command that prints `output` and ends with `code`. */
 async function runMarked(page: Page, command: string, output: string, code = 0) {
