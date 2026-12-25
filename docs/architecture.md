@@ -2622,7 +2622,7 @@ tracks Continuity, Workspace access, Always-On, Compare evidence and Feature hea
 
 Crew lesson and skill proposal reads use pooled readers. Deleting a lesson hides it
 immediately. Only Undo can still retrieve it during the next ten seconds. Lesson
-writes and periodic lifecycle ticks purge expired deletions, recording each
+and proposal writes and periodic lifecycle ticks purge expired deletions, recording each
 `crew.lesson.purge` audit entry and remembered fingerprint in the same transaction.
 
 A new open CI failure, design drift or dependency observation challenges matching
