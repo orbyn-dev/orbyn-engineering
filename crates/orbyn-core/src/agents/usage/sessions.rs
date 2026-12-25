@@ -75,12 +75,12 @@ impl SessionAccum {
         ) {
             self.overlaps = true;
         }
-        if let Some(run) = row.run.as_deref() {
-            self.turns.insert(run.to_owned());
-            if let Some((output, seconds)) = timed {
-                self.timed_output = self.timed_output.saturating_add(output);
-                self.timed_seconds += seconds;
-            }
+        if let Some(run) = row.run.as_deref()
+            && self.turns.insert(run.to_owned())
+            && let Some((output, seconds)) = timed
+        {
+            self.timed_output = self.timed_output.saturating_add(output);
+            self.timed_seconds += seconds;
         }
         if self.bot.is_none() {
             self.bot.clone_from(&row.bot);
@@ -368,5 +368,139 @@ impl UsageCenter {
             sessions,
             coverage: coverage.into_iter().collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Admission, NewProject, NewThread, NewUsageRequest};
+    use crate::testing::TempDir;
+
+    #[test]
+    fn multi_row_run_counts_decode_timing_window_once_per_run() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("store.sqlite3"), "test").unwrap();
+        let project = store
+            .add_project(NewProject {
+                path: dir.path().to_str().unwrap(),
+                name: "p",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "test").unwrap();
+        let thread = store
+            .create_thread(NewThread {
+                project_id: project.id,
+                title: "t".into(),
+                engine: "codex".into(),
+                model: None,
+                cwd: dir.path().to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let run1 = store
+            .admit_run(Admission {
+                thread_id: &thread.id,
+                prompt: "r1",
+                actor: "t",
+            })
+            .unwrap();
+        store
+            .finish_run(&run1.id, orbyn_contracts::RunState::Completed, None)
+            .unwrap();
+        let run2 = store
+            .admit_run(Admission {
+                thread_id: &thread.id,
+                prompt: "r2",
+                actor: "t",
+            })
+            .unwrap();
+
+        let row = |key: &str, run: &str, at: &str, semantics: &str, out: u64| NewUsageRequest {
+            request_key: key.into(),
+            account: "acct".into(),
+            harness: "codex".into(),
+            run: Some(run.into()),
+            at: at.into(),
+            day: "2026-06-01".into(),
+            evidence: "direct".into(),
+            activity: "turn".into(),
+            tier: "standard".into(),
+            input_tokens: Some(10),
+            output_tokens: Some(out),
+            total_tokens: Some(10 + out),
+            semantics: semantics.into(),
+            operation: "billable".into(),
+            overlap: "none".into(),
+            ..Default::default()
+        };
+
+        // Run 1: cumulative window 100 tok / 10s (= 10 tok/s) plus 3 extra increment billable rows.
+        store
+            .record_usage_request(&row(
+                "r1-c1",
+                &run1.id,
+                "2026-06-01T00:00:00Z",
+                "cumulative",
+                0,
+            ))
+            .unwrap();
+        store
+            .record_usage_request(&row(
+                "r1-c2",
+                &run1.id,
+                "2026-06-01T00:00:10Z",
+                "cumulative",
+                100,
+            ))
+            .unwrap();
+        for idx in 0..3 {
+            store
+                .record_usage_request(&row(
+                    &format!("r1-inc-{idx}"),
+                    &run1.id,
+                    &format!("2026-06-01T00:00:0{}Z", idx + 1),
+                    "increment",
+                    5,
+                ))
+                .unwrap();
+        }
+        // Run 2: cumulative window 100 tok / 1s (= 100 tok/s).
+        store
+            .record_usage_request(&row(
+                "r2-c1",
+                &run2.id,
+                "2026-06-01T00:00:20Z",
+                "cumulative",
+                0,
+            ))
+            .unwrap();
+        store
+            .record_usage_request(&row(
+                "r2-c2",
+                &run2.id,
+                "2026-06-01T00:00:21Z",
+                "cumulative",
+                100,
+            ))
+            .unwrap();
+
+        let page = UsageCenter::new(dir.path())
+            .unwrap()
+            .session_page(&store, None, Some(&thread.id))
+            .unwrap();
+        let speed = page.sessions[0].speed_tokens_per_second.unwrap();
+        let expected = 200.0 / 11.0;
+        assert!(
+            (speed - expected).abs() < 1e-6,
+            "expected {expected} tok/s (each run summed once), got {speed}"
+        );
     }
 }
