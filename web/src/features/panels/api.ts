@@ -1,6 +1,6 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request, request as clientRequest } from "../../api/client";
+import { request } from "../../api/client";
 import type {
   BrowserProfile,
   ForgeStatus,
@@ -90,9 +90,6 @@ export function copyPreview(threadId: string, tabId: string) {
 export function previewRecordingEndpoint(threadId: string, tabId: string) {
   return `${preview(threadId, tabId)}/recording`;
 }
-
-/** The transport a recording picks between writes and reads with. */
-export const previewTransport = clientRequest;
 
 export function choosePreviewFiles(threadId: string, tabId: string, files: string[]) {
   return request("POST", `${preview(threadId, tabId)}/chooser`, { files });

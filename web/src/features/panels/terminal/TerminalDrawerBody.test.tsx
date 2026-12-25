@@ -10,7 +10,9 @@ import type { TerminalInfo } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
-import { formatTerminalCwd, TerminalBar, TerminalDrawerBody } from "./TerminalDrawerBody";
+import { TerminalBar } from "./TerminalBar";
+import { formatTerminalCwd } from "./terminalCwd";
+import { TerminalDrawerBody } from "./TerminalDrawerBody";
 import { runHandlers } from "../../../product/shell/shortcuts";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { useAttention } from "./attention/store";
@@ -915,10 +917,7 @@ describe("terminal split and vertical split", () => {
   });
 
   it("renders panes and EndDialog cleanly without cwd artifacts on older payloads", async () => {
-    serveSplits([
-      shell({ id: "t2", title: "dev" }),
-      shell({ id: "t3", title: "tests", direction: "horizontal" }),
-    ]);
+    serveSplits([shell({ id: "t2", title: "dev" }), shell({ id: "t3", title: "tests", direction: "horizontal" })]);
     const user = await mountSplits();
     expect(document.querySelectorAll(".term-view-cwd")).toHaveLength(0);
     expect([...document.querySelectorAll(".term-view-title")].map((row) => row.textContent)).toEqual(["dev", "tests"]);
