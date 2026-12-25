@@ -10,79 +10,21 @@ struct Group {
     messages: Vec<Mapped>,
 }
 
+const CLAUDE_CONTENT: ContentSpec<'static> = ContentSpec {
+    text_kinds: &["text"],
+    tool_kinds: &["tool_use", "server_tool_use", "mcp_tool_use"],
+    ignored_kinds: &["thinking", "redacted_thinking", "tool_result"],
+};
+
 fn claude_content(role: &str, content: Option<&Value>, skip_meta: bool) -> Vec<Mapped> {
-    let mut out = Vec::new();
-    let Some(content) = content else {
-        return out;
-    };
-    if let Some(text) = content.as_str() {
-        let text = text.trim();
-        if !text.is_empty() && !(skip_meta && meta_text(text)) {
-            out.push(Mapped {
-                role: role.to_owned(),
-                text: text.to_owned(),
-            });
-        }
-        return out;
-    }
-    let Some(parts) = content.as_array() else {
-        return out;
-    };
-    let mut text = String::new();
-    for part in parts {
-        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
-            "text" => {
-                if let Some(value) = part.get("text").and_then(Value::as_str)
-                    && !(skip_meta && meta_text(value))
-                {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
-                    }
-                    text.push_str(value.trim());
-                }
-            }
-            "tool_use" | "server_tool_use" | "mcp_tool_use" => {
-                flush_text(&mut text, &mut out, role);
-                let name = part.get("name").and_then(Value::as_str).unwrap_or("");
-                out.push(Mapped {
-                    role: "tool".into(),
-                    text: tool_line(name),
-                });
-            }
-            "thinking" | "redacted_thinking" | "tool_result" => {}
-            other => {
-                if let Some(placeholder) = image_part(other) {
-                    push_part(&mut out, role, &mut text, placeholder);
-                }
-            }
-        }
-    }
-    flush_text(&mut text, &mut out, role);
-    out
+    extract_content(role, content, skip_meta, &CLAUDE_CONTENT)
 }
 
 pub(super) fn parse_claude(reader: impl BufRead) -> Result<Vec<Mapped>> {
     let mut groups: Vec<Group> = Vec::new();
-    let mut entries = 0usize;
     let mut recognized = 0usize;
     let mut count = 0usize;
-    for (line_no, line) in reader.lines().enumerate() {
-        if line_no >= MAX_SESSION_LINES {
-            return Err(unreadable());
-        }
-        let line = line.map_err(|_| unreadable())?;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if !value.is_object() {
-            continue;
-        }
-        entries += 1;
+    let entries = for_each_jsonl_object(reader, |value| {
         if claude_too_new(&value) {
             return Err(unreadable());
         }
@@ -105,7 +47,7 @@ pub(super) fn parse_claude(reader: impl BufRead) -> Result<Vec<Mapped>> {
             recognized += 1;
         }
         if value.get("isSidechain").and_then(Value::as_bool) == Some(true) {
-            continue;
+            return Ok(());
         }
         let messages = match kind {
             "assistant" => {
@@ -116,7 +58,7 @@ pub(super) fn parse_claude(reader: impl BufRead) -> Result<Vec<Mapped>> {
                 let messages =
                     claude_content("assistant", value.pointer("/message/content"), false);
                 if messages.is_empty() {
-                    continue;
+                    return Ok(());
                 }
                 if let Some(key) = key.as_deref()
                     && let Some(group) = groups
@@ -129,28 +71,29 @@ pub(super) fn parse_claude(reader: impl BufRead) -> Result<Vec<Mapped>> {
                     if count > MAX_MESSAGES {
                         return Err(unreadable());
                     }
-                    continue;
+                    return Ok(());
                 }
                 Group { key, messages }
             }
             "user" => {
                 let messages = claude_content("user", value.pointer("/message/content"), true);
                 if messages.is_empty() {
-                    continue;
+                    return Ok(());
                 }
                 Group {
                     key: None,
                     messages,
                 }
             }
-            _ => continue,
+            _ => return Ok(()),
         };
         count += messages.messages.len();
         if count > MAX_MESSAGES {
             return Err(unreadable());
         }
         groups.push(messages);
-    }
+        Ok(())
+    })?;
     if entries == 0 || recognized == 0 {
         return Err(unreadable());
     }
