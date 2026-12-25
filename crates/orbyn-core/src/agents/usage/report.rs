@@ -4,9 +4,10 @@ use orbyn_contracts::{ServerSettings, UsageContribution, UsageReport};
 
 use super::pricing::{self, split_total};
 use super::requests::ledger_entry;
+use super::scan::ScanOutcome;
 use super::summarize::{
-    DeviceMeta, Entry, LocalEngineData, Source, engine_sort_key, is_valid_snapshot_day,
-    period_start, price_for, resolve_model, summarize_device_summary, summarize_entries_with,
+    CostBook, DeviceMeta, Entry, LocalEngineData, Source, engine_sort_key, is_valid_snapshot_day,
+    period_start, resolve_model, summarize_device_summary, summarize_entries_with,
 };
 use super::{CURSOR, Tokens, UsageCenter};
 use crate::account::usage_record::{
@@ -21,52 +22,50 @@ fn scan_covers(scan_days: &BTreeMap<String, BTreeSet<String>>, engine: &str, day
     scan_days.get(engine).is_some_and(|days| days.contains(day))
 }
 
-/// The single-currency cost pairs and token total for a snapshot bucket.
-#[derive(Default)]
-struct SnapshotCosts {
-    estimated: BTreeMap<String, f64>,
-    reported: BTreeMap<String, f64>,
-}
-
-impl SnapshotCosts {
-    fn add_estimated(&mut self, cost: Option<f64>, currency: Option<&str>) {
-        if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
-            let currency = currency
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_ascii_uppercase)
-                .unwrap_or_else(|| "USD".to_owned());
-            *self.estimated.entry(currency).or_default() += cost;
-        }
-    }
-
-    fn add_reported(&mut self, cost: Option<f64>, currency: Option<&str>) {
-        if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
-            let currency = currency
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_ascii_uppercase)
-                .unwrap_or_else(|| "USD".to_owned());
-            *self.reported.entry(currency).or_default() += cost;
-        }
-    }
-
-    fn estimated(&self) -> Option<f64> {
-        if self.estimated.len() == 1 {
-            self.estimated.values().next().copied()
+pub(super) fn scan_outcome_entries(outcome: &ScanOutcome, account: Option<&str>) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for (key @ (day, model, tier), tokens) in &outcome.totals {
+        if let Some(reported) = outcome.reported_costs.get(key) {
+            entries.push(Entry {
+                day: day.clone(),
+                model: model.clone(),
+                tier: tier.clone(),
+                tokens: reported.tokens,
+                reported_cost: Some(reported.cost),
+                reported_currency: Some("USD".to_owned()),
+                account: account.map(str::to_owned),
+                ..Entry::default()
+            });
+            let uncosted = Tokens {
+                input: tokens.input.saturating_sub(reported.tokens.input),
+                output: tokens.output.saturating_sub(reported.tokens.output),
+                cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
+                cache_write: tokens
+                    .cache_write
+                    .saturating_sub(reported.tokens.cache_write),
+            };
+            if uncosted.total() > 0 {
+                entries.push(Entry {
+                    day: day.clone(),
+                    model: model.clone(),
+                    tier: tier.clone(),
+                    tokens: uncosted,
+                    account: account.map(str::to_owned),
+                    ..Entry::default()
+                });
+            }
         } else {
-            None
+            entries.push(Entry {
+                day: day.clone(),
+                model: model.clone(),
+                tier: tier.clone(),
+                tokens: *tokens,
+                account: account.map(str::to_owned),
+                ..Entry::default()
+            });
         }
     }
-
-    fn reported(&self) -> (Option<f64>, Option<String>) {
-        if self.reported.len() == 1 {
-            let (currency, cost) = self.reported.iter().next().expect("one entry");
-            (Some(*cost), Some(currency.clone()))
-        } else {
-            (None, None)
-        }
-    }
+    entries
 }
 
 impl UsageCenter {
@@ -96,8 +95,8 @@ impl UsageCenter {
             );
         }
         let resolved = resolve_model(settings, &entry.model);
-        let estimated =
-            price_for(settings, engine, &resolved, &entry.tier, &entry.day).and_then(|rate| {
+        let estimated = pricing::select_rate(settings, engine, &resolved, &entry.tier, &entry.day)
+            .and_then(|rate| {
                 pricing::estimate_aggregate(&rate, entry.tokens)
                     .map(|costs| (split_total(&costs), rate.currency))
             });
@@ -138,48 +137,7 @@ impl UsageCenter {
 
         // Scanned local history: the engine's default account.
         for (name, outcome) in scans.iter() {
-            let mut entries: Vec<Entry> = Vec::new();
-            for (key @ (day, model, tier), tokens) in &outcome.totals {
-                if let Some(reported) = outcome.reported_costs.get(key) {
-                    entries.push(Entry {
-                        day: day.clone(),
-                        model: model.clone(),
-                        tier: tier.clone(),
-                        tokens: reported.tokens,
-                        reported_cost: Some(reported.cost),
-                        reported_currency: Some("USD".to_owned()),
-                        account: Some((*name).to_owned()),
-                        ..Entry::default()
-                    });
-                    let uncosted = Tokens {
-                        input: tokens.input.saturating_sub(reported.tokens.input),
-                        output: tokens.output.saturating_sub(reported.tokens.output),
-                        cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
-                        cache_write: tokens
-                            .cache_write
-                            .saturating_sub(reported.tokens.cache_write),
-                    };
-                    if uncosted.total() > 0 {
-                        entries.push(Entry {
-                            day: day.clone(),
-                            model: model.clone(),
-                            tier: tier.clone(),
-                            tokens: uncosted,
-                            account: Some((*name).to_owned()),
-                            ..Entry::default()
-                        });
-                    }
-                } else {
-                    entries.push(Entry {
-                        day: day.clone(),
-                        model: model.clone(),
-                        tier: tier.clone(),
-                        tokens: *tokens,
-                        account: Some((*name).to_owned()),
-                        ..Entry::default()
-                    });
-                }
-            }
+            let entries = scan_outcome_entries(outcome, Some(name));
             if outcome.status == "scanned" {
                 coverage_by_engine
                     .entry((*name).to_owned())
@@ -478,7 +436,7 @@ impl UsageCenter {
                 struct DayGroup {
                     tokens: Tokens,
                     unknown: u64,
-                    costs: SnapshotCosts,
+                    costs: CostBook,
                 }
                 let mut grouped: BTreeMap<DayGroupKey, DayGroup> = BTreeMap::new();
                 for entry in item.entries {
@@ -506,7 +464,7 @@ impl UsageCenter {
                 let entries = grouped
                     .into_iter()
                     .map(|((day, model, tier, account), group)| {
-                        let (reported_cost, reported_currency) = group.costs.reported();
+                        let (reported_cost, reported_currency) = group.costs.one_reported();
                         SyncedUsageEntry {
                             day,
                             model,
@@ -517,7 +475,7 @@ impl UsageCenter {
                             cache_read: group.tokens.cache_read,
                             cache_write: group.tokens.cache_write,
                             unknown: group.unknown,
-                            estimated_cost: group.costs.estimated(),
+                            estimated_cost: group.costs.one_estimated().0,
                             reported_cost,
                             reported_currency,
                         }
