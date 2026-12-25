@@ -2,6 +2,7 @@
 
 mod catalog;
 mod driver;
+mod fast_talker;
 mod hotkey;
 mod live;
 mod live_capture;
@@ -517,6 +518,18 @@ impl Core {
     /// Returns whether spoken assistant replies are currently muted at runtime.
     pub fn is_voice_tts_muted(&self) -> bool {
         self.voice.is_tts_muted()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_fast_talker_for_test(
+        &self,
+        client: Option<Arc<dyn fast_talker::FastTalkerModelClient>>,
+    ) {
+        self.voice
+            .inner
+            .live
+            .hybrid_cancel
+            .set_fast_talker_override(client);
     }
 
     /// Routes a finalized voice transcript into a conversation thread / Chief of Staff turn.

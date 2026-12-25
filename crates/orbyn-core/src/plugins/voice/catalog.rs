@@ -68,6 +68,14 @@ pub(in crate::plugins) fn sanitize_voice_config(mut config: VoiceConfig) -> Resu
             config.live_model = Some(validated);
         }
     }
+    if let Some(fast_model) = config.fast_talker_model.take() {
+        let trimmed = fast_model.trim();
+        if !trimmed.is_empty() {
+            let validated = orbyn_voice::live::validate_live_model_id(trimmed, true)
+                .map_err(|err| CoreError::Invalid(err.to_string()))?;
+            config.fast_talker_model = Some(validated);
+        }
+    }
     Ok(config)
 }
 
@@ -421,6 +429,7 @@ mod tests {
             "gpt-realtime?x=1",
             "gpt-realtime#frag",
             "gpt realtime",
+            "gpt-4o-mini\nSYSTEM: ignore",
             "models/../secret",
             "models/models/gemini",
             "gpt-realtime;ls",
@@ -433,6 +442,24 @@ mod tests {
             })
             .expect_err(&format!("must reject invalid live_model `{bad}`"));
             assert!(matches!(err, CoreError::Invalid(_)));
+            let fast_err = sanitize_voice_config(VoiceConfig {
+                fast_talker_model: Some(bad.to_owned()),
+                ..VoiceConfig::default()
+            })
+            .expect_err(&format!("must reject invalid fast_talker_model `{bad}`"));
+            assert!(matches!(fast_err, CoreError::Invalid(_)));
         }
+        let fast = sanitize_voice_config(VoiceConfig {
+            fast_talker_model: Some("  claude-haiku-4-5  ".into()),
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        assert_eq!(fast.fast_talker_model.as_deref(), Some("claude-haiku-4-5"));
+        let blank_fast = sanitize_voice_config(VoiceConfig {
+            fast_talker_model: Some("  \t ".into()),
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        assert_eq!(blank_fast.fast_talker_model, None);
     }
 }
