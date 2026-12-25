@@ -170,6 +170,14 @@
   color: var(--color-muted); font-size: var(--text-micro); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
 }
 .lvo-caption-assistant { color: var(--color-textSoft); }
+.lvo-caption-notice {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--lvo-bot-accent, var(--color-primary)) 34%, var(--color-border));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--lvo-bot-accent, var(--color-primary)) 10%, var(--color-sunken));
+  color: var(--color-text); font-size: var(--text-caption); font-weight: 500;
+}
 .lvo-caption-error {
   padding: 5px 8px; border: 1px solid var(--color-dangerBorder); border-radius: var(--radius-sm);
   background: var(--color-dangerSoft); color: var(--color-danger);
@@ -185,6 +193,8 @@
 }
 .lvo-btn:hover { background: var(--color-hover); border-color: var(--color-borderHover); }
 .lvo-btn[aria-pressed="true"] { background: var(--color-selected); border-color: var(--color-borderHover); }
+.lvo-btn-primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-onAccent); }
+.lvo-btn-primary:hover { border-color: var(--color-primaryHover); background: var(--color-primaryHover); color: var(--color-onAccent); }
 .lvo-btn-danger { border-color: var(--color-dangerBorder); background: var(--color-dangerSoft); color: var(--color-danger); }
 .lvo-btn-danger:hover { border-color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 14%, transparent); }
 .lvo-kbd {

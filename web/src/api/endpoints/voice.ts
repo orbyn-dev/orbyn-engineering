@@ -90,11 +90,33 @@ export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; 
 export interface LiveTalkerAudioRequest { pcm16_base64: string; sample_rate_hz: number; }
 export interface LiveTalkerIngestResponse { ok: boolean; accepted: boolean; muted: boolean; }
 
+export type VoiceTurnNoticeKind =
+  | "merged"
+  | "steered"
+  | "queued"
+  | "thinking"
+  | "working_in_background"
+  | "waiting_for_more";
+
+const VOICE_TURN_NOTICE_KINDS: ReadonlySet<string> = new Set<VoiceTurnNoticeKind>([
+  "merged",
+  "steered",
+  "queued",
+  "thinking",
+  "working_in_background",
+  "waiting_for_more",
+]);
+
+function isVoiceTurnNoticeKind(value: unknown): value is VoiceTurnNoticeKind {
+  return typeof value === "string" && VOICE_TURN_NOTICE_KINDS.has(value);
+}
+
 export type LiveTalkerStreamEvent =
   | { type: "status"; status: LiveTalkerStatus }
   | { type: "listening" }
   | { type: "user_transcript"; text: string; is_final: boolean }
   | { type: "assistant_text"; text: string; is_final: boolean }
+  | { type: "turn_notice"; kind: VoiceTurnNoticeKind; message: string }
   | { type: "barged_in" }
   | { type: "stopped_by_voice" }
   | { type: "muted"; muted: boolean }
@@ -255,6 +277,9 @@ function parseLiveVoiceFrame(frame: SseFrame): LiveTalkerStreamEvent | null {
   if (kind === "listening" || kind === "barged_in" || kind === "stopped_by_voice" || kind === "closed") return { type: kind };
   if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
     return { type: kind, text: obj.text, is_final: obj.is_final === true };
+  }
+  if (kind === "turn_notice" && obj && isVoiceTurnNoticeKind(obj.kind) && typeof obj.message === "string") {
+    return { type: "turn_notice", kind: obj.kind, message: obj.message };
   }
   if (kind === "muted" && obj && typeof obj.muted === "boolean") return { type: "muted", muted: obj.muted };
   if (kind === "error" && obj && typeof obj.message === "string") return { type: "error", message: obj.message };

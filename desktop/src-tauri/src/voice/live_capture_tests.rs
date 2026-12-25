@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::live_capture::{
     ActiveLiveCapture, DaemonEndpoint, HttpDaemonTransport, LIVE_MIC_FRAME_SAMPLES,
     LiveCaptureLeaseGuard, LiveCaptureLoopParams, LiveCaptureRuntime, LiveDaemonTransport,
-    PostOutcome, StopSignal, run_live_capture_loop,
+    OPENAI_REALTIME_SAMPLE_RATE_HZ, PostOutcome, StopSignal, run_live_capture_loop,
 };
 use super::types::DesktopLiveCaptureOptions;
 use crate::desktop_coord::{AudioArbiter, AudioOwner};
@@ -115,6 +115,22 @@ fn run_test(
     asr: Option<(Box<dyn VoiceEngine>, Box<dyn AsrStream>)>,
     transport: Arc<FakeTransport>,
 ) -> bool {
+    run_test_with_grace(
+        provider, samples, hw_aec, unmute_at, speaking, asr, transport, 0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_test_with_grace(
+    provider: LiveTalkerProvider,
+    samples: Vec<f32>,
+    hw_aec: bool,
+    unmute_at: Option<usize>,
+    speaking: Arc<AtomicBool>,
+    asr: Option<(Box<dyn VoiceEngine>, Box<dyn AsrStream>)>,
+    transport: Arc<FakeTransport>,
+    grace_ms: u64,
+) -> bool {
     let stopped = Arc::new(AtomicBool::new(false));
     let muted = Arc::new(AtomicBool::new(unmute_at.is_some()));
     let unmute = unmute_at.map(|n| (n, Arc::clone(&muted)));
@@ -125,6 +141,7 @@ fn run_test(
         provider,
         locale: "en-US".into(),
         turn_end_silence_ms: 450,
+        grace_ms,
         source,
         asr,
         transport,
@@ -289,10 +306,10 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
     // Frames 0..=2 are muted (dropped); frames 3..=5 post to /audio (0 /interrupt since idle),
     // and frame 5's SessionEnded stops the loop before remaining frames.
     assert!(ok && aud.len() == 3 && ctr.at("/api/voice/live/interrupt").is_empty());
-    assert_eq!(pcm.len(), LIVE_MIC_FRAME_SAMPLES * 2);
+    assert_eq!(pcm.len(), LIVE_MIC_FRAME_SAMPLES * 3);
     assert_eq!(
         aud[0]["sample_rate_hz"].as_u64(),
-        Some(TARGET_SAMPLE_RATE_HZ as u64)
+        Some(OPENAI_REALTIME_SAMPLE_RATE_HZ as u64)
     );
 
     // Exhausted ASR restart policy notifies /api/voice/live/stop so daemon doesn't hang active.
@@ -551,3 +568,6 @@ fn repeated_finish_turn_errors_trigger_fatal_stop() {
     assert_eq!(finish_calls.load(Ordering::Acquire), 5);
     assert_eq!(transport.at("/api/voice/live/stop").len(), 1);
 }
+
+#[path = "live_capture_grace_tests.rs"]
+mod grace_tests;

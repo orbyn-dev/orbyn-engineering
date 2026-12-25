@@ -1,4 +1,4 @@
-import { ChevronDown, Hand, Mic, MicOff, PhoneOff, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Hand, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
 import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
@@ -25,14 +25,21 @@ export interface LiveVoiceCallOverlayProps {
 }
 
 const WAVE_BARS = [0, 1, 2, 3, 4] as const;
+const DOUBLE_ESC_WINDOW_MS = 1000;
 
 function statusCopy(status: LiveCallStatus, micMuted: boolean): { label: string; tone: "good" | "wait" | "bad" | "idle" } {
   if (status === "error") return { label: "Voice unavailable", tone: "bad" };
   if (micMuted) return { label: "Full-duplex · Muted", tone: "idle" };
   if (status === "connecting") return { label: "Connecting…", tone: "wait" };
+  if (status === "waiting_for_more") return { label: "Full-duplex · Listening…", tone: "good" };
   if (status === "thinking") return { label: "Full-duplex · Thinking…", tone: "wait" };
+  if (status === "working_in_background") return { label: "Full-duplex · Working in background", tone: "wait" };
   if (status === "speaking") return { label: "Full-duplex · Speaking", tone: "good" };
   return { label: "Full-duplex streaming · Listening", tone: "good" };
+}
+
+function canInterruptStatus(status: LiveCallStatus, micMuted: boolean): boolean {
+  return !micMuted && (status === "speaking" || status === "thinking");
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -111,6 +118,8 @@ function LiveVoiceCallOverlayBody({
 }: LiveVoiceCallOverlayProps & { crew: CrewOverlayApi | null }): JSX.Element {
   const [accentHex, setAccentHex] = useState("#8b7cf6");
   const status = useLiveVoiceCallStore((s) => s.status);
+  const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
+  const provider = useLiveVoiceCallStore((s) => s.provider);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
   const startedAt = useLiveVoiceCallStore((s) => s.startedAt);
   const voiceId = useLiveVoiceCallStore((s) => s.voiceId);
@@ -118,8 +127,10 @@ function LiveVoiceCallOverlayBody({
   const catalog = useLiveVoiceCallStore((s) => s.catalog);
   const userCaption = useLiveVoiceCallStore((s) => s.userCaption);
   const assistantCaption = useLiveVoiceCallStore((s) => s.assistantCaption);
+  const turnNotice = useLiveVoiceCallStore((s) => s.turnNotice);
   const error = useLiveVoiceCallStore((s) => s.error);
   const pickerOpen = useLiveVoiceCallStore((s) => s.pickerOpen);
+  const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const toggleMute = useLiveVoiceCallStore((s) => s.toggleMute);
   const interrupt = useLiveVoiceCallStore((s) => s.interrupt);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
@@ -129,6 +140,7 @@ function LiveVoiceCallOverlayBody({
   const streamFinal = useVoiceStore((s) => s.finalText);
 
   const switcherRef = useRef<HTMLButtonElement>(null);
+  const lastInterruptEscAtRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -142,11 +154,21 @@ function LiveVoiceCallOverlayBody({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
-        if (useLiveVoiceCallStore.getState().pickerOpen) return;
+        const state = useLiveVoiceCallStore.getState();
+        if (state.pickerOpen) return;
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        void useLiveVoiceCallStore.getState().stopCall();
+        const now = Date.now();
+        const withinDoubleEsc =
+          lastInterruptEscAtRef.current !== null && now - lastInterruptEscAtRef.current <= DOUBLE_ESC_WINDOW_MS;
+        if (canInterruptStatus(state.status, state.micMuted) && !withinDoubleEsc) {
+          lastInterruptEscAtRef.current = now;
+          void state.interrupt();
+        } else {
+          lastInterruptEscAtRef.current = null;
+          void state.stopCall();
+        }
         return;
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "m" && !isEditable(event.target)) {
@@ -161,14 +183,23 @@ function LiveVoiceCallOverlayBody({
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
   const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
   const badge = statusCopy(status, micMuted);
-  const waveActive = !micMuted && (status === "listening" || status === "speaking");
+  const canInterrupt = canInterruptStatus(status, micMuted);
+  const waveActive = !micMuted && (status === "listening" || status === "waiting_for_more" || status === "speaking");
   const liveUserText = userCaption.trim() || streamPartial.trim() || streamFinal.trim();
   const liveAssistantText =
     assistantCaption.trim() ||
-    (micMuted ? "Microphone muted — click Mute or press M to resume."
-      : status === "thinking" ? "Thinking through your request…"
-        : status === "connecting" ? "Connecting full-duplex voice channel…"
-          : "Listening — interrupt anytime.");
+    (status === "error"
+      ? "Voice connection paused — retry or end call."
+      : micMuted
+        ? "Microphone muted — click Mute or press M to resume."
+        : status === "working_in_background"
+          ? "Working in the background — keep talking anytime."
+          : status === "thinking"
+            ? "Thinking through your request…"
+            : status === "connecting"
+              ? "Connecting full-duplex voice channel…"
+              : "Listening — interrupt anytime.");
+  const retryThreadId = activeThreadId ?? threadId;
 
   return (
     <section
@@ -212,19 +243,22 @@ function LiveVoiceCallOverlayBody({
                 {error}
               </p>
             ) : null}
-            {(!error || liveUserText || assistantCaption.trim()) ? (
-              <>
-                {liveUserText ? (
-                  <p className="lvo-caption lvo-caption-user" data-testid="live-call-user-caption">
-                    <span className="lvo-caption-who">You:</span>
-                    <span className="lvo-caption-text">{liveUserText}</span>
-                  </p>
-                ) : null}
-                <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">
-                  <span className="lvo-caption-who">Assistant:</span>
-                  <span className="lvo-caption-text">{liveAssistantText}</span>
-                </p>
-              </>
+            {turnNotice ? (
+              <p className="lvo-caption lvo-caption-notice" role="status" data-testid="live-call-turn-notice" data-notice-kind={turnNotice.kind}>
+                {turnNotice.message}
+              </p>
+            ) : null}
+            {liveUserText ? (
+              <p className="lvo-caption lvo-caption-user" data-testid="live-call-user-caption">
+                <span className="lvo-caption-who">You:</span>
+                <span className="lvo-caption-text">{liveUserText}</span>
+              </p>
+            ) : null}
+            {(!error || status === "error" || assistantCaption.trim()) ? (
+              <p className="lvo-caption lvo-caption-assistant" data-testid="live-call-assistant-caption">
+                <span className="lvo-caption-who">Assistant:</span>
+                <span className="lvo-caption-text">{liveAssistantText}</span>
+              </p>
             ) : null}
           </div>
         </div>
@@ -237,10 +271,11 @@ function LiveVoiceCallOverlayBody({
           <kbd className="lvo-kbd">M</kbd>
         </button>
 
-        {status === "speaking" ? (
+        {canInterrupt ? (
           <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => void interrupt()}>
             <Hand size={14} aria-hidden />
             <span>Interrupt</span>
+            <kbd className="lvo-kbd">Esc</kbd>
           </button>
         ) : null}
 
@@ -251,8 +286,20 @@ function LiveVoiceCallOverlayBody({
           <VoicePickerPopover open={pickerOpen} trigger={() => switcherRef.current} onClose={() => setPickerOpen(false)} />
         </div>
 
+        {status === "error" ? (
+          <button
+            type="button"
+            className="lvo-btn lvo-btn-primary"
+            aria-label="Retry live voice call"
+            onClick={() => void startCall({ ...(retryThreadId ? { threadId: retryThreadId } : {}), provider })}
+          >
+            <RotateCcw size={14} aria-hidden />
+            <span>Retry</span>
+          </button>
+        ) : null}
+
         <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={() => void stopCall()}>
-          <PhoneOff size={14} aria-hidden /><span>End call</span><kbd className="lvo-kbd lvo-kbd-danger">Esc</kbd>
+          <PhoneOff size={14} aria-hidden /><span>End call</span><kbd className="lvo-kbd lvo-kbd-danger">{canInterrupt ? "Esc×2" : "Esc"}</kbd>
         </button>
       </div>
     </section>
