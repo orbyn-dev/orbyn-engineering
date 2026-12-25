@@ -75,7 +75,6 @@ export interface PlanUsageView {
   plan: string | null;
   usedPercent: number | null;
   resetsLabel: string | null;
-  tone: "normal" | "warn" | "danger";
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -84,14 +83,7 @@ const LOCAL_ENGINES_USAGE: PlanUsageView = {
   plan: null,
   usedPercent: null,
   resetsLabel: null,
-  tone: "normal",
 };
-
-function usageTone(usedPercent: number): PlanUsageView["tone"] {
-  if (usedPercent >= 100) return "danger";
-  if (usedPercent >= 95) return "warn";
-  return "normal";
-}
 
 function formatResetsLabel(resetsAt: string | null | undefined): string | null {
   if (!resetsAt || !resetsAt.trim()) return null;
@@ -121,7 +113,6 @@ export function extractPlanUsage(overview: LimitsOverview | null | undefined): P
       plan,
       usedPercent,
       resetsLabel: formatResetsLabel(weekly.resets_at),
-      tone: usageTone(usedPercent),
     };
   }
   return LOCAL_ENGINES_USAGE;
@@ -136,7 +127,6 @@ export function parsePlanUsageText(text: string): PlanUsageView {
       plan: null,
       usedPercent: null,
       resetsLabel: null,
-      tone: "normal",
     };
   }
   const usedPercent = Math.min(100, Math.max(0, Number(match[2])));
@@ -146,7 +136,6 @@ export function parsePlanUsageText(text: string): PlanUsageView {
     plan,
     usedPercent,
     resetsLabel: null,
-    tone: usageTone(usedPercent),
   };
 }
 
