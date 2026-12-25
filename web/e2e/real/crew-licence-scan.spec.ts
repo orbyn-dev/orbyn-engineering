@@ -1,14 +1,4 @@
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { CrewEvalSamples } from "../../src/generated/CrewEvalSamples";
@@ -16,7 +6,13 @@ import type { CrewResult } from "../../src/generated/CrewResult";
 import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../src/generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
-import { libraryReady, startService, type Service } from "./service";
+import {
+  bootCrewWorkerProject,
+  git,
+  startCrewWorkerTask,
+  type CrewWorkerHarness,
+} from "./crew/needsYouHarness";
+import type { Service } from "./service";
 
 /**
  * #2854: `licence_scan` through the real `orbynd` service, fake Claude worker and real browser UI.
@@ -46,21 +42,17 @@ const PAGE_READY = 30_000;
 const CHECK_ID = "chk-licence";
 const PROVES = "Every dependency licence is allowed.";
 
-let root: string;
+let harness: CrewWorkerHarness | undefined;
 let project: string;
 let launchLog: string;
 let service: Service;
 let projectId: string;
-let originalTmpdir: string | undefined;
 
 interface LaunchEntry {
   mode: string;
   args: string[];
   thread_id?: string | null;
 }
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -76,130 +68,54 @@ function readLaunches(): LaunchEntry[] {
 }
 
 test.beforeAll(async () => {
-  // A worker is restricted to paths that resolve without a link, and macOS reaches the temp folder through /var -> /private/var.
-  originalTmpdir = process.env.TMPDIR;
-  process.env.TMPDIR = realpathSync(tmpdir());
-  root = mkdtempSync(join(tmpdir(), "orbyn-licence-scan-"));
-  project = join(root, "project");
-  launchLog = join(root, "launches.jsonl");
-  mkdirSync(project);
-
-  git(project, "init", "-q", "-b", "main");
-  git(project, "config", "user.email", "test@example.com");
-  git(project, "config", "user.name", "Test");
-  git(project, "config", "commit.gpgsign", "false");
-
-  writeJson(join(project, ".orbyn/crew.json"), {
-    licences: { allowed: ["MIT", "Apache-2.0"] },
-  });
-  writeJson(join(project, "package.json"), {
-    name: "licence-scan-fixture",
-    version: "1.0.0",
-    dependencies: {
-      "good-mit": "1.0.0",
-      "good-or": "1.0.0",
+  harness = await bootCrewWorkerProject({
+    prefix: "orbyn-licence-scan-",
+    autopilotMode: "off",
+    setupRepo(tempRoot, repoDir) {
+      launchLog = join(tempRoot, "launches.jsonl");
+      writeJson(join(repoDir, ".orbyn/crew.json"), {
+        licences: { allowed: ["MIT", "Apache-2.0"] },
+      });
+      writeJson(join(repoDir, "package.json"), {
+        name: "licence-scan-fixture",
+        version: "1.0.0",
+        dependencies: {
+          "good-mit": "1.0.0",
+          "good-or": "1.0.0",
+        },
+      });
+      writeJson(join(repoDir, "node_modules/good-mit/package.json"), {
+        name: "good-mit",
+        version: "1.0.0",
+        license: "MIT",
+      });
+      writeJson(join(repoDir, "node_modules/good-or/package.json"), {
+        name: "good-or",
+        version: "1.0.0",
+        license: "(MIT OR GPL-3.0-only)",
+      });
+      git(repoDir, "add", "-f", ".");
+      git(repoDir, "commit", "-q", "-m", "base allowed dependencies");
     },
+    serviceOptions: () => ({ engineLaunchLog: launchLog }),
   });
-  writeJson(join(project, "node_modules/good-mit/package.json"), {
-    name: "good-mit",
-    version: "1.0.0",
-    license: "MIT",
-  });
-  writeJson(join(project, "node_modules/good-or/package.json"), {
-    name: "good-or",
-    version: "1.0.0",
-    license: "(MIT OR GPL-3.0-only)",
-  });
-  git(project, "add", "-f", ".");
-  git(project, "commit", "-q", "-m", "base allowed dependencies");
-
-  service = await startService({
-    crewPreview: true,
-    fakeEngines: true,
-    engineLaunchLog: launchLog,
-    env: { ORBYN_FAKE_CHECKOUT: project },
-  });
-  for (const name of ["claude", "codex"]) {
-    mkdirSync(join(dirname(service.dataDir), name), { recursive: true });
-  }
-  await libraryReady(service);
-
-  const added = await service.api<{ id: string }>("POST", "/api/projects/add", {
-    path: project,
-  });
-  projectId = added.id;
-  await service.api("POST", `/api/projects/${projectId}/trust`);
-  await service.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "off",
-  });
+  ({ project, service, projectId } = harness);
 });
 
 test.afterAll(async () => {
-  await service?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
+  await harness?.stop();
+  harness = undefined;
 });
 
-async function startLicenceTask(
-  outcome: string,
-  file: string,
-  turns: number,
-): Promise<{ task: string; crew: string }> {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title: "Licence scan lead",
+const startLicenceTask = (outcome: string, file: string, turns: number) =>
+  startCrewWorkerTask(service, projectId, {
+    outcome,
+    file,
+    turns,
+    leadTitle: "Licence scan lead",
+    stopWhen: "The file is committed.",
+    checks: [{ id: CHECK_ID, kind: "licence_scan", params: {}, proves: PROVES }],
   });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome,
-      inputs: [],
-      files: [{ path: file, mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The file is committed."],
-      budget: { turns, minutes: 10 },
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: CHECK_ID,
-          kind: "licence_scan",
-          params: {},
-          proves: PROVES,
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await service.api("POST", `/api/threads/${thread.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${thread.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-
-  const board = await service.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(thread.id)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === outcome);
-  expect(card, "the started task appears on its crew's board").toBeTruthy();
-  return { task: card!.id, crew: thread.id };
-}
 
 async function waitForCrewResult(crew: string, task: string): Promise<CrewResult> {
   let matched: CrewResult | null = null;
