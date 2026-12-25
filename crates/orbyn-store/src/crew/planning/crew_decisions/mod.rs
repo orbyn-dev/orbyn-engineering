@@ -17,31 +17,12 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+pub(super) use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
 const MAX_DECISIONS_PER_PROJECT: i64 = 500;
-
-pub(super) fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
-    let owner = conn
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(conn, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-pub(super) fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    check_trusted_conn(tx, project_id)
-}
 
 pub(super) fn audit(
     tx: &Transaction<'_>,
@@ -65,6 +46,23 @@ pub(super) fn audit(
     Ok(())
 }
 
+pub(super) fn decode_scope_row(row: &rusqlite::Row<'_>) -> Result<CrewDecisionScope> {
+    let id: String = row.get(0)?;
+    let decision_version_id: String = row.get(1)?;
+    let kind_raw: String = row.get(2)?;
+    let scope_value: String = row.get(3)?;
+    let created_at: String = row.get(4)?;
+    let scope_kind = DecisionScopeKind::parse_str(&kind_raw)
+        .ok_or_else(|| CoreError::Internal(format!("invalid decision scope kind: {kind_raw}")))?;
+    Ok(CrewDecisionScope {
+        id,
+        decision_version_id,
+        scope_kind,
+        scope_value,
+        created_at,
+    })
+}
+
 pub(super) fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionScope>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_version_id, scope_kind, scope_value, created_at
@@ -72,30 +70,41 @@ pub(super) fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<Cre
          WHERE decision_version_id = ?1
          ORDER BY created_at ASC, id ASC",
     )?;
-    let rows = stmt.query_map([version_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
+    let mut rows = stmt.query([version_id])?;
     let mut out = Vec::new();
-    for row in rows {
-        let (id, decision_version_id, kind_raw, scope_value, created_at) = row?;
-        let scope_kind = DecisionScopeKind::parse_str(&kind_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision scope kind: {kind_raw}"))
-        })?;
-        out.push(CrewDecisionScope {
-            id,
-            decision_version_id,
-            scope_kind,
-            scope_value,
-            created_at,
-        });
+    while let Some(row) = rows.next()? {
+        out.push(decode_scope_row(row)?);
     }
     Ok(out)
+}
+
+pub(super) fn decode_evidence_row(row: &rusqlite::Row<'_>) -> Result<CrewDecisionEvidence> {
+    let id: String = row.get(0)?;
+    let decision_version_id: String = row.get(1)?;
+    let check_id: String = row.get(2)?;
+    let kind_raw: String = row.get(3)?;
+    let tested_revision: String = row.get(4)?;
+    let config_digest: String = row.get(5)?;
+    let result_raw: String = row.get(6)?;
+    let evidence_uri: Option<String> = row.get(7)?;
+    let recorded_at: String = row.get(8)?;
+    let check_kind = DecisionEvidenceCheckKind::parse_str(&kind_raw).ok_or_else(|| {
+        CoreError::Internal(format!("invalid decision evidence check kind: {kind_raw}"))
+    })?;
+    let result = DecisionEvidenceResult::parse_str(&result_raw).ok_or_else(|| {
+        CoreError::Internal(format!("invalid decision evidence result: {result_raw}"))
+    })?;
+    Ok(CrewDecisionEvidence {
+        id,
+        decision_version_id,
+        check_id,
+        check_kind,
+        tested_revision,
+        config_digest,
+        result,
+        evidence_uri,
+        recorded_at,
+    })
 }
 
 pub(super) fn load_evidence(
@@ -109,51 +118,57 @@ pub(super) fn load_evidence(
          WHERE decision_version_id = ?1
          ORDER BY recorded_at DESC, rowid DESC",
     )?;
-    let rows = stmt.query_map([version_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, String>(8)?,
-        ))
-    })?;
+    let mut rows = stmt.query([version_id])?;
     let mut out = Vec::new();
-    for row in rows {
-        let (
-            id,
-            decision_version_id,
-            check_id,
-            kind_raw,
-            tested_revision,
-            config_digest,
-            result_raw,
-            evidence_uri,
-            recorded_at,
-        ) = row?;
-        let check_kind = DecisionEvidenceCheckKind::parse_str(&kind_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision evidence check kind: {kind_raw}"))
-        })?;
-        let result = DecisionEvidenceResult::parse_str(&result_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision evidence result: {result_raw}"))
-        })?;
-        out.push(CrewDecisionEvidence {
-            id,
-            decision_version_id,
-            check_id,
-            check_kind,
-            tested_revision,
-            config_digest,
-            result,
-            evidence_uri,
-            recorded_at,
-        });
+    while let Some(row) = rows.next()? {
+        out.push(decode_evidence_row(row)?);
     }
     Ok(out)
+}
+
+pub(super) fn decode_version_row(row: &rusqlite::Row<'_>) -> Result<CrewDecisionVersion> {
+    let id: String = row.get(0)?;
+    let decision_id: String = row.get(1)?;
+    let version_num: i64 = row.get(2)?;
+    let predecessor_version_id: Option<String> = row.get(3)?;
+    let rule_summary: String = row.get(4)?;
+    let choice_kind: String = row.get(5)?;
+    let rationale: String = row.get(6)?;
+    let assumptions_json: String = row.get(7)?;
+    let invalidation_conditions_json: String = row.get(8)?;
+    let lifecycle_raw: String = row.get(9)?;
+    let source_raw: String = row.get(10)?;
+    let source_ref_id: Option<String> = row.get(11)?;
+    let origin_revision: String = row.get(12)?;
+    let approved_by: String = row.get(13)?;
+    let created_at: String = row.get(14)?;
+    let lifecycle_state = DecisionLifecycleState::parse_str(&lifecycle_raw).ok_or_else(|| {
+        CoreError::Internal(format!("invalid decision lifecycle state: {lifecycle_raw}"))
+    })?;
+    let source_kind = DecisionSourceKind::parse_str(&source_raw).ok_or_else(|| {
+        CoreError::Internal(format!("invalid decision source kind: {source_raw}"))
+    })?;
+    let assumptions: Vec<String> = serde_json::from_str(&assumptions_json)?;
+    let invalidation_conditions: Vec<String> = serde_json::from_str(&invalidation_conditions_json)?;
+    Ok(CrewDecisionVersion {
+        id,
+        decision_id,
+        version_num,
+        predecessor_version_id,
+        rule_summary,
+        choice_kind,
+        rationale,
+        assumptions,
+        invalidation_conditions,
+        lifecycle_state,
+        source_kind,
+        source_ref_id,
+        origin_revision,
+        approved_by,
+        created_at,
+        scopes: Vec::new(),
+        evidence: Vec::new(),
+    })
 }
 
 pub(super) fn load_versions(
@@ -168,75 +183,13 @@ pub(super) fn load_versions(
          WHERE decision_id = ?1
          ORDER BY version_num ASC",
     )?;
-    let rows = stmt.query_map([decision_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, String>(8)?,
-            row.get::<_, String>(9)?,
-            row.get::<_, String>(10)?,
-            row.get::<_, Option<String>>(11)?,
-            row.get::<_, String>(12)?,
-            row.get::<_, String>(13)?,
-            row.get::<_, String>(14)?,
-        ))
-    })?;
+    let mut rows = stmt.query([decision_id])?;
     let mut versions = Vec::new();
-    for row in rows {
-        let (
-            id,
-            decision_id,
-            version_num,
-            predecessor_version_id,
-            rule_summary,
-            choice_kind,
-            rationale,
-            assumptions_json,
-            invalidation_conditions_json,
-            lifecycle_raw,
-            source_raw,
-            source_ref_id,
-            origin_revision,
-            approved_by,
-            created_at,
-        ) = row?;
-        let lifecycle_state =
-            DecisionLifecycleState::parse_str(&lifecycle_raw).ok_or_else(|| {
-                CoreError::Internal(format!("invalid decision lifecycle state: {lifecycle_raw}"))
-            })?;
-        let source_kind = DecisionSourceKind::parse_str(&source_raw).ok_or_else(|| {
-            CoreError::Internal(format!("invalid decision source kind: {source_raw}"))
-        })?;
-        let assumptions: Vec<String> = serde_json::from_str(&assumptions_json)?;
-        let invalidation_conditions: Vec<String> =
-            serde_json::from_str(&invalidation_conditions_json)?;
-        let scopes = load_scopes(conn, &id)?;
-        let evidence = load_evidence(conn, &id)?;
-        versions.push(CrewDecisionVersion {
-            id,
-            decision_id,
-            version_num,
-            predecessor_version_id,
-            rule_summary,
-            choice_kind,
-            rationale,
-            assumptions,
-            invalidation_conditions,
-            lifecycle_state,
-            source_kind,
-            source_ref_id,
-            origin_revision,
-            approved_by,
-            created_at,
-            scopes,
-            evidence,
-        });
+    while let Some(row) = rows.next()? {
+        let mut version = decode_version_row(row)?;
+        version.scopes = load_scopes(conn, &version.id)?;
+        version.evidence = load_evidence(conn, &version.id)?;
+        versions.push(version);
     }
     Ok(versions)
 }
@@ -350,7 +303,7 @@ pub fn record_decision_in_tx(
     approved_by: &str,
     initial_evidence: Option<InitialEvidence<'_>>,
 ) -> Result<CrewDecision> {
-    check_trusted(tx, project_id)?;
+    check_trusted_conn(tx, project_id)?;
 
     // Idempotent check: repeating the exact same save returns the existing decision.
     let existing_id: Option<String> = tx
@@ -401,9 +354,9 @@ pub fn record_decision_in_tx(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("unversioned");
-    let assumptions_json = serde_json::to_string(&req.assumptions.clone().unwrap_or_default())?;
+    let assumptions_json = serde_json::to_string(req.assumptions.as_deref().unwrap_or_default())?;
     let invalidation_json =
-        serde_json::to_string(&req.invalidation_conditions.clone().unwrap_or_default())?;
+        serde_json::to_string(req.invalidation_conditions.as_deref().unwrap_or_default())?;
     let rationale = req.rationale.as_deref().unwrap_or("");
     let initial_lifecycle = match initial_evidence.as_ref().map(|e| e.result) {
         Some(DecisionEvidenceResult::Pass) => DecisionLifecycleState::Applicable,
