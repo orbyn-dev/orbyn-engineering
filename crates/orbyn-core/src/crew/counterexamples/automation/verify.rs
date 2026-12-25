@@ -327,9 +327,7 @@ impl Core {
                     row.attempts = row.attempts.saturating_add(1);
                     row.verification = Some(verification.clone());
                     if row.attempts >= MAX_FAILED_REPAIRS {
-                        if row.state != FindingState::Escalated {
-                            just_escalated = true;
-                        }
+                        just_escalated = true;
                         row.state = FindingState::Escalated;
                     } else {
                         row.state = FindingState::Assigned;
