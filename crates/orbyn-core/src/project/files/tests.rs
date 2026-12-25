@@ -415,3 +415,39 @@ async fn spawn_external_catches_immediate_failures_and_does_not_block_on_gui_app
         "GUI app spawn must not block waiting for process exit"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn write_file_rejects_fifo_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::time::Duration;
+
+    let dir = crate::testing::TempDir::new();
+    let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+    let fifo = project_dir.join("pipe.fifo");
+    let c_path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path string.
+    let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo failed: {}", std::io::Error::last_os_error());
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        core.write_file(
+            &thread_id,
+            &orbyn_contracts::WriteFile {
+                path: "pipe.fifo".into(),
+                content: "hello\n".into(),
+                base_revision: None,
+                repo_id: None,
+            },
+            "user",
+        ),
+    )
+    .await
+    .expect("write_file must not block on a FIFO");
+    assert!(
+        matches!(result, Err(crate::error::CoreError::Invalid(_))),
+        "expected Invalid for FIFO target, got {result:?}"
+    );
+}
