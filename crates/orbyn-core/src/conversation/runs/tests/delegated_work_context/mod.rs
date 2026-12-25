@@ -128,15 +128,15 @@ fn pending_work(core: &Core, thread: &str) -> String {
     goal.id
 }
 
-fn succeed(core: &Core, thread: &str, step: &str, task: &str) {
+fn succeed(core: &Core, thread: &str, step: &str, task: &str, bot: &str) {
     core.store
         .claim_crew_goal_step(
             thread,
             &core.store.crew_goal(thread).unwrap().unwrap().id,
             step,
             task,
-            "builder",
-            "Builder",
+            bot,
+            bot,
             "Owns it.",
         )
         .unwrap();
@@ -168,8 +168,8 @@ fn finish_all(core: &Core, thread: &str) {
             Some(&format!("Verified HEAD {HEAD}")),
         )
         .unwrap();
-    succeed(core, thread, "c", "t-c");
-    succeed(core, thread, "r", "t-r");
+    succeed(core, thread, "c", "t-c", "checker");
+    succeed(core, thread, "r", "t-r", "reviewer");
 }
 
 fn values(core: &Core, thread: &str, name: &str) -> Vec<Value> {
