@@ -435,7 +435,10 @@ button.composer-control:hover:not(:disabled) {
 .traits-item:hover,
 .traits-item:focus-visible {
   background: var(--color-hover);
-  outline: none;
+}
+.traits-item:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 .traits-item[aria-checked="true"] {
   background: color-mix(in srgb, var(--color-text) 6%, transparent);

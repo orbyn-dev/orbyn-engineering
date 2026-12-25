@@ -155,10 +155,10 @@
 .composer-box:hover {
   border-color: var(--color-borderHover);
 }
-.composer-box:focus-within,
+.composer-box:focus-within { border-color: var(--color-borderHover); }
 .composer-box:has(textarea:focus-visible) {
-  border-color: var(--color-borderHover);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus) 16%, transparent);
+  border-color: var(--color-focus);
+  outline: 2px solid var(--color-focus); outline-offset: 2px;
 }
 .composer textarea {
   display: block;

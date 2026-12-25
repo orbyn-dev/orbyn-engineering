@@ -58,10 +58,6 @@
   color: var(--color-text);
 }
 
-.inspect-title:focus {
-  outline: none;
-}
-
 .inspect-subtitle {
   margin: 0;
   font-size: var(--text-body);
