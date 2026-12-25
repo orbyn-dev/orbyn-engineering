@@ -443,10 +443,57 @@ fn run_usage_totals_preserve_accounts_and_models_and_keep_unknown_splits() {
         store.run_usage_totals(Some("2026-12-04")).unwrap(),
         expected_since_dec04
     );
+    // A `since` timestamp with a time component still keeps same-day rows at or after that time.
+    let since_midday = store
+        .run_usage_totals(Some("2026-12-04T12:00:00Z"))
+        .unwrap();
+    assert!(
+        since_midday
+            .iter()
+            .any(|row| row.account == "codex-work" && row.day == "2026-12-04"),
+        "expected same-day codex-work row at 12:00Z, got {since_midday:?}"
+    );
+    assert!(
+        !since_midday.iter().any(|row| row.account == "claude-fast"),
+        "earlier same-day row at 09:00Z should stay filtered by SQL"
+    );
     assert!(
         store
             .run_usage_totals(Some("2026-12-05"))
             .unwrap()
             .is_empty()
+    );
+
+    // Cumulative per-thread aggregation resolves provider instances to their base `codex` driver.
+    insert_run_at(
+        &store,
+        &codex_inst_t,
+        "codex-work",
+        Some("sess-inst"),
+        "2026-12-04T12:05:00Z",
+        &ThreadUsage {
+            total_tokens: Some(150),
+            context_window: None,
+            raw: json!({
+                "total": { "inputTokens": 120, "cachedInputTokens": 30, "outputTokens": 30, "totalTokens": 150 }
+            }),
+        },
+    );
+    let expected_inst = super::CumulativeTokens {
+        tokens_in: Some(120),
+        tokens_out: Some(30),
+        tokens_cached: Some(30),
+        tokens_total: Some(150),
+    };
+    assert_eq!(
+        store.thread_cumulative_tokens(&codex_inst_t).unwrap(),
+        expected_inst
+    );
+    assert_eq!(
+        store
+            .threads_cumulative_tokens(std::slice::from_ref(&codex_inst_t))
+            .unwrap()
+            .get(&codex_inst_t),
+        Some(&expected_inst)
     );
 }
