@@ -265,13 +265,12 @@ pub(in super::super) async fn set_labels(
             .iter()
             .filter(|l| field(l, "name") == name)
             .filter_map(|l| l["id"].as_u64());
-        let first = ids.next();
-        if first.is_none() || ids.next().is_some() {
-            return Err(CoreError::Invalid(
+        match (ids.next(), ids.next()) {
+            (Some(first), None) => Ok(first),
+            _ => Err(CoreError::Invalid(
                 "Select an unambiguous Forgejo label.".into(),
-            ));
+            )),
         }
-        first.ok_or_else(invalid_reply)
     };
     let add = change
         .add
