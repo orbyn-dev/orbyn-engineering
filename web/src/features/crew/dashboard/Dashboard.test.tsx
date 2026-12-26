@@ -438,6 +438,25 @@ describe("waiting and failing", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each(["missing", "rejected"])("keeps the full error readable when clipboard access is %s", async (mode) => {
+    const message = "x".repeat(350) + " Retry after reconnecting.";
+    const failure = new ApiFailure("history_unreadable", message, 500, { private: "unrelated payload" });
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: mode === "missing" ? undefined : { writeText } });
+      show({}, { ...createCrewDashboardMock(), history: async () => { throw failure; } });
+      fireEvent.click(await screen.findByRole("button", { name: "Copy the error" }));
+      const detail = `history_unreadable: ${message}`;
+      if (mode === "rejected") expect(writeText).toHaveBeenCalledWith(detail);
+      expect(screen.getByText(detail)).toBeVisible();
+      expect(screen.queryByText(/unrelated payload/)).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("copies the error text", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
