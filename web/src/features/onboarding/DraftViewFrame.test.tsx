@@ -1,3 +1,4 @@
+import { mockSmartDraft } from "../voice/__tests__/smartFixture";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApiFailure, api } from "../../api/client";
@@ -46,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const id of ["a", "Beta"]) localStorage.removeItem("orbyn.voice.smart.v1." + id);
   vi.restoreAllMocks();
 });
 
@@ -296,6 +298,47 @@ const setupVoiceDraft = (project: Project = { id: "a", name: "Fixture", trusted:
   vi.mocked(useDraftModelDefaults).mockReturnValue(withEngine ? { ...noDefaults, installed: [voiceCodex], engine: voiceCodex, model: "gpt-5" } : noDefaults);
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null }, engines: { data: withEngine ? [voiceCodex] : [], loading: false, error: null }, threads: {}, managed: { data: null, loading: false, error: null } });
 };
+
+it("drops failed recognition from the previous project before another draft can refine it", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  const projects = ["Alpha", "Beta"].map(name => ({ id: name, name, trusted: true, path: "/" + name, is_git: true } as Project));
+  useWorkspace.setState({ projects: { data: projects, loading: false, error: null } });
+  const refine = mockSmartDraft("Beta");
+  const send = vi.spyOn(api, "startRun");
+  render(<DraftView projectId="Alpha" />);
+  act(() => useDictationStore.setState({
+    threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "private Alpha words",
+  }));
+  const staleInsert = screen.getByRole("button", { name: "Insert dictation" });
+  await user.click(screen.getByRole("button", { name: "Alpha" }));
+  await user.click(await screen.findByRole("option", { name: /Beta/ }));
+  expect(screen.getByRole("button", { name: "Beta" })).toBeVisible();
+  expect(staleInsert).not.toBeInTheDocument();
+  await user.click(staleInsert);
+  expect(useDictationStore.getState().interimText).toBe("");
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(refine).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("refines new-chat speech without creating a thread", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  const refine = mockSmartDraft("a");
+  const create = vi.spyOn(api, "createThread");
+  render(<DraftView projectId="a" />);
+  act(() => useDictationStore.setState({
+    threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "um check login",
+  }));
+  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  expect(await screen.findByText("Compare")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Check login.");
+  await user.click(screen.getByText("Discard"));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(refine).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+});
 
 it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, creates a bound thread on click, morphs to Send on text or file, and opens LiveVoiceCallOverlay without stacking", async () => {
   const user = userEvent.setup();

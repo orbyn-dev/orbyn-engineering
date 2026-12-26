@@ -77,3 +77,4 @@ export {
 
 export { readSmartPrefs, saveSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "./state/smartDictationPrefs";
 export { refineSpeech } from "./state/smartDictation";
+export { useSmartDictation } from "./ui/useSmartDictation";
