@@ -140,6 +140,7 @@ fn rewind_to_131(conn: &rusqlite::Connection) {
          DROP TABLE send_attempts;
          ALTER TABLE queued_messages DROP COLUMN expected_mode;
          ALTER TABLE runs DROP COLUMN expected_mode;
+         ALTER TABLE crew_direct_messages DROP COLUMN removed_snapshot;
          DELETE FROM schema_migrations WHERE version >= 132;",
     )
     .unwrap();
