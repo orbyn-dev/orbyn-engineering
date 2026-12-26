@@ -39,6 +39,7 @@ fn clipped_chars(mut value: String, max_chars: usize) -> String {
 pub(crate) type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 pub struct Capture {
+    pub(super) selection: Option<super::selection::Selection>,
     png: Vec<u8>,
     app_name: String,
     window_title: String,
@@ -58,6 +59,7 @@ impl Capture {
         captured_at: String,
     ) -> Self {
         Self {
+            selection: None,
             png,
             app_name: clipped(app_name, MAX_APP_NAME_CHARS),
             window_title: clipped(window_title, MAX_WINDOW_TITLE_CHARS),

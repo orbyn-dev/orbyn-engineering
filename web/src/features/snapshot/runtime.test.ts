@@ -128,12 +128,14 @@ describe("capturing", () => {
     const { target } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
     mock.emit("snapshot://requested");
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Open Point and Chat");
     await Promise.resolve();
     expect(mock.calls.some((call) => call.command === "snapshot_capture")).toBe(false);
   });
 
   it("takes the capture on ready and attaches it directly to the target while focusing composer", async () => {
-    mock.setTake(takeOf());
+    const selection = { x: -700, y: 30, width: 640, height: 480, toggle: true, key: "1234567890abcdef" };
+    mock.setTake(takeOf({ selection }));
     await start();
     useUi.getState().setPrefs({ snapshotEnabled: true });
     await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
@@ -144,6 +146,8 @@ describe("capturing", () => {
     expect(id).toBeTruthy();
     mock.emit("snapshot://ready", { id });
     await vi.waitFor(() => expect(rec.delivered).toHaveLength(1));
+    expect(rec.delivered[0]).toMatchObject({ selection });
+    expect(rec.delivered[0]).not.toHaveProperty("source.selection");
     expect(rec.focusCalls).toBe(1);
     expect(mock.calls.map((call) => call.command)).toEqual(
       expect.arrayContaining(["snapshot_capture", "snapshot_take"]),
@@ -156,14 +160,17 @@ describe("capturing", () => {
     expect(useUi.getState().toasts.at(-1)?.kind).toBe("done");
   });
 
-  it.each(["capture", "take"])("forgets text revoked while %s is pending, even if enabled again", async (when) => {
+  it.each(["capture", "take", "picker", "setup"])("forgets text revoked while %s is pending, even if enabled again", async (when) => {
     useUi.setState({ snapshotEnabled: true, snapshotIncludeAccessibility: true });
     const take = takeOf({ source: sourceOf({ accessible_text: "private" }) });
     let complete!: () => void;
     const gate = new Promise<void>((resolve) => { complete = resolve; });
+    mock.setState({ permissions: { screen_recording: true, accessibility: true }, needs_setup: null });
+    const taking = vi.fn();
     installSnapshotTransport({
       async invoke(command, args) {
         if (command === "snapshot_take") {
+          taking();
           await gate;
           return take;
         }
@@ -174,16 +181,26 @@ describe("capturing", () => {
     await start();
     const { target, delivered } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
-    await useSnapshot.getState().captureFromPerson();
-    const id = useSnapshot.getState().capture!.id;
-    if (when === "take") mock.emit("snapshot://ready", { id });
+    const runtime = useSnapshot.getState();
+    const picker = when === "picker" ? runtime.pickForPointChat() : null;
+    if (when === "setup") await runtime.testCapture();
+    else if (!picker) await runtime.captureFromPerson();
+    await vi.waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_capture")).toBe(true));
+    const id = "snap-1";
+    if (when !== "capture") {
+      mock.emit("snapshot://ready", { id });
+      await vi.waitFor(() => expect(taking).toHaveBeenCalledOnce());
+    }
     useUi.setState({ snapshotIncludeAccessibility: false });
     useUi.setState({ snapshotIncludeAccessibility: true });
     if (when === "capture") mock.emit("snapshot://ready", { id });
     complete();
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    expect(delivered[0]).toMatchObject({ captureId: id, source: { app_name: "Safari" } });
-    expect(delivered[0]).not.toHaveProperty("source.accessible_text");
+    const picked = await picker;
+    const result = () => picked ?? useSnapshot.getState().testDraft ?? delivered[0];
+    await vi.waitFor(() => expect(result()).toMatchObject({ captureId: id, source: { app_name: "Safari" } }));
+    expect(result()).not.toHaveProperty("source.accessible_text");
+    if (picked) URL.revokeObjectURL(picked.preview);
+    if (picker || when === "setup") expect(delivered).toHaveLength(0);
   });
 
   it("discards an in-flight capture when its original composer disappears before ready", async () => {
@@ -336,6 +353,11 @@ describe("failures and exclusions", () => {
   const cases = [
     ["permission", "Screen Recording is not allowed"],
     ["no_window", "No window to capture"],
+    ["region_empty", "No visible app in this area"],
+    ["region_unverified", "Couldn’t verify this area"],
+    ["region_display", "Display changed"],
+    ["region_capture", "macOS couldn’t capture this area"],
+    ["region_crop", "Selection bounds changed"],
     ["too_large", "That window is too large"],
     ["timeout", "The capture timed out"],
     ["capture_error", "Could not capture"],
@@ -495,5 +517,73 @@ describe("the mock's accessibleText option", () => {
     const taken = (await withText.invoke("snapshot_take", { id: "a" })) as { source: Record<string, unknown> };
     expect(taken.source).toEqual({ ...normal.source, accessible_text: "Email" });
     expect(Object.keys(taken.source)).toContain("app_name");
+  });
+});
+
+describe("Point and Chat panel", () => {
+  it.each(["cancelled", "excluded", "failed", "ready"] as const)("handles %s before the capture ID without a composer or toast", async (event) => {
+    const selection = { x: -50, y: 82, width: 200, height: 32, key: "1234567890abcdef", toggle: true };
+    const base = createSnapshotMock({ manual: true, state: {
+      permissions: { screen_recording: true, accessibility: false }, needs_setup: null,
+    } });
+    installSnapshotTransport({
+      async invoke(command, args) {
+        if (command === "snapshot_capture") {
+          base.emit(`snapshot://${event}`, { id: "early", reason: "permission", message: "private" });
+          return { id: "early" };
+        }
+        if (command === "snapshot_take") return { ...await base.invoke(command, args) as object, selection };
+        return base.invoke(command, args);
+      },
+      listen: (name, handler) => base.listen(name, handler),
+    });
+    await start();
+    const pick = useSnapshot.getState().pickForPointChat;
+    const pending = pick();
+    await expect(pick()).rejects.toThrow("Finish the current selection");
+    if (event === "cancelled") await expect(pending).resolves.toBeNull();
+    else if (event === "ready") {
+      const draft = await pending;
+      expect(draft?.captureId).toBe("early");
+      expect(draft?.selection).toEqual(selection);
+      URL.revokeObjectURL(draft!.preview);
+    } else await expect(pending).rejects.toThrow(event === "excluded" ? /password manager/ : /Screen Recording/);
+    expect(useUi.getState().toasts).toHaveLength(0);
+  });
+
+  it("discards a picker with a missing terminal event and allows another selection", async () => {
+    mock.setState({ permissions: { screen_recording: true, accessibility: false }, needs_setup: null });
+    await start();
+    vi.useFakeTimers();
+    const pick = useSnapshot.getState().pickForPointChat;
+    const expired = expect(pick()).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(130_000);
+    await expired;
+    expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } });
+    const next = pick();
+    await vi.advanceTimersByTimeAsync(0);
+    mock.emit("snapshot://ready", { id: "snap-1" });
+    mock.emit("snapshot://ready", { id: "snap-2" });
+    const draft = await next;
+    expect(draft?.captureId).toBe("snap-2");
+    URL.revokeObjectURL(draft!.preview);
+  });
+
+  it("hands global requests to the active panel and refuses missing permission before capture", async () => {
+    await start();
+    const runtime = useSnapshot.getState();
+    const open = vi.fn();
+    const stale = runtime.registerPointChat(vi.fn());
+    const stop = runtime.registerPointChat(open);
+    stale();
+    mock.emit("snapshot://requested", {});
+    expect(open).toHaveBeenCalledOnce();
+    await expect(runtime.pickForPointChat()).rejects.toThrow("Screen Recording");
+    stop();
+    mock.emit("snapshot://requested", {});
+    expect(open).toHaveBeenCalledOnce();
+    expect(mock.calls).toContainEqual({ command: "menubar_action", args: { action: { type: "open_orbyn" } } });
+    expect(useUi.getState().toasts.at(-1)?.text).toContain("Open a chat");
+    expect(mock.calls.some(({ command }) => command === "snapshot_capture")).toBe(false);
   });
 });

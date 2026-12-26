@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import { SnapshotButton } from "./SnapshotButton";
@@ -25,6 +25,7 @@ export function useSnapshotDraftFlow({
   disabled = false,
   menu = false,
   receive,
+  batch,
   focus,
 }: {
   kind: "thread" | "draft";
@@ -35,6 +36,11 @@ export function useSnapshotDraftFlow({
   /** The composer's + menu draws the button as a menu row. */
   menu?: boolean;
   receive(draft: SnapShotDraft): Promise<void>;
+  batch?: {
+    field: RefObject<HTMLTextAreaElement | null>;
+    draftKey: string;
+    append(drafts: SnapShotDraft[]): void;
+  };
   focus?(): void;
 }): SnapshotDraftFlow {
   const status = useSnapshot((state) => state.status);
@@ -52,6 +58,18 @@ export function useSnapshotDraftFlow({
   const labelRef = useRef(label);
   labelRef.current = label;
 
+  const batchRef = useRef(batch);
+  const selection = useRef<{ field: HTMLTextAreaElement; start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | null>(null);
+  useLayoutEffect(() => {
+    batchRef.current = batch;
+    const saved = selection.current;
+    selection.current = null;
+    if (saved && saved.field === batch?.field.current) {
+      saved.field.focus();
+      saved.field.setSelectionRange(saved.start, saved.end, saved.direction);
+    }
+  });
+
   const target = useMemo<SnapShotTarget>(() => ({
     kind,
     scopeKey,
@@ -59,6 +77,22 @@ export function useSnapshotDraftFlow({
       return labelRef.current;
     },
     receive: (draft) => receiveRef.current(draft),
+    get receiveBatch() {
+      if (!batchRef.current) return undefined;
+      return async (drafts: SnapShotDraft[], prompt: string) => {
+        const destination = batchRef.current;
+        const field = destination?.field.current;
+        if (!destination || !field?.isConnected || field.disabled || field.readOnly || useSnapshot.getState().target !== this) {
+          throw new Error("The destination composer is unavailable.");
+        }
+        const ui = useUi.getState();
+        const previous = ui.drafts[destination.draftKey] ?? "";
+        selection.current = { field, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+        destination.append(drafts);
+        if (prompt.trim()) ui.setDraft(destination.draftKey, previous ? `${previous}\n${prompt}` : prompt);
+        field.focus();
+      };
+    },
     phase: (phase) => setCapturing(phase === "capturing"),
     focus: () => focusRef.current?.(),
   }), [kind, scopeKey]);

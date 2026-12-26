@@ -21,6 +21,7 @@ export interface VoiceActiveWindow {
 export interface VoiceBootstrapSnapshot {
   loaded: boolean;
   voiceConfigLoaded: boolean;
+  chiefChat?: boolean;
   voiceEnabled: boolean;
   floatingPillEnabled: boolean;
   hotkey: string;
@@ -176,6 +177,7 @@ export async function loadVoiceBootstrapSnapshotWithStatus(
   return {
     loaded,
     voiceConfigLoaded: voiceConfig !== null,
+    chiefChat: voiceConfig?.routing_mode === "chief_chat",
     voiceEnabled: voiceConfig ? voiceConfig.enabled : false,
     floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : false,
     hotkey: voiceConfig?.hotkey?.trim() || DEFAULT_VOICE_HOTKEY,

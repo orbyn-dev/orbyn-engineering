@@ -1,0 +1,22 @@
+.speech-review {
+  min-width: 0; padding: 12px 16px 8px; color: var(--color-text);
+  font-size: var(--text-caption); line-height: 1.45;
+}
+.speech-review > div:not(.speech-review-note) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.speech-review > div:first-child { justify-content: space-between; margin-bottom: 8px; }
+.speech-review [role="status"]:not(:empty) { color: var(--color-textSoft); margin-bottom: 8px; }
+.speech-review button {
+  appearance: none; min-height: 28px; padding: 4px 12px; cursor: pointer; font: inherit; font-weight: 500;
+  color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-pill);
+}
+.speech-review button:hover { background: var(--color-hover); border-color: var(--color-borderHover); }
+.speech-review button.speech-review-link {
+  background: transparent; border: 0; padding: 4px 2px; color: var(--color-textSoft);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.speech-review button.speech-review-link:hover { color: var(--color-text); }
+.speech-review button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.speech-review-note { background: var(--color-hover); padding: 12px 14px; margin: 0 0 10px; border-radius: 12px; }
+.speech-review-note small { font-size: inherit; font-weight: 500; color: var(--color-muted); }
+.speech-review-note p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto; }

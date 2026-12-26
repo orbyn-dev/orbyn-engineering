@@ -43,14 +43,18 @@ fn take_answer(id: &str, capture: Capture) -> Value {
     if let Some(accessible_text) = capture.accessible_text() {
         source["accessible_text"] = json!(accessible_text);
     }
-    json!({
+    let mut answer = json!({
         "id": id,
         "name": "Snap Shot.png",
         "mime_type": "image/png",
         "size_bytes": capture.png().len(),
         "source": source,
         "png_base64": STANDARD.encode(capture.png()),
-    })
+    });
+    if let Some(selection) = capture.selection {
+        answer["selection"] = json!(selection);
+    }
+    answer
 }
 
 fn take_capture(pending: &mut Pending, id: &str) -> Result<Capture, &'static str> {
@@ -204,6 +208,27 @@ mod tests {
         assert_eq!(answer["mime_type"], "image/png");
         assert_eq!(answer["size_bytes"], 9_u64);
         assert!(matches!(take_capture(&mut pending, &id), Err(NOT_FOUND)));
+    }
+
+    #[test]
+    fn selection_stays_out_of_the_upload_source() {
+        let mut image = capture();
+        image.selection = crate::snapshot::selection::Selection::from_outcome(
+            &crate::snapshot::overlay::SelectionOutcome::Region {
+                display_x: -800.,
+                display_y: 30.,
+                width: 200.,
+                height: 90.,
+                monitor_scale: 2.,
+                pinned: vec![],
+            },
+        );
+        let answer = take_answer("test", image);
+        assert_eq!(answer["selection"]["x"], -800.);
+        assert_eq!(answer["selection"]["width"], 200.);
+        assert_eq!(answer["selection"]["toggle"], false);
+        assert!(answer["source"].get("selection").is_none());
+        assert!(take_answer("test", capture()).get("selection").is_none());
     }
 
     #[test]

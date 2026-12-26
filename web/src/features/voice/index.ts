@@ -1,3 +1,4 @@
+export { beginModelWrite, requireChiefChat } from "./state/chiefChat";
 import { lazy } from "react";
 export {
   DEFAULT_VOICE_HOTKEY,
@@ -14,13 +15,13 @@ export {
   type ComposerDictateButtonProps,
   type ComposerDictationBarProps,
   type ComposerStartVoiceButtonProps,
-} from "./ui/ComposerDictationControls";
+} from "./ui/composer/ComposerDictationControls";
 export {
   ComposerVoiceButton,
   ComposerVoiceTray,
   type ComposerVoiceButtonProps,
   type ComposerVoiceTrayProps,
-} from "./ui/ComposerVoiceControls";
+} from "./ui/composer/ComposerVoiceControls";
 export const FloatingVoicePill = lazy(() =>
   import("./ui/FloatingVoicePill").then((module) => ({ default: module.FloatingVoicePill })),
 );
@@ -74,3 +75,8 @@ export {
   type VoicePhase,
   type VoiceState,
 } from "./state/voiceStore";
+
+export { readSmartPrefs, saveSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "./state/smartDictationPrefs";
+export { refineSpeech } from "./state/smartDictation";
+export { supportsVoiceFeature } from "./state/voiceCapabilities";
+export { useSmartDictation } from "./ui/composer/useSmartDictation";

@@ -1,5 +1,7 @@
 import type { LiveTalkerProvider } from "../../generated/LiveTalkerProvider";
 import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
+import type { VoiceRefineRequest } from "../../generated/VoiceRefineRequest";
+import type { VoiceRefineResponse } from "../../generated/VoiceRefineResponse";
 import type { VoiceStatus } from "../../generated/VoiceStatus";
 import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
 import { serviceUrl } from "../origin.ts";
@@ -53,6 +55,8 @@ export interface VoiceStopResponse {
 
 /** Optional request payload for `POST /api/voice/live/start`. */
 export interface LiveTalkerStartRequest {
+  call_id?: string;
+  expected_routing_mode?: import("../../generated/VoiceRoutingMode").VoiceRoutingMode;
   provider?: LiveTalkerProvider;
   thread_id?: string;
   locale?: string;
@@ -111,7 +115,30 @@ function isVoiceTurnNoticeKind(value: unknown): value is VoiceTurnNoticeKind {
   return typeof value === "string" && VOICE_TURN_NOTICE_KINDS.has(value);
 }
 
+const runStates = ["admitted", "starting", "running", "awaiting_approval", "completed", "failed", "cancelled", "interrupted"] as const satisfies readonly import("../../generated/RunState").RunState[];
+const queueStates = ["queued", "held", "unavailable"] as const;
+
+type Handoff = {
+  type: "chief_handoff";
+  session_id: string;
+  request_id: string;
+  thread_id: string;
+  prompt: string;
+  queued_message_id: string;
+  run_id: string | null;
+  state: typeof runStates[number] | typeof queueStates[number];
+};
+
+function isHandoff(obj: Record<string, unknown>): obj is Handoff {
+  const nonempty = (s: unknown) => typeof s === "string" && !!s.trim();
+  const states: readonly string[] = obj.run_id === null ? queueStates : runStates;
+  return obj.type === "chief_handoff" && nonempty(obj.session_id) && nonempty(obj.thread_id)
+    && nonempty(obj.request_id) && nonempty(obj.queued_message_id) && nonempty(obj.prompt)
+    && (obj.run_id === null || nonempty(obj.run_id)) && typeof obj.state === "string" && states.includes(obj.state);
+}
+
 export type LiveTalkerStreamEvent =
+  | Handoff
   | { type: "status"; status: LiveTalkerStatus }
   | { type: "listening" }
   | { type: "speaking" }
@@ -291,6 +318,7 @@ function parseLiveVoiceFrame(frame: SseFrame): LiveTalkerStreamEvent | null {
   if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
     return { type: kind, text: obj.text, is_final: obj.is_final === true };
   }
+  if (kind === "chief_handoff" && obj && isHandoff(obj)) return obj;
   if (kind === "turn_notice" && obj && isVoiceTurnNoticeKind(obj.kind) && typeof obj.message === "string") {
     return { type: "turn_notice", kind: obj.kind, message: obj.message };
   }
@@ -416,6 +444,9 @@ export function subscribeVoiceLiveStream(
 }
 
 export const voiceEndpoints = {
+  voiceRefine: (body: VoiceRefineRequest, signal: AbortSignal) =>
+    request<VoiceRefineResponse>("POST", "/api/voice/refine", body, signal),
+
   /** Starts a live Streaming Voice capture session. */
   voiceStart: (body: VoiceStartRequest = {}) =>
     request<VoiceStartResponse>("POST", "/api/voice/start", body),
@@ -428,17 +459,27 @@ export const voiceEndpoints = {
   voiceStopTts: (body?: { muted?: boolean }) =>
     request<{ stopped: boolean; muted?: boolean }>("POST", "/api/voice/tts/stop", body ?? {}),
 
+  /** Resolve the managed model before opening the microphone. */
+  voiceChiefModel: (threadId: string) =>
+    request<unknown>("GET", "/api/voice/live/chief-model?thread_id=" + encodeURIComponent(threadId)),
+
   /** Reads full-duplex Live Talker status (never returns API keys). */
   voiceLiveStatus: (signal?: AbortSignal) =>
     request<LiveTalkerStatus>("GET", "/api/voice/live/status", undefined, signal),
 
   /** Starts a full-duplex Live Talker session. */
   voiceLiveStart: (body: LiveTalkerStartRequest = {}) =>
-    request<LiveTalkerStatus>("POST", "/api/voice/live/start", body),
+    body.call_id
+      ? request<LiveTalkerStatus>("POST", "/api/voice/live/start-session", body, AbortSignal.timeout(15000))
+      : request<LiveTalkerStatus>("POST", "/api/voice/live/start", body),
 
   /** Stops an active full-duplex Live Talker session. */
   voiceLiveStop: () =>
     request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
+
+  /** Separate path so an older service cannot silently ignore the session fence. */
+  voiceLiveStopSession: (expected_session_id: string) =>
+    request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop-session", { expected_session_id }, AbortSignal.timeout(5000)),
 
   /** Atomically mutes or unmutes microphone capture for an active Live Talker session. */
   voiceLiveMute: (body: LiveTalkerMuteRequest) =>

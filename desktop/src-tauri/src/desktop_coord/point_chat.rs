@@ -1,5 +1,7 @@
 //! The prompt is a short-lived view of a single capture session owned by main.
 //! It has no service URL, workspace token, capture command or general navigation.
+mod anchor;
+use anchor::Anchor;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ const FORBIDDEN: &str = "forbidden";
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
-    Show,
+    Show { anchor: Option<Anchor> },
     Hide,
     Update { view: Value },
     Close { reveal: bool },
@@ -44,6 +46,10 @@ pub enum Action {
 }
 
 struct Session {
+    // Desired content height survives hide/show and temporary screen clamping.
+    height: u32,
+    #[cfg(target_os = "macos")]
+    placement: Option<(Anchor, Anchor)>,
     id: Arc<str>,
     actions: Channel<Value>,
     views: Option<Channel<Value>>,
@@ -56,6 +62,9 @@ impl PanelOwner {
     fn bind(&self, session: &str, actions: Channel<Value>) -> Result<Arc<str>, &'static str> {
         let id = Arc::<str>::from(session);
         *self.0.lock().map_err(|_| UNAVAILABLE)? = Some(Session {
+            height: 228,
+            #[cfg(target_os = "macos")]
+            placement: None,
             id: id.clone(),
             actions,
             views: None,
@@ -70,6 +79,15 @@ impl PanelOwner {
             .filter(|current| &*current.id == session)
             .map(f)
             .ok_or(FORBIDDEN)
+    }
+
+    fn height(&self, session: &str, measured: Option<u32>) -> Result<u32, &'static str> {
+        self.with(session, |owner| {
+            if let Some(height) = measured {
+                owner.height = height.clamp(64, 680);
+            }
+            owner.height
+        })
     }
 
     fn allows_action(&self, label: &str, url: &Url, session: &str) -> bool {
@@ -200,12 +218,51 @@ fn create(
     Ok(panel)
 }
 
-fn show(panel: &WebviewWindow) -> Result<(), &'static str> {
-    if !panel.is_visible().map_err(|_| UNAVAILABLE)? {
-        position(panel, 228, true)?;
+fn show(panel: &WebviewWindow, session: &str, anchor: Option<Anchor>) -> Result<(), &'static str> {
+    let hidden = !panel.is_visible().map_err(|_| UNAVAILABLE)?;
+    if hidden || anchor.is_some() {
+        let height = panel.state::<PanelOwner>().height(session, None)?;
+        #[cfg(target_os = "macos")]
+        let placed = {
+            let placement = match anchor {
+                Some(target) => anchor::place(panel, target, height)?.map(|rect| (target, rect)),
+                None => None,
+            };
+            panel
+                .state::<PanelOwner>()
+                .with(session, |owner| owner.placement = placement)?;
+            placement.is_some()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let placed = false;
+        if !placed && hidden {
+            position(panel, height, true)?;
+        }
+    }
+    if hidden {
         panel.show().map_err(|_| UNAVAILABLE)?;
     }
     panel.set_focus().map_err(|_| UNAVAILABLE)
+}
+
+fn resize(panel: &WebviewWindow, session: &str, height: u32) -> Result<(), &'static str> {
+    let height = panel.state::<PanelOwner>().height(session, Some(height))?;
+    #[cfg(target_os = "macos")]
+    {
+        let owner = panel.state::<PanelOwner>();
+        if let Some((target, last)) = owner.with(session, |s| s.placement)? {
+            let next = if anchor::unmoved(panel, last) {
+                anchor::place(panel, target, height)?.map(|rect| (target, rect))
+            } else {
+                None
+            };
+            owner.with(session, |s| s.placement = next)?;
+            if next.is_some() {
+                return Ok(());
+            }
+        }
+    }
+    position(panel, height, false)
 }
 
 fn apply(
@@ -232,12 +289,12 @@ fn apply(
         }
     }
     match operation {
-        Operation::Show => {
+        Operation::Show { anchor } => {
             let panel = match existing {
                 Some(panel) => panel,
                 None => create(app, session, actions().ok_or(UNAVAILABLE)?)?,
             };
-            show(&panel).inspect_err(|_| {
+            show(&panel, session, anchor).inspect_err(|_| {
                 let _ = panel.destroy();
             })
         }
@@ -319,7 +376,7 @@ pub fn point_chat_action(
             let _ = forward(&app, &session, action);
             window.destroy().map_err(|_| UNAVAILABLE)
         }
-        Action::Resize { height } => position(&window, height, false),
+        Action::Resize { height } => resize(&window, &session, height),
         Action::Draft { ref prompt } | Action::Send { ref prompt }
             if prompt.chars().count() > 120_000 =>
         {
@@ -374,6 +431,25 @@ mod tests {
             ])
         );
     }
+    #[test]
+    fn repeated_show_keeps_the_measured_height_until_the_session_changes() {
+        let owner = PanelOwner::default();
+        let id = owner
+            .bind("first-session-id", Channel::new(|_| Ok(())))
+            .unwrap();
+        assert_eq!(owner.height(&id, None), Ok(228));
+        assert_eq!(owner.height(&id, Some(514)), Ok(514));
+        assert_eq!(owner.height(&id, None), Ok(514));
+        assert_eq!(owner.height(&id, None), Ok(514));
+        assert_eq!(owner.height(&id, Some(900)), Ok(680));
+        owner.release(&id);
+        let next = owner
+            .bind("second-session-id", Channel::new(|_| Ok(())))
+            .unwrap();
+        assert_eq!(owner.height(&id, Some(500)), Err(FORBIDDEN));
+        assert_eq!(owner.height(&next, None), Ok(228));
+    }
+
     #[test]
     fn native_owner_survives_fragment_changes_and_late_destruction() {
         let owner = PanelOwner::default();

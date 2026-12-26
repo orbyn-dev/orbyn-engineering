@@ -1,13 +1,13 @@
 import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
-import type { KeybindingRule } from "../../../api/types";
-import { isMacClient } from "../../../lib/platform";
-import { commandShortcutLabel } from "../../../product/shell/shortcutLabels";
-import { FALLBACK_RULES, getActiveKeybindingRules, matchesKey, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
-import { useDictationStore } from "../state/dictationStore";
-import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
-import { useVoiceStore } from "../state/voiceStore";
-import "./voiceDuplex.css";
+import type { KeybindingRule } from "../../../../api/types";
+import { isMacClient } from "../../../../lib/platform";
+import { commandShortcutLabel } from "../../../../product/shell/shortcutLabels";
+import { FALLBACK_RULES, getActiveKeybindingRules, matchesKey, resolveActiveCommandChord, useShortcuts } from "../../../../product/shell/shortcuts";
+import { useDictationStore } from "../../state/dictationStore";
+import { useLiveVoiceCallStore } from "../../state/liveVoiceCallStore";
+import { useVoiceStore } from "../../state/voiceStore";
+import "../voiceDuplex.css";
 
 export const DICTATION_HOLD_MS = 300;
 const LEVEL_BARS = [0, 1, 2, 3, 4] as const;

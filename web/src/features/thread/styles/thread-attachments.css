@@ -37,13 +37,29 @@
 }
 .sent-snapshot-source {
   display: block;
-  max-width: 132px;
+  /* Let the thumbnail determine the width, even in the compact gallery. */
+  contain: inline-size;
   margin-top: 3px;
-  overflow: hidden;
   color: var(--color-muted);
   font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.sent-snapshot-source summary {
+  cursor: pointer;
+}
+.sent-snapshot-source summary span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sent-snapshot-source[open] summary span {
+  display: none;
+}
+.sent-snapshot-source > div {
+  max-height: 8lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .sent-gallery button,
 .sent-gallery-wait {

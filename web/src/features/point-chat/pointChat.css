@@ -1,0 +1,42 @@
+.pc-window { height: 100%; overflow: auto; overflow-wrap: anywhere; background: var(--color-sidebar); }
+.pc-card { padding: 17px 18px; border-radius: 18px; background: var(--color-background); }
+.pc-card h3 { margin-bottom: 12px; font-size: 16px; font-weight: 500; }
+.pc-card p { margin: 10px 0; color: var(--color-textSoft); line-height: 1.5; white-space: pre-wrap; }
+.pc-window [role="alert"] { color: var(--color-danger); }
+.pc-actions, .pc-card footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pc-card footer { justify-content: flex-end; margin-top: 18px; }
+.pc-window button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  max-width: 100%; min-width: 0; border: 0; border-radius: 16px; padding: 7px 12px;
+  background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border);
+  white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.pc-window button:enabled:hover { background: var(--color-selected); }
+.pc-window button:disabled { color: var(--color-muted); cursor: default; }
+.pc-card .pc-primary:enabled { background: var(--color-primary); color: var(--color-onAccent); }
+.pc-card .pc-primary:enabled:hover { background: var(--color-primaryHover); }
+.pc-card .pc-plain, .pc-chip button { background: transparent; box-shadow: none; padding-inline: 4px; }
+.pc-card .pc-end { margin-inline-start: auto; }
+.pc-card .pc-dest { font-weight: 550; }
+.pc-list { display: grid; gap: 6px; }
+.pc-list button { display: block; text-align: start; }
+.pc-list [aria-pressed="true"] { background: var(--color-selected); }
+.pc-list small { display: block; }
+.pc-card textarea {
+  display: block; width: 100%; resize: none; border: 0; padding: 6px 0; margin: 9px 0;
+  background: transparent; font-size: 17px; line-height: 21px; min-height: 54px;
+}
+.pc-card > small { display: block; padding-top: 12px; text-align: center; color: var(--color-muted); }
+.pc-chip { display: inline-flex; max-width: 100%; background: var(--color-chip); border-radius: 9px; }
+.pc-chip button { padding: 5px 7px; border-radius: 9px; }
+.pc-chip button:last-child { flex-shrink: 0; padding: 3px 9px; }
+.pc-chip img { width: 20px; height: 20px; object-fit: contain; }
+.pc-preview { display: block; max-width: 100%; max-height: 360px; margin-inline: auto; }
+.pc-card .pc-question {
+  margin: 12px 0 18px auto; width: fit-content; padding: 9px 14px; border-radius: 14px 14px 4px;
+  background: var(--color-message); color: var(--color-text);
+}
+@media (max-width: 520px) {
+  .pc-card { padding: 14px; }
+  .pc-card .pc-dest { width: 100%; }
+}

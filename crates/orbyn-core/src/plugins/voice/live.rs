@@ -21,6 +21,8 @@ use super::live_hybrid_router::{LocalHybridCancel, TtsSpeakOptions};
 use super::live_tools::{build_talker_tools, from_voice_provider};
 use super::types::{LiveAnnouncement, LiveTalkerStatus, LiveTalkerStopResponse, VoiceStreamEvent};
 
+pub(super) mod session;
+
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
@@ -80,7 +82,7 @@ pub(super) struct ActiveSessionSnapshot {
 /// loop, event loop, tool dispatch, and announcements.
 pub struct LiveTalkerController {
     state: Mutex<LiveRuntimeState>,
-    lifecycle: AsyncMutex<()>,
+    lifecycle: AsyncMutex<session::CallIds>,
     pub(super) muted: Arc<AtomicBool>,
     pub(super) events_tx: broadcast::Sender<LiveTalkerEvent>,
     pub(super) hybrid_cancel: Arc<LocalHybridCancel>,
@@ -130,7 +132,7 @@ impl LiveTalkerController {
         let (events_tx, _) = broadcast::channel(LIVE_CONTROLLER_EVENTS_CAP);
         Self {
             state: Mutex::new(LiveRuntimeState::default()),
-            lifecycle: AsyncMutex::new(()),
+            lifecycle: AsyncMutex::default(),
             muted: Arc::new(AtomicBool::new(false)),
             events_tx,
             hybrid_cancel: Arc::new(LocalHybridCancel::new()),
@@ -204,45 +206,6 @@ impl LiveTalkerController {
         self.events_tx.subscribe()
     }
 
-    /// Returns a snapshot of live talker status (never contains API keys).
-    pub fn status(
-        &self,
-        voice_cfg: &VoiceConfig,
-        computer_use_enabled: bool,
-        key_configured: bool,
-    ) -> LiveTalkerStatus {
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let provider = if guard.active {
-            guard.provider
-        } else {
-            voice_cfg.live_provider
-        };
-        let tools = if guard.active {
-            guard.tools.clone()
-        } else {
-            build_talker_tools(computer_use_enabled)
-                .into_iter()
-                .map(|tool| tool.name)
-                .collect()
-        };
-        LiveTalkerStatus {
-            active: guard.active,
-            session_id: guard.session_id.clone(),
-            provider,
-            thread_id: guard.thread_id.clone(),
-            locale: guard.locale.clone(),
-            tools,
-            screen_frames_enabled: guard.active && guard.screen_frames_enabled,
-            key_configured,
-            muted: guard.active && self.muted.load(Ordering::Acquire),
-            last_announcement: guard.last_announcement.clone(),
-            error: guard.last_error.clone(),
-        }
-    }
-
     /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_with_io(
@@ -250,6 +213,7 @@ impl LiveTalkerController {
         mut backend: Box<dyn LiveTalkerBackend>,
         mut config: LiveTalkerConfig,
         chief_chat: bool,
+        call_id: Option<String>,
         thread_id: Option<String>,
         core: Option<Weak<Core>>,
         voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
@@ -258,8 +222,11 @@ impl LiveTalkerController {
         mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
-        let _lifecycle_guard = self.lifecycle.lock().await;
-        let _ = self.stop_unlocked(&tts).await;
+        let mut ids = self.lifecycle.lock().await;
+        if let Some(id) = &call_id {
+            ids.claim(id)?;
+        }
+        let _ = self.stop_unlocked(&tts, None).await;
 
         if let Some(ref source) = mic_input {
             config.hardware_aec = source.has_hardware_aec();
@@ -271,7 +238,7 @@ impl LiveTalkerController {
             .await
             .map_err(|err| CoreError::Invalid(err.to_string()))?;
 
-        let session_id = new_id();
+        let session_id = call_id.unwrap_or_else(new_id);
         let tool_names: Vec<String> = config.tools.iter().map(|t| t.name.clone()).collect();
         let screen_frames_enabled = config.enable_screen_frames;
         let locale = config.locale.clone();
@@ -349,16 +316,37 @@ impl LiveTalkerController {
 
     /// Cleanly stops the active Live Talker session, mic capture, 24 kHz playback, and TTS.
     pub async fn stop(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
-        let _lifecycle_guard = self.lifecycle.lock().await;
-        self.stop_unlocked(tts).await
+        self.stop_matching(tts, None).await
     }
 
-    async fn stop_unlocked(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
+    pub(super) async fn stop_matching(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+    ) -> LiveTalkerStopResponse {
+        let mut ids = self.lifecycle.lock().await;
+        if let Some(id) = expected {
+            ids.cancel(id);
+        }
+        self.stop_unlocked(tts, expected).await
+    }
+
+    async fn stop_unlocked(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+    ) -> LiveTalkerStopResponse {
         let (stopped, session_id, backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if expected.is_some() && guard.session_id.as_deref() != expected {
+                return LiveTalkerStopResponse {
+                    stopped: false,
+                    session_id: None,
+                };
+            }
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
             guard.transcripts = Default::default();

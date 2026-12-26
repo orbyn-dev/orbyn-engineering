@@ -1,3 +1,4 @@
+import { defaultVoiceConfig } from "../../../../mock/api/voicePlugin";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ import { installComposerTransport } from "../../thread/composer/support/composer
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
-import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/ComposerDictationControls";
+import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/composer/ComposerDictationControls";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoicePickerContent } from "../ui/VoicePickerPopover";
 
@@ -29,6 +30,8 @@ const thread: Thread = {
 
 describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
   beforeEach(() => {
+    vi.spyOn(api, "voiceConfig").mockResolvedValue(defaultVoiceConfig());
+
     window.localStorage.clear();
     useVoiceStore.getState().reset();
     useDictationStore.getState().reset();
@@ -220,6 +223,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "live-late" });
 
     const pending = useLiveVoiceCallStore.getState().startCall({ threadId: thread.id });
+    await Promise.resolve();
     await useLiveVoiceCallStore.getState().stopCall();
     expect(useLiveVoiceCallStore.getState().active).toBe(false);
 

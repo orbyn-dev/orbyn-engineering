@@ -1,3 +1,4 @@
+import { defaultVoiceConfig } from "../../../../mock/api/voicePlugin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { LiveTalkerStatus, LiveVoiceStreamHandlers } from "../../../api/types";
@@ -21,7 +22,9 @@ const liveStatus = (patch: Partial<LiveTalkerStatus>): LiveTalkerStatus => ({
 });
 
 describe("Desktop Live Voice Capture Bridge & Store Wiring (#4660)", () => {
-  beforeEach(() => { setBridge(); window.localStorage.clear(); useVoiceStore.getState().reset(); useLiveVoiceCallStore.getState().reset(); });
+  beforeEach(() => {
+    vi.spyOn(api, "voiceConfig").mockResolvedValue(defaultVoiceConfig());
+    setBridge(); window.localStorage.clear(); useVoiceStore.getState().reset(); useLiveVoiceCallStore.getState().reset(); });
   afterEach(() => { useLiveVoiceCallStore.getState().reset(); useVoiceStore.getState().reset(); setBridge(); vi.restoreAllMocks(); });
 
   it("no-ops cleanly in browser-only mode and omits external_audio", async () => {
@@ -35,6 +38,7 @@ describe("Desktop Live Voice Capture Bridge & Store Wiring (#4660)", () => {
     vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "web-1" });
     expect(await useLiveVoiceCallStore.getState().startCall({ threadId: "t-1" })).toBe(true);
     expect(startSpy.mock.calls[0]?.[0]).not.toHaveProperty("external_audio");
+    expect(startSpy.mock.calls[0]?.[0]?.expected_routing_mode).toBe("fast_companion");
     await useLiveVoiceCallStore.getState().stopCall();
   });
 
@@ -160,6 +164,8 @@ describe("Desktop Live Voice Capture Bridge & Store Wiring (#4660)", () => {
 describe("Live voice redial ownership", () => {
   const call = useLiveVoiceCallStore.getState;
   beforeEach(() => {
+    vi.spyOn(api, "voiceConfig").mockResolvedValue(defaultVoiceConfig());
+
     call().reset();
     useVoiceStore.getState().reset();
     useVoiceStore.setState({ voiceEngine: "os_native", turnEndSilenceMs: 550 });
@@ -185,6 +191,7 @@ describe("Live voice redial ownership", () => {
         return liveStatus({ session_id: active, thread_id: threadId });
       });
     const first = call().startCall({ threadId: "original" });
+    await Promise.resolve();
     await call().stopCall();
     expect(call().active).toBe(false);
     const second = call().startCall({ threadId });
@@ -247,6 +254,7 @@ describe("Live voice redial ownership", () => {
         return liveStatus({ session_id: active });
       });
     const first = call().startCall();
+    await Promise.resolve();
     if (owner === "hung up") await call().stopCall();
     vi.mocked(api.voiceLiveStop).mockImplementationOnce(() => new Promise((resolve) => {
       release = () => { active = null; resolve({ stopped: true, session_id: "A" }); };
@@ -271,6 +279,7 @@ describe("Live voice redial ownership", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))
       .mockRejectedValueOnce(new Error("Replacement unavailable"));
     const first = call().startCall();
+    await Promise.resolve();
     await call().stopCall();
     const second = call().startCall();
     reply(liveStatus({ session_id: "A" }));
@@ -289,6 +298,7 @@ describe("Live voice redial ownership", () => {
         .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))
         .mockResolvedValue(liveStatus({ session_id: "C" }));
       const first = call().startCall();
+      await Promise.resolve();
       await call().stopCall();
       const second = call().startCall();
       await vi.advanceTimersByTimeAsync(30_000);

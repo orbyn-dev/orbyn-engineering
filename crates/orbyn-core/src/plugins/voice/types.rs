@@ -13,9 +13,25 @@ use crate::error::Result;
 
 const MAX_SPOKEN_SUMMARY_CHARS: usize = 180;
 
+/// Public selection only. Credentials, routes and request headers stay in core.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ChiefChatModel {
+    pub thread_id: String,
+    pub profile_id: String,
+    pub model_id: String,
+    /// Verified model capability, not approval to execute a task.
+    pub tools_available: bool,
+}
+
 /// Optional request payload for `POST /api/voice/live/start`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LiveTalkerStartRequest {
+    /// Optional, one-use Chief call ID for fenced cleanup even if the reply is lost.
+    #[serde(default)]
+    pub call_id: Option<String>,
+    /// Reject the start if routing changed after the caller checked its settings.
+    #[serde(default)]
+    pub expected_routing_mode: Option<orbyn_contracts::VoiceRoutingMode>,
     #[serde(default)]
     pub provider: Option<LiveTalkerProvider>,
     #[serde(default)]

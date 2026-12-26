@@ -48,6 +48,10 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
   const phase = useVoiceStore((state) => state.phase);
   const speakerMuted = useLiveVoiceUiStore((state) => state.speakerMuted);
   const threadIdRef = useRef(threadId);
+  const bound = useLiveVoiceCallStore(state => state.chiefChat && state.active ? state.threadId : null);
+  useEffect(() => {
+    if (bound && bound !== threadId) void useLiveVoiceCallStore.getState().pauseChief();
+  }, [bound, threadId]);
   const hadThreadRef = useRef(false);
   const nativeHotkeyRegisteredRef = useRef(false);
   threadIdRef.current = threadId;
@@ -124,6 +128,8 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       void bootstrap(threadIdRef.current);
     };
     const onPluginsUpdated = () => {
+      const call = useLiveVoiceCallStore.getState();
+      if (call.chiefChat) void call.stopCall();
       void bootstrap(threadIdRef.current);
       void useLiveVoiceCallStore.getState().refreshLiveStatus();
     };

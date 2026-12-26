@@ -244,6 +244,48 @@ pub struct VoiceCatalog {
 }
 }
 
+wire_enum! {
+pub enum VoiceRefineLevel {
+    Light,
+    Balanced,
+    Advanced,
+}
+}
+
+wire_enum! {
+pub enum VoiceRefineOutcome {
+    Refined,
+    Unchanged,
+    Unavailable,
+    Timeout,
+    Unsafe,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct VoiceRefineRequest {
+    pub text: String,
+    pub level: VoiceRefineLevel,
+    pub profile_id: String,
+    #[ts(type = "number")]
+    pub profile_revision: u64,
+    pub model_id: String,
+    pub allow_remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub glossary: Option<Vec<String>>,
+}
+}
+
+wire! {
+pub struct VoiceRefineResponse {
+    pub text: String,
+    pub outcome: VoiceRefineOutcome,
+    pub elapsed_ms: u32,
+}
+}
+
 wire! {
 #[derive(Default)]
 pub struct VoicePreviewRequest {
@@ -280,6 +322,9 @@ pub struct VoicePreviewResponse {
 
 wire! {
 pub struct VoiceStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capabilities: Option<Vec<String>>,
     pub ready: bool,
     pub engine: VoiceEngineKind,
     pub model_installed: bool,
@@ -307,6 +352,9 @@ pub struct VoiceTranscriptEvent {
     pub active_window_id: Option<String>,
 }
 }
+
+#[cfg(test)]
+mod status_tests;
 
 #[cfg(test)]
 mod tests {
@@ -468,19 +516,6 @@ mod tests {
             VoiceRoutingMode::FastCompanion
         );
         assert_eq!(pre_v4.effective_fast_talker_model(), None);
-
-        let status = VoiceStatus {
-            ready: true,
-            engine: VoiceEngineKind::BuiltinSherpa,
-            model_installed: true,
-            model_name: Some("sherpa-onnx-whisper-tiny.en".into()),
-            listening: false,
-            error: None,
-        };
-        let encoded = serde_json::to_string(&status).unwrap();
-        assert!(!encoded.contains("error"));
-        let decoded: VoiceStatus = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, status);
 
         let event = VoiceTranscriptEvent {
             session_id: "vs_1".into(),
