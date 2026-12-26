@@ -110,7 +110,7 @@ fn build_server(args: &CliArgs) -> Result<HelperServer, String> {
 
     let driver: Arc<dyn orbyn_computer::DesktopDriver> = Arc::from(orbyn_computer::native_driver());
     let permissions = Arc::new(PlatformPermissionBackend::new(Arc::clone(&driver)));
-    let safety = Arc::new(HelperSafetyController::new());
+    let safety = Arc::new(HelperSafetyController::for_service(args.parent_pid));
     Ok(HelperServer::new(config, driver, permissions, safety))
 }
 
