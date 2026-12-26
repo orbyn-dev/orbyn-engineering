@@ -117,7 +117,7 @@ export function Composer({
 
   const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
   const { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
-  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, field);
+  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, field, side);
   const { transcripts, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
     field.current?.focus();
