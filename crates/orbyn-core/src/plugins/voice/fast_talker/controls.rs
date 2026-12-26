@@ -1,6 +1,6 @@
 //! Spoken controls target a server-issued receipt, never a model-supplied run ID.
 use orbyn_contracts::RunState;
-use orbyn_voice::live::{ChiefHandoffReceipt, LiveTalkerEvent};
+use orbyn_voice::live::ChiefHandoffReceipt;
 
 use super::{FastTalkerModelClient, handoff};
 use crate::Core;
@@ -73,16 +73,15 @@ pub(super) fn apply(
     {
         return UNAVAILABLE;
     }
-    let Ok(summary) = apply_bound(core, receipt, action) else {
-        return UNAVAILABLE;
-    };
-    let _ = core
-        .voice
-        .inner
-        .live
-        .events_tx
-        .send(LiveTalkerEvent::ChiefHandoff(receipt.clone()));
-    summary
+    apply_bound(core, receipt, action).unwrap_or(UNAVAILABLE)
+}
+
+/// Read-only reconciliation uses the same admission checks as spoken commands.
+pub(in crate::plugins::voice) fn refresh(core: &Core, receipt: &mut ChiefHandoffReceipt) {
+    if apply_bound(core, receipt, Action::Status).is_err() {
+        receipt.run_id = None;
+        receipt.state = "unavailable".into();
+    }
 }
 
 fn apply_bound(
@@ -98,20 +97,27 @@ fn apply_bound(
             .run_for_queued_message(&receipt.queued_message_id)?
         {
             Some(promoted) => promoted,
-            None => {
-                let message = core.store.queued(&receipt.queued_message_id)?;
-                if message.thread_id != *tid || message.prompt != receipt.prompt {
-                    return Ok(UNAVAILABLE);
+            None => match core.store.queued(&receipt.queued_message_id) {
+                // Promotion can commit in between the two store reads.
+                Err(CoreError::NotFound(_)) => core
+                    .store
+                    .run_for_queued_message(&receipt.queued_message_id)?
+                    .ok_or_else(|| CoreError::Stale("The queued task was removed.".into()))?,
+                Err(error) => return Err(error),
+                Ok(message) => {
+                    if message.thread_id != *tid || message.prompt != receipt.prompt {
+                        return Err(CoreError::Stale("The original instruction changed.".into()));
+                    }
+                    receipt.state = if message.held { "held" } else { "queued" }.into();
+                    return Ok(if action != Action::Status {
+                        UNCHANGED
+                    } else if message.held {
+                        "The task is on hold in the Chief chat."
+                    } else {
+                        "The task is queued in the Chief chat."
+                    });
                 }
-                receipt.state = if message.held { "held" } else { "queued" }.into();
-                return Ok(if action != Action::Status {
-                    UNCHANGED
-                } else if message.held {
-                    "The task is on hold in the Chief chat."
-                } else {
-                    "The task is queued in the Chief chat."
-                });
-            }
+            },
         },
     };
     if run.thread_id != *tid {
@@ -129,7 +135,7 @@ fn apply_bound(
                 && first.text == receipt.prompt
         })
     {
-        return Ok(UNAVAILABLE);
+        return Err(CoreError::Stale("The original instruction changed.".into()));
     }
     receipt.run_id = Some(run.id.clone());
     receipt.state = serde_json::to_value(run.state)?
@@ -241,12 +247,15 @@ mod tests {
                 Action::Correct("Actually, I meant staging"),
                 Action::Cancel,
             ] {
-                assert_eq!(
-                    apply_bound(&core, &mut receipt, action).unwrap(),
-                    UNAVAILABLE
-                );
+                assert!(matches!(
+                    apply_bound(&core, &mut receipt, action),
+                    Err(CoreError::Stale(_))
+                ));
             }
         }
+        refresh(&core, &mut receipt);
+        assert_eq!(receipt.state, "unavailable");
+        assert!(receipt.run_id.is_none());
         assert_eq!(core.store.run(&run.id).unwrap().state, RunState::Running);
         finish.notify_one();
         wait_idle(&core).await;
@@ -286,6 +295,11 @@ mod tests {
             "The task is running."
         );
         let original = receipt.run_id.clone().unwrap();
+        let mut tracked = receipt.clone();
+        tracked.run_id = None;
+        refresh(&core, &mut tracked);
+        assert_eq!(tracked.run_id.as_ref(), Some(&original));
+        assert_eq!(tracked.state, "running");
         let correction = "Actually, I meant staging";
         assert_eq!(
             apply_bound(&core, &mut receipt, Action::Correct(correction)).unwrap(),
@@ -309,6 +323,9 @@ mod tests {
                 .steer_live_for(&tid, Some(&original), correction, "user", |_| {})
                 .unwrap()
         );
+        refresh(&core, &mut tracked);
+        assert_eq!(tracked.run_id.as_ref(), Some(&original));
+        assert_eq!(tracked.state, "completed");
         assert_eq!(core.store.run(&next.id).unwrap().state, RunState::Running);
         assert!(core.store.list_queue(&tid).unwrap().is_empty());
         receipt.thread_id = "unrelated".into();

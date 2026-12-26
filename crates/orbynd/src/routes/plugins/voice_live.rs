@@ -62,7 +62,7 @@ fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
 pub(super) fn voice_live_frames(
     core: &Core,
 ) -> Result<impl Stream<Item = (&'static str, Value)> + use<>, CoreError> {
-    let rx = core.subscribe_live_talker();
+    let (rx, handoff) = core.subscribe_live_with_handoff();
     let status = serde_json::to_value(core.live_talker_status()?)?;
     let live = stream::unfold(rx, |mut rx| async move {
         loop {
@@ -77,7 +77,9 @@ pub(super) fn voice_live_frames(
             }
         }
     });
-    Ok(stream::once(async move { ("status", status) }).chain(live))
+    Ok(stream::once(async move { ("status", status) })
+        .chain(stream::iter(handoff.and_then(map_live_event)))
+        .chain(live))
 }
 
 pub(super) async fn voice_live_stream(

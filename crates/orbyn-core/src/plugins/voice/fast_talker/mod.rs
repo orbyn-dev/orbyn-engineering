@@ -2,7 +2,7 @@
 //! asynchronous Chief of Staff delegation via `delegate_task`, `steer_task`, `task_status`,
 //! and `stop_task`.
 
-mod controls;
+pub(super) mod controls;
 mod handoff;
 mod prompt;
 mod resolve;
@@ -261,6 +261,9 @@ impl FastTalkerBrain {
                 return FastTalkerOutcome::Handled;
             }
             if mem.account != account {
+                if let Some(session) = session_id.as_deref() {
+                    core.voice.inner.live.clear_handoff(session);
+                }
                 mem.clear();
                 mem.account = account.clone();
             }
@@ -338,11 +341,8 @@ impl FastTalkerBrain {
                     } else if let Ok(receipt) =
                         handoff::dispatch(core, tid, &session_id, &req, client.as_ref())
                     {
-                        {
-                            let mut mem = lock_mem();
-                            if mem.account == account && !sink.is_stale() {
-                                mem.handoff = Some(receipt.clone());
-                            }
+                        if sink.is_stale() {
+                            return FastTalkerOutcome::Handled;
                         }
                         let status = match receipt.state.as_str() {
                             "held" => "The task is on hold in the Chief chat.",
@@ -350,12 +350,19 @@ impl FastTalkerBrain {
                             "unavailable" => "Check the Chief chat for the status of that request.",
                             _ => "Chief received that request.",
                         };
-                        let _ = core
-                            .voice
-                            .inner
-                            .live
-                            .events_tx
-                            .send(orbyn_voice::live::LiveTalkerEvent::ChiefHandoff(receipt));
+                        if let Some(owner) = account.clone()
+                            && core.voice.inner.live.follow_handoff(
+                                core,
+                                receipt.clone(),
+                                owner,
+                                gen_id,
+                            )
+                        {
+                            let mut mem = lock_mem();
+                            if mem.account == account && !sink.is_stale() {
+                                mem.handoff = Some(receipt);
+                            }
+                        }
                         status
                     } else {
                         "I couldn't confirm the handoff. Check the Chief chat before trying again."

@@ -1,5 +1,7 @@
 //! Full-duplex Live Talker controller, lifecycle, and [`VoiceService`]/[`Core`] integration.
 
+mod progress;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -26,6 +28,7 @@ pub(super) mod session;
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
+    progress: Option<progress::Tracked>,
     transcripts: super::transcript_ingress::TranscriptIngress,
     chief_chat: bool,
     active: bool,
@@ -47,6 +50,7 @@ struct LiveRuntimeState {
 impl Default for LiveRuntimeState {
     fn default() -> Self {
         Self {
+            progress: None,
             transcripts: Default::default(),
             chief_chat: false,
             active: false,
@@ -101,6 +105,7 @@ impl Drop for LiveTalkerController {
                 let _ = tts.stop();
             }
             guard.active = false;
+            guard.progress = None;
             guard.transcripts = Default::default();
             guard.session_id = None;
             (
@@ -349,6 +354,7 @@ impl LiveTalkerController {
             }
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
+            guard.progress = None;
             guard.transcripts = Default::default();
             guard.tts = None;
             guard.screen_frames_enabled = false;
@@ -395,6 +401,7 @@ impl LiveTalkerController {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.active = false;
+            guard.progress = None;
             guard.transcripts = Default::default();
             guard.session_id = None;
             guard.tts = None;
@@ -525,6 +532,7 @@ impl LiveTalkerController {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.session_id.as_deref() == Some(session_id) {
             guard.active = false;
+            guard.progress = None;
             guard.transcripts = Default::default();
             guard.session_id = None;
             guard.tts = None;
