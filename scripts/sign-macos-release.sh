@@ -42,7 +42,7 @@ done
 [ -n "$app" ] || { echo "$usage" >&2; exit 2; }
 [ -d "$app" ] || { echo "sign-macos-release: not a directory: $app" >&2; echo "$usage" >&2; exit 2; }
 
-source "$(dirname "$0")/macos-release-host.sh"
+source "$(dirname "$0")/macos/release-host.sh"
 main_executable="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
 host="$app/Contents/MacOS/orbyn-engine-host"
 check_release_host "$app/Contents/MacOS/$main_executable" "$host"

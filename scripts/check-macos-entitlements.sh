@@ -28,7 +28,7 @@ app_allowed="com.apple.security.device.audio-input"
 main_executable="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
 host="$app/Contents/MacOS/orbyn-engine-host"
 if [ "$release" = 1 ]; then
-  source "$(dirname "$0")/macos-release-host.sh"
+  source "$(dirname "$0")/macos/release-host.sh"
   check_release_host "$app/Contents/MacOS/$main_executable" "$host"
 fi
 host_checked=0
