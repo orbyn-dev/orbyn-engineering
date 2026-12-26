@@ -37,9 +37,15 @@ export type PopoverKind = "menu" | "fields" | "readonly";
 const visible = (element: Element | null | undefined): element is HTMLElement => {
   if (!element || !element.isConnected || !(element instanceof HTMLElement)) return false;
   if (element.closest("[inert], [hidden]")) return false;
-  if ((element as HTMLButtonElement).disabled) return false;
+  if (element.matches(":disabled")) return false;
   const style = getComputedStyle(element);
-  return style.display !== "none" && style.visibility !== "hidden";
+  if (style.display === "none" || style.visibility === "hidden") return false;
+  // A display:contents row has no box of its own but can still contain a focus target.
+  if (element.checkVisibility && style.display !== "contents") return element.checkVisibility();
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).display === "none") return false;
+  }
+  return true;
 };
 
 /** Where focus may return to: visible, and not inside a menu or popover that is open or leaving. */

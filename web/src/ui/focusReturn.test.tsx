@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Menu } from "./Menu";
 import { Presence } from "./Presence";
-import { captureFocusReturn } from "./focusReturn";
+import { captureFocusReturn, tabbables } from "./focusReturn";
 import { usePopover } from "./usePopover";
 
 beforeEach(() => {
@@ -12,6 +12,43 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 const items = [{ label: "Rename" }, { label: "Delete" }];
+
+it("skips a trigger hidden by its wrapper when restoring focus or tabbing past it", () => {
+  const { container } = render(
+    <main>
+      <button type="button">before</button>
+      <div><button type="button">trigger</button></div>
+      <button type="button">after</button>
+    </main>,
+  );
+  const before = screen.getByRole("button", { name: "before" });
+  const trigger = screen.getByRole("button", { name: "trigger" });
+  const after = screen.getByRole("button", { name: "after" });
+  const saved = captureFocusReturn(trigger);
+  trigger.parentElement!.style.display = "none";
+  expect(tabbables(container)).toEqual([before, after]);
+  saved.restore();
+  expect(screen.getByRole("main")).toHaveFocus();
+  captureFocusReturn(before).afterTrigger();
+  expect(after).toHaveFocus();
+  captureFocusReturn(after).beforeTrigger();
+  expect(before).toHaveFocus();
+});
+
+it("skips disabled fieldset controls but keeps the first legend's control tabbable", () => {
+  const { container } = render(
+    <fieldset disabled>
+      <legend><button type="button">enable</button></legend>
+      <input aria-label="unavailable" />
+      <a href="#help">help</a>
+    </fieldset>,
+  );
+  const enable = screen.getByRole("button", { name: "enable" });
+  const help = screen.getByRole("link", { name: "help" });
+  expect(tabbables(container)).toEqual([enable, help]);
+  captureFocusReturn(enable).afterTrigger();
+  expect(help).toHaveFocus();
+});
 
 /** A list of rows; each has a trigger button and opens a menu from it or from a right-click. */
 function Rows({ rows = ["a", "b", "c"] }: { rows?: string[] }) {
