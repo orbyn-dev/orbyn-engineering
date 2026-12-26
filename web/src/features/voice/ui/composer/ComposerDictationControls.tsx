@@ -1,5 +1,5 @@
 import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type JSX, type PointerEvent as ReactPointerEvent } from "react";
 import type { KeybindingRule } from "../../../../api/types";
 import { isMacClient } from "../../../../lib/platform";
 import { commandShortcutLabel } from "../../../../product/shell/shortcutLabels";
@@ -57,15 +57,19 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   disabledRef.current = effectiveDisabled;
 
   const btnRef = useRef<HTMLButtonElement>(null);
-  const keyboardStart = useRef(false);
+  const [keyboardStart, setKeyboardStart] = useState<string | null>(null);
+  const starting = useDictationStore(s => s.threadId === threadId && s.starting);
+  const failed = useDictationStore(s => s.threadId === threadId && Boolean(s.error));
   useLayoutEffect(() => {
-    if (!keyboardStart.current) return;
-    keyboardStart.current = false;
+    if (!keyboardStart || starting) return;
+    setKeyboardStart(null);
     const button = btnRef.current;
-    if (active && button && document.activeElement === button) {
-      button.form?.querySelector<HTMLButtonElement>(".dictate-inline-actions button:not(:disabled)")?.focus();
+    if (keyboardStart !== threadId || !button || document.activeElement !== button) return;
+    if (failed || active) {
+      const target = failed ? "[data-dictation-cancel]" : ".orbyn-dictation-pause";
+      button.form?.querySelector<HTMLButtonElement>(target)?.focus();
     }
-  }, [active, threadId]);
+  }, [active, failed, keyboardStart, starting, threadId]);
   const pDownAt = useRef<number | null>(null);
   const pStopOnUp = useRef(false);
   const pTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -192,7 +196,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
     if (effectiveDisabled) return;
     if (active || hasSalvageable) stopDictation(onInsertRef.current);
     else {
-      keyboardStart.current = event.detail === 0;
+      setKeyboardStart(event.detail === 0 ? threadId : null);
       startDictation(threadId, "toggle");
     }
   };
@@ -200,7 +204,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   return (
     <span className="dictate-btn-wrap">
       <button
-        ref={btnRef}
+        ref={btnRef} onBlur={() => setKeyboardStart(null)}
         type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active} aria-describedby={tooltipId}
         title={tooltipText} data-dictating={active ? "true" : "false"} data-dictate-mode={active ? mode : "idle"}
         data-testid="composer-dictate-btn" disabled={effectiveDisabled} onPointerDown={handlePointerDown} onClick={handleClick}
@@ -334,6 +338,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         <button
           type="button"
           className="dictate-inline-action"
+          data-dictation-cancel
           aria-label="Cancel dictation"
           title="Cancel dictation"
           onClick={event => {
