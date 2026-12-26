@@ -74,3 +74,6 @@ export {
   type VoicePhase,
   type VoiceState,
 } from "./state/voiceStore";
+
+export { readSmartPrefs, saveSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "./state/smartDictationPrefs";
+export { refineSpeech } from "./state/smartDictation";
