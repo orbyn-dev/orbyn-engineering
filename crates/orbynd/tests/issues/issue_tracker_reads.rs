@@ -23,6 +23,7 @@ fn options(dir: &TempDir, issues: bool) -> Options {
                     std::env::var("PATH").unwrap_or_default()
                 ),
             ),
+            ("ORBYN_E2E_MEMORY_CREDENTIALS".into(), "1".into()),
             ("ORBYN_ISSUES".into(), if issues { "1" } else { "0" }.into()),
         ],
     }
@@ -211,8 +212,6 @@ async fn the_list_route_forwards_sort_to_stand_in_trackers_and_returns_sorted_is
     .await;
 
     let mut opts = options(&dir, true);
-    opts.env
-        .push(("ORBYN_E2E_MEMORY_CREDENTIALS".into(), "1".into()));
     opts.env.push((
         "ORBYN_E2E_TRACKER_ORIGIN_GITLAB".into(),
         gitlab.origin.clone(),
