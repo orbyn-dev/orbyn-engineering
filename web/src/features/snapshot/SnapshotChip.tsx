@@ -16,6 +16,18 @@ const sizeOf = (source: SnapShotSource): string => {
   return `${source.width} × ${source.height}`;
 };
 
+function SelectionPreview({ preview }: { preview: string }) {
+  const [actualSize, setActualSize] = useState(false);
+  return (
+    <div className="snapshot-review" tabIndex={actualSize ? 0 : undefined}>
+      <button type="button" aria-label={actualSize ? "Fit selection" : "View selection at actual size"}
+        onClick={() => setActualSize(!actualSize)} data-actual-size={actualSize || undefined}>
+        <img src={preview} alt="Selected area" />
+      </button>
+    </div>
+  );
+}
+
 /** The draft attachment chip: a capture is never sent by itself, and the person can open it and remove it. */
 export function SnapshotDraftChip({
   name,
@@ -62,9 +74,9 @@ export function SnapshotDraftChip({
         >{disposable ? "Discard" : null}</NativeButton>
       </div>
       {open ? (
-        <Dialog title="Point and Chat details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
+        <Dialog className="snapshot-details" title="Point and Chat details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
+          {preview && <SelectionPreview preview={preview} />}
           <div className="snapshot-detail-head">
-            <span className="snapshot-detail-thumb">{preview ? <img src={preview} alt="" width={120} height={78} /> : null}</span>
             <span>
               <b>{source.app_name}</b>
               {windowTitle && <small>{windowTitle}</small>}

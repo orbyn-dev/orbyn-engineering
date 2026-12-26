@@ -242,13 +242,17 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("shows region dimensions once in the chip and once in details", async () => {
     const user = userEvent.setup();
     const source = sourceOf({ app_name: "Screen Region", window_title: "689 × 212", width: 689, height: 212 });
-    render(<SnapshotDraftChip name="Area.png" preview={null} source={source} onRemove={() => {}} />);
+    render(<SnapshotDraftChip name="Area.png" preview="blob:selection" source={source} onRemove={() => {}} />);
     expect(screen.getByText(/^Not sent yet · 689 × 212 · /)).toBeVisible();
     expect(count("689 × 212")).toBe(1);
     await user.click(screen.getByRole("button", { name: "Show Point and Chat details" }));
     const details = within(await screen.findByRole("dialog", { name: "Point and Chat details" }));
     expect(details.getByText(/689 × 212/)).toHaveTextContent("689 × 212 · captured");
     expect(details.queryByText("Window title")).toBeNull();
+    expect(details.getByRole("img", { name: "Selected area" })).toHaveAttribute("src", "blob:selection");
+    await user.click(details.getByRole("button", { name: "View selection at actual size" }));
+    await user.click(details.getByRole("button", { name: "Fit selection" }));
+    expect(details.getByRole("button", { name: "View selection at actual size" })).toBeVisible();
   });
 
   it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
