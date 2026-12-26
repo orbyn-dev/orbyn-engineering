@@ -97,6 +97,9 @@ impl ThreadChannelService {
             }
             (task_id, snap)
         };
+        // A checkpoint opens a fresh window. Clear the persisted fallback too, so drain
+        // checks the first-launch budgets against the unchanged cumulative spend.
+        self.clear_task_turn(thread_id, &task_id);
         if let Some(summary) = rec.bots.get_mut(&cfg.id) {
             summary.state = snap.state;
             summary.status_label = status_label_for(snap.state);
