@@ -169,6 +169,7 @@ export const threadEndpoints = {
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
     request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
+  removeAttachment: (id: string) => request<void>("DELETE", `/api/attachments/${q(id)}`),
   uploadAttachment: async (threadId: string, file: File): Promise<Attachment> => {
     let response: Response;
     try {
