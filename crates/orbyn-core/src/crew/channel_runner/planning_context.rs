@@ -161,7 +161,7 @@ mod tests {
 
         // Genuine SQLite failure propagates Err instead of silently returning empty.
         core.store
-            .reader()
+            .writer_for_test()
             .execute_batch("DROP TABLE crew_decision_task_seen;")
             .unwrap();
         assert!(core.planning_seen_versions(&project.id, "task-1").is_err());
