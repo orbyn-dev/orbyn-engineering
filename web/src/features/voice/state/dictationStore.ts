@@ -189,7 +189,7 @@ function startDaemonRec(seq: number): void {
     if (ok || seq !== dictationSeq || pending) return;
     const s = useDictationStore.getState();
     if (s.active && !s.paused && s.usedVoiceStore) {
-      useDictationStore.setState({ active: false, mode: "idle", error: useVoiceStore.getState().error || "Microphone capture stopped unexpectedly." });
+      useDictationStore.setState({ active: false, mode: "idle", usedVoiceStore: false, error: useVoiceStore.getState().error || "Microphone capture stopped unexpectedly." });
     }
   });
 }
@@ -197,7 +197,7 @@ function startDaemonRec(seq: number): void {
 function resolveTranscript(s: DictationState): string {
   if (s.usedVoiceStore && !s.paused) {
     const v = useVoiceStore.getState();
-    const live = v.partialText.trim() || v.finalText.trim();
+    const live = !v.autoDeliver && (v.partialText.trim() || v.finalText.trim());
     if (live) return joinDictationText(s.committedPrefix, live);
   }
   return (s.interimText.trim() || s.committedPrefix.trim()).trim();
@@ -205,6 +205,7 @@ function resolveTranscript(s: DictationState): string {
 
 function cleanupOwnedVoiceStore(seq: number): void {
   const voice = useVoiceStore.getState();
+  if (voice.autoDeliver) return;
   const patchVoice = (patch: Partial<ReturnType<typeof useVoiceStore.getState>>) => {
     syncingVoiceCleanup = true;
     try { useVoiceStore.setState(patch); } finally { syncingVoiceCleanup = false; }
@@ -212,8 +213,8 @@ function cleanupOwnedVoiceStore(seq: number): void {
   const finish = () => {
     if (seq !== dictationSeq) return;
     const v = useVoiceStore.getState();
-    if (v.autoDeliver && v.phase !== "idle") return;
-    if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false, sessionContinuous: false });
+    if (v.autoDeliver) return;
+    patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false, sessionContinuous: false });
   };
   if (voice.phase === "listening" || voice.activeSessionId !== null) {
     patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: false });
@@ -262,7 +263,7 @@ function finishSegment(pause: boolean, insert?: (text: string) => void): void {
     if (error) {
       useDictationStore.setState({ ...IDLE, threadId: state.threadId, interimText: text, error });
     } else if (request.pause) {
-      useDictationStore.setState({ paused: true, committedPrefix: text, interimText: text });
+      useDictationStore.setState({ paused: true, usedVoiceStore: false, committedPrefix: text, interimText: text });
     } else {
       useDictationStore.setState(IDLE);
       if (text) request.insert?.(text);
@@ -276,7 +277,7 @@ function finishSegment(pause: boolean, insert?: (text: string) => void): void {
       if (daemonStart) await daemonStart;
       if (seq !== dictationSeq) return;
       const voice = useVoiceStore.getState();
-      if (voice.phase !== "listening" && !voice.activeSessionId) { complete(voice.error ?? undefined); return; }
+      if (voice.autoDeliver || (voice.phase !== "listening" && !voice.activeSessionId)) { complete(voice.error ?? undefined); return; }
       const ok = await voice.stopListening({ send: false, onDraftFinal: (text) => { final = text; } });
       const error = useVoiceStore.getState().error;
       if (!ok || error) complete(error || "Dictation could not finish.");
@@ -342,7 +343,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
 }));
 
 useVoiceStore.subscribe((voice, prev) => {
-  if (syncingVoiceCleanup) return;
+  if (syncingVoiceCleanup || voice.autoDeliver) return;
   const d = useDictationStore.getState();
   if (!d.active || !d.usedVoiceStore || d.paused) return;
   if (voice.partialText !== prev.partialText || voice.finalText !== prev.finalText) {

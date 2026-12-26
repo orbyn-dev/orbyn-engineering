@@ -50,6 +50,19 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     expect(useVoiceStore.getState().autoDeliver).toBe(true);
     expect(await useVoiceStore.getState().togglePill("second")).toBe(true);
     expect(useDictationStore.getState().error).toBe("Permission denied");
+    const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "B" });
+    useDictationStore.getState().cancelDictation();
+    expect(stop).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({ activeSessionId: "B", phase: "listening", autoDeliver: true });
+  });
+
+  it("does not cancel another recording from a paused draft", () => {
+    const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "B" });
+    useDictationStore.setState({ active: true, threadId: "first", paused: true, usedVoiceStore: true });
+    useVoiceStore.setState({ voiceEnabled: true, activeSessionId: "B", phase: "listening", autoDeliver: true });
+    useDictationStore.getState().cancelDictation();
+    expect(stop).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({ activeSessionId: "B", phase: "listening", autoDeliver: true });
   });
 
   it.each(["stop only", "duplicate", "wrong session", "wrong utterance"])("finishes without routing or sending (%s)", async (source) => {
