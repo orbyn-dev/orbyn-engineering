@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { Attachment, EngineStatus, Project } from "../../api/types";
+import type { Attachment, EngineStatus, Project, Run } from "../../api/types";
 import { installMockFetch } from "../../test-support";
 import { wire, wireWrites } from "../../wire.test-support";
 import { useUi } from "../../product/state/ui";
@@ -88,6 +88,23 @@ describe("the new-thread composer", () => {
     expect((runs()[0]?.body as { attachment_ids?: string[] }).attachment_ids).toEqual([attachmentId]);
   });
 
+  it("retries a lost run acknowledgement in the original thread without uploading again", async () => {
+    const start = vi.spyOn(api, "startRun").mockRejectedValueOnce(new Error("lost response")).mockResolvedValue({ id: "ok" } as Run);
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Review draft for retry" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[0]?.[4]?.key).toBeTruthy();
+    expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+    expect(created()).toHaveLength(1);
+    expect(uploads()).toHaveLength(1);
+    expect(sources()).toHaveLength(1);
+  });
   it("consumes an accepted capture if text is revoked before acknowledgement", async () => {
     useUi.setState({ snapshotIncludeAccessibility: true });
     mock.setTake(takeOf({ source: sourceOf({ accessible_text: "private" }) }));

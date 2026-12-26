@@ -9,7 +9,7 @@ import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { cursorThreadApi, overrideRun } from "../../../cursorthread";
-import { withSnapshotUploads } from "../../../snapshot";
+import { snapshotSubmission, withSnapshotUploads } from "../../../snapshot";
 import { recordUserPrompt } from "../../../workspace";
 import { api } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
@@ -34,6 +34,7 @@ export function useComposerSend({
   setAttachments,
   getAttachments,
   transcripts,
+  snapshotMode,
   routeChannelPost,
   gate,
   openGoal,
@@ -62,6 +63,7 @@ export function useComposerSend({
   getAttachments: () => readonly ShownAttachment[];
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
   transcripts: { ids: readonly string[]; consume: () => void };
+  snapshotMode?: "solo" | "team";
   routeChannelPost: (prompt: string) => Promise<ChannelRouteOutcome>;
   gate: { clear: () => void; onSendFailure: (failure: unknown) => boolean };
   openGoal: () => void;
@@ -193,15 +195,22 @@ export function useComposerSend({
       return false;
     }
     const queued = followUpBehavior === "queue";
-    const steering = busy && canSteer && (followUp === "default" ? !queued : queued);
+    const steering = !snapshots.length && busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);
     setError(null);
     sendingRef.current = true;
     if (!withoutApprovals) gate.clear();
     try {
-      const routeOutcome = await routeChannelPost(prompt.trim());
+      const shots = snapshots.map(({ file, snapshot }) => ({ file, source: snapshot!.source }));
+      const stillCurrent = () => attachments.every((file) => getAttachments().includes(file));
+      const submission = shots.length ? snapshotSubmission(
+        shots, prompt.trim(), snapshotMode,
+        [thread.id, thread.project_id, thread.engine, thread.model, attachments.map((file) => file.id), transcripts.ids],
+        attachments.map((entry) => entry.file), stillCurrent, includeText,
+      ) : null;
+      const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim());
       if (routeOutcome === "blocked") return false;
-      await beforeSend?.();
+      if (!submission?.replay) await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {
         await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false, typed.trim())));
@@ -211,12 +220,19 @@ export function useComposerSend({
         return true;
       }
       await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false)));
-      const run = await withSnapshotUploads(
+      const run = submission?.replay ? await submission.replay.send() : await withSnapshotUploads(
         thread.id,
-        snapshots.map(({ file, snapshot }) => ({ file, source: snapshot!.source })),
+        shots,
         async (shotIds) => {
           let next = 0;
           const ids = [...attachments.flatMap((file) => file.snapshot ? shotIds[next++]! : file.id ?? []), ...transcripts.ids];
+          if (submission) {
+            const override = !busy && withoutApprovals;
+            return submission.submit(
+              { thread, ids, route: busy ? "queue" : override ? "override" : "run" },
+              override ? () => cursorThreadApi().sendWithoutApprovals(thread.id, { prompt: prompt.trim(), attachment_ids: ids }).then(overrideRun) : undefined,
+            );
+          }
           if (!busy) {
             return withoutApprovals
               ? cursorThreadApi().sendWithoutApprovals(thread.id, { prompt: prompt.trim(), attachment_ids: ids }).then(overrideRun)
@@ -228,7 +244,7 @@ export function useComposerSend({
           } else await api.enqueue(thread.id, prompt.trim(), ids);
           return null;
         },
-        () => attachments.every((file) => getAttachments().includes(file)),
+        stillCurrent,
         includeText,
       );
       // Steering carries text only. A late acknowledgement must not consume the next draft.

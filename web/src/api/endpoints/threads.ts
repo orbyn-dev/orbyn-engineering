@@ -53,9 +53,9 @@ import type {
 
 const q = encodeURIComponent;
 
-type Admission = { key: string; mode: "solo" | "team" };
+type Admission = { key: string; mode?: "solo" | "team" };
 const admissionOptions = (admission?: Admission) => admission && {
-  headers: { "Idempotency-Key": admission.key, "X-Orbyn-Expected-Mode": admission.mode },
+  headers: { "Idempotency-Key": admission.key, ...(admission.mode ? { "X-Orbyn-Expected-Mode": admission.mode } : {}) },
 };
 
 export const threadEndpoints = {

@@ -36,7 +36,7 @@ import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, withSnapshotUploads, type SnapShotSource, type SnapShotDraft } from "../../snapshot";
+import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, snapshotSubmission, withSnapshotUploads, type SnapShotSource, type SnapShotDraft } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
@@ -227,23 +227,29 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   /** Creates and starts one thread, cleaning up if Crew routing blocks before any uploads or runs. */
   const launch = async (choice: ModelChoice, purpose: string | null, text: string, includeText: boolean) => {
     const hasAttachments = files.length > 0 || snapShots.length > 0;
+    const stillCurrent = () => useUi.getState().draftProject === target
+      && files.every((file) => useDraftStore.getState().files.includes(file))
+      && snapShots.every((shot) => useDraftStore.getState().snapShots.includes(shot));
+    const selection = {
+      projectId: project?.id ?? null, engine: choice.engine, model: choice.model, effort: pickedEffort,
+      options: extras, modelDefaultsOverridden: modelDefaults.overridden, chief: draftCrew.chief, reused, baseBranch,
+    };
+    const submission = snapShots.length ? snapshotSubmission(
+      snapShots, text, project ? draftCrew.mode : undefined,
+      [target, selection, access, worktree],
+      files, stillCurrent, includeText,
+    ) : null;
+    if (submission?.replay) {
+      const { thread, send } = submission.replay;
+      useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
+      const run = await send();
+      if (run) addPrompt(thread.id, { runId: run.id, text });
+      return thread;
+    }
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
-    const thread = await api.createThread(
-      buildDraftCreateThreadPayload({
-        projectId: project?.id ?? null,
-        engine: choice.engine,
-        model: choice.model,
-        effort: pickedEffort,
-        options: extras,
-        modelDefaultsOverridden: modelDefaults.overridden,
-        chief: draftCrew.chief,
-        title: null,
-        purpose,
-        reused,
-        branchSeed: text,
-        baseBranch,
-      }),
-    );
+    const thread = await api.createThread(buildDraftCreateThreadPayload({
+      ...selection, title: null, purpose, branchSeed: text,
+    }));
     useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
     const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
@@ -259,22 +265,19 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     const run = await withSnapshotUploads(
       thread.id,
       snapShots,
-      (shotIds) => api.startRun(
-        thread.id,
-        text,
-        [...attached.map((file) => file.id), ...shotIds],
-        {
+      (shotIds) => {
+        const ids = [...attached.map((file) => file.id), ...shotIds];
+        const turn = {
           ...(effort ? { effort } : {}),
           ...(options && Object.keys(options).length > 0 ? { options } : {}),
           ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
-        },
-      ),
-      () => useUi.getState().draftProject === target
-        && files.every((file) => useDraftStore.getState().files.includes(file))
-        && snapShots.every((shot) => useDraftStore.getState().snapShots.includes(shot)),
+        };
+        return submission ? submission.submit({ thread, route: "run", ids, turn }) : api.startRun(thread.id, text, ids, turn);
+      },
+      stillCurrent,
       includeText,
     );
-    addPrompt(thread.id, { runId: run.id, text });
+    if (run) addPrompt(thread.id, { runId: run.id, text });
     return thread;
   };
 
