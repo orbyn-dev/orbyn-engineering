@@ -1,7 +1,7 @@
 // K9-a Restore context dialog: choose recorded items, confirm one-shot selection, cancel pending,
 // or read the current pending/applied/cancelled/unavailable/superseded state. No raw body is shown
 // and no run is started; the selection applies at the next sent worker run.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { Button } from "../../../../ui/controls";
 import { Dialog } from "../../../../ui/Dialog";
@@ -85,6 +85,7 @@ export function RestoreContextDialog({
   const stateHeadingRef = useRef<HTMLHeadingElement>(null);
   const cancelSelectionRef = useRef<HTMLButtonElement>(null);
   const cancellingRef = useRef<RestoreSummary | null>(null);
+  const loadingRef = useRef<HTMLParagraphElement>(null);
   const loadErrorRef = useRef<HTMLDivElement>(null);
   const candidatesRef = useRef<HTMLDivElement>(null);
   const pendingStateFocusRef = useRef(false);
@@ -151,8 +152,12 @@ export function RestoreContextDialog({
   }, [current, initialRestore]);
 
   // Retry and Choose recorded items replace their controls. Focus the result inside the dialog.
-  useEffect(() => {
-    if (!focusAfterLoadRef.current || loading) return;
+  useLayoutEffect(() => {
+    if (!focusAfterLoadRef.current) return;
+    if (loading) {
+      loadingRef.current?.focus();
+      return;
+    }
     if (loadError) {
       focusAfterLoadRef.current = false;
       loadErrorRef.current?.focus();
@@ -316,7 +321,7 @@ export function RestoreContextDialog({
     <Dialog
       id={id} describedBy={describedBy} title="Restore recorded context" onClose={close}
       busy={busy} showClose footer={footer} className="crew-restore-dialog"
-      onFocusCapture={() => { if (loading) focusAfterLoadRef.current = false; }}
+      onFocusCapture={(event) => { if (loading && !loadingRef.current?.contains(event.target)) focusAfterLoadRef.current = false; }}
     >
       <p className="crew-restore-announcement" role="status" aria-live="polite" data-restore-announcement={current && !choosing ? current.state : undefined}>{announcement}</p>
       <div className="crew-restore" data-restore-context="dialog" data-restore-mode={current && !choosing ? "state" : "choose"} data-restore-state={current && !choosing ? current.state : undefined}>
@@ -327,7 +332,7 @@ export function RestoreContextDialog({
             {current?.state === "cancelled" ? (
               <p className="crew-restore-note" data-restore-cancelled-note="true">Previous selection cleared. Pick items for the next run.</p>
             ) : null}
-            {loading ? <p className="crew-restore-loading" role="status">Reading recorded items for this episode…</p> : null}
+            {loading ? <p ref={loadingRef} tabIndex={-1} className="crew-restore-loading" role="status">Reading recorded items for this episode…</p> : null}
             {loadError ? (
               <div ref={loadErrorRef} tabIndex={-1} className="crew-restore-load-error" data-restore-error="load" role="alert">
                 <p>{loadError}</p>

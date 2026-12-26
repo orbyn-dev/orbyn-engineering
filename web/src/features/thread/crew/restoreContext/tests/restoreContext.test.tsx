@@ -299,6 +299,7 @@ describe("K9-a Restore context dialog", () => {
     let finish!: (response: Response) => void;
     vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
     await user.click(choose);
+    expect(screen.getByText("Reading recorded items for this episode…")).toHaveFocus();
     const close = screen.getByRole("button", { name: "Close" });
     close.focus();
     await act(async () => { finish(Response.json(api.handle("GET", candidatesPath).body)); });
