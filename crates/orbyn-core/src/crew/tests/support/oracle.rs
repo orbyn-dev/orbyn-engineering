@@ -381,7 +381,7 @@ async fn oracle_refuses_untrusted_project_before_probing_or_executing() {
         .unwrap();
     m.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE projects SET trusted = 0")
         .unwrap();
 
