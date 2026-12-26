@@ -436,7 +436,7 @@ fn map_conn_err(err: HarnessConnectionError) -> CoreError {
     CoreError::Invalid(err.to_string())
 }
 
-fn managed_to_provider_profile(m: &ManagedProviderProfile) -> ProviderProfile {
+pub(crate) fn managed_to_provider_profile(m: &ManagedProviderProfile) -> ProviderProfile {
     ProviderProfile {
         profile_id: m.profile_id.clone(),
         revision: m.revision,

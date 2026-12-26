@@ -17,6 +17,7 @@ mod live_security_tests;
 mod live_tests;
 mod live_tools;
 mod model_packs;
+mod refine;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]

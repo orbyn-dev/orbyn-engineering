@@ -50,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/status", get(voice_status))
         .route("/api/voice/catalog", get(voice::voice_catalog))
         .route("/api/voice/preview", post(voice::voice_preview))
+        .route("/api/voice/refine", post(voice::voice_refine))
         .route("/api/voice/models", get(voice_models::voice_models))
         .route(
             "/api/voice/models/download",
