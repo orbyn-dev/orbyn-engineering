@@ -304,14 +304,12 @@ async function failActivation({ home, env }, phase) {
   if (windows) {
     const driver = join(home, "fail-switch.ps1");
     writeFileSync(driver, [
-      // Propagate errors from the nested installer through powershell.exe -File.
       '$ErrorActionPreference = "Stop"',
       'function Move-Item($LiteralPath, $Destination) {',
       '  if ($env:FAIL_PHASE -eq "package" -and $Destination -eq (Join-Path $env:ORBYN_HOME "cli") -and $LiteralPath -notlike "*.old") { throw "injected move error" }',
       '  Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination',
       '}',
       'if ($env:FAIL_PHASE -eq "launcher") {',
-      // Keep the real Replace call and deny all sharing until rollback has run.
       '  $path = Join-Path $env:ORBYN_INSTALL_DIR "orbyn.cmd"',
       '  $lock = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)',
       '  try { & $env:INSTALLER_UNDER_TEST } finally { $lock.Dispose() }',
