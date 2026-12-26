@@ -581,7 +581,7 @@ write answers the updated `IssueDetail`.
   address a person by login, so a current assignee the candidate read did not carry still goes out by it, while GitLab
   and Linear key a person by another id — GitLab's numeric member id, Linear's workspace user id — and a login is not
   one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
-  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). A display name the people list carries more than once is
+  id (`assigneeChoice`, `web/src/features/issues/model/edit.ts`). A display name the people list carries more than once is
   refused the same way: Linear's candidate `login` is the display name a read reports
   (`crates/orbyn-issues/src/linear/edit.rs`, `candidates`), so two members can share one and no id on this side
   can say which of them was picked, and that apply stops with a sentence naming them rather than sending either
@@ -619,13 +619,13 @@ write answers the updated `IssueDetail`.
   id. At most 200 of
   each are read, `truncated: true` when there were more, so a missing
   name is not proof the person is ineligible. A scope outside the connection is refused as everywhere else.
-- **How the web decides a route is offered** (`web/src/features/issues/edit.ts`, `http.ts`): one
+- **How the web decides a route is offered** (`web/src/features/issues/model/edit.ts`, `http.ts`): one
   `GET /api/issues/candidates` with no query, a read that changes nothing, and the answer decides. A `400` or `409` is the route
   answering, so the writes and the sort are offered, and so is a `404 not_found` that names the thing the route could not find.
   "No such route" is a `405`, a `404` whose code is not `not_found`, or the SPA fallback's own `404 not_found` whose message is
   `No such route.` (`crates/orbynd/src/routes/system/ui.rs` answers that for any `/api` path no route claimed;
   `crates/orbynd/src/routes/tests.rs`'s `a_service_prefix_miss_answers_no_such_route` pins its status, code and message, and the
-  web's one copy of the sentence is `NO_SUCH_ROUTE` in `web/src/features/issues/edit.ts`): those keep each control as the disabled
+  web's one copy of the sentence is `NO_SUCH_ROUTE` in `web/src/features/issues/model/edit.ts`): those keep each control as the disabled
   Planned pill and send nothing, and a write that meets one returns to Planned (#1530).
 - A write the tracker refuses answers the usual error (`forbidden`, `not_found`, `rate_limited`,
   `tracker_unavailable`) and changes nothing here. Issue text going in is as untrusted as issue text coming
@@ -715,7 +715,7 @@ goes through the service: one flat list for the whole Issues page, kept as one J
   cut, because the read cuts at that length and a write refuses a name that long (GitLab itself allows up to 255), so
   `truncated` says the answer is partial. An assignee's `id` is the numeric member id, which is what the write
   sends, and its `name` is the person's own when GitLab reports one. A login is kept at the 80 characters the app
-  keeps (`web/src/features/issues/edit.ts`), because the picker keys a person by that login and sends the id it looks
+  keeps (`web/src/features/issues/model/edit.ts`), because the picker keys a person by that login and sends the id it looks
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
 - **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`.
