@@ -7,7 +7,9 @@ mod compositor;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
-mod macos_windows;
+pub(crate) mod macos_windows;
+#[cfg(test)]
+pub(crate) mod region;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -130,6 +132,8 @@ pub enum SelectionOutcome {
     Excluded {
         app_name: String,
     },
+    #[cfg_attr(not(test), allow(dead_code))]
+    UnverifiedRegion,
     Cancelled,
 }
 
@@ -165,6 +169,8 @@ pub fn normalize_marquee(start: Point, current: Point) -> Option<Rect> {
 
 mod safety;
 pub use safety::pick_hovered_window;
+#[cfg(test)]
+pub use safety::protected_overlap;
 
 pub fn appkit_point_to_cg(p: Point, primary_h: f64) -> Point {
     Point::new(p.x, primary_h - p.y)
@@ -415,6 +421,29 @@ mod tests {
                 .unwrap()
                 .window_id,
             10
+        );
+    }
+
+    #[test]
+    fn protected_popover_blocks_click_and_area_but_not_adjacent_pixels() {
+        let popup = r(-30., 10., 12., 12.);
+        let list = [
+            win(1, 11, 7, "secret", "Popover", popup),
+            win(2, 22, 0, "editor", "Editor", r(-200., 0., 500., 400.)),
+        ];
+        let excluded = vec!["secret".to_owned()];
+        assert!(pick_hovered_window(pt(-20., 15.), &list, 99, &excluded).is_none());
+        assert_eq!(
+            protected_overlap(r(-19., 20., 20., 20.), &list, 99, &excluded),
+            Some(SelectionOutcome::Excluded {
+                app_name: "Popover".into()
+            })
+        );
+        assert!(protected_overlap(r(-18., 20., 20., 20.), &list, 99, &excluded).is_none());
+        assert!(protected_overlap(popup, &list, 11, &excluded).is_none());
+        assert_eq!(
+            pick_hovered_window(pt(-20., 15.), &list, 11, &excluded),
+            None
         );
     }
 

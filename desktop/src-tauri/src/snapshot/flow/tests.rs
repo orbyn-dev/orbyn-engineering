@@ -219,7 +219,24 @@ fn accessible_text_reaches_the_pending_capture() {
 
 #[test]
 fn every_failure_reports_its_reason() {
-    let cases: [Case; 4] = [
+    let cases: [Case; 9] = [
+        (
+            || Err(Failure::Region(RegionFailure::Empty)),
+            "region_empty",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Unverified)),
+            "region_unverified",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Display)),
+            "region_display",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Capture)),
+            "region_capture",
+        ),
+        (|| Err(Failure::Region(RegionFailure::Crop)), "region_crop"),
         (|| failure(0), "permission"),
         (|| failure(1), "no_window"),
         (oversized, "too_large"),

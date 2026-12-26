@@ -25,9 +25,10 @@ pub(super) fn matches_surface(w: &WindowCandidate, path: &[u8], screen: Rect) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snapshot::overlay::{Point, pick_hovered_window};
+    use crate::snapshot::overlay::{Point, SelectionOutcome, pick_hovered_window, region};
 
     const SCREEN: Rect = Rect::new(0., 0., 1800., 1170.);
+    const AREA: Rect = Rect::new(155., 225., 563., 130.);
 
     fn dock() -> WindowCandidate {
         let mut dock = WindowCandidate {
@@ -112,11 +113,23 @@ mod tests {
             ..dock()
         };
         let windows = [dock(), app.clone()];
+        let pin = |list: &[WindowCandidate]| region::pin(AREA, list, 99, &|_, _| false);
         let pick = |list: &[WindowCandidate], blocked: &[String]| {
             pick_hovered_window(Point::new(155., 225.), list, 99, blocked).map(|w| w.window_id)
         };
+        assert_eq!(
+            pin(&windows).unwrap(),
+            [WindowCandidate {
+                app_name: String::new(),
+                ..app.clone()
+            }]
+        );
         assert_eq!(pick(&windows, &[]), Some(8));
         for excluded in ["com.apple.dock", "test.invoice"] {
+            assert!(matches!(
+                region::pin(AREA, &windows, 99, &|id, _| id == excluded),
+                Err(SelectionOutcome::Excluded { .. })
+            ));
             assert_eq!(pick(&windows, &[excluded.into()]), None);
         }
         for blocker in [
@@ -138,7 +151,23 @@ mod tests {
             },
         ] {
             let list = [dock(), blocker, app.clone()];
+            assert!(pin(&list).is_err());
             assert_eq!(pick(&list, &[]), None);
         }
+        assert!(
+            pin(&[
+                dock(),
+                WindowCandidate {
+                    bounds: Rect {
+                        width: 300.,
+                        ..app.bounds
+                    },
+                    ..app.clone()
+                },
+                app
+            ])
+            .is_err()
+        );
+        assert!(pin(&[dock()]).is_err());
     }
 }
