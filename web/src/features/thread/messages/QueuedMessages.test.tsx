@@ -252,13 +252,31 @@ describe("QueuedMessages", () => {
     const remove = vi.spyOn(api, "removeQueued")
       .mockRejectedValue(new ApiFailure("stale", "Queued message changed.", 409));
     const onChange = vi.fn();
-    render(
-      <QueuedMessages threadId="t1" running canSteer items={[queued("q1", "Read file", false, ["file"])]} onChange={onChange} />,
+    const queue = (prompt: string) => (
+      <QueuedMessages threadId="t1" running canSteer items={[queued("q1", prompt, false, ["file"])]} onChange={onChange} />
     );
+    const view = render(queue("Read file"));
     expect(screen.queryByRole("button", { name: /^Add to the running turn/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Remove: Read file" }));
     expect(remove).toHaveBeenCalledWith("q1", "Read file");
     expect(await screen.findByText("Queued message changed.")).toBeVisible();
+    expect(onChange).toHaveBeenCalledOnce();
+    view.rerender(queue("Read updated file"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Queued message changed.");
+    expect(remove).toHaveBeenCalledOnce();
+    remove.mockResolvedValueOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Remove: Read updated file" }));
+    expect(remove).toHaveBeenLastCalledWith("q1", "Read updated file");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([409, 500])("refreshes a failed crew removal only on conflict (%i)", async (status) => {
+    vi.spyOn(api, "removeQueued").mockRejectedValue(new ApiFailure(status === 409 ? "stale" : "internal", "Removal failed.", status));
+    const onChange = vi.fn();
+    render(<QueuedMessages threadId="t1" running items={[queued("q1", WAKE_XML)]} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove queued bot results" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Removal failed.");
+    expect(onChange).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
   });
 
   it("removes the newly enqueued duplicate and preserves the original row when steer falls back to queued", async () => {

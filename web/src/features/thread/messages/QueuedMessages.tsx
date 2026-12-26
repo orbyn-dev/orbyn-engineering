@@ -135,9 +135,17 @@ export function QueuedMessages({
     else if (fallback && !fallback.disabled) fallback.focus();
   }, [itemsKey, reordering, staleMessage, error]);
 
-  const act = (work: Promise<unknown>) => {
+  const act = (work: Promise<unknown>, onConflict?: () => void) => {
     setError(null);
-    work.then(onChange, (failure: unknown) => setError(toFailure(failure).message));
+    work.then(onChange, (failure: unknown) => {
+      setError(toFailure(failure).message);
+      if (isStaleConflict(failure)) onConflict?.();
+    });
+  };
+
+  const remove = (item: QueuedMessage) => {
+    if (reorderingRef.current) return;
+    act(api.removeQueued(item.id, item.prompt), onChange);
   };
 
   const reorderItem = (fromIndex: number, toIndex: number, focusDirection?: "up" | "down") => {
@@ -233,7 +241,7 @@ export function QueuedMessages({
               <IconButton
                 label={nudge ? "Remove queued Chief update request" : "Remove queued bot results"}
                 disabled={reordering}
-                onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id, item.prompt)); }}
+                onClick={() => remove(item)}
               >
                 <X size={14} aria-hidden />
               </IconButton>
@@ -343,7 +351,7 @@ export function QueuedMessages({
                   <Send size={14} aria-hidden />
                 </IconButton>
               )}
-              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id, item.prompt)); }}>
+              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => remove(item)}>
                 <X size={14} aria-hidden />
               </IconButton>
             </div>
