@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../../../api/client";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { useUi } from "../../../product/state/ui";
+import { supportsVoiceFeature } from "../state/voiceCapabilities";
+import { useVoiceStore } from "../state/voiceStore";
 import { useDictationStore } from "../state/dictationStore";
 import { insertSpeech, refineSpeech, replaceSpeech } from "../state/smartDictation";
 import { readSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "../state/smartDictationPrefs";
@@ -35,6 +37,7 @@ async function resolveModel(owner: Owner, prefs: SmartPrefs, signal: AbortSignal
 
 export function useSmartDictation(owner: Owner) {
   const { id, project, engine, model, field, caret, plain } = owner;
+  const enabled = useVoiceStore(state => state.voiceEnabled);
   const [review, setReview] = useState<Review | null>(null);
   const inflight = useRef<AbortController | null>(null);
   const writing = useRef(false);
@@ -73,7 +76,7 @@ export function useSmartDictation(owner: Owner) {
   useLayoutEffect(() => {
     setReview(null);
     return () => inflight.current?.abort();
-  }, [id, project, engine, model]);
+  }, [id, project, engine, model, enabled]);
 
   const current = () => useUi.getState().drafts[id] ?? "";
   const write = (span: Review["span"]) => {
@@ -90,13 +93,18 @@ export function useSmartDictation(owner: Owner) {
     inflight.current?.abort();
     const job = new AbortController();
     inflight.current = job;
-    setReview({ span, phase: "pending" });
+    let supported = false;
     const deadline = setTimeout(() => {
       if (job.signal.aborted) return;
       job.abort();
-      setReview(changed.current ? null : { span, phase: "timeout" });
+      setReview(!supported || changed.current ? null : { span, phase: "timeout" });
     }, 3000);
     try {
+      const status = await api.voiceStatus(job.signal);
+      if (job.signal.aborted || !useVoiceStore.getState().voiceEnabled ||
+          !supportsVoiceFeature(status, "smart_dictation")) return;
+      supported = true;
+      setReview({ span, phase: "pending" });
       const resolved = await resolveModel(owner, prefs, job.signal);
       if (job.signal.aborted || !project) return;
       if (JSON.stringify(readSmartPrefs(project)) !== JSON.stringify(prefs)) {
@@ -118,7 +126,7 @@ export function useSmartDictation(owner: Owner) {
       write(corrected);
       setReview({ span: corrected, phase: "review" });
     } catch {
-      if (!job.signal.aborted) setReview(changed.current ? null : { span, phase: "unavailable" });
+      if (!job.signal.aborted) setReview(!supported || changed.current ? null : { span, phase: "unavailable" });
     } finally {
       clearTimeout(deadline);
     }
@@ -126,8 +134,8 @@ export function useSmartDictation(owner: Owner) {
 
   const insert = (text: string) => {
     if (!active.current || !text.trim()) return;
-    const prefs = project && readSmartPrefs(project);
-    if (!prefs || !prefs.enabled) {
+    const prefs = project ? readSmartPrefs(project) : null;
+    if (!useVoiceStore.getState().voiceEnabled || !prefs?.enabled) {
       if (plain) return plain(text);
       const existing = current().trimEnd();
       const next = existing ? existing + " " + text.trim() : text.trim();
@@ -167,7 +175,7 @@ export function useSmartDictation(owner: Owner) {
 
   return {
     insertDictatedTranscript: insert,
-    speechReview: review && <SpeechReview key={review.phase} phase={review.phase} original={review.span.original}
+    speechReview: enabled && review && <SpeechReview key={review.phase} phase={review.phase} original={review.span.original}
       suggestion={review.suggestion} act={act} />,
   };
 }
