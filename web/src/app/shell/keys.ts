@@ -210,7 +210,8 @@ export function useGlobalKeys(route: Route) {
           // Main composer commands are bound to the page thread, even when a side draft has focus.
           if (document.activeElement?.closest("[data-side-chat]") &&
               (rule.command.startsWith("composer.") || rule.command === "modelPicker.toggle" ||
-                rule.command === "thread.editQueuedMessage" || rule.command === "thread.steerQueuedMessage")) {
+                rule.command === "thread.stop" || rule.command === "thread.editQueuedMessage" ||
+                rule.command === "thread.steerQueuedMessage")) {
             event.preventDefault();
             return;
           }
