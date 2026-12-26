@@ -1,7 +1,7 @@
-import { expectsChiefChat, MissingChiefChat, readChiefBinding } from "./chiefChat";
+import { expectsChiefChat, requireChiefChat, MissingChiefChat, readChiefBinding } from "./chiefChat";
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
-import type { LiveTalkerProvider, LiveTalkerStatus, LiveTalkerStreamEvent, VoiceEngineKind, VoiceTurnNoticeKind } from "../../../api/types";
+import type { LiveTalkerProvider, LiveTalkerStatus, LiveTalkerStreamEvent, VoiceTurnNoticeKind } from "../../../api/types";
 import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import type { BotState } from "../../crew";
 import { isDesktopLiveCaptureAvailable, setDesktopLiveCaptureMuted, setDesktopLiveCaptureSpeaking, startDesktopLiveCapture, stopDesktopLiveCapture } from "../api/voiceBridgeDesktop";
@@ -85,19 +85,6 @@ async function waitForPreviousCall(): Promise<boolean> {
     }
     return true;
   } finally { clearTimeout(timer); }
-}
-
-async function resolvePersistedCapturePrefs(): Promise<{ engine: VoiceEngineKind | null; locale: string | null; turnEndSilenceMs: number | null }> {
-  let { voiceEngine: engine, voiceLocale: locale, turnEndSilenceMs } = useVoiceStore.getState();
-  if ((engine === null || turnEndSilenceMs === null) && typeof api.voiceConfig === "function") {
-    try {
-      const cfg = await api.voiceConfig();
-      engine ??= cfg.engine ?? null;
-      locale ??= cfg.locale ?? null;
-      turnEndSilenceMs ??= cfg.turn_end_silence_ms ?? null;
-    } catch { /* fallback to hydrated values */ }
-  }
-  return { engine, locale, turnEndSilenceMs };
 }
 
 function teardownLiveStream(): void {
@@ -330,8 +317,8 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     muteSeq += 1;
     teardownLiveStream();
     const s = get();
-    const chiefChat = expectsChiefChat();
-    const explicitProvider = chiefChat ? "local_hybrid" : opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
+    let chiefChat = expectsChiefChat();
+    let explicitProvider: LiveTalkerProvider | undefined = chiefChat ? "local_hybrid" : opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
     set({ chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
@@ -347,7 +334,15 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     let endStart: (() => void) | undefined;
     try {
       const desktopCapture = isDesktopLiveCaptureAvailable();
-      const persisted = desktopCapture ? await resolvePersistedCapturePrefs() : null;
+      const config = await api.voiceConfig();
+      if (seq !== callSeq) return false;
+      const route = config.routing_mode ?? "fast_companion";
+      if (route === "chief_chat") {
+        requireChiefChat(true);
+        chiefChat = true;
+        explicitProvider = "local_hybrid";
+        set({ chiefChat, provider: explicitProvider });
+      }
       if (seq !== callSeq) return false;
       if ((pendingStart || pendingRelease) && !await waitForPreviousCall()) {
         if (seq === callSeq) set({ status: "error", error: "The previous call is still closing. Try again shortly." });
@@ -355,12 +350,12 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       }
       if (seq !== callSeq) return false;
       if (chiefChat) {
-        const chiefModel = await readChiefBinding(threadId);
+        const chiefModel = await readChiefBinding(config, threadId);
         if (seq !== callSeq) return false;
         set({ chiefModel });
       }
       pendingStart = new Promise<void>((resolve) => { endStart = resolve; });
-      const res = await api.voiceLiveStart({ ...(chiefChat ? { expected_routing_mode: "chief_chat" as const } : {}), ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
+      const res = await api.voiceLiveStart({ expected_routing_mode: route, ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
       if (seq !== callSeq) {
         if (res.active) void stopDesktopCaptureSafe(true);
         return false;
@@ -378,7 +373,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         try {
           desktopCaptureActive = true;
           lastDesktopSpeaking = false;
-          await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: persisted?.engine ?? null, locale: locale ?? res.locale ?? persisted?.locale ?? null, turnEndSilenceMs: persisted?.turnEndSilenceMs ?? null });
+          await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: voice.voiceEngine ?? config.engine ?? null, locale: locale ?? res.locale ?? voice.voiceLocale ?? config.locale ?? null, turnEndSilenceMs: voice.turnEndSilenceMs ?? config.turn_end_silence_ms ?? null });
         } catch (captureErr: unknown) {
           void stopDesktopCaptureSafe(true);
           if (seq !== callSeq) return false;

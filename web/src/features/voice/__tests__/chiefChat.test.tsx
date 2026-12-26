@@ -117,3 +117,10 @@ it("holds input through a picker write without replacing the active session", as
     sessionId: "call", micMuted: false, chiefModel: "atlas:pro" });
   expect(api.voiceLiveStop).not.toHaveBeenCalled();
 });
+
+it("discovers Chief from the service before local bootstrap and pins the route", async () => {
+  requireChiefChat(false);
+  expect(await live.getState().startCall({ threadId: "t" })).toBe(true);
+  expect(live.getState()).toMatchObject({ chiefChat: true, chiefModel: thread.model });
+  expect(api.voiceLiveStart).toHaveBeenCalledWith(expect.objectContaining({ expected_routing_mode: "chief_chat" }));
+});

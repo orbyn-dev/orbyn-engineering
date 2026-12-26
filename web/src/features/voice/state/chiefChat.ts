@@ -29,10 +29,9 @@ export function beginModelWrite(threadId: string) {
 
 export class MissingChiefChat extends Error {}
 
-export async function readChiefBinding(threadId?: string) {
+export async function readChiefBinding(config: Awaited<ReturnType<typeof api.voiceConfig>>, threadId?: string) {
   if (!threadId) throw new Error("Choose a Chief of Staff chat.");
   if (modelWrites.has(threadId)) throw new Error("Save the model in chat before resuming the call.");
-  const config = await api.voiceConfig();
   if (!config.enabled || config.routing_mode !== "chief_chat" || config.live_provider !== "local_hybrid") {
     throw new Error("Voice Agent is unavailable. Check Streaming Voice settings.");
   }

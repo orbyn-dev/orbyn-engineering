@@ -1,3 +1,4 @@
+import { defaultVoiceConfig } from "../../../../mock/api/voicePlugin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { LiveTalkerStatus, LiveVoiceStreamHandlers, VoiceTurnNoticeKind } from "../../../api/types";
@@ -22,6 +23,8 @@ describe("liveVoiceCallStore turn_notice & status state machine (#4892)", () => 
   let streamHandlers: LiveVoiceStreamHandlers | null = null;
 
   beforeEach(() => {
+    vi.spyOn(api, "voiceConfig").mockResolvedValue(defaultVoiceConfig());
+
     streamHandlers = null;
     window.localStorage.clear();
     useLiveVoiceCallStore.getState().reset();
