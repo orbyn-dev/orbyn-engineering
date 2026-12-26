@@ -19,7 +19,7 @@ export interface DictationState {
   resumeDictation(): void;
   promoteToHold(): void;
   setInterimText(text: string): void;
-  stopDictation(onInsert?: (text: string) => void): string;
+  stopDictation(onInsert?: (text: string) => void): void;
   cancelDictation(): void;
   reset(): void;
 }
@@ -86,7 +86,10 @@ function startBrowserRec(seq: number): void {
   if (typeof window === "undefined") return;
   const win = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
   const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-  if (!Ctor) return;
+  if (!Ctor) {
+    useDictationStore.setState({ active: false, paused: false, mode: "idle", error: "Speech recognition is unavailable in this browser." });
+    return;
+  }
   try {
     const rec = new Ctor();
     rec.continuous = true;
@@ -127,13 +130,15 @@ function startBrowserRec(seq: number): void {
       fatal = true;
       activeRec = null;
       rec.onresult = rec.onerror = rec.onend = null;
-      useDictationStore.setState({ error: msg });
+      useDictationStore.setState({ active: false, mode: "idle", error: msg });
+      pending?.complete(msg);
     };
     rec.onend = () => {
       if (seq !== dictationSeq || activeRec !== rec) return;
       activeRec = null;
       rec.onresult = rec.onerror = rec.onend = null;
       const s = useDictationStore.getState();
+      if (pending) { pending.complete(); return; }
       if (fatal || !s.active || s.paused || s.error) return;
       if (runText) {
         const committed = joinDictationText(s.committedPrefix, runText);
@@ -174,12 +179,17 @@ function startBrowserRec(seq: number): void {
   }
 }
 
-function startDaemonRec(threadId: string | null, seq: number): void {
-  void useVoiceStore.getState().startListening(threadId === "new-thread" ? null : threadId, { autoDeliver: false, manualStop: true }).then((ok) => {
-    if (ok || seq !== dictationSeq) return;
+let daemonStart: Promise<boolean> | null = null;
+
+function startDaemonRec(seq: number): void {
+  // A thread_id asks Core to route final speech to a run. The composer alone owns the draft.
+  daemonStart = useVoiceStore.getState().startListening(null, { autoDeliver: false, manualStop: true });
+  void daemonStart.then((ok) => {
+    if (seq === dictationSeq) daemonStart = null;
+    if (ok || seq !== dictationSeq || pending) return;
     const s = useDictationStore.getState();
     if (s.active && !s.paused && s.usedVoiceStore) {
-      useDictationStore.setState({ error: useVoiceStore.getState().error || "Microphone capture stopped unexpectedly." });
+      useDictationStore.setState({ active: false, mode: "idle", usedVoiceStore: false, error: useVoiceStore.getState().error || "Microphone capture stopped unexpectedly." });
     }
   });
 }
@@ -187,7 +197,7 @@ function startDaemonRec(threadId: string | null, seq: number): void {
 function resolveTranscript(s: DictationState): string {
   if (s.usedVoiceStore && !s.paused) {
     const v = useVoiceStore.getState();
-    const live = v.partialText.trim() || v.finalText.trim();
+    const live = !v.autoDeliver && (v.partialText.trim() || v.finalText.trim());
     if (live) return joinDictationText(s.committedPrefix, live);
   }
   return (s.interimText.trim() || s.committedPrefix.trim()).trim();
@@ -195,6 +205,7 @@ function resolveTranscript(s: DictationState): string {
 
 function cleanupOwnedVoiceStore(seq: number): void {
   const voice = useVoiceStore.getState();
+  if (voice.autoDeliver) return;
   const patchVoice = (patch: Partial<ReturnType<typeof useVoiceStore.getState>>) => {
     syncingVoiceCleanup = true;
     try { useVoiceStore.setState(patch); } finally { syncingVoiceCleanup = false; }
@@ -202,13 +213,80 @@ function cleanupOwnedVoiceStore(seq: number): void {
   const finish = () => {
     if (seq !== dictationSeq) return;
     const v = useVoiceStore.getState();
-    if (v.autoDeliver && v.phase !== "idle") return;
-    if (v.partialText || v.finalText || v.error || !v.autoDeliver || v.phase !== "idle") patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false, sessionContinuous: false });
+    if (v.autoDeliver) return;
+    patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: true, phase: "idle", vadActive: false, sessionContinuous: false });
   };
   if (voice.phase === "listening" || voice.activeSessionId !== null) {
     patchVoice({ partialText: "", finalText: "", error: null, autoDeliver: false });
     void voice.stopListening({ send: false, cancel: true }).then(finish, finish);
   } else finish();
+}
+
+// Core allows 3.5 seconds for final recognition. Leave room for transport and
+// keep the last usable text available for explicit insertion if it never returns.
+const FINISH_TIMEOUT_MS = 5000;
+type Finish = {
+  pause: boolean;
+  insert?: (text: string) => void;
+  complete(error?: string): void;
+  timer: ReturnType<typeof setTimeout>;
+};
+let pending: Finish | null = null;
+
+function discardPending(): void {
+  if (pending) clearTimeout(pending.timer);
+  pending = null;
+}
+
+function finishSegment(pause: boolean, insert?: (text: string) => void): void {
+  if (pending) {
+    if (pending.pause && !pause) {
+      pending.pause = false;
+      pending.insert = insert;
+    }
+    return;
+  }
+  const state = useDictationStore.getState();
+  if (!state.threadId) return;
+  const seq = dictationSeq;
+  clearBrowserRestartTimer();
+  let final = "";
+  const complete = (error?: string) => {
+    if (seq !== dictationSeq || !pending) return;
+    const request = pending;
+    discardPending();
+    const current = useDictationStore.getState();
+    const text = final ? joinDictationText(state.committedPrefix, final) : current.interimText.trim() || resolveTranscript(current);
+    dictationSeq += 1;
+    stopBrowserRec(true);
+    if (state.usedVoiceStore && !state.paused) cleanupOwnedVoiceStore(dictationSeq);
+    if (error) {
+      useDictationStore.setState({ ...IDLE, threadId: state.threadId, interimText: text, error });
+    } else if (request.pause) {
+      useDictationStore.setState({ paused: true, usedVoiceStore: false, committedPrefix: text, interimText: text });
+    } else {
+      useDictationStore.setState(IDLE);
+      if (text) request.insert?.(text);
+    }
+  };
+  const timer = setTimeout(() => complete("Dictation timed out. Check the text before inserting it."), FINISH_TIMEOUT_MS);
+  pending = { pause, insert, complete, timer };
+  if (state.paused || state.error) complete();
+  else if (state.usedVoiceStore) {
+    const stop = async () => {
+      if (daemonStart) await daemonStart;
+      if (seq !== dictationSeq) return;
+      const voice = useVoiceStore.getState();
+      if (voice.autoDeliver || (voice.phase !== "listening" && !voice.activeSessionId)) { complete(voice.error ?? undefined); return; }
+      const ok = await voice.stopListening({ send: false, onDraftFinal: (text) => { final = text; } });
+      const error = useVoiceStore.getState().error;
+      if (!ok || error) complete(error || "Dictation could not finish.");
+      else complete(final ? undefined : "No final transcript arrived. Check the text before inserting it.");
+    };
+    void stop();
+  } else if (activeRec) {
+    try { activeRec.stop(); } catch { complete("Dictation could not finish."); }
+  } else complete();
 }
 
 const IDLE = { active: false, paused: false, mode: "idle" as DictationMode, threadId: null as string | null, committedPrefix: "", interimText: "", error: null as string | null, usedVoiceStore: false };
@@ -218,23 +296,20 @@ export const useDictationStore = create<DictationState>((set, get) => ({
 
   startDictation(threadId, mode = "toggle") {
     if (useLiveVoiceCallStore.getState().active) return;
+    if (get().active) get().cancelDictation();
     const seq = ++dictationSeq;
     stopBrowserRec(true);
     const voice = useVoiceStore.getState();
     const useDaemon = voice.voiceEnabled && voice.modelReady && canSendPersonKey();
     set({ active: true, paused: false, mode, threadId, committedPrefix: "", interimText: "", error: null, usedVoiceStore: useDaemon });
-    if (useDaemon) startDaemonRec(threadId, seq);
+    if (useDaemon) startDaemonRec(seq);
     else startBrowserRec(seq);
   },
 
   pauseDictation() {
     const s = get();
     if (!s.active || s.paused) return;
-    const seq = ++dictationSeq;
-    const committed = resolveTranscript(s);
-    stopBrowserRec(false);
-    set({ paused: true, committedPrefix: committed, interimText: committed, error: null });
-    if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
+    finishSegment(true);
   },
 
   resumeDictation() {
@@ -246,25 +321,17 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     const voice = useVoiceStore.getState();
     const useDaemon = voice.voiceEnabled && voice.modelReady && canSendPersonKey();
     set({ paused: false, error: null, usedVoiceStore: useDaemon, interimText: s.committedPrefix });
-    if (useDaemon) startDaemonRec(s.threadId, seq);
+    if (useDaemon) startDaemonRec(seq);
     else startBrowserRec(seq);
   },
 
   promoteToHold() { set((s) => (s.active ? { mode: "hold" } : s)); },
   setInterimText(interimText) { set({ interimText }); },
 
-  stopDictation(onInsert) {
-    const s = get();
-    const seq = ++dictationSeq;
-    const transcript = resolveTranscript(s);
-    stopBrowserRec(false);
-    set(IDLE);
-    if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
-    if (transcript) onInsert?.(transcript);
-    return transcript;
-  },
+  stopDictation(onInsert) { finishSegment(false, onInsert); },
 
   cancelDictation() {
+    discardPending();
     const s = get();
     const seq = ++dictationSeq;
     stopBrowserRec(true);
@@ -272,16 +339,16 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
   },
 
-  reset() { dictationSeq += 1; stopBrowserRec(true); set(IDLE); },
+  reset() { discardPending(); dictationSeq += 1; stopBrowserRec(true); set(IDLE); },
 }));
 
 useVoiceStore.subscribe((voice, prev) => {
-  if (syncingVoiceCleanup) return;
+  if (syncingVoiceCleanup || voice.autoDeliver) return;
   const d = useDictationStore.getState();
   if (!d.active || !d.usedVoiceStore || d.paused) return;
   if (voice.partialText !== prev.partialText || voice.finalText !== prev.finalText) {
-    const combined = joinDictationText(d.committedPrefix, voice.partialText.trim() || voice.finalText.trim());
-    if (combined && combined !== d.interimText) useDictationStore.setState({ interimText: combined });
+    const segment = voice.partialText.trim() || voice.finalText.trim();
+    if (segment) useDictationStore.setState({ interimText: joinDictationText(d.committedPrefix, segment) });
   }
   if (voice.error && voice.error !== d.error) useDictationStore.setState({ error: voice.error });
 });

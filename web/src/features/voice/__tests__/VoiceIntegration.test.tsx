@@ -9,6 +9,8 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Composer } from "../../thread/composer/Composer";
 import { installComposerTransport } from "../../thread/composer/support/composerTransport";
+import * as bridge from "../api/voiceBridge";
+import { useDictationStore } from "../state/dictationStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { VoiceRuntime, isNativeVoiceHotkeyRegistered } from "../ui/VoiceRuntime";
 
@@ -46,6 +48,7 @@ describe("Voice shell & composer integration", () => {
 
   afterEach(() => {
     cleanup();
+    useDictationStore.getState().reset();
     useVoiceStore.getState().reset();
     vi.stubGlobal("__ORBYN_PREVIEWS__", true);
     vi.restoreAllMocks();
@@ -182,6 +185,35 @@ describe("Voice shell & composer integration", () => {
       await Promise.resolve();
     });
     expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps push-to-talk press and release from sending or stopping a composer draft", async () => {
+    const hotkeys = vi.spyOn(bridge, "subscribeNativeVoiceHotkey").mockReturnValue(() => undefined);
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(useVoiceStore.getState(), "bootstrap").mockResolvedValue();
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "draft", listening: true, engine: "os_native", ready: true,
+    });
+    const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      session_id: "draft", stopped: true, last_transcript: "go home",
+    });
+    const send = vi.spyOn(api, "startRun");
+    useVoiceStore.setState({ voiceMode: "push_to_talk" });
+    render(<><VoiceRuntime threadId={thread.id} /><Composer thread={thread} engine={null} showContext /></>);
+    await act(async () => { useDictationStore.getState().startDictation(thread.id); });
+    expect(useVoiceStore.getState()).toMatchObject({ autoDeliver: false, phase: "listening" });
+    await act(async () => {
+      const hotkey = hotkeys.mock.calls[0]![0];
+      hotkey("press");
+      hotkey("release");
+    });
+    expect(stop).not.toHaveBeenCalled();
+    expect(await useVoiceStore.getState().stopListening({ send: true })).toBe(false);
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("go home"));
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("prevents useGlobalKeys from double-toggling the voice pill when Tauri native hotkey is registered", async () => {

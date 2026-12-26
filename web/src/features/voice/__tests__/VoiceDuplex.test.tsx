@@ -19,6 +19,8 @@ import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/ComposerDicta
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoicePickerContent } from "../ui/VoicePickerPopover";
 
+import { installFakeSpeechRec } from "./test-support";
+
 const thread: Thread = {
   id: "t-duplex-1", project_id: "p-1", title: "Voice duplex thread", engine: "claude", model: "opus", cwd: "/repo",
   worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null,
@@ -40,6 +42,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
 
   afterEach(() => {
     cleanup();
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
     setActiveKeybindingRules(null);
     vi.useRealTimers();
     useVoiceStore.getState().reset();
@@ -81,6 +84,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
   });
 
   it("supports pointer tap (< 300ms) toggle vs hold (>= 300ms) push-to-talk dictation and inserts transcript into composer", () => {
+    const recs = installFakeSpeechRec();
     vi.useFakeTimers();
     render(<Composer thread={thread} engine={null} showContext />);
 
@@ -104,13 +108,21 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     fireEvent.pointerDown(micBtn, { button: 0 });
     act(() => { vi.advanceTimersByTime(DICTATION_HOLD_MS + 40); });
     expect(useDictationStore.getState().mode).toBe("hold");
-    act(() => useDictationStore.getState().setInterimText("with hold to talk"));
+    const hold = recs[1]!;
+    hold.stop.mockImplementation(() => undefined);
+    act(() => hold.onresult?.({ results: [{ 0: { transcript: "with hold" } }] }));
     fireEvent.pointerUp(window);
+    expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker");
+    act(() => {
+      hold.onresult?.({ results: [{ 0: { transcript: "with hold to talk" } }] });
+      hold.onend?.();
+    });
     expect(useDictationStore.getState().active).toBe(false);
     expect(screen.getByRole("textbox")).toHaveValue("Ship the duplex voice picker with hold to talk");
   });
 
   it("supports keyboard ⌘D / Ctrl+D tap-vs-hold dictation from anywhere, respects guards, and follows live rebinds", () => {
+    installFakeSpeechRec();
     vi.useFakeTimers();
     const modInit = isMacClient() ? { metaKey: true, ctrlKey: false } : { ctrlKey: true, metaKey: false };
     render(<><button type="button" data-testid="outside-btn">Transcript</button><input aria-label="Outside filter" /><div className="terminal-drawer-body"><textarea aria-label="Terminal" /></div><Composer thread={thread} engine={null} showContext /></>);
