@@ -502,6 +502,15 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
 
 #[tokio::test]
 async fn chief_conversation_never_corrects_an_earlier_build() {
+    check_chief_conversation(false).await;
+}
+
+#[tokio::test]
+async fn interrupted_chief_conversation_never_corrects_an_earlier_build() {
+    check_chief_conversation(true).await;
+}
+
+async fn check_chief_conversation(interrupt: bool) {
     use super::{FastTalkerBrain, LocalHybridRouter, controls, handoff};
     use crate::plugins::voice::live_hybrid_router::LocalHybridCancel;
 
@@ -526,7 +535,11 @@ async fn chief_conversation_never_corrects_an_earlier_build() {
         Default::default(),
         true,
     );
-    let (client, seen) = FakeClient::new(vec![reply(&["It's noon in Paris."])]);
+    let entered = Arc::new(Notify::new());
+    let gate = interrupt.then(|| (entered.clone(), Arc::new(Notify::new())));
+    let head = vec![Delta("It's noon".into())];
+    let response = Step(head, gate, vec![Delta(" in Paris.".into()), Complete]);
+    let (client, seen) = FakeClient::new(vec![response]);
     // Seed the receipt at generation zero. Exercise the real conversational
     // turn and control paths without replacing the managed account resolver.
     let memory = Arc::new(Mutex::new(VoiceMemory {
@@ -538,7 +551,8 @@ async fn chief_conversation_never_corrects_an_earlier_build() {
         (2, "Actually, I meant London."),
     ] {
         cancel.cancel_active_turn();
-        FastTalkerBrain::run_turn(
+        let token = CancellationToken::new();
+        let turn = FastTalkerBrain::run_turn(
             &router,
             &h.core,
             &h.tid,
@@ -548,9 +562,21 @@ async fn chief_conversation_never_corrects_an_earlier_build() {
             Default::default(),
             &memory,
             generation,
-            &CancellationToken::new(),
-        )
-        .await;
+            &token,
+        );
+        if interrupt && generation == 1 {
+            let started = entered.notified();
+            within("interrupt conversational stream", async {
+                tokio::join!(turn, async {
+                    started.await;
+                    token.cancel();
+                });
+            })
+            .await;
+            assert!(memory.lock().unwrap().snapshot().is_empty());
+        } else {
+            turn.await;
+        }
     }
     let mut receipt = {
         let mem = memory.lock().unwrap();
