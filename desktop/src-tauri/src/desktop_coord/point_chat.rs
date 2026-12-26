@@ -315,12 +315,8 @@ pub fn point_chat_action(
             forward(&app, &session, action)
         }
         Action::Discard => {
-            if app.get_webview_window("main").is_some() {
-                match forward(&app, &session, action) {
-                    Err(UNAVAILABLE) => (),
-                    result => return result,
-                }
-            }
+            // A closed main callback may still acknowledge IPC at the transport layer.
+            let _ = forward(&app, &session, action);
             window.destroy().map_err(|_| UNAVAILABLE)
         }
         Action::Resize { height } => position(&window, height, false),

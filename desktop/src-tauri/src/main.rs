@@ -143,8 +143,7 @@ fn launch_core(app: &AppHandle) {
             .and_then(|()| live_pill::destroy_window(app))
             .and_then(|()| desktop_coord::point_chat::destroy_window(app))
     {
-        show_failure(app, &error, false);
-        return;
+        return show_failure(app, &error, false);
     }
     let watcher = app.clone();
     let messages = app.clone();
