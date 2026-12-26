@@ -55,6 +55,21 @@ test("both release bundle jobs require verified voice models", () => {
   }
 });
 
+test("both release jobs resolve both lockfiles across all features and platforms before building", () => {
+  for (const job of ["package-macos", "package-windows"]) {
+    const block = jobBlock(workflow, job);
+    const build = block.indexOf("      - name: Prepare the app bundle");
+    assert.ok(build >= 0, `${job} must prepare the bundle`);
+    const beforeBuild = block.slice(0, build).split("\n").map((line) => line.trim());
+    for (const manifest of ["Cargo.toml", "desktop/src-tauri/Cargo.toml"]) {
+      assert.ok(
+        beforeBuild.includes(`cargo metadata --locked --all-features --format-version 1 --manifest-path ${manifest} > /dev/null`),
+        `${job} must populate the full license inventory for ${manifest}`,
+      );
+    }
+  }
+});
+
 test("Windows signing is a real gated step, not a report-only warning", () => {
   const windows = jobBlock(workflow, "package-windows");
   assert.ok(!workflow.includes("no signing step exists yet"), "the old report-only step must be gone");
