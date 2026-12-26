@@ -191,11 +191,11 @@ describe("K9-a Restore context dialog", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" }));
     await user.click(screen.getByRole("checkbox", { name: "Select Decision decision:d-restore-1" }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
-    expect(await screen.findByText("Pending · included once in the next run.")).toBeInTheDocument();
+    expect(await screen.findByText("Pending · included once in the next run.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "requested" });
     await user.click(screen.getByRole("button", { name: "Cancel selection" }));
-    expect(await screen.findByText("Cancelled · no run effect.")).toBeInTheDocument();
+    expect(await screen.findByText("Cancelled · no run effect.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "cancelled" });
     expect(screen.getByRole("button", { name: "Choose recorded items" })).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
@@ -203,6 +203,9 @@ describe("K9-a Restore context dialog", () => {
     api.reset("crew-restore-context");
     selectOverride = () => new Response(JSON.stringify({ code: "restore_over_cap", message: "The service counted its wrapper: 12,400 bytes is over the 12,288-byte limit. Nothing was trimmed." }), { status: 422, headers: { "content-type": "application/json" } });
     await user.click(screen.getByRole("button", { name: "Choose recorded items" }));
+    await waitFor(() => expect(document.activeElement?.className).toContain("crew-restore-episode-line"));
+    await user.tab();
+    expect(screen.getByRole("checkbox", { name: "Select User message message:m-restore-user" })).toHaveFocus();
     await user.click(await screen.findByRole("checkbox", { name: "Select User message message:m-restore-user" }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
     const error = await screen.findByText(/The service counted its wrapper: 12,400 bytes is over the 12,288-byte limit/);
@@ -257,7 +260,7 @@ describe("K9-a Restore context dialog", () => {
     expect(document.activeElement).toBe(pendingHeading);
     const pendingStatus = screen.getByRole("status");
     expect(pendingStatus).toHaveAttribute("aria-live", "polite");
-    expect(pendingStatus).toHaveTextContent(/Pending/);
+    expect(pendingStatus).toHaveTextContent(/^Pending · included once in the next run\.$/);
     expect(screen.queryByRole("alert")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Cancel selection" }));
@@ -272,6 +275,35 @@ describe("K9-a Restore context dialog", () => {
     expect(screen.getByRole("heading", { name: "Applied" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/Applied/);
     expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Close" })[0]);
+  });
+
+  it("focuses a read failure when choosing again after cancelling a pending restore", async () => {
+    api.reset("crew-restore-context-pending");
+    const user = userEvent.setup();
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={restoreSummaryOf(targetWorker())} onClose={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Cancel selection" }));
+    candidatesOverride = () => new Response(JSON.stringify({ code: "restore_candidates_unavailable", message: "Try again." }), { status: 500 });
+    await user.click(await screen.findByRole("button", { name: "Choose recorded items" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert).toHaveFocus());
+    await user.tab();
+    expect(within(alert).getByRole("button", { name: "Retry" })).toHaveFocus();
+  });
+
+  it("respects focus moved to Close while a fresh list loads", async () => {
+    api.reset("crew-restore-context-pending");
+    const user = userEvent.setup();
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={restoreSummaryOf(targetWorker())} onClose={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Cancel selection" }));
+    const choose = await screen.findByRole("button", { name: "Choose recorded items" });
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    await user.click(choose);
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    await act(async () => { finish(Response.json(api.handle("GET", candidatesPath).body)); });
+    expect(await screen.findByRole("checkbox", { name: "Select User message message:m-restore-user" })).toBeEnabled();
+    expect(close).toHaveFocus();
   });
 
   it("keeps alert semantics and restores focus inside the dialog after Retry while an error persists and after it recovers", async () => {
@@ -346,7 +378,7 @@ describe("K9-a Restore context dialog", () => {
     api.reset("crew-restore-context-pending");
     const pending = restoreSummaryOf(targetWorker());
     const { unmount } = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={pending} onClose={() => {}} />);
-    expect(screen.getByText("Pending · included once in the next run.")).toBeInTheDocument();
+    expect(screen.getByText("Pending · included once in the next run.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
     expect(screen.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
     expect(screen.getByText("decision:d-restore-1")).toBeInTheDocument();
     expect(screen.getByText("approval:appr-restore-1")).toBeInTheDocument();
