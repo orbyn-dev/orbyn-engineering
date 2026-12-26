@@ -13,10 +13,8 @@
 #   get-task-allow: never, on any binary.
 #
 # It also verifies the bundle's signature as a whole (control 7).
-# --release also requires the hardened runtime flag ("runtime") on every binary. Without it, hardened runtime is
-# reported as skipped: an ad hoc build (signingIdentity "-", hardenedRuntime false) has none. Signing itself is blocked
-# until there is an Apple Developer ID, so today this can only run against an ad hoc build; a Developer ID build must
-# pass --release before it ships.
+# --release requires the hardened runtime flag on every binary and all three host permissions set to true.
+# Only Intel-only apps can omit the host or ship its empty placeholder.
 # Usage: scripts/check-macos-entitlements.sh [--release] <path/to/App.app>
 set -euo pipefail
 
@@ -27,23 +25,38 @@ app="${1:-}"
 
 host_allowed="com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation"
 app_allowed="com.apple.security.device.audio-input"
-main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)"
+main_executable="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
+host="$app/Contents/MacOS/orbyn-engine-host"
+if [ "$release" = 1 ]; then
+  source "$(dirname "$0")/macos/release-host.sh"
+  check_release_host "$app/Contents/MacOS/$main_executable" "$host"
+fi
+host_checked=0
 failures=0
 checked=0
 
 fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 
-entitlement_keys() {
-  # Prints one entitlement key per line; nothing for an unsigned binary or one with no entitlements.
+check_entitlements() {
+  # Empty output is valid for a signed helper. A failed extraction or malformed
+  # plist must propagate through pipefail even if codesign emitted some data.
   codesign -d --entitlements :- "$1" 2>/dev/null | python3 -c '
 import plistlib, sys
+name, permitted, required = sys.argv[1:]
 data = sys.stdin.buffer.read()
 start = data.find(b"<?xml")
-if start < 0:
-    sys.exit(0)
-for key in plistlib.loads(data[start:]):
-    print(key)
-'
+entries = plistlib.loads(data[start:] if start >= 0 else data) if data else {}
+if not isinstance(entries, dict):
+    sys.exit("invalid entitlement dictionary")
+allowed = set(permitted.split())
+for key in entries:
+    if key not in allowed:
+        sys.exit(f"{name} carries {key}, which is not allowed for it")
+if required == "1":
+    for key in allowed:
+        if entries.get(key) is not True:
+            sys.exit(f"{name} requires {key} set to true")
+' "$2" "$3" "$4"
 }
 
 while IFS= read -r -d '' file; do
@@ -54,19 +67,15 @@ while IFS= read -r -d '' file; do
   checked=$((checked + 1))
   name="$(basename "$file")"
   allowed=""
-  if [ "$name" = "orbyn-engine-host" ]; then
+  required=0
+  if [ "$file" = "$host" ]; then
     allowed="$host_allowed"
+    required="$release"
+    host_checked=1
   elif [ -n "$main_executable" ] && [ "$file" = "$app/Contents/MacOS/$main_executable" ]; then
     allowed="$app_allowed"
   fi
-  while IFS= read -r key; do
-    [ -n "$key" ] || continue
-    if [ "$key" = "com.apple.security.get-task-allow" ]; then
-      fail "$name carries com.apple.security.get-task-allow"
-    elif [[ " $allowed " != *" $key "* ]]; then
-      fail "$name carries $key, which is not allowed for it"
-    fi
-  done < <(entitlement_keys "$file")
+  check_entitlements "$file" "$name" "$allowed" "$required" || fail "cannot verify entitlements for $file"
   if [ "$release" = 1 ]; then
     # Captured first: grep -q closing a pipe early would make codesign fail under pipefail.
     details="$(codesign -dv "$file" 2>&1 || true)"
@@ -74,6 +83,10 @@ while IFS= read -r -d '' file; do
       || fail "$name has no hardened runtime flag"
   fi
 done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Helpers" "$app/Contents/Resources/sdk" "$app/Contents/Resources/models" "$app/Contents/Resources/helpers" -type f -print0 2>/dev/null)
+
+if [ "$release" = 1 ] && [ -s "$host" ] && [ "$host_checked" = 0 ]; then
+  fail "orbyn-engine-host was not inspected"
+fi
 
 # Control 7: the bundle's signature must verify as a whole, so a replaced or edited binary fails. Where the app sits
 # (not a folder a process of the same user can rewrite) is the OS's rule, App Management, and is not checked here.

@@ -42,6 +42,11 @@ done
 [ -n "$app" ] || { echo "$usage" >&2; exit 2; }
 [ -d "$app" ] || { echo "sign-macos-release: not a directory: $app" >&2; echo "$usage" >&2; exit 2; }
 
+source "$(dirname "$0")/macos/release-host.sh"
+main_executable="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")"
+host="$app/Contents/MacOS/orbyn-engine-host"
+check_release_host "$app/Contents/MacOS/$main_executable" "$host"
+
 # A Developer ID signature needs a secure timestamp; an ad hoc one cannot have a timestamp. Never --timestamp=none.
 codesign_args=(--force --options runtime)
 if [ "$identity" != "-" ]; then
@@ -83,10 +88,8 @@ for helper_dir in "$app/Contents/Helpers" "$app/Contents/Resources/helpers"; do
 done
 
 # b. Every other Mach-O in MacOS except the main executable (the bundle's signature signs it) and the host.
-main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 while IFS= read -r -d '' file; do
-  name="$(basename "$file")"
-  if [ "$name" = "$main_executable" ] || [ "$name" = "orbyn-engine-host" ]; then
+  if [ "$file" = "$app/Contents/MacOS/$main_executable" ] || [ "$file" = "$host" ]; then
     continue
   fi
   case "$(file -b "$file")" in
@@ -98,8 +101,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$app/Contents/MacOS" -type f -print0 2>/dev/null)
 
 # c. The host gets only its three V8/Node entitlements.
-host="$app/Contents/MacOS/orbyn-engine-host"
-if [ -f "$host" ]; then
+if [ -s "$host" ]; then
   sign_file --entitlements "$(dirname "$0")/../engine-host/entitlements.plist" "$host"
   echo "Signed (engine-host entitlements): $host"
 fi
@@ -109,7 +111,20 @@ fi
 codesign "${codesign_args[@]}" --entitlements "$(dirname "$0")/../desktop/src-tauri/entitlements.plist" "$app"
 echo "Signed bundle (main app entitlements): $app"
 
-# e. The release check is the gate; exit with its status.
-status=0
-"$(dirname "$0")/check-macos-entitlements.sh" --release "$app" || status=$?
-exit "$status"
+# e. Verify the seal before executing anything. Developer ID releases also
+# exercise Node/V8 startup with the offline fake family and no inherited secrets.
+"$(dirname "$0")/check-macos-entitlements.sh" --release "$app"
+if [ "$identity" != "-" ] && [ -s "$host" ]; then
+  python3 - "$host" <<'PY'
+import json, subprocess, sys
+try:
+    result = subprocess.run([sys.argv[1], "fake"], env={}, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=10, check=True)
+    hello = json.loads(result.stdout)
+    if not isinstance(hello, dict) or hello.get("type") != "hello" or hello.get("family") != "fake":
+        sys.exit("FAIL: signed orbyn-engine-host did not send its fake hello")
+except (OSError, ValueError, subprocess.SubprocessError):
+    sys.exit("FAIL: signed orbyn-engine-host startup failed")
+PY
+fi
