@@ -38,7 +38,7 @@ pub enum Failure {
 }
 
 /// Static reasons only. Never pass native errors or window details to the picker.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegionFailure {
     Empty,
