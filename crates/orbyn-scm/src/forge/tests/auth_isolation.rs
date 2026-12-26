@@ -66,7 +66,8 @@ async fn simultaneous_jobs_barrier_isolates_credentials_and_cleans_up_ephemeral_
             #[cfg(windows)]
             let mut cmd = {
                 let mut c = tokio::process::Command::new("cmd");
-                c.args(["/C", "echo %GITHUB_TOKEN% & call \"%GIT_ASKPASS%\" Username & call \"%GIT_ASKPASS%\" Password"]);
+                // cmd.exe parses the command tail itself, including the quoted helper path.
+                c.args(["/D", "/C"]).raw_arg(r#"echo %GITHUB_TOKEN% & call "%GIT_ASKPASS%" Username && call "%GIT_ASKPASS%" Password"#);
                 c
             };
             cmd.env("GITHUB_TOKEN", "gho_ambient_wrong").env("GH_TOKEN", "gho_ambient_wrong");
