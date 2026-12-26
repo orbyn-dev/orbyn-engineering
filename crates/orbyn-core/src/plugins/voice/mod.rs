@@ -22,6 +22,7 @@ mod refine;
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+mod transcript_ingress;
 mod turn_arbitration;
 mod types;
 

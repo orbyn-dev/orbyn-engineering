@@ -125,6 +125,8 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: text.into(),
             is_final: true,
+            session_id: core.live_talker_status().unwrap().session_id,
+            request_id: Some(crate::util::new_id()),
         })
     };
     assert!(start().await.is_err());
