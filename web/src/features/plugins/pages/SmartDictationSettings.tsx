@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAsync } from "../../../lib/useAsync";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
-import { readSmartPrefs, refineSpeech, resolveSmartChat, resolveSmartModel, saveSmartPrefs, type SmartPrefs } from "../../voice";
+import { readSmartPrefs, refineSpeech, resolveSmartChat, resolveSmartModel, saveSmartPrefs, watchSmartPrefs, type SmartPrefs } from "../../voice";
 import { api } from "../api";
 import "./smartDictationSettings.css";
 
@@ -56,7 +56,32 @@ function ProjectSettings({ projectId, threadId, chatModel }: {
   const [preview, setPreview] = useState("");
   const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const writing = useRef(false);
+  const reload = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    setPreview("");
+    const latest = readSmartPrefs(projectId);
+    setTerms(latest.glossary.join(", "));
+    setPrefs(latest);
+  }, [projectId]);
+  const stillCurrent = useCallback(() => {
+    if (JSON.stringify(readSmartPrefs(projectId)) === JSON.stringify(prefs)) return true;
+    reload();
+    return false;
+  }, [prefs, projectId, reload]);
+
+  useEffect(() => {
+    const watch = watchSmartPrefs(projectId, () => {
+      if (!writing.current) reload();
+    });
+    // Cover a write between initial render and subscription.
+    stillCurrent();
+    return () => {
+      watch.dispose();
+      pending.current?.abort();
+    };
+  }, [projectId, reload, stillCurrent]);
   const profiles = useAsync("smart-models:" + projectId, signal => api.listHarnessProfiles(signal), { fresh: true });
   const all = profiles.data?.profiles ?? [];
   const managed = !threadId || chatModel !== undefined;
@@ -74,27 +99,25 @@ function ProjectSettings({ projectId, threadId, chatModel }: {
   const glossaryId = useId();
   const allowed = model && (model.local || model.consentKey === prefs.consent);
   function update(change: Partial<SmartPrefs>) {
+    if (!stillCurrent()) return;
     pending.current?.abort();
     pending.current = null;
     setPreview("");
     const next = { ...prefs, ...change };
+    writing.current = true;
     const saved = saveSmartPrefs(projectId, next);
+    writing.current = false;
     setFailed(!saved);
-    if (!saved) {
-      const restored = readSmartPrefs(projectId);
-      setTerms(restored.glossary.join(", "));
-      setPrefs(restored);
-      return;
-    }
+    if (!saved) return reload();
     setPrefs(next);
   }
   async function showPreview() {
-    if (!allowed || pending.current) return;
+    if (!allowed || pending.current || !stillCurrent()) return;
     const controller = new AbortController();
     pending.current = controller;
     setPreview("Correcting draft…");
     const result = await refineSpeech(sample, { ...prefs, glossary: [] }, model, controller.signal);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !stillCurrent()) return;
     pending.current = null;
     setPreview(result.outcome === "refined" || result.outcome === "unchanged"
       ? result.text : "Correction unavailable. Orbyn keeps the original text.");
