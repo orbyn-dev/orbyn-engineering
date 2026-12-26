@@ -99,9 +99,12 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
         ..Default::default()
     })
     .unwrap();
+    let call_id = "voice-0123456789abcdef0123456789abcdef";
     let start = || {
         core.start_live_talker_with_backend(
             LiveTalkerStartRequest {
+                expected_routing_mode: Some(VoiceRoutingMode::ChiefChat),
+                call_id: Some(call_id.into()),
                 thread_id: Some(chat.id.clone()),
                 external_audio: true,
                 ..Default::default()
@@ -129,8 +132,26 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
     };
     assert!(start().await.is_err());
     pick("chat:model-a");
+    for (expected_routing_mode, id) in [
+        (None, None),
+        (None, Some(call_id)),
+        (Some(VoiceRoutingMode::ChiefChat), None),
+        (Some(VoiceRoutingMode::ChiefChat), Some("short")),
+    ] {
+        let request = LiveTalkerStartRequest {
+            thread_id: Some(chat.id.clone()),
+            expected_routing_mode,
+            call_id: id.map(str::to_owned),
+            external_audio: true,
+            ..Default::default()
+        };
+        assert!(core.start_live_talker(request).await.is_err());
+        assert!(!core.live_talker_status().unwrap().active);
+    }
     let mut events = core.subscribe_live_talker();
-    assert!(start().await.unwrap().tools.is_empty());
+    let started = start().await.unwrap();
+    assert!(started.tools.is_empty());
+    assert_eq!(started.session_id.as_deref(), Some(call_id));
     for (account, model, server, prompt) in [
         ("chat", "model-a", &listener, "First private message"),
         ("chat", "model-d", &listener, "Second message"),

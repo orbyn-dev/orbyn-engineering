@@ -126,6 +126,13 @@ pub(super) async fn voice_live_start(
             CoreError::Invalid(format!("Invalid live talker start request: {err}"))
         })?
     };
+    if req.call_id.is_some()
+        || req.expected_routing_mode == Some(orbyn_contracts::VoiceRoutingMode::ChiefChat)
+    {
+        return Err(
+            CoreError::Invalid("Use the guarded Voice Agent start endpoint.".into()).into(),
+        );
+    }
     Ok(Json(state.core.start_live_talker(req).await?))
 }
 
@@ -375,6 +382,16 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     assert_eq!(started_json["active"], true);
     assert_eq!(started_json["provider"], "local_hybrid");
     assert_eq!(started_json["screen_frames_enabled"], false);
+
+    let legacy_chief = voice_live_start(
+        State(state.clone()),
+        Bytes::from_static(br#"{"call_id":"voice-0123456789abcdef0123456789abcdef","expected_routing_mode":"chief_chat","external_audio":true}"#),
+    ).await.into_response();
+    assert_eq!(legacy_chief.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        core.live_talker_status().unwrap().session_id.as_deref(),
+        started_json["session_id"].as_str()
+    );
 
     let missing = voice_live_stop_session(State(state.clone()), Json(serde_json::json!({})))
         .await

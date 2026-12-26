@@ -333,6 +333,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/computer/permissions/open"),
     ("POST", "/api/computer/helper/restart"),
     ("PUT", "/api/voice/config"),
+    ("PUT", "/api/voice/config/chief"),
     ("POST", "/api/voice/live/audio"),
     ("POST", "/api/voice/live/interrupt"),
     ("POST", "/api/voice/live/mute"),

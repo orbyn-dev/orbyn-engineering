@@ -211,6 +211,10 @@ export function createVoicePluginMock(
         return err(400, "invalid_input", "Cloud live talker requires an API key saved in the OS Keychain.");
       }
       const id = isRecord(body) && typeof body.call_id === "string" ? body.call_id : null;
+      if (voice.routing_mode === "chief_chat" && (action !== "start-session" ||
+          !isRecord(body) || body.expected_routing_mode !== "chief_chat")) {
+        return err(400, "invalid_input", "Choose a guarded Chief call.");
+      }
       if (action === "start-session") {
         if (!id || !/^voice-[0-9a-f]{32}$/.test(id) || claimedCalls.has(id) || voice.routing_mode !== "chief_chat") {
           return err(400, "invalid_input", "Invalid or reused Chief call ID.");

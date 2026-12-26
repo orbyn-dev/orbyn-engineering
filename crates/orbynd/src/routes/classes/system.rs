@@ -242,6 +242,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "changing voice capture and hotkey settings alters local audio configuration",
     ),
     (
+        "PUT",
+        "/api/voice/config/chief",
+        "changing Voice Agent configuration on services supporting guarded calls",
+    ),
+    (
         "POST",
         "/api/voice/live/audio",
         "streaming external microphone PCM16 audio into an active live talker session",

@@ -442,10 +442,12 @@ describe("mock plugins voice & computer-consent scenario", () => {
     await api.updateVoiceConfig({ ...await api.voiceConfig(), routing_mode: "chief_chat" });
     const first = "voice-0123456789abcdef0123456789abcdef";
     const next = "voice-0123456789abcdef0123456789abcde1";
-    await api.voiceLiveStopSession(first);
+    await expect(api.voiceLiveStart({ thread_id: "t-done" })).rejects.toThrow();
     await expect(api.voiceLiveStart({ call_id: first })).rejects.toThrow();
-    expect((await api.voiceLiveStart({ call_id: next })).session_id).toBe(next);
-    await expect(api.voiceLiveStart({ call_id: next })).rejects.toThrow();
+    await api.voiceLiveStopSession(first);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: first })).rejects.toThrow();
+    expect((await api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).session_id).toBe(next);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).rejects.toThrow();
     await api.voiceLiveStopSession(first);
     expect((await api.voiceLiveStatus()).session_id).toBe(next);
   });

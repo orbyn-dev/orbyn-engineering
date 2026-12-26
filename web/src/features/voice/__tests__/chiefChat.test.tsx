@@ -358,3 +358,36 @@ it("retains the owner and microphone warning if admission and cleanup replies ar
   expect(api.voiceLiveStopSession).toHaveBeenLastCalledWith(callId);
   expect(api.voiceLiveStop).not.toHaveBeenCalled();
 });
+
+it("rejects overlapping dials without orphaning a pending or active Chief call", async () => {
+  const start = vi.mocked(api.voiceLiveStart);
+  const result = await start({});
+  start.mockClear();
+  let admit!: (status: typeof result) => void;
+  start.mockImplementationOnce(() => new Promise(resolve => { admit = resolve; }));
+  const first = live.getState().startCall({ threadId: "t" });
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  vi.mocked(api.voiceConfig).mockRejectedValueOnce(new Error("offline"));
+  expect(await live.getState().startCall({ threadId: "another" })).toBe(false);
+  expect(api.voiceConfig).toHaveBeenCalledOnce();
+  admit(result);
+  expect(await first).toBe(true);
+  expect(await live.getState().startCall({ threadId: "another" })).toBe(false);
+  expect(live.getState()).toMatchObject({ active: true, threadId: "t", sessionId: callId });
+  expect(start).toHaveBeenCalledOnce();
+  await live.getState().stopCall();
+  expect(api.voiceLiveStopSession).toHaveBeenCalledWith(callId);
+});
+
+it("preserves an unresolved stop across repeated hangups and a concurrent dial", async () => {
+  await live.getState().startCall({ threadId: "t" });
+  let reject!: (error: Error) => void;
+  vi.mocked(api.voiceLiveStopSession).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const stopping = live.getState().stopCall();
+  await live.getState().stopCall();
+  expect(await live.getState().startCall({ threadId: "other" })).toBe(false);
+  reject(new Error("No confirmation"));
+  await stopping;
+  expect(live.getState()).toMatchObject({ active: true, sessionId: callId, threadId: null, status: "error" });
+  expect(api.voiceLiveStop).not.toHaveBeenCalled();
+});

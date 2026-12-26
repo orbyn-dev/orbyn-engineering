@@ -938,6 +938,7 @@
     ["PUT","/api/threads/{id}/mcp-apps/{render_id}/context","local"],
     ["PUT","/api/threads/{id}/profile","person"],
     ["PUT","/api/usage/billing/org/{provider}","person"],
-    ["PUT","/api/voice/config","person"]
+    ["PUT","/api/voice/config","person"],
+    ["PUT","/api/voice/config/chief","person"]
   ]
 }

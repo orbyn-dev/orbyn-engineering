@@ -391,10 +391,13 @@ impl Core {
             ));
         }
         let chief_chat = route == orbyn_contracts::VoiceRoutingMode::ChiefChat;
-        if req
-            .call_id
-            .as_deref()
-            .is_some_and(|id| !chief_chat || !super::live::session::valid(id))
+        if chief_chat
+            && (req.expected_routing_mode != Some(route)
+                || !req
+                    .call_id
+                    .as_deref()
+                    .is_some_and(super::live::session::valid))
+            || !chief_chat && req.call_id.is_some()
         {
             return Err(CoreError::Invalid("Invalid Chief call ID or route.".into()));
         }

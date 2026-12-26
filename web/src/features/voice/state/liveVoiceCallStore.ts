@@ -49,6 +49,7 @@ function syncDesktopSpeaking(speaking: boolean): void {
 }
 // Both stop commands are global. Never let a replacement start overtake one.
 let pendingRelease: Promise<void> | null = null;
+let pendingChiefStop = false;
 let pendingChiefId: string | null = null;
 let pendingStart: Promise<void> | null = null;
 function stopDesktopCaptureSafe(stopService = false): Promise<void> {
@@ -285,7 +286,8 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async startCall(opts) {
-    if (get().chiefChat && get().sessionId && !get().threadId) return false;
+    const current = get();
+    if (pendingChiefStop || pendingChiefId || (current.chiefChat && current.active && (current.sessionId || current.status === "connecting"))) return false;
     const seq = ++callSeq;
     liveStatusSeq += 1;
     muteSeq += 1;
@@ -439,9 +441,10 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async stopCall() {
+    if (pendingChiefStop) return;
     const owner = get().chiefChat ? get().sessionId ?? pendingChiefId : null;
     const stopService = !get().chiefChat && !detachedChief;
-    if (owner) detachedChief = true;
+    if (owner) { detachedChief = true; pendingChiefStop = true; }
     set({ chiefChat: false, changingModel: false, missingChief: false, chiefTools: false, chiefModel: null, resumeChief: false });
     callSeq += 1;
     liveStatusSeq += 1;
@@ -455,6 +458,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     set({ announcing: false, partialSpeech: false, handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
     const seq = callSeq;
     const [confirmed] = await Promise.all([owner ? stopChiefSession(owner) : true, closeLegacy, release]);
+    if (owner) pendingChiefStop = false;
     if (owner && !confirmed && seq === callSeq) set(unconfirmedStop(owner));
   },
 
