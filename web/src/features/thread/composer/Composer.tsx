@@ -507,7 +507,7 @@ export function Composer({
               cancelUpload={cancel}
               onRemoveSnapshotText={removeSnapshotText}
             />
-            <span id="composer-help" className="sr-only">
+            <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
               Enter to send, Shift+Enter for a new line
             </span>
             <ComposerBar
