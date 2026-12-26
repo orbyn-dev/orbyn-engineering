@@ -91,6 +91,7 @@ pub(super) struct LocalHybridCancel {
     state: Mutex<CancelState>,
     // Serialize speech submission and stop across all routers sharing this controller.
     playback: Mutex<()>,
+    pub(super) playback_changed: tokio::sync::Notify,
 }
 
 impl LocalHybridCancel {

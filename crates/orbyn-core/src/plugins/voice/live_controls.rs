@@ -71,10 +71,14 @@ impl LiveTalkerController {
     ///
     /// Non-fatal when the underlying TTS engine does not support pause or is not speaking.
     pub fn pause_tts(&self, tts: &Arc<dyn TtsEngine>) -> Result<LiveTalkerTtsPauseResponse> {
+        let _playback = self.hybrid_cancel.playback_guard();
         if !self.is_active() {
             return Err(CoreError::Invalid("No active Live Talker session.".into()));
         }
         let paused = tts.pause().unwrap_or(false);
+        if paused {
+            self.hybrid_cancel.playback_changed.notify_one();
+        }
         Ok(LiveTalkerTtsPauseResponse { ok: true, paused })
     }
 
@@ -82,10 +86,14 @@ impl LiveTalkerController {
     ///
     /// Non-fatal when the underlying TTS engine does not support resume or is not paused.
     pub fn resume_tts(&self, tts: &Arc<dyn TtsEngine>) -> Result<LiveTalkerTtsResumeResponse> {
+        let _playback = self.hybrid_cancel.playback_guard();
         if !self.is_active() {
             return Err(CoreError::Invalid("No active Live Talker session.".into()));
         }
         let resumed = tts.resume().unwrap_or(false);
+        if resumed {
+            self.hybrid_cancel.playback_changed.notify_one();
+        }
         Ok(LiveTalkerTtsResumeResponse { ok: true, resumed })
     }
 

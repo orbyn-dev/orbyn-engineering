@@ -96,6 +96,17 @@ describe("Desktop Live Voice Capture Bridge & Store Wiring (#4660)", () => {
     expect(invokeSpy).toHaveBeenCalledWith("voice_live_capture_set_muted", { muted: true });
     expect(invokeSpy).toHaveBeenLastCalledWith("voice_live_capture_set_speaking", { speaking: false });
 
+    // Unmuting during playback restores echo suppression until playback actually ends.
+    invokeSpy.mockClear();
+    expect(await useLiveVoiceCallStore.getState().toggleMute()).toBe(true);
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ micMuted: false, status: "speaking" });
+    expect(invokeSpy).toHaveBeenCalledWith("voice_live_capture_set_speaking", { speaking: true });
+    expect(invokeSpy).not.toHaveBeenCalledWith("voice_live_capture_set_speaking", { speaking: false });
+    handlersRef.current?.onEvent?.({ type: "listening" });
+    expect(useLiveVoiceCallStore.getState().status).toBe("listening");
+    expect(invokeSpy).toHaveBeenLastCalledWith("voice_live_capture_set_speaking", { speaking: false });
+    expect(await useLiveVoiceCallStore.getState().toggleMute()).toBe(true);
+
     // Stale mute failure after stopCall must NOT send a stale mute revert.
     let rejectStale!: (err: unknown) => void;
     muteSpy.mockImplementationOnce(() => new Promise((_, rej) => { rejectStale = rej; }));

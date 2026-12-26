@@ -416,7 +416,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       const res = await api.voiceLiveMute({ muted: nextMuted });
       if (seq !== callSeq || mSeq !== muteSeq) return false;
       if (desktopCapture && res.muted !== nextMuted) void setDesktopLiveCaptureMuted(res.muted).catch(() => undefined);
-      set((cur) => ({ micMuted: res.muted, status: !res.muted && cur.active && cur.status !== "error" ? "listening" : cur.status }));
+      set({ micMuted: res.muted });
       return true;
     } catch (failure: unknown) {
       if (seq !== callSeq || mSeq !== muteSeq) return false;

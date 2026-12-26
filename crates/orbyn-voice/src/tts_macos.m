@@ -228,7 +228,7 @@ bool orbyn_macos_tts_resume(void *handle) {
         if (synth == nil) return false;
         BOOL ok = [synth continueSpeaking];
         [h.cond lock];
-        h.pausedActive = NO;
+        if (ok) h.pausedActive = NO;
         [h.cond unlock];
         return ok ? true : false;
     }
