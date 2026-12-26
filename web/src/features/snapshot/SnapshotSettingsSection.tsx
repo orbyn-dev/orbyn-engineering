@@ -57,7 +57,7 @@ const Setup = ({ state, onOpen }: { state: SnapShotState; onOpen(): void }) => {
         : "Screen Recording is allowed. Check the shortcut and try a capture.";
   return (
     <Row title="Set up" description={description}>
-      <NativeButton size="sm" onClick={onOpen}>Set up Snap Shot…</NativeButton>
+      <NativeButton size="sm" onClick={onOpen}>Set up Point and Chat…</NativeButton>
     </Row>
   );
 };
@@ -119,7 +119,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
   };
   return (
     <Dialog title="Apps to skip" onClose={onClose} footer={<NativeButton onClick={onClose}>Done</NativeButton>}>
-      <p className="snapshot-excluded-intro">Snap Shot skips these apps. It says so and keeps nothing.</p>
+      <p className="snapshot-excluded-intro">Point and Chat skips these apps. It says so and keeps nothing.</p>
       <ul className="snapshot-excluded-list">
         {BUILT_IN_EXCLUDED_APPS.map((name) => (
           <li key={name}><span><b>{name}</b><small>Built in. Cannot be removed.</small></span><span aria-hidden>Built in</span></li>
@@ -182,13 +182,13 @@ export function SnapshotSettingsSection() {
   };
 
   return (
-    <Group title="Snap Shot">
+    <Group title="Point and Chat">
       <div className="setting-line">
         <ToggleSwitch
           className="snapshot-toggle-row"
-          label="Snap Shot"
+          label="Point and Chat"
           description={enabled
-            ? "Select any window or region on screen and attach it directly to your chat."
+            ? "Click a window or drag around an area. Your selection goes into a draft."
             : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
           checked={enabled}
           onChange={setEnabled}
@@ -217,7 +217,7 @@ export function SnapshotSettingsSection() {
           {!state.shortcut_registered ? (
             <p className="banner snapshot-error">
               <b>{state.shortcut_message ?? `Another app uses ${shortcutText(shortcut, state.platform)}.`}</b>{" "}
-              Snap Shot cannot start from the keyboard until you choose another shortcut or that app lets go of it. The button in the composer still works.
+              Point and Chat cannot start from the keyboard until you choose another shortcut or that app lets go of it. The button in the composer still works.
             </p>
           ) : null}
 

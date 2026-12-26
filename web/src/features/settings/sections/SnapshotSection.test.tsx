@@ -8,6 +8,14 @@ import { resetSnapshotRuntimeForTests, useSnapshot } from "../../snapshot/runtim
 import { SnapshotRuntime, SnapshotSettingsSection } from "../../snapshot";
 import { DEFAULT_SETTINGS, macState } from "../../snapshot/snapshotFixture.test-support";
 
+import { searchSettings } from "../settingsSearch";
+
+it("finds Screen Recording under Point and Chat and its capture aliases", () => {
+  for (const query of ["Point and Chat", "snapshot", "snap shot", "screenshot", "screen capture"]) {
+    expect(searchSettings(query, true)[0]?.id).toBe("general-screen-recording");
+  }
+});
+
 let mock: ReturnType<typeof createSnapshotMock>;
 
 const view = () => render(<><SnapshotRuntime /><SnapshotSettingsSection /></>);
@@ -24,11 +32,11 @@ afterEach(() => {
 });
 
 describe("when the shell is not there", () => {
-  it("draws no Snap Shot section, no Planned label and no disabled row", async () => {
+  it("draws no Point and Chat section, no Planned label and no disabled row", async () => {
     installSnapshotTransport(null);
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
   });
 
@@ -36,7 +44,7 @@ describe("when the shell is not there", () => {
     mock.setState({ supported: false });
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
   });
 
   it("draws nothing when snapshot_state throws", async () => {
@@ -50,7 +58,7 @@ describe("when the shell is not there", () => {
     });
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("hidden"));
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
   });
 });
 
@@ -58,7 +66,7 @@ describe("the settings, off and on", () => {
   it("starts enabled by default with the Alt+Space chord and hides shortcut when switched off", async () => {
     const user = userEvent.setup();
     view();
-    const snap = await screen.findByRole("switch", { name: "Snap Shot" });
+    const snap = await screen.findByRole("switch", { name: "Point and Chat" });
     expect(snap).toBeChecked();
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
     expect(useUi.getState().snapshotEnabled).toBe(true);
@@ -75,15 +83,15 @@ describe("the settings, off and on", () => {
     useUi.getState().setPrefs({ snapshotEnabled: false });
     const user = userEvent.setup();
     view();
-    const snap = await screen.findByRole("switch", { name: "Snap Shot" });
+    const snap = await screen.findByRole("switch", { name: "Point and Chat" });
     await user.click(snap);
     await waitFor(() => expect(mock.configured.at(-1)?.snapshot_enabled).toBe(true));
     expect(Object.keys(mock.configured.at(-1)!).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(useSnapshot.getState().setupOpen).toBe(true);
     expect(mock.calls.some((call) => call.command === "snapshot_setup")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(await screen.findByRole("button", { name: "Set up Snap Shot…" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Set up Point and Chat…" })).toBeVisible();
   });
 
   it("does not offer an Allow Accessibility action", async () => {
@@ -91,7 +99,7 @@ describe("the settings, off and on", () => {
     useUi.getState().setPrefs({ snapshotEnabled: true, snapshotIncludeAccessibility: true });
     view();
     expect(await screen.findByText(/Accessibility is not allowed for Orbyn/)).toBeVisible();
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(screen.queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
     expect(within(dialog).queryByText("Accessibility")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Turn off the text" })).toBeNull();
