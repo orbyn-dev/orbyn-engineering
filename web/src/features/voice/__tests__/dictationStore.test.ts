@@ -15,6 +15,43 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     vi.restoreAllMocks();
   });
 
+  it("keeps a completed draft out of a later push-to-talk start while preserving its own early final", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    let acknowledge!: (value: Awaited<ReturnType<typeof api.voiceStart>>) => void;
+    vi.spyOn(api, "voiceStart")
+      .mockResolvedValueOnce({ session_id: "A", listening: true, engine: "os_native", ready: true })
+      .mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }));
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "A", last_transcript: "draft only" });
+    const send = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, voiceMode: "push_to_talk" });
+    const insert = vi.fn();
+    useDictationStore.getState().startDictation("first");
+    useDictationStore.getState().stopDictation(insert);
+    await vi.waitFor(() => expect(insert).toHaveBeenCalledExactlyOnceWith("draft only"));
+    const voice = useVoiceStore.getState();
+    const start = voice.startListening("second");
+    for (const [session_id, text] of [["A", "draft only"], ["B", "new voice"]] as const) {
+      voice.handleTranscriptEvent({ session_id, text, is_final: true, source: "native", vad_active: false, utterance_seq: 1 });
+    }
+    expect(send).not.toHaveBeenCalled();
+    acknowledge({ session_id: "B", listening: true, engine: "os_native", ready: true });
+    await start;
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith("second", "new voice", []));
+  });
+
+  it("releases the voice shortcut after denied startup while keeping the draft error", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart")
+      .mockResolvedValueOnce({ session_id: "A", listening: false, engine: "os_native", ready: true, error: "Permission denied" })
+      .mockResolvedValueOnce({ session_id: "B", listening: true, engine: "os_native", ready: true });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+    useDictationStore.getState().startDictation("first");
+    await vi.waitFor(() => expect(useDictationStore.getState()).toMatchObject({ active: false, error: "Permission denied" }));
+    expect(useVoiceStore.getState().autoDeliver).toBe(true);
+    expect(await useVoiceStore.getState().togglePill("second")).toBe(true);
+    expect(useDictationStore.getState().error).toBe("Permission denied");
+  });
+
   it.each(["stop only", "duplicate", "wrong session", "wrong utterance"])("finishes without routing or sending (%s)", async (source) => {
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     const start = vi.spyOn(api, "voiceStart").mockResolvedValue({
