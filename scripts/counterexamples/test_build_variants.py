@@ -93,7 +93,12 @@ class BuildVariantsTests(unittest.TestCase):
         self.assertIn("return pullDetailLoading(", checking["a"])
         for slot in ("base", "b", "combined"):
             self.assertIn("data-page-title>{pull.title}", checking[slot])
-            self.assertIn("Checking for updates…", checking[slot])
+            status = '<span role="status">Checking for updates…</span>'
+            self.assertEqual(variants[slot][1].count(status), 1, slot)
+            self.assertTrue(before.endswith(f"  const checking = {status};\n"), slot)
+            self.assertEqual(checking[slot].count("    ) : checking;\n"), 1, slot)
+            self.assertIn("{notice}</PullsBanner>", checking[slot])
+            self.assertIn("{!banner && notice}", checking[slot])
             self.assertIn("Retry</button>", checking[slot])
         for slot in ("b", "combined"):
             self.assertIn("<MarkdownPreview text={loaded.body}", checking[slot])
@@ -107,6 +112,17 @@ class BuildVariantsTests(unittest.TestCase):
         for marker in (self.builder.VALIDATED_END, self.builder.VALIDATED_BODY):
             with self.subTest(marker=marker), self.assertRaises(self.builder.BuildError):
                 self.builder.variant_sources(parts, marker + detail.replace(marker, ""))
+
+    def test_rejects_missing_duplicated_or_moved_checking_markers(self):
+        parts = (self.source / self.builder.PARTS).read_text(encoding="utf-8")
+        detail = (self.source / self.builder.DETAIL).read_text(encoding="utf-8")
+        for marker in (self.builder.CHECKING_DECLARATION, self.builder.CHECKING_FALLBACK):
+            self.assertEqual(detail.count(marker), 1)
+            without = detail.replace(marker, "")
+            for case, changed in (("missing", without), ("duplicate", detail + marker),
+                                  ("moved", marker + without)):
+                with self.subTest(marker=marker, case=case), self.assertRaises(self.builder.BuildError):
+                    self.builder.variant_sources(parts, changed)
 
     def test_build_is_reproducible_and_refuses_stale_source(self):
         _, _, commits = self.build_repo("first")
