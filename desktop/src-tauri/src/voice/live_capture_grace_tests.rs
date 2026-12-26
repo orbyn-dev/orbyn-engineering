@@ -334,3 +334,35 @@ fn semantic_eot_and_adaptive_barge_in_flow() {
     let (mtr, _, _) = run_hybrid(burst(128, 128), &[("uh-huh", "uh-huh")], true, Some(2));
     assert_eq!((cnt(&mtr), finals(&mtr).is_empty()), ((1, 1, 0), true));
 }
+
+#[test]
+fn listening_during_a_tentative_pause_still_resumes_after_brief_noise() {
+    let speaking = Arc::new(AtomicBool::new(true));
+    let tr = Arc::new(FakeTransport(
+        Default::default(),
+        Default::default(),
+        Some(speaking.clone()),
+    ));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let eng = Box::new(MultiTurnAsr(Mutex::new(VecDeque::new()), starts.clone()));
+    let init = eng.start_stream("lv", "en-US").unwrap();
+    assert!(run_test(
+        LiveTalkerProvider::LocalHybrid,
+        burst(128, 544),
+        false,
+        None,
+        speaking.clone(),
+        Some((eng, init)),
+        tr.clone(),
+    ));
+    assert!(!speaking.load(Ordering::Acquire));
+    assert_eq!(tr.at("/api/voice/live/tts-pause").len(), 1);
+    assert_eq!(tr.at("/api/voice/live/tts-resume").len(), 1);
+    assert!(tr.at("/api/voice/live/interrupt").is_empty());
+    assert!(tr.at("/api/voice/live/transcript").is_empty());
+    assert_eq!(
+        starts.load(Ordering::Acquire),
+        2,
+        "discard the noise and reopen ASR"
+    );
+}

@@ -265,7 +265,8 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         let frame_ms =
             ((frame.samples.len() as u64) * 1_000) / u64::from(frame.sample_rate_hz.max(1));
         tb.0 |= aec_speech;
-        if speaking {
+        // A tentative pause reports Listening, but the gate still owes a resume or interrupt.
+        if speaking || gate.is_tentatively_paused() {
             let act = gate.on_audio_frame(aec_speech, frame.timestamp_ms, frame_ms, &tb.2);
             if apply_barge_action(act, &p.assistant_speaking, p.transport.as_ref()) {
                 break;
@@ -344,7 +345,8 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                     let text = partial.text.trim();
                     if !text.is_empty() {
                         tb.2 = text.into();
-                        if p.assistant_speaking.load(Ordering::Acquire)
+                        if (p.assistant_speaking.load(Ordering::Acquire)
+                            || gate.is_tentatively_paused())
                             && apply_barge_action(
                                 gate.on_partial_transcript(text),
                                 &p.assistant_speaking,
