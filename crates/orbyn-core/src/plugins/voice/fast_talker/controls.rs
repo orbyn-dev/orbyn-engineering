@@ -1,0 +1,326 @@
+//! Spoken controls target a server-issued receipt, never a model-supplied run ID.
+use orbyn_contracts::RunState;
+use orbyn_voice::live::{ChiefHandoffReceipt, LiveTalkerEvent};
+
+use super::{FastTalkerModelClient, handoff};
+use crate::Core;
+use crate::error::{CoreError, Result};
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Action<'a> {
+    Status,
+    Cancel,
+    Correct(&'a str),
+}
+
+pub(super) fn parse(text: &str) -> Option<Action<'_>> {
+    let command = text.trim().trim_end_matches(['.', '!']).trim();
+    let lower = command.to_ascii_lowercase();
+    let command = lower.strip_prefix("please ").unwrap_or(&lower);
+    if matches!(
+        command.trim_end_matches('?'),
+        "task status"
+            | "what's the status"
+            | "what is the task status"
+            | "what's the task status"
+            | "how's the task going"
+            | "how is the task going"
+            | "how is that task going"
+            | "what's running"
+            | "what is running"
+            | "what's waiting for approval"
+    ) {
+        return Some(Action::Status);
+    }
+    if matches!(
+        command,
+        "cancel that task"
+            | "cancel the task"
+            | "cancel the last task"
+            | "stop that task"
+            | "stop the last task"
+            | "cancel the current task"
+    ) {
+        return Some(Action::Cancel);
+    }
+    let correction = command
+        .strip_prefix("actually, i meant ")
+        .or_else(|| command.strip_prefix("actually i meant "))
+        .or_else(|| command.strip_prefix("correct the task to "))?;
+    if correction.trim().is_empty() || correction.ends_with('?') || correction.starts_with('/') {
+        return None;
+    }
+    Some(Action::Correct(text.trim()))
+}
+
+const UNAVAILABLE: &str = "I can't confirm a task for this call. Check the Chief chat.";
+const UNCHANGED: &str = "That task isn't running. I haven't changed anything.";
+
+pub(super) fn apply(
+    core: &Core,
+    tid: &str,
+    session_id: &str,
+    client: &dyn FastTalkerModelClient,
+    receipt: Option<&mut ChiefHandoffReceipt>,
+    action: Action<'_>,
+) -> &'static str {
+    let Some(receipt) = receipt else {
+        return UNAVAILABLE;
+    };
+    if receipt.session_id != session_id
+        || receipt.thread_id != tid
+        || handoff::check_binding(core, tid, session_id, client).is_err()
+    {
+        return UNAVAILABLE;
+    }
+    let Ok(summary) = apply_bound(core, receipt, action) else {
+        return UNAVAILABLE;
+    };
+    let _ = core
+        .voice
+        .inner
+        .live
+        .events_tx
+        .send(LiveTalkerEvent::ChiefHandoff(receipt.clone()));
+    summary
+}
+
+fn apply_bound(
+    core: &Core,
+    receipt: &mut ChiefHandoffReceipt,
+    action: Action<'_>,
+) -> Result<&'static str> {
+    let tid = &receipt.thread_id;
+    let run = match receipt.run_id.as_deref() {
+        Some(id) => core.store.run(id)?,
+        None => match core
+            .store
+            .run_for_queued_message(&receipt.queued_message_id)?
+        {
+            Some(promoted) => promoted,
+            None => {
+                let message = core.store.queued(&receipt.queued_message_id)?;
+                if message.thread_id != *tid || message.prompt != receipt.prompt {
+                    return Ok(UNAVAILABLE);
+                }
+                receipt.state = if message.held { "held" } else { "queued" }.into();
+                return Ok(if action != Action::Status {
+                    UNCHANGED
+                } else if message.held {
+                    "The task is on hold in the Chief chat."
+                } else {
+                    "The task is queued in the Chief chat."
+                });
+            }
+        },
+    };
+    if run.thread_id != *tid {
+        return Err(CoreError::Stale("The task destination changed.".into()));
+    }
+    // Editing a queued message keeps its queue ID. Only the original
+    // admission message proves this run still represents the spoken task.
+    if !core
+        .store
+        .run_messages(&run.id, 1)?
+        .first()
+        .is_some_and(|first| {
+            first.role == "user"
+                && first.message_id == format!("{}:prompt", run.id)
+                && first.text == receipt.prompt
+        })
+    {
+        return Ok(UNAVAILABLE);
+    }
+    receipt.run_id = Some(run.id.clone());
+    receipt.state = serde_json::to_value(run.state)?
+        .as_str()
+        .ok_or_else(|| CoreError::Invalid("Unknown task state.".into()))?
+        .to_owned();
+    if action == Action::Status {
+        return Ok(match run.state {
+            RunState::Admitted | RunState::Starting => "Chief is starting the task.",
+            RunState::Running => "The task is running.",
+            RunState::AwaitingApproval => "The task is waiting for your approval in chat.",
+            RunState::Completed => "The Chief turn completed. Check chat for any delegated work.",
+            RunState::Cancelled => "The task was cancelled.",
+            RunState::Failed => "The task failed. Check the Chief chat for details.",
+            RunState::Interrupted => "The task was interrupted.",
+        });
+    }
+    if run.state.is_terminal()
+        || core
+            .store
+            .thread(tid)?
+            .active_run
+            .is_none_or(|active| active.id != run.id)
+    {
+        return Ok(UNCHANGED);
+    }
+    match action {
+        Action::Cancel => {
+            core.runs.cancel(&run.id)?;
+            Ok("I requested cancellation of that task.")
+        }
+        Action::Correct(prompt) => {
+            if core
+                .runs
+                .steer_live_for(tid, Some(&run.id), prompt, "user", |_| {})?
+            {
+                core.note_crew_human_message(tid);
+                Ok("I sent the correction to the running task.")
+            } else {
+                Ok("I couldn't deliver that correction. Check the Chief chat.")
+            }
+        }
+        Action::Status => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::voice::live_tests::live_test_core;
+    use crate::plugins::voice::turn_arbitration::tests::{
+        ArbitrationDriver, RunStep, wait_for, wait_idle,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn playback_and_negated_speech_never_cancel_a_task() {
+        for text in [
+            "stop talking",
+            "cancel",
+            "don't cancel that task",
+            "cancel that task?",
+            "cancel that task and run tests",
+        ] {
+            assert_eq!(parse(text), None);
+        }
+        assert_eq!(parse("Cancel that task."), Some(Action::Cancel));
+        assert_eq!(parse("How is the task going?"), Some(Action::Status));
+        let correction = "Actually, I meant staging";
+        assert_eq!(parse(correction), Some(Action::Correct(correction)));
+    }
+
+    #[tokio::test]
+    async fn edited_queue_promotion_rejects_spoken_cancellation_and_steering() {
+        let (first, release) = RunStep::gated("First finished.");
+        let (mut second, finish) = RunStep::gated("Edited task finished.");
+        let steers = Arc::new(Mutex::new(Vec::new()));
+        second.steerable = true;
+        second.steers_out = Some(steers.clone());
+        let (driver, _, _) = ArbitrationDriver::new(vec![first, second]);
+        let (_dir, core, _, tid) = live_test_core(driver).await;
+        core.runs.admit(&tid, "Busy", "user").unwrap();
+        let item = core.runs.enqueue(&tid, "Check login", &[]).unwrap();
+        core.store.edit_queued(&item.id, "Different task").unwrap();
+        let mut receipt = ChiefHandoffReceipt {
+            thread_id: tid.clone(),
+            session_id: "session".into(),
+            request_id: "one".into(),
+            prompt: "Check login".into(),
+            queued_message_id: item.id,
+            run_id: None,
+            state: "queued".into(),
+        };
+        release.notify_one();
+        let promoted = || {
+            core.store
+                .run_for_queued_message(&receipt.queued_message_id)
+                .unwrap()
+        };
+        wait_for("edited task", || {
+            promoted().is_some_and(|run| run.state == RunState::Running)
+        })
+        .await;
+        let run = promoted().unwrap();
+        for id in [None, Some(run.id.clone())] {
+            receipt.run_id = id;
+            for action in [
+                Action::Status,
+                Action::Correct("Actually, I meant staging"),
+                Action::Cancel,
+            ] {
+                assert_eq!(
+                    apply_bound(&core, &mut receipt, action).unwrap(),
+                    UNAVAILABLE
+                );
+            }
+        }
+        assert_eq!(core.store.run(&run.id).unwrap().state, RunState::Running);
+        finish.notify_one();
+        wait_idle(&core).await;
+        assert!(steers.lock().unwrap().is_empty());
+        assert_eq!(core.store.run(&run.id).unwrap().state, RunState::Completed);
+    }
+
+    #[tokio::test]
+    async fn controls_follow_one_promotion_and_never_target_its_successor() {
+        let (mut first, release) = RunStep::gated("First finished.");
+        let steers = Arc::new(Mutex::new(Vec::new()));
+        first.steerable = true;
+        first.steers_out = Some(steers.clone());
+        let (second, _gate) = RunStep::gated("Second finished.");
+        let (driver, _, _) = ArbitrationDriver::new(vec![first, second]);
+        let (_dir, core, _, tid) = live_test_core(driver).await;
+        let item = core.runs.enqueue(&tid, "Check login", &[]).unwrap();
+        let mut receipt = ChiefHandoffReceipt {
+            thread_id: tid.clone(),
+            session_id: "session".into(),
+            request_id: "one".into(),
+            prompt: "Check login".into(),
+            queued_message_id: item.id,
+            run_id: None,
+            state: "queued".into(),
+        };
+        wait_for("first run", || {
+            core.store
+                .thread(&tid)
+                .unwrap()
+                .active_run
+                .is_some_and(|r| r.state == RunState::Running)
+        })
+        .await;
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::Status).unwrap(),
+            "The task is running."
+        );
+        let original = receipt.run_id.clone().unwrap();
+        let correction = "Actually, I meant staging";
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::Correct(correction)).unwrap(),
+            "I sent the correction to the running task."
+        );
+        wait_for("one correction", || steers.lock().unwrap().len() == 1).await;
+        assert_eq!(steers.lock().unwrap()[0], correction);
+        release.notify_one();
+        wait_idle(&core).await;
+        let next = core.runs.admit(&tid, "Different task", "user").unwrap();
+        wait_for("next run", || {
+            core.store.run(&next.id).unwrap().state == RunState::Running
+        })
+        .await;
+        for action in [Action::Correct(correction), Action::Cancel] {
+            assert_eq!(apply_bound(&core, &mut receipt, action).unwrap(), UNCHANGED);
+        }
+        assert!(
+            !core
+                .runs
+                .steer_live_for(&tid, Some(&original), correction, "user", |_| {})
+                .unwrap()
+        );
+        assert_eq!(core.store.run(&next.id).unwrap().state, RunState::Running);
+        assert!(core.store.list_queue(&tid).unwrap().is_empty());
+        receipt.thread_id = "unrelated".into();
+        receipt.run_id = Some(next.id.clone());
+        assert!(apply_bound(&core, &mut receipt, Action::Cancel).is_err());
+        receipt.thread_id = tid.clone();
+        receipt.prompt = "Different task".into();
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::Cancel).unwrap(),
+            "I requested cancellation of that task."
+        );
+        wait_idle(&core).await;
+        assert_eq!(core.store.run(&next.id).unwrap().state, RunState::Cancelled);
+    }
+}

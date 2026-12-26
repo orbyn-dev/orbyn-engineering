@@ -128,6 +128,16 @@ pub(super) fn dispatch(
     client: &dyn FastTalkerModelClient,
 ) -> Result<ChiefHandoffReceipt> {
     let prompt = task(&request.user_prompt).ok_or_else(stale)?;
+    check_binding(core, tid, session_id, client)?;
+    enqueue(core, tid, session_id, &request.turn_id, prompt)
+}
+
+pub(super) fn check_binding(
+    core: &Core,
+    tid: &str,
+    session_id: &str,
+    client: &dyn FastTalkerModelClient,
+) -> Result<()> {
     let cfg = core.voice_config()?;
     let session = core
         .voice
@@ -150,7 +160,7 @@ pub(super) fn dispatch(
     {
         return Err(stale());
     }
-    enqueue(core, tid, session_id, &request.turn_id, prompt)
+    Ok(())
 }
 
 #[cfg(test)]
