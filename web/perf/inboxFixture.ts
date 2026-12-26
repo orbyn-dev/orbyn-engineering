@@ -83,15 +83,16 @@ export interface InboxChatWarmReport {
 
 /**
  * Seeds a real, worker-capable Crew task whose undecided licence_scan check puts a
- * `task_needs_person` row tied to a 2-turn Codex lead thread into `GET /api/crew/needs-you`.
+ * `task_needs_person` row tied to a Codex lead thread with two chunk scenes into `GET /api/crew/needs-you`.
  */
 export async function seedWorkerInboxThread(
   api: ApiClient,
   makeThread: (title: string, turns: number) => Promise<string>,
   attachPlan: (threadId: string) => Promise<void>,
   settled: (threadId: string) => Promise<void>,
+  appendChunk: (threadId: string, turn: number) => Promise<void>,
 ): Promise<InboxThreadSeed> {
-  const leadThreadId = await makeThread(INBOX_LEAD_TITLE, 2);
+  const leadThreadId = await makeThread(INBOX_LEAD_TITLE, 1);
   await attachPlan(leadThreadId);
   const call = {
     brief: {
@@ -123,12 +124,10 @@ export async function seedWorkerInboxThread(
   await settled(leadThreadId);
 
   let matched: NeedsYouRow | null = null;
-  let threadRows = 0;
   await expect
     .poll(
       async () => {
         const list = await api<{ items: NeedsYouRow[] }>("GET", "/api/crew/needs-you");
-        threadRows = list.items.filter((item) => Boolean(item.thread_id)).length;
         matched =
           list.items.find(
             (item) => item.kind === "task_needs_person" && item.thread_id === leadThreadId,
@@ -142,7 +141,28 @@ export async function seedWorkerInboxThread(
   if (!matched) {
     throw new Error("worker-capable fixture did not produce a task_needs_person row for the lead thread");
   }
-  const found: NeedsYouRow = matched;
+  const original: NeedsYouRow = matched;
+  // The question can appear before its result is admitted to the lead queue.
+  // Observe that specific turn before waiting for idle, or an idle gap can race it.
+  await expect.poll(async () => {
+    const messages = await api<{ text: string }[]>("GET", `/api/threads/${leadThreadId}/messages?limit=20`);
+    return messages.some(({ text }) => text.includes("<crew-result ") && text.includes(`brief="${original.id}"`));
+  }, { timeout: 30_000 }).toBe(true);
+  await settled(leadThreadId);
+
+  // The worker exchange can push Reply 24 outside the virtualized transcript.
+  // Finish with the second chunk so the measured reply is in the opening viewport.
+  const itemsPath = `/api/threads/${leadThreadId}/items`;
+  const before = await api<unknown[]>("GET", itemsPath);
+  await appendChunk(leadThreadId, 1);
+  const after = await api<unknown[]>("GET", itemsPath);
+  expect(after, "the second scene adds 50 distinct inspector items").toHaveLength(before.length + 50);
+
+  const { items } = await api<{ items: NeedsYouRow[] }>("GET", "/api/crew/needs-you");
+  const found = items.find((item) => item.id === original.id && item.question_id === original.question_id
+    && item.kind === "task_needs_person" && item.thread_id === leadThreadId);
+  if (!found) throw new Error("the second scene lost the worker question linked to the lead thread");
+  const threadRows = items.filter((item) => Boolean(item.thread_id)).length;
   expect(threadRows, "GET /api/crew/needs-you reports at least one thread-backed row").toBeGreaterThanOrEqual(1);
   const questionId = found.question_id?.trim() || "";
   const rowId = questionId ? `question:${found.id}:${questionId}` : `question:${found.id}`;
