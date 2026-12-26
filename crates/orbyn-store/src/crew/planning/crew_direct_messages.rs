@@ -179,14 +179,69 @@ impl Store {
         input: NewDirectBotMessage<'_>,
         attachments: &[DirectBotAttachment],
     ) -> Result<(DirectBotMessage, bool)> {
+        let requested = input.bot_id;
+        self.begin_direct_bot_message_at_target(input, attachments, requested)
+    }
+
+    /// Snapshots require the actual requested project bot, even if roster lookup
+    /// found a display-name alias or global fallback during capability checks.
+    pub fn begin_direct_bot_message_at_target(
+        &self,
+        input: NewDirectBotMessage<'_>,
+        attachments: &[DirectBotAttachment],
+        requested: &str,
+    ) -> Result<(DirectBotMessage, bool)> {
         let attachments_raw = serde_json::to_string(attachments)?;
         self.commit(|tx, _| {
-            if let Some(existing) =
-                read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?
+            let existing =
+                read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?;
+            if let Some(message) = &existing
+                && (message.status != DirectBotMessageStatus::Declined
+                    || tx.query_row(
+                        "SELECT removed_snapshot FROM crew_direct_messages WHERE id = ?1",
+                        [&message.id],
+                        |row| row.get::<_, bool>(0),
+                    )?)
             {
-                if existing.status != DirectBotMessageStatus::Declined {
-                    return Ok((existing, true));
+                return Ok((message.clone(), true));
+            }
+            let mut snapshot = false;
+            for file in attachments {
+                crate::pulls::queue::require_attachment(tx, input.thread_id, &file.id)?;
+                snapshot |= tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM attachment_sources WHERE attachment_id = ?1)",
+                    [&file.id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            }
+            if snapshot {
+                let raw: Option<String> = tx
+                    .query_row(
+                        "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                        params![input.project_id, super::crew_profile::PROJECT_PROFILE_KEY],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let profile = raw
+                    .as_deref()
+                    .map(|text| super::crew_profile::parse_project_profile(input.project_id, text))
+                    .transpose()?;
+                if input.bot_id != requested
+                    || !profile.is_some_and(|profile| {
+                        profile.state == orbyn_contracts::ProjectCrewProfileState::Ready
+                            && profile
+                                .roster
+                                .iter()
+                                .any(|bot| bot.enabled && bot.id == requested)
+                    })
+                {
+                    return Err(CoreError::Stale(
+                        "Review the snapshot recipient. The selected project bot is unavailable."
+                            .into(),
+                    ));
                 }
+            }
+            if let Some(existing) = existing {
                 let stamp = now();
                 tx.execute(
                     "UPDATE crew_direct_messages
@@ -254,15 +309,20 @@ impl Store {
                 "UPDATE crew_direct_messages
                  SET status = ?2, task_id = COALESCE(?3, task_id),
                      worker_thread_id = COALESCE(?4, worker_thread_id),
-                     reason = ?5, updated_at = ?6
-                 WHERE id = ?1",
+                     reason = ?5, updated_at = ?6,
+                     removed_snapshot = ?7 AND EXISTS (
+                         SELECT 1 FROM json_each(attachments) item
+                         JOIN attachment_sources source ON source.attachment_id = json_extract(item.value, '$.id')
+                     )
+                 WHERE id = ?1 AND removed_snapshot = 0",
                 params![
                     id,
                     status_name(status),
                     task_id,
                     worker_thread_id,
                     reason,
-                    now()
+                    now(),
+                    status == DirectBotMessageStatus::Declined && reason == Some(DIRECT_REMOVED_BEFORE_START_REASON)
                 ],
             )?;
             if changed != 1 {

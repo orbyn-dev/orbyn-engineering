@@ -128,6 +128,20 @@ admitted -> starting -> running <-> awaiting_approval
 
 - `admitted` is durable before any process spawns. One active run per thread;
   a second admission returns `409 thread_busy`.
+- A client can supply an `Idempotency-Key` header on a thread's run or queue POST.
+  Each intentional send gets a fresh key of 1–128 ASCII letters, digits, dots,
+  underscores or hyphens. Retry a lost response with the same thread, route,
+  request and ordered attachment IDs. The admission transaction stores its receipt
+  until thread deletion. A replay returns the original acknowledgement even after
+  queue promotion or removal. A changed request under that key returns `409`.
+  Receipts keep no queue prompt or attachment bytes.
+  A keyed request can also supply `X-Orbyn-Expected-Mode` (`solo` or `team`).
+  Admission checks the recorded thread mode against this choice, including when
+  a queued message starts. A mismatch returns `409` or leaves the message queued.
+  With Crew disabled, Solo can proceed without a recorded mode. A recorded Team
+  choice still blocks it. The admission transaction records the reviewed mode on
+  the active run. Its coordinator context and Crew tools use that mode until the
+  run ends, even when the channel changes for the next message.
 - `interrupted` is assigned only by startup recovery, for runs a dead process
   owned. Recovery also moves pending approvals to `expired`.
 - A stop is saved before anything is signalled. Stop acceptance and terminal commit
@@ -354,6 +368,12 @@ attachment that is not ready is refused before anything is admitted. Before its 
 starts, a run logs `CUSTOM user.attachments` with each record's id, name, media type
 and size, so a transcript shows what the message carried without asking the engine.
 `GET /api/attachments/:id/content` returns those bytes while the record lives. `PUT /api/attachments/:id/source` keeps a Snap Shot's app name, title, app id and accessible text beside an image before it is sent; it answers `404` for an unknown or already sent attachment, `422 unsupported_type` for a non-image and `413 source_too_large` past a character limit.
+
+Only unsent attachments can be deleted individually or have their source changed.
+Both operations check ownership in the same SQLite transaction as the write.
+Run admission claims each input before launch, including promotion from the queue.
+A queued message or a pending or accepted Crew direct message also protects its inputs.
+Cleanup of an owned attachment answers `404` and keeps its bytes.
 
 A photo can be converted before it is stored: `POST /api/threads/:id/attachments/convert?name=`
 takes the photo as its body and answers `ConvertedPhoto`, the stored attachment the run
@@ -4885,7 +4905,8 @@ the Chief or another bot. `send`/`queue` enqueue through the bot drain without a
 inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
 the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
 eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
-retries replay it and only a declined record may be retried. Its state moves from `queued` to
+retries replay it and only a declined record may be retried. A snapshot deliberately
+removed from the queue stays declined under that client ID, even after its bytes are deleted. Its state moves from `queued` to
 `accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
 `declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
 identity, target and state but never the message text; migration 139 adds the attachment
@@ -4893,7 +4914,10 @@ snapshot (ids, names, mime types, sizes and kinds only — never bytes or paths)
 edited, removed, declined and delivered rows. Task-specific replies are declined explicitly, and
 the command accepts no permission, model or lease override.
 `GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
-launches nothing.
+launches nothing. Capability checks and submission both resolve an exact bot ID across
+the project and default rosters before accepting a display name. For a snapshot,
+the admission transaction requires the exact requested ID of an enabled project
+bot in a Ready profile. A display name or global fallback cannot receive it.
 
 **Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
 names ready attachments of the parent thread (upload and photo conversion stay the existing
@@ -5804,10 +5828,11 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 49 app-owned commands, split by window capability and runtime origin check:
+There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 64 app-owned commands, split by window capability and runtime origin check:
 - **Startup loader (3, startup document only):** `restart_core`, `show_core_log`, `quit_core`.
 - **Product UI core (6, bundled product document):** `code_quit_guard`, `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
 - **Snap Shot (6, bundled product document):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`, `snapshot_take`, `snapshot_discard`, `snapshot_setup`.
+- **Point and Chat prompt (2)** — Only the bundled main window can show, update, hide or close the prompt through `point_chat_panel`. The temporary `point-chat` window loads the bundled document without service credentials. It can report typed `point_chat_action` events only for its own session. Main owns the selection, validates the destination and submits messages. Closing the prompt requests cancellation in main. Restart destroys the prompt.
 - **Quick launcher and menubar (`#3004`, 6):** `quick_launcher_state`, `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`, `quick_launcher_hide`, `menubar_action` (`main` holds all 6; `shell-windows.json` grants `quick_launcher_state`, `quick_launcher_open`, `quick_launcher_hide`, and `menubar_action` to the `menubar` and `quick-launcher` windows).
 - **Window frame & theme (3, bundled product document):** `window_menu_run`, `window_set_maximize_rect`, `window_set_theme`.
 - **Computer Use overlay & safety (12, bundled product document / `computer-overlay` capability):** `computer_overlay_dispatch`, `computer_overlay_clear`, `computer_overlay_set_mode`, `computer_overlay_state`, `computer_safety_start`, `computer_safety_stop`, `computer_safety_status`, `computer_safety_panic_stop`, `computer_permissions_status`, `computer_permissions_open_pane`, `computer_permissions_start_poll`, `computer_permissions_stop_poll`.
@@ -7182,6 +7207,7 @@ every method, path and which routes need a credential.
 | `POST /api/questions/:id/answer`, `/dismiss` | `AnswerQuestion`; `409 already_decided` carries the existing request |
 | `GET /api/threads/:id/messages?limit=` | `ThreadMessage[]`: the newest up to 1,000, each whole, in order |
 | `GET /api/threads/:id/items`, `/items/:item` | `ThreadItemRecord`: raw engine items and exit codes |
+| `GET /api/projects/:id/thread-modes?ids=` | Local read of up to 64 comma-separated conversation IDs in a trusted project. Returns saved Solo or Team mode by ID, null for unset, omitting unavailable threads and conflicting live modes. The read never initializes a mode. |
 | `GET /api/threads/:id/usage` | `ThreadUsage`, last reported by the engine |
 | `GET /api/threads/:id/runs/:run/changes` | `RunChanges`: files the engine reported or the agent declared, up to 200, with status and whether each can be restored |
 | `GET /api/threads/:id/runs/:run/changes/file?path=` | `ChangedFileContent`: both ends as kept, never the folder as it is now |
@@ -7403,6 +7429,7 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
   route return 403 (`local_only`) before a receiver opens. The client uses the standalone route when the service
   lacks the shared stream or rejects the topic as unsupported. A 401 or 403 never triggers that fallback.
 - Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture; while status is not ready, the composer mic, voice tray, floating pill, and in-app hotkey handlers stay hidden or inert.
+- Desktop dictation reports Listening only after the recognizer and microphone have started. During startup the composer shows “Starting microphone…” and accepts Cancel. A cancelled start cannot insert text or take over the next recording.
 - **Global shortcut, capture modes, TTS & active window context:** Desktop registers `voice.hotkey` as an OS global shortcut (`desktop/src-tauri/src/voice/hotkey.rs`) supporting `dictation`, `push_to_talk` (press/release), and `continuous` hands-free modes, with an in-app keyboard fallback while focused. Native desktop `Final` transcripts auto-deliver even when the main window is unfocused, deduplicated per `(sessionId, utteranceSeq)`. `tts_replies` drives in-process macOS `AVSpeechSynthesizer` playback (`crates/orbyn-voice/src/tts.rs`, `crates/orbyn-voice/src/tts_macos.m`) with immediate barge-in interruption via `POST /api/voice/tts/stop`. Opt-in `include_active_window_default` queries the frontmost macOS app/window (`desktop/src-tauri/src/voice/active_window.rs`) and formats context through `VoiceTranscriptRouter` while hard-excluding password managers, Keychain Access, Passwords, and OS auth dialogs. The pill sets window sharing for the next session. Its choice survives refreshes until the saved default changes or voice is disabled or reset. Native speech playback and automatic window capture are currently available only on macOS.
 - **Pipeline & current runtime status:** `cpal` 16 kHz mono capture (with macOS `AVAudioEngine` `VoiceProcessingIO` hardware AEC via `crates/orbyn-voice/src/audio_aec_macos.m`), `cpal` 24 kHz mono PCM ring-buffer output sink with instant barge-in flush (`crates/orbyn-voice/src/playback.rs`), live 32 ms mic frame capture wired into `LiveTalkerController`, calibrated `AdaptiveSpeechVad` (`adaptive_spectral`: energy + ZCR + speech-band ratio + 8-band Goertzel spectral flatness with `400–900 ms` turn-end silence; optional `silero_vad.onnx` weights verified on disk), exact macOS `AVSpeechSynthesizerDelegate` completion callbacks and `0.75x–1.5x` speech speed (`tts_rate`) + `locale` (`auto` or BCP-47) propagation, curated voice catalog (`GET /api/voice/catalog`) and one-click preview (`POST /api/voice/preview`), the single-shot and continuous voice session state machine (`crates/orbyn-voice/src/session.rs`), SHA-256 model manifest verification, dynamic `sherpa-onnx` C-API streaming (`crates/orbyn-voice/src/asr/sherpa_ffi.rs`), and the in-process macOS `SFSpeechRecognizer` Objective-C bridge (`crates/orbyn-voice/src/asr/macos_speech_bridge.m`) are built and tested, with automatic fallback (`Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`). Local macOS dev builds can use `scripts/macos/make-dev-signing-cert.sh` with `scripts/sign-adhoc-macos.sh` to preserve macOS TCC grants across rebuilds.
 - **Floating non-activating `live-pill` window (`desktop/src-tauri/src/live_pill/`, `web/src/features/live-pill/`, `web/src/features/voice/ui/LivePillCoordinator.tsx`):**
@@ -7416,6 +7443,7 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
 Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src/governance/computer/mod.rs`, `backend.rs`, `policy.rs`, `risk/mod.rs`, `native.rs`, `instant.rs`, and `resolver.rs`) is **off by default** and labelled `(Beta)`.
 
 - On macOS, Orbyn Engineering ships a signed helper and launches its verified copy at `/Applications/Orbyn Computer Use.app`. The per-user install receipt and lock stay in Application Support. The launcher refuses to replace an unrecognized copy. An explicit development override can change the destination.
+- When pointer pause is enabled, a physical click, drag or scroll pauses new input. Ordinary movement keeps its distance threshold. Primary clicks and movement targeting the owning Orbyn window stay available for approvals. The native helper requires an active safety monitor before sending input and discards queued actions from earlier sessions.
 - **Tool exposure & execution gating (`crates/orbyn-core/src/tools/mcp/computer.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`):**
   - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read and click-through overlay tools in `GuideOnly`, full desktop control tools in `Controlled`).
   - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `overlay.draw` (`computer_draw`), `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations and stops any active display capture stream. Without a desktop shell these actions fail. The saved `pointer_pause` setting controls pointer takeover in the native safety monitor. The desktop bridge applies updates directly only when the helper does not own safety.

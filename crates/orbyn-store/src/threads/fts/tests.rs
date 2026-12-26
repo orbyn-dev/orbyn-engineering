@@ -289,7 +289,7 @@ fn migration_164_backfills_existing_thread_messages_and_memories() {
     }
     let s = Store::open(&path, "epoch").unwrap();
     let up = s.upgrade().expect("upgraded from 163");
-    assert_eq!((up.from, up.to), (163, 164));
+    assert_eq!((up.from, up.to), (163, MIGRATIONS.last().unwrap().0));
     let sc = SearchScope::default();
     assert_eq!(hits(&s, "kestrel_message", &sc).len(), 1);
     assert_eq!(mems(&s, "kestrel_memory").len(), 1);

@@ -148,6 +148,22 @@ impl Core {
                             "Read-only Crew bot tool name could not be verified.".into(),
                         );
                     };
+                    // A path-titled OpenCode read is still scoped, even in FullAccess.
+                    if scope.engine == "opencode"
+                        && tool_name.eq_ignore_ascii_case("read")
+                        && ask.detail.get("toolCall").is_some()
+                        && !scope.write_scope.as_ref().is_some_and(|write| {
+                            is_safe_read_only_tool(
+                                read_only_tool_paths(ask).as_ref(),
+                                &write.engine_cwd,
+                                &write.checkout,
+                            )
+                        })
+                    {
+                        return Review::Deny(
+                            "Cannot verify the Crew read inside its checkout.".into(),
+                        );
+                    }
                     if !is_allowed_read_only_tool(tool_name) {
                         return Review::Deny(format!(
                             "Read-only Crew bot cannot invoke tool '{tool_name}'."

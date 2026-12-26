@@ -40,6 +40,42 @@ pub fn routes(state: AppState) -> Router<AppState> {
         )
 }
 
+pub(super) fn send_attempt(
+    state: &AppState,
+    thread: &str,
+    headers: &HeaderMap,
+    operation: &str,
+    body: &impl serde::Serialize,
+) -> ApiResult<Option<orbyn_core::SendAttempt>> {
+    let mut modes = headers.get_all("x-orbyn-expected-mode").iter();
+    let mode = match modes.next().map(|value| value.as_bytes()) {
+        None => None,
+        Some(b"solo") => Some(orbyn_contracts::CrewThreadMode::Solo),
+        Some(b"team") => Some(orbyn_contracts::CrewThreadMode::Team),
+        _ => return Err(CoreError::Invalid("Invalid X-Orbyn-Expected-Mode.".into()).into()),
+    };
+    if modes.next().is_some() || (mode.is_some() && !headers.contains_key("idempotency-key")) {
+        return Err(
+            CoreError::Invalid("Expected one conversation mode and one send key.".into()).into(),
+        );
+    }
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let Some(value) = keys.next() else {
+        return Ok(None);
+    };
+    if keys.next().is_some() {
+        return Err(CoreError::Invalid("Expected one Idempotency-Key.".into()).into());
+    }
+    let key = value
+        .to_str()
+        .map_err(|_| CoreError::Invalid("Invalid Idempotency-Key.".into()))?;
+    let mut attempt = orbyn_core::SendAttempt::new(key, operation, body)?;
+    if let Some(expected) = mode {
+        attempt = attempt.expecting(expected, state.core.runs.channel_mode(thread))?;
+    }
+    Ok(Some(attempt))
+}
+
 async fn start_run(
     State(state): State<AppState>,
     matched: MatchedPath,
@@ -74,6 +110,12 @@ async fn start_run(
             });
         needs_key(wanted, current)?;
     }
+    let attempt = send_attempt(&state, &id, &headers, "runs", &body)?;
+    if let Some(key) = &attempt
+        && let Some(run) = state.core.runs.replay_run(&id, key)?
+    {
+        return Ok((StatusCode::ACCEPTED, Json(run)));
+    }
     let wanted = ModelSelection {
         model: body.model.clone(),
         effort: body.effort.clone(),
@@ -100,12 +142,13 @@ async fn start_run(
             .core
             .update_thread_if_mode(&id, &patch, LOCAL_USER, expected)?;
     }
-    let run = state.core.runs.admit_with_result(
+    let run = state.core.runs.admit_once(
         &id,
         &body.prompt,
         &body.attachment_ids,
         LOCAL_USER,
         result,
+        attempt.as_ref(),
     )?;
     Ok((StatusCode::ACCEPTED, Json(run)))
 }

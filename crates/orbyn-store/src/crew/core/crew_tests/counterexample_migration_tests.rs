@@ -132,6 +132,21 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
     }
 }
 
+// A database from before these migrations has neither their ledger rows
+// nor their added columns. Rewind both before exercising Store::open.
+fn rewind_to_131(conn: &rusqlite::Connection) {
+    conn.execute_batch(
+        "ALTER TABLE attachments DROP COLUMN admitted;
+         DROP TABLE send_attempts;
+         ALTER TABLE queued_messages DROP COLUMN expected_mode;
+         ALTER TABLE runs DROP COLUMN expected_mode;
+         ALTER TABLE crew_direct_messages DROP COLUMN removed_snapshot;
+         ALTER TABLE runs DROP COLUMN admitted_attachment_ids;
+         DELETE FROM schema_migrations WHERE version >= 132;",
+    )
+    .unwrap();
+}
+
 #[test]
 fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_133() {
     let dir = TempDir::new();
@@ -142,8 +157,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     // Rewind to a Next-Gen base database: 1..127 + 128–131, no Counterexamples or usage stack.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
-            .unwrap();
+        rewind_to_131(&conn);
         for table in COUNTEREXAMPLE_TABLES {
             conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
         }
@@ -273,8 +287,7 @@ fn usage_tables_beside_main_ledger_without_132_apply_132_to_140() {
     // Counterexamples and renumbered usage/selection migrations must apply without relabelling 128.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
-            .unwrap();
+        rewind_to_131(&conn);
         conn.execute(
             "CREATE TABLE IF NOT EXISTS usage_requests (id TEXT PRIMARY KEY)",
             [],

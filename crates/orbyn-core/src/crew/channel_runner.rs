@@ -488,9 +488,10 @@ impl Core {
                 })
         };
         let thread_id = parent_id.as_deref().unwrap_or(thread_id);
-        self.crew
-            .channels
-            .thread_mode(thread_id)
+        self.store
+            .active_run_mode(thread_id)
+            .unwrap_or(Some(CrewThreadMode::Solo))
+            .or_else(|| self.crew.channels.thread_mode(thread_id))
             .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode)
@@ -502,6 +503,13 @@ impl Core {
         }
         if is_side_chat(thread) {
             return true;
+        }
+        if let Some(mode) = self
+            .store
+            .active_run_mode(&thread.id)
+            .unwrap_or(Some(CrewThreadMode::Solo))
+        {
+            return mode == CrewThreadMode::Solo;
         }
         let crew_store = ProjectCrewStore::new(self.store.clone());
         let Ok(profile) = crew_store.profile(&thread.project_id) else {

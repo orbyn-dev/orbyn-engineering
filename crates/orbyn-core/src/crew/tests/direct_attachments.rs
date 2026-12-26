@@ -86,7 +86,19 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
     )
     .await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
-    save_roster(&w, &project);
+    // An earlier image-capable bot has the same display name as the file-only bot's ID.
+    let mut designer = bot("designer", "image-codex", CrewBotRole::Builder);
+    designer.name = "builder".into();
+    let builder = direct::bot("builder", "Build agent", CrewBotRole::Builder, true);
+    let profile = direct::profile(
+        &project,
+        ProjectCrewProfileState::Ready,
+        vec![designer, builder],
+    );
+    w.core
+        .store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
 
     let alpha = w
         .core
@@ -151,6 +163,48 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
             .unwrap()
             .is_empty(),
         "a refused attachment creates no durable message"
+    );
+
+    // The selected ID disappears. The surviving image-capable bot still has that name.
+    let mut changed = profile;
+    changed.roster.retain(|bot| bot.id != "builder");
+    w.core
+        .store
+        .save_project_crew_profile(&changed, "test")
+        .unwrap();
+    w.core
+        .set_attachment_source(
+            &image.id,
+            orbyn_contracts::AttachmentSource::SnapShot {
+                captured_at: "2026-11-22T10:00:00Z".into(),
+                app_name: "Browser".into(),
+                window_title: "Example".into(),
+                app_id: None,
+                accessible_text: None,
+            },
+        )
+        .unwrap();
+    let result = w
+        .core
+        .crew_send_direct_bot_message(
+            &w.lead,
+            "builder",
+            &request(
+                &project,
+                "removed-id",
+                "Look at this.",
+                DirectBotAction::Send,
+                vec![image.id],
+            ),
+        )
+        .await;
+    assert!(matches!(result, Err(crate::error::CoreError::Stale(_))));
+    assert!(
+        w.core
+            .store
+            .direct_bot_messages(&w.lead, "designer", 100)
+            .unwrap()
+            .is_empty()
     );
 }
 

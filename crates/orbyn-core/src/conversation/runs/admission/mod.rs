@@ -24,6 +24,29 @@ pub(crate) fn check_person_thread(thread: &Thread) -> Result<()> {
 }
 
 impl RunManager {
+    pub fn channel_mode(&self, thread: &str) -> crate::store::ChannelMode {
+        let Some(core) = self.crew.get().and_then(Weak::upgrade) else {
+            return crate::store::ChannelMode::default();
+        };
+        crate::store::ChannelMode {
+            enabled: core.crew_enabled(),
+            live: core.crew.channels.thread_mode(thread),
+        }
+    }
+
+    pub fn replay_run(&self, thread: &str, key: &crate::SendAttempt) -> Result<Option<Run>> {
+        key.replay_run(&self.store, thread)
+    }
+
+    pub fn replay_queue(
+        &self,
+        thread: &str,
+        key: &crate::SendAttempt,
+        prompt: &str,
+    ) -> Result<Option<QueuedMessage>> {
+        key.replay_queue(&self.store, thread, prompt)
+    }
+
     /// Admits a run and starts it. The `202` reply and the first events can
     /// reach a client in either order; both are consistent with the log.
     pub fn admit(self: &Arc<Self>, thread_id: &str, prompt: &str, actor: &str) -> Result<Run> {
@@ -37,7 +60,16 @@ impl RunManager {
         attachments: &[String],
         actor: &str,
     ) -> Result<Run> {
-        self.admit_asked(thread_id, prompt, attachments, actor, false, None, None)
+        self.admit_asked(
+            thread_id,
+            prompt,
+            attachments,
+            actor,
+            false,
+            None,
+            None,
+            None,
+        )
     }
 
     /// `admit_with`, for a send that asks for a typed result (M20).
@@ -49,7 +81,28 @@ impl RunManager {
         actor: &str,
         result: Option<result::ResultRequest>,
     ) -> Result<Run> {
-        self.admit_asked(thread_id, prompt, attachments, actor, false, result, None)
+        self.admit_once(thread_id, prompt, attachments, actor, result, None)
+    }
+
+    pub fn admit_once(
+        self: &Arc<Self>,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[String],
+        actor: &str,
+        result: Option<result::ResultRequest>,
+        attempt: Option<&crate::store::SendAttempt>,
+    ) -> Result<Run> {
+        self.admit_asked(
+            thread_id,
+            prompt,
+            attachments,
+            actor,
+            false,
+            result,
+            None,
+            attempt,
+        )
     }
 
     /// The person's one turn without approvals on an engine that never asks: the thread's saved mode is not read and not
@@ -81,7 +134,16 @@ impl RunManager {
             run_id: None,
             detail: json!({ "engine": thread.engine, "project_id": thread.project_id }),
         })?;
-        self.admit_asked(thread_id, prompt, attachments, actor, true, None, None)
+        self.admit_asked(
+            thread_id,
+            prompt,
+            attachments,
+            actor,
+            true,
+            None,
+            None,
+            None,
+        )
     }
 
     /// The plan request and the lead run share a transaction and a single person-authorized actor.
@@ -100,6 +162,7 @@ impl RunManager {
             false,
             None,
             Some((goal, expected)),
+            None,
         )
     }
 
@@ -113,6 +176,7 @@ impl RunManager {
         once_without_approvals: bool,
         result: Option<result::ResultRequest>,
         goal: Option<(&orbyn_contracts::CrewGoal, Option<&str>)>,
+        attempt: Option<&crate::store::SendAttempt>,
     ) -> Result<Run> {
         check_prompt(prompt)?;
         self.refuse_background_lead(thread_id)?;
@@ -127,10 +191,10 @@ impl RunManager {
         self.engines
             .check_selection(&thread.engine, &selection::of_thread(&thread))?;
         let root = self.workspace.root()?;
-        let run = self.workspace.admit_with(|| {
+        let (run, replayed) = self.workspace.admit_with(|| {
             self.check_console(thread_id)?;
             self.engines.admit_with(&thread.engine, || {
-                self.store.admit_prepared_run(
+                self.store.admit_prepared_once(
                     Admission {
                         thread_id,
                         prompt,
@@ -138,9 +202,13 @@ impl RunManager {
                     },
                     attachments,
                     goal,
+                    attempt,
                 )
             })
         })?;
+        if replayed {
+            return Ok(run);
+        }
         if let Some(request) = result {
             self.results
                 .lock()

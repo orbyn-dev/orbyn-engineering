@@ -2,7 +2,7 @@
 //! window lifecycle, and routing actions back to the main application window.
 
 mod overlays;
-mod window_placement;
+pub(crate) mod window_placement;
 pub(crate) use overlays::{hide_overlays, hide_window};
 #[cfg(test)]
 pub use window_placement::{

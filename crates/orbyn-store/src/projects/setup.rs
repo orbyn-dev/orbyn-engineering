@@ -55,40 +55,8 @@ pub(crate) fn owns_failure(tx: &Transaction<'_>, thread: &str, run: &str) -> Res
     Ok(hold_owner(tx, thread)?.as_deref() == Some(run))
 }
 
-pub(crate) fn capture_input(
-    tx: &Transaction<'_>,
-    run: &Run,
-    prompt: &str,
-    attachments: &[String],
-) -> Result<()> {
-    let selection = tx
-        .query_row(
-            "SELECT t.engine, t.model, t.effort, t.options FROM threads t
-        JOIN thread_setup s ON s.thread_id = t.id
-        WHERE t.id = ?1 AND (s.run_id IS NULL OR s.run_id = ?2)
-          AND NOT EXISTS (SELECT 1 FROM runs WHERE thread_id = ?1 AND id <> ?2)",
-            params![run.thread_id, run.id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
-        )
-        .optional()?;
-    if let Some((engine, model, effort, options)) = selection {
-        let selection = ModelSelection {
-            model,
-            effort,
-            options: serde_json::from_str(&options)?,
-        };
-        tx.execute("UPDATE thread_setup SET run_id = ?2, prompt = ?3, attachment_ids = ?4, engine = ?5, model_selection = ?6
-            WHERE thread_id = ?1", params![run.thread_id, run.id, prompt, serde_json::to_string(attachments)?, engine, serde_json::to_string(&selection)?])?;
-    }
-    Ok(())
-}
+mod input;
+pub(crate) use input::capture_input;
 
 fn load_capture(conn: &Connection, thread: &str, failed_run: &str) -> Result<PreparationCapture> {
     let captured = conn
@@ -172,30 +140,6 @@ impl Store {
             .flatten())
     }
 
-    /// Capture the first admission and its attachments in the same transaction.
-    pub fn admit_prepared_run(
-        &self,
-        admission: crate::Admission<'_>,
-        attachments: &[String],
-        goal: Option<(&orbyn_contracts::CrewGoal, Option<&str>)>,
-    ) -> Result<Run> {
-        self.run_changed(self.commit(|tx, appended| {
-            let run = crate::runs::admit_in(tx, appended, &self.epoch, &admission)?;
-            capture_input(tx, &run, admission.prompt, attachments)?;
-            if let Some((goal, expected)) = goal {
-                crate::crew_goal::record_planning(
-                    tx,
-                    &self.epoch,
-                    admission.thread_id,
-                    &run.id,
-                    goal,
-                    expected,
-                )?;
-            }
-            Ok(run)
-        }))
-    }
-
     /// Terminal run history stays immutable. Retry creates a new admission and
     /// moves only the captured preparation fence to that attempt, atomically.
     pub fn retry_preparation(
@@ -223,7 +167,10 @@ impl Store {
             execution_thread.options.clone_from(&capture.selection.options);
             let run = crate::runs::admit_in_for_engine(tx, appended, &self.epoch, &crate::Admission { thread_id: thread, prompt: &capture.prompt, actor }, Some(&capture.engine))?;
             tx.execute("UPDATE runs SET preparation_retry_of = ?2, preparation_handoff = ?3,
-                (queued_message_id, queued_destination) = (SELECT queued_message_id, queued_destination FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed_run, handoff])?;
+                admitted_attachment_ids = ?4,
+                (queued_message_id, queued_destination, expected_mode) =
+                    (SELECT queued_message_id, queued_destination, expected_mode FROM runs WHERE id = ?2)
+                WHERE id = ?1", params![run.id, failed_run, handoff, serde_json::to_string(&capture.attachments)?])?;
             tx.execute("UPDATE thread_setup SET owner_epoch = ?2, run_id = ?3, status = 'preparing', terminal_id = NULL, exit_code = NULL WHERE thread_id = ?1", params![thread, self.epoch, run.id])?;
             if latest {
                 tx.execute("UPDATE queued_messages SET preparation_run_id = ?3 WHERE thread_id = ?1 AND preparation_run_id = ?2", params![thread, failed_run, run.id])?;
@@ -583,8 +530,16 @@ mod tests {
                 [serde_json::to_string(&script).unwrap()],
             )
             .unwrap();
-        let first = old
-            .admit_prepared_run(
+        crate::tests::seed_attachment(&old, &made.id, "attachment");
+        let attempt = crate::SendAttempt::new("retry", "runs", &"original")
+            .unwrap()
+            .expecting(
+                orbyn_contracts::CrewThreadMode::Solo,
+                crate::ChannelMode::default(),
+            )
+            .unwrap();
+        let (first, _) = old
+            .admit_prepared_once(
                 Admission {
                     thread_id: &made.id,
                     prompt: "original",
@@ -592,6 +547,7 @@ mod tests {
                 },
                 &["attachment".into()],
                 None,
+                Some(&attempt),
             )
             .unwrap();
         old.start_setup(&made.id, "first-terminal").unwrap();
@@ -627,7 +583,13 @@ mod tests {
             old.preparation_retry_run(&made.id).unwrap().as_deref(),
             Some(first.id.as_str())
         );
+        old.set_crew_thread_mode(&made.id, orbyn_contracts::CrewThreadMode::Team)
+            .unwrap();
         let retry = retry_capture(&old, &made.id, &first.id).unwrap();
+        assert_eq!(
+            old.active_run_mode(&made.id).unwrap(),
+            Some(orbyn_contracts::CrewThreadMode::Solo)
+        );
         assert!(old.preparation_retry_run(&made.id).unwrap().is_none());
         assert_eq!(retry.prompt, "original");
         assert_eq!(retry.attachments, ["attachment"]);

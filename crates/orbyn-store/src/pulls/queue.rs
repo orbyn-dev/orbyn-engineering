@@ -1,7 +1,11 @@
 //! Queued messages and attachment records. A queued message becomes a run in one
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
+mod attempt;
 mod enqueue;
+mod ownership;
+mod promote;
+pub(crate) use ownership::require_attachment;
 mod reorder;
 
 use std::collections::HashSet;
@@ -49,6 +53,9 @@ fn enqueue_in(
     force_hold: bool,
     crew_note: bool,
 ) -> Result<String> {
+    for id in attachments {
+        require_attachment(tx, thread_id, id)?;
+    }
     let id = new_id();
     let stamp = now();
     let ids = serde_json::to_string(attachments)?;
@@ -173,28 +180,6 @@ impl Store {
         self.enqueue_asked(thread_id, prompt, attachments, selection, true)
     }
 
-    fn enqueue_asked(
-        &self,
-        thread_id: &str,
-        prompt: &str,
-        attachments: &[String],
-        selection: &ModelSelection,
-        crew_note: bool,
-    ) -> Result<QueuedMessage> {
-        let id = self.commit(|tx, _| {
-            enqueue_in(
-                tx,
-                thread_id,
-                prompt,
-                attachments,
-                selection,
-                false,
-                crew_note,
-            )
-        })?;
-        self.queued(&id)
-    }
-
     /// Keep a rejected in-flight prompt with the run that received it. A late
     /// callback cannot evade a completed stop's queue hold or a later retry fence.
     pub fn requeue_failed_steer(
@@ -289,63 +274,6 @@ impl Store {
         })
     }
 
-    /// Turns the next message into a run, or does nothing if there is none, it is
-    /// held, or the thread is busy. Losing the race leaves the message queued.
-    pub fn admit_next(&self, thread_id: &str, actor: &str) -> Result<Option<(Run, QueuedMessage)>> {
-        let outcome = self.commit(|tx, appended| {
-            let next = tx
-                .query_row(
-                    "SELECT * FROM queued_messages WHERE thread_id = ?1
-                     ORDER BY urgent DESC, rowid LIMIT 1",
-                    [thread_id],
-                    |row| Ok((queued_row(row)?, row.get::<_, bool>("crew_note")?)),
-                )
-                .optional()?;
-            let Some((message, crew_note)) = next else {
-                return Ok(None);
-            };
-            if crate::setup::failed(tx, thread_id)? {
-                tx.execute(
-                    "UPDATE queued_messages SET preparation_run_id = CASE WHEN held = 0 THEN ?2 ELSE preparation_run_id END, held = 1 WHERE thread_id = ?1",
-                    params![thread_id, crate::setup::hold_owner(tx, thread_id)?],
-                )?;
-                return Ok(None);
-            }
-            if message.held {
-                return Ok(None);
-            }
-            let run = admit_in(
-                tx,
-                appended,
-                &self.epoch,
-                &Admission {
-                    thread_id,
-                    prompt: &message.prompt,
-                    actor,
-                },
-            )?;
-            tx.execute(
-                enqueue::LINK_RUN,
-                params![run.id, message.id, crew_note],
-            )?;
-            tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
-            apply_selection(
-                tx,
-                appended,
-                thread_id,
-                message.model.as_deref(),
-                message.effort.as_deref(),
-                Some(&message.options),
-            )?;
-            crate::setup::capture_input(tx, &run, &message.prompt, &message.attachment_ids)?;
-            Ok(Some((run, message)))
-        });
-        match outcome {
-            Err(CoreError::ThreadBusy) => Ok(None),
-            other => self.run_changed(other),
-        }
-    }
-
     pub fn add_attachment(&self, attachment: &Attachment, path: &str) -> Result<()> {
         self.commit(|tx, _| {
             tx.execute(
@@ -400,14 +328,7 @@ impl Store {
         let source = serde_json::to_string(source)?;
         let stamp = now();
         self.commit(|tx, _| {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1)",
-                [attachment_id],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Err(CoreError::NotFound("attachment".into()));
-            }
+            Self::draft_attachment_path(tx, attachment_id)?;
             tx.execute(
                 "INSERT INTO attachment_sources (attachment_id, source, created_at)
                  VALUES (?1, ?2, ?3)
@@ -434,39 +355,6 @@ impl Store {
             .map(|text| parse_json(0, text))
             .transpose()
             .map_err(CoreError::from)
-    }
-
-    /// Whether the thread's queued messages or a run it admitted already name this attachment.
-    pub fn attachment_is_sent(&self, attachment_id: &str, thread_id: &str) -> Result<bool> {
-        Ok(self.reader().query_row(
-            "SELECT EXISTS (
-                 SELECT 1 FROM queued_messages q, json_each(q.attachment_ids) item
-                 WHERE q.thread_id = ?1 AND item.value = ?2
-             ) OR EXISTS (
-                 SELECT 1 FROM thread_setup s
-                 WHERE s.thread_id = ?1 AND s.attachment_ids IS NOT NULL
-                   AND EXISTS (
-                       SELECT 1 FROM json_each(s.attachment_ids) item WHERE item.value = ?2
-                   )
-             ) OR EXISTS (
-                 SELECT 1 FROM thread_events e
-                 WHERE e.thread_id = ?1
-                   AND json_extract(e.event, '$.type') = 'CUSTOM'
-                   AND json_extract(e.event, '$.name') = 'user.attachments'
-                   AND json_type(e.event, '$.value.attachments') = 'array'
-                   AND EXISTS (
-                       SELECT 1 FROM json_each(e.event, '$.value.attachments') item
-                       WHERE json_extract(item.value, '$.id') = ?2
-                   )
-             ) OR EXISTS (
-                 SELECT 1 FROM crew_direct_messages m, json_each(m.attachments) item
-                 WHERE m.parent_thread_id = ?1
-                   AND m.status IN ('queued', 'accepted', 'delivered', 'uncertain')
-                   AND json_extract(item.value, '$.id') = ?2
-             )",
-            params![thread_id, attachment_id],
-            |row| row.get(0),
-        )?)
     }
 
     /// Links a pull request of one repository of the thread; the thread's own project is its primary repository.
@@ -797,15 +685,10 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deletes the record and returns the stored file's path.
+    /// Deletes an unsent record and returns the stored file's path.
     pub fn remove_attachment(&self, id: &str) -> Result<String> {
         self.commit(|tx, _| {
-            let path: String = tx
-                .query_row("SELECT path FROM attachments WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("attachment".into()))?;
+            let path = Self::draft_attachment_path(tx, id)?;
             tx.execute(
                 "DELETE FROM attachment_sources WHERE attachment_id = ?1",
                 [id],
