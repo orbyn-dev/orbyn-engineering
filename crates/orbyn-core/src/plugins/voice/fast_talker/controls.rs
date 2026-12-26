@@ -331,6 +331,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explicit_correction_after_clarification_steers_only_the_original_build() {
+        let (mut build, finish) = RunStep::gated("Built.");
+        let steers = Arc::new(Mutex::new(Vec::new()));
+        build.steerable = true;
+        build.steers_out = Some(steers.clone());
+        let (driver, prompts, _) = ArbitrationDriver::new(vec![build]);
+        let (_dir, core, _, tid) = live_test_core(driver).await;
+        let mut receipt = handoff::enqueue_build_for_test(&core, &tid, "session");
+        let id = receipt.run_id.clone().unwrap();
+        wait_for("running build", || {
+            core.store.run(&id).unwrap().state == RunState::Running
+        })
+        .await;
+        assert_eq!(
+            parse("Actually, I meant London.", Some(&receipt), 2),
+            Some(Action::Clarify)
+        );
+        let explicit = "Correct the task to Build iOS.";
+        let action = parse(explicit, Some(&receipt), 3).unwrap();
+        assert_eq!(
+            apply_bound(&core, &mut receipt, action).unwrap(),
+            "I sent the correction to the running task."
+        );
+        wait_for("build correction", || !steers.lock().unwrap().is_empty()).await;
+        assert_eq!(receipt.run_id, Some(id));
+        assert!(core.store.list_queue(&tid).unwrap().is_empty());
+        finish.notify_one();
+        wait_idle(&core).await;
+        assert_eq!(*steers.lock().unwrap(), [explicit]);
+        assert_eq!(prompts.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn cancel_the_build_requires_one_confirmed_build() {
         let (build, _gate) = RunStep::gated("Built.");
         let (driver, _, _) = ArbitrationDriver::new(vec![build]);
