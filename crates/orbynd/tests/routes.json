@@ -875,6 +875,7 @@
     ["POST","/api/voice/live/mute","person"],
     ["POST","/api/voice/live/start","person"],
     ["POST","/api/voice/live/stop","person"],
+    ["POST","/api/voice/live/stop-session","person"],
     ["POST","/api/voice/live/transcript","person"],
     ["POST","/api/voice/live/tts-pause","person"],
     ["POST","/api/voice/live/tts-resume","person"],

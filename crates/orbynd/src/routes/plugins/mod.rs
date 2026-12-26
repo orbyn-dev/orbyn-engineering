@@ -64,6 +64,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))
         .route("/api/voice/live/stop", post(voice::voice_live_stop))
+        .route(
+            "/api/voice/live/stop-session",
+            post(voice::voice_live_stop_session),
+        )
         .route("/api/voice/live/mute", post(voice_live::voice_live_mute))
         .route(
             "/api/voice/live/interrupt",

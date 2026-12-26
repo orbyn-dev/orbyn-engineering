@@ -268,6 +268,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/stop-session",
+        "stopping only the specified live talker session",
+    ),
+    (
+        "POST",
         "/api/voice/live/transcript",
         "injecting externally captured user speech transcripts into an active live talker session",
     ),

@@ -470,6 +470,10 @@ export const voiceEndpoints = {
   voiceLiveStop: () =>
     request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
 
+  /** Separate path so an older service cannot silently ignore the session fence. */
+  voiceLiveStopSession: (expected_session_id: string) =>
+    request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop-session", { expected_session_id }, AbortSignal.timeout(5000)),
+
   /** Atomically mutes or unmutes microphone capture for an active Live Talker session. */
   voiceLiveMute: (body: LiveTalkerMuteRequest) =>
     request<LiveTalkerMuteResponse>("POST", "/api/voice/live/mute", body),

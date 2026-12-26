@@ -219,7 +219,10 @@ export function createVoicePluginMock(
       emitLiveVoiceEvent({ event: "listening", data: { type: "listening" } });
       return { status: 200, body: liveSnapshot() };
     }
-    if (method === "POST" && action === "stop") {
+    if (method === "POST" && (action === "stop" || action === "stop-session")) {
+      if (action === "stop-session" && (!isRecord(body) || !body.expected_session_id || body.expected_session_id !== liveSessionId)) {
+        return { status: 200, body: { stopped: false, session_id: null } };
+      }
       const response: LiveTalkerStopResponse = {
         stopped: liveActive || liveSessionId !== null,
         session_id: liveSessionId,

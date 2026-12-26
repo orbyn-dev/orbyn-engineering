@@ -172,6 +172,13 @@ async fn live_talker_streams_32ms_mic_frames_triggers_local_barge_in_and_stops_c
     assert!(!sink.is_playing());
     assert!(handle.interrupt_count() >= 1);
 
+    let stale = core.stop_live_talker_session("previous").await;
+    assert!(!stale.stopped);
+    assert!(stale.session_id.is_none());
+    assert!(core.live_talker_status().unwrap().active);
+    assert!(!mic_stopped.load(Ordering::Acquire));
+    assert!(!sink.is_stopped());
+
     // Stopping live talker must cleanly stop and release the mic thread (zero leaks).
     let stop_resp = core.stop_live_talker().await;
     assert!(stop_resp.stopped);
