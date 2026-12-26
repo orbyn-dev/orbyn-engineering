@@ -307,13 +307,6 @@ export const runningTools = (items: readonly ThreadItem[]): ToolItem[] =>
 /** Offers older rows on demand so a long run stays light. */
 export const LIVE_ROW_LIMIT = 30;
 
-/** The row that shows an item, inside a fold or on its own. */
-export function entryIndexOf(entries: readonly TimelineEntry[], key: string): number {
-  const holds = (entry: TimelineEntry): boolean =>
-    entry.kind === "fold" ? entry.entries.some(holds) : entry.key === key;
-  return entries.findIndex(holds);
-}
-
 const maxAssistantTsCache = new WeakMap<readonly ThreadItem[], string>();
 
 function maxAssistantTsOf(items: readonly ThreadItem[]): string {

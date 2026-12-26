@@ -267,14 +267,3 @@ export function patch<K extends ThreadItem["kind"]>(
   const item = fold.items[at];
   if (item?.kind === kind) mutableItems(fold)[at] = update(item as Extract<ThreadItem, { kind: K }>);
 }
-
-/** High-frequency streaming deltas that never affect activity/overview event-list memos. */
-export function isStreamingDelta(wire: WireThreadEvent): boolean {
-  const type = wire.event.type;
-  return (
-    type === "TEXT_MESSAGE_CONTENT"
-    || type === "REASONING_MESSAGE_CONTENT"
-    || type === "TOOL_CALL_ARGS"
-    || (type === "CUSTOM" && wire.event.name === "tool.output")
-  );
-}
