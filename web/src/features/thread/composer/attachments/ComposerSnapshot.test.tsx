@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../../../api/client";
+import { api, ApiFailure } from "../../../../api/client";
 import type { Attachment, EngineStatus, QueuedMessage, Run, Thread } from "../../../../api/types";
 import { createSnapshotMock } from "../../../../../mock/snapshot";
 import { useUi } from "../../../../product/state/ui";
@@ -115,7 +115,7 @@ describe("a finished capture", () => {
     expect(source).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     await user.type(screen.getByRole("textbox"), "check this{Enter}");
-    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "check this", ["a1"]));
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "check this", ["a1"], undefined, expect.objectContaining({ key: expect.any(String), mode: "solo" })));
     await waitFor(() => expect(source).toHaveBeenCalledWith("a1", {
       kind: "snap_shot",
       captured_at: "2026-11-22T14:32:08Z",
@@ -155,7 +155,7 @@ describe("a finished capture", () => {
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0]?.[1].name).toBe("notes.txt");
     await user.type(screen.getByRole("textbox"), "compare{Enter}");
-    await waitFor(() => expect(enqueue).toHaveBeenCalledWith("t1", "compare", ["shot", "notes"]));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith("t1", "compare", ["shot", "notes"], expect.objectContaining({ key: expect.any(String) })));
     expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
   });
 
@@ -185,7 +185,7 @@ describe("a finished capture", () => {
       return { id: "run" } as Run;
     });
     await user.type(screen.getByRole("textbox"), "check this{Enter}");
-    await waitFor(() => expect(screen.queryByText("Point and Chat · Safari")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Snap Shot · Safari")).toBeNull());
     await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
     const body = source.mock.calls[0]![1];
     if (include === true) expect(body.accessible_text).toBe("Sign in to continue");
@@ -295,6 +295,32 @@ describe("failures", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it("replays the original run after a lost response and an auth failure, even when now busy", async () => {
+    const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "shot" } as Attachment);
+    vi.spyOn(api, "attachmentSource").mockResolvedValue();
+    const remove = vi.spyOn(api, "removeAttachment");
+    const queue = vi.spyOn(api, "enqueue");
+    const start = vi.spyOn(api, "startRun").mockRejectedValueOnce(new Error("lost response"))
+      .mockRejectedValueOnce(new ApiFailure("auth", "Sign in again", 401)).mockResolvedValue({ id: "ok" } as Run);
+    const user = userEvent.setup();
+    const { rerender } = view();
+    await user.click(await snapShot(user));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.type(screen.getByRole("textbox"), "compare{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    rerender(<><SnapshotRuntime /><Composer thread={{ ...thread, active_run: { id: "busy" } as Run }} engine={engine} showContext /></>);
+    await user.type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    await user.type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(screen.queryByText("Point and Chat · Safari")).toBeNull());
+    expect(start.mock.calls[0]?.[4]?.key).toBeTruthy();
+    expect(start.mock.calls).toEqual(Array(3).fill(start.mock.calls[0]));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(queue).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it("cleans up an incomplete upload and retries with the original local draft", async () => {
     vi.spyOn(api, "uploadAttachment").mockResolvedValueOnce({ id: "partial" } as Attachment).mockResolvedValue({ id: "retry" } as Attachment);
     vi.spyOn(api, "attachmentSource").mockRejectedValueOnce(new Error("service down")).mockResolvedValue();
@@ -311,7 +337,7 @@ describe("failures", () => {
     expect(screen.getByRole("textbox")).toHaveValue("compare");
     expect(screen.getByText("Point and Chat · Safari")).toBeVisible();
     await user.type(screen.getByRole("textbox"), "{Enter}");
-    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "compare", ["retry"]));
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "compare", ["retry"], undefined, expect.objectContaining({ key: expect.any(String), mode: "solo" })));
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
