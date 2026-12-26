@@ -89,7 +89,7 @@ pub async fn guard_origin(
 /// confirmed account action, or a held command the person approved in the desktop app, sends back; allowing the header grants
 /// nothing alone, the nonce is still checked by the account guard or the core's presence grant. `x-orbyn-person` carries the
 /// person key a `Person` route checks (`routes/classes.rs`); the key is checked there, not by being allowed here.
-const NATIVE_HEADERS: &str = "authorization, content-type, accept, last-event-id, range, if-range, if-none-match, x-orbyn-confirm, x-orbyn-person";
+const NATIVE_HEADERS: &str = "authorization, content-type, accept, last-event-id, range, if-range, if-none-match, x-orbyn-confirm, x-orbyn-person, idempotency-key, x-orbyn-expected-mode";
 
 fn native_preflight(request: &Request<Body>) -> bool {
     let path = request.uri().path();
@@ -226,4 +226,21 @@ fn query_param<'a>(request: &'a Request<Body>, name: &str) -> Option<&'a str> {
         .query()?
         .split('&')
         .find_map(|pair| pair.strip_prefix(prefix.as_str()))
+}
+
+#[test]
+fn native_preflight_accepts_send_guards_and_rejects_unknown_headers() {
+    let allowed = |names: &str| {
+        let request = Request::builder()
+            .uri("/api/threads/example/runs")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, names)
+            .body(Body::empty())
+            .unwrap();
+        native_preflight(&request)
+    };
+    assert!(allowed(
+        "Authorization, Content-Type, Idempotency-Key, X-Orbyn-Expected-Mode"
+    ));
+    assert!(!allowed("Idempotency-Key, X-Other-Capability"));
 }
