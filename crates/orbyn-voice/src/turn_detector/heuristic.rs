@@ -21,6 +21,43 @@ fn in_list(list: &str, needle: &str) -> bool {
     list.split('|').any(|entry| entry == needle)
 }
 
+// A recognizer may punctuate a pause even when a request still lacks its object.
+// Match the whole request prefix so "What did you find?" stays a complete question.
+pub(super) fn missing_request_object(text: &str) -> bool {
+    let mut words = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty());
+    let Some(modal) = words.next() else {
+        return false;
+    };
+    if !["can", "could", "would", "will"]
+        .iter()
+        .any(|m| modal.eq_ignore_ascii_case(m))
+        || !words.next().is_some_and(|w| w.eq_ignore_ascii_case("you"))
+    {
+        return false;
+    }
+    let verb = match words.next() {
+        Some(w) if w.eq_ignore_ascii_case("please") => words.next(),
+        other => other,
+    };
+    words.next().is_none()
+        && verb.is_some_and(|w| {
+            [
+                "find",
+                "locate",
+                "identify",
+                "compare",
+                "show",
+                "explain",
+                "summarize",
+            ]
+            .iter()
+            .any(|v| w.eq_ignore_ascii_case(v))
+        })
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HeuristicTurnDetector;
 
@@ -72,6 +109,9 @@ impl TurnDetector for HeuristicTurnDetector {
             || trimmed.ends_with('…')
             || trimmed.ends_with([',', ':', ';', '-', '–', '—', '/', '\\', '(', '[', '{'])
         {
+            return sem(true);
+        }
+        if missing_request_object(trimmed) {
             return sem(true);
         }
         if trimmed.ends_with(['.', '?', '!']) {

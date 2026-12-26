@@ -207,7 +207,12 @@ impl TurnDetector for HybridTurnDetector {
         let (Some(model), Some(audio)) = (&self.model, ctx.audio_ring_16k) else {
             return heur;
         };
-        if ctx.silence_ms < u64::from(TURN_END_SILENCE_MIN_MS) || audio.is_empty() {
+        // Do not let a pause score override a request still missing its object.
+        if ctx.silence_ms < u64::from(TURN_END_SILENCE_MIN_MS)
+            || audio.is_empty()
+            || (matches!(heur, TurnDecision::Unfinished { .. })
+                && super::heuristic::missing_request_object(ctx.transcript))
+        {
             return heur;
         }
         let Ok(p) = model.predict_complete_prob(&extract_whisper_mel_80x800(audio)) else {
