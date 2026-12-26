@@ -255,7 +255,7 @@ pub async fn verify_gates(
                 digest: String::new(),
                 created_at: now(),
             };
-            receipt.digest = gate_receipt_digest(&receipt);
+            receipt.digest = gate_receipt_digest(&receipt)?;
             receipts.push(receipt);
         }
         Ok::<(), CoreError>(())

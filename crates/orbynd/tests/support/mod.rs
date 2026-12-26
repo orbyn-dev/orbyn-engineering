@@ -7,7 +7,7 @@
 #![allow(dead_code)]
 
 mod family;
-
+pub mod local_forge;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ impl Spawned {
         env: Vec<(String, String)>,
         defaults: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(binary.as_ref());
+        let mut command = local_forge::isolated_command(binary, data);
         command
             .args(["serve", "--data-dir"])
             .arg(data)

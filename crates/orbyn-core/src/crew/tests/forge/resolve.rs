@@ -198,7 +198,7 @@ async fn stuck_with_pr(s: &Setup, state: &Arc<Mutex<RemoteState>>) -> i64 {
 fn set_check(s: &Setup, state: &str) {
     s.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_escape_checks SET state = ?2 WHERE task_id = ?1",
             rusqlite::params![s.task, state],

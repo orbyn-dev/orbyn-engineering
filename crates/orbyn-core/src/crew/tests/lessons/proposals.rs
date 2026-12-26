@@ -56,7 +56,7 @@ fn seed_at(
         .unwrap();
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_lessons SET created_at = ?1, updated_at = ?1 WHERE id = ?2",
             rusqlite::params![at, lesson.id],
@@ -618,7 +618,7 @@ async fn hidden_and_disabled_lessons_do_not_count() {
     );
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_lessons SET hidden_by_cap = 1 WHERE id = ?1",
             [&hidden.id],
@@ -635,7 +635,7 @@ async fn hidden_and_disabled_lessons_do_not_count() {
     );
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_lessons SET hidden_by_cap = 0 WHERE id = ?1",
             [&hidden.id],
@@ -707,7 +707,7 @@ async fn can_approve_is_false_after_a_source_lesson_is_disabled_or_deleted_and_t
 
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_lessons SET hidden_by_cap = 1 WHERE id = ?1",
             [&to_disable.id],
@@ -719,7 +719,7 @@ async fn can_approve_is_false_after_a_source_lesson_is_disabled_or_deleted_and_t
     );
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_lessons SET hidden_by_cap = 0 WHERE id = ?1",
             [&to_disable.id],

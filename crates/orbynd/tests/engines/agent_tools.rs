@@ -72,7 +72,12 @@ async fn project_tool_reply(
 #[tokio::test]
 async fn project_add_remove_needs_approval_keeps_files_and_refuses_busy_projects() {
     let dir = TempDir::new();
-    let (service, thread) = setup(&dir, engines(), "codex").await;
+    // The 4,097-byte invalid path must reach the tool's own validation.
+    let mut options = engines();
+    options
+        .env
+        .push(("ORBYN_FAKE_LARGE_CONTEXT".into(), "1".into()));
+    let (service, thread) = setup(&dir, options, "codex").await;
     service
         .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
@@ -92,10 +97,9 @@ async fn project_add_remove_needs_approval_keeps_files_and_refuses_busy_projects
     .await;
     assert!(denied.contains("tool error=true"), "{denied}");
     let catalog = service.json("/api/projects").await;
+    let projects = catalog.as_array().unwrap();
     assert!(
-        !catalog
-            .as_array()
-            .unwrap()
+        !projects
             .iter()
             .any(|p| p["path"].as_str().unwrap().ends_with("external-project"))
     );
@@ -151,15 +155,9 @@ async fn project_add_remove_needs_approval_keeps_files_and_refuses_busy_projects
     )
     .await;
     assert!(denied.contains("tool error=true"), "{denied}");
-    assert!(
-        service
-            .json("/api/projects")
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["id"] == id)
-    );
+    let includes_project =
+        |catalog: Value| catalog.as_array().unwrap().iter().any(|p| p["id"] == id);
+    assert!(includes_project(service.json("/api/projects").await));
     assert_eq!(
         service
             .send(&format!("/api/projects/{id}/trust"), json!({}))
@@ -215,15 +213,7 @@ async fn project_add_remove_needs_approval_keeps_files_and_refuses_busy_projects
     .await;
     assert!(removed.contains("tool error=false"), "{removed}");
     assert!(removed.contains("\"files_removed\":false"), "{removed}");
-    assert!(
-        !service
-            .json("/api/projects")
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["id"] == id)
-    );
+    assert!(!includes_project(service.json("/api/projects").await));
     let kept = service.json(&format!("/api/threads/{foreign}")).await;
     assert_eq!(kept["project_removed"], true, "{kept}");
     assert_eq!(std::fs::read(&sentinel).unwrap(), b"uncommitted user bytes");

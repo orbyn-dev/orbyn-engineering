@@ -437,27 +437,22 @@ impl Core {
         refresh: bool,
     ) -> Result<ExplorerWorktrees> {
         let project = self.explorer_project(project_id)?;
-        let threads = self.store.list_threads(Some(&project.id), false)?;
-        if for_thread.is_some_and(|id| !threads.iter().any(|t| t.id == id)) {
+        let all_threads = self.explorer_session_candidates(&project.id)?;
+        let threads: Vec<_> = all_threads
+            .iter()
+            .filter(|thread| thread.project_id == project.id)
+            .collect();
+        if let Some(asking) = for_thread
+            && !threads.iter().any(|thread| thread.id == asking)
+        {
             return Err(CoreError::NotFound("thread".into()));
         }
-        let mut lock_threads = self.store.list_active_run_threads()?;
-        if self.terminals.count() > 0 {
-            for id in self.store.list_live_thread_ids()? {
-                if !lock_threads.iter().any(|x| x.id == id)
-                    && crate::agents::console::console_alive(&self.terminals, &id)
-                {
-                    let t = threads.iter().find(|t| t.id == id).cloned();
-                    lock_threads.push(t.map_or_else(|| self.store.thread(&id), Ok)?);
-                }
-            }
-        }
         let found = self.explorer_members(&project, refresh).await?;
-        let targets: Vec<_> = found
+        let targets: Vec<Target> = found
             .into_iter()
-            .map(|e| Target::new(&project, e))
+            .map(|entry| Target::new(&project, entry))
             .collect();
-        let paths: Vec<PathBuf> = targets.iter().map(|t| t.path.clone()).collect();
+        let paths: Vec<PathBuf> = targets.iter().map(|target| target.path.clone()).collect();
         // A thread belongs to the deepest worktree its folder is in.
         let homes: Vec<Option<usize>> = threads
             .iter()
@@ -473,15 +468,20 @@ impl Core {
             let owner = checkout::listed_owner(self, &target)?;
             let here: Vec<_> = threads
                 .iter()
+                .copied()
                 .zip(&homes)
-                .filter(|(t, h)| **h == Some(index) || owner.as_deref() == Some(t.id.as_str()))
-                .map(|(t, _)| t)
+                .filter(|(thread, home)| {
+                    **home == Some(index) || owner.as_deref() == Some(thread.id.as_str())
+                })
+                .map(|(thread, _)| thread)
                 .collect();
+            // Use the same active-session rules (active run or live engine console) that
+            // `refuse_active_sessions` enforces so UI lock state stays aligned with writes.
             let (blocker, session_reason) = write::worktree_lock(
                 &self.store,
                 &self.terminals,
                 &here,
-                &lock_threads,
+                &all_threads,
                 &project.id,
                 std::slice::from_ref(&target.path),
                 owner.as_deref(),
@@ -514,7 +514,7 @@ impl Core {
                 name: target
                     .path
                     .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
                 path: target.path.to_string_lossy().into_owned(),
                 branch: target.record.branch.clone(),
                 detached: target.record.detached,

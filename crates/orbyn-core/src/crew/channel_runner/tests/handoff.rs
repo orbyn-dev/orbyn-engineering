@@ -270,7 +270,7 @@ fn extract_thread_items_warns_on_handoff_event_store_error_while_preserving_pinn
         .unwrap();
     // Corrupt JSON in thread_events so effective_handoff_events returns Err.
     store
-        .reader()
+        .writer_for_test()
         .execute(
             "INSERT INTO thread_events (thread_id, seq, run_id, ts, event)
              VALUES (

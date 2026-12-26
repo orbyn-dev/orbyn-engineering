@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::serde_helpers::default_true;
+
 wire_enum! {
 /// A source-control forge provider.
 pub enum ForgeProvider {
@@ -60,7 +62,7 @@ pub struct ForgeHostAccount {
     pub account: String,
     pub active: bool,
     /// False when the CLI reported a failed, expired, or invalid login for this account.
-    #[serde(default = "crate::crew::default_true")]
+    #[serde(default = "default_true")]
     pub available: bool,
 }
 }

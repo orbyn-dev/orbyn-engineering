@@ -271,7 +271,7 @@ impl OsNativeTts {
 
 impl TtsEngine for OsNativeTts {
     fn is_available(&self) -> bool {
-        self.enabled && cfg!(any(target_os = "macos", windows))
+        self.enabled && cfg!(target_os = "macos")
     }
 
     fn speak(&self, text: &str, locale: Option<&str>) -> VoiceResult<()> {

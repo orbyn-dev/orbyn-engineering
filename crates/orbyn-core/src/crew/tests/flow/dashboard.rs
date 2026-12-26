@@ -149,7 +149,7 @@ impl Rig {
 
     /// The task's brief was accepted at `created`, so its cycle time is known.
     fn brief_at(&self, task: &str, created: i64) {
-        let conn = self.w.core.store.reader();
+        let conn = self.w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_tasks SET created_at = ?2 WHERE id = ?1",
             rusqlite::params![task, stamp(created)],
@@ -159,7 +159,7 @@ impl Rig {
 
     /// The merge is reverted, as `revert_merge` records it: the row, then its ledger row.
     fn revert(&self, task: &str, body: serde_json::Value) {
-        let conn = self.w.core.store.reader();
+        let conn = self.w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_merges SET review_state='reverted', reverted_commit=?2 WHERE task_id=?1",
             rusqlite::params![task, format!("{:040x}", 0xfeed_u64)],
@@ -506,7 +506,7 @@ async fn an_answered_question_past_the_five_hundred_row_limit_still_counts() {
     let brief_at = now - 10 * DAY;
     r.brief_at(&task, brief_at);
     {
-        let conn = r.w.core.store.reader();
+        let conn = r.w.core.store.writer_for_test();
         question_run(&conn, "run-bulk", &r.w.lead, brief_at);
         let mut statement = conn
             .prepare(
@@ -602,7 +602,7 @@ async fn a_title_masks_the_persons_own_secret_pattern() {
 /// A question answered after `created`, for the shared lead thread. The row is written directly:
 /// a real question needs an engine run, and the read only sees the stored answer.
 fn answered_question(r: &Rig, id: &str, created: i64, decided: i64) {
-    let conn = r.w.core.store.reader();
+    let conn = r.w.core.store.writer_for_test();
     question_run(&conn, &format!("run-{id}"), &r.w.lead, created);
     conn.execute(
         "INSERT INTO question_requests

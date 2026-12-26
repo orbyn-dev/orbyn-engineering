@@ -454,3 +454,45 @@ fn assert_not_open(error: &CoreError) {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_proposal_write_purges_expired_lessons_and_audits_the_cleanup() {
+    let (_dir, store) = open();
+    let lesson = store
+        .write_crew_lesson(super::crew_lessons_tests::lesson(
+            "repo",
+            Some("p1"),
+            "person",
+            "Run checks before publishing.",
+            None,
+        ))
+        .unwrap()
+        .unwrap();
+    store.delete_crew_lesson(&lesson.id, lesson.rev).unwrap();
+    store
+        .writer()
+        .execute(
+            "UPDATE crew_lessons SET deleted_at = '2000-01-01T00:00:00Z' WHERE id = ?1",
+            [&lesson.id],
+        )
+        .unwrap();
+    store
+        .create_skill_proposal(NewCrewSkillProposal {
+            project_id: "p1".to_owned(),
+            group_key: proposal_group_key("escape", None, Some("src")),
+            text: text("crew-escape-src"),
+            lessons: vec!["les_a".to_owned(), "les_b".to_owned(), "les_c".to_owned()],
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        super::crew_lessons_tests::actions(&store),
+        [
+            "crew.lesson.learn",
+            "crew.lesson.delete",
+            "crew.lesson.purge",
+            "crew.proposal.create"
+        ]
+    );
+    assert_eq!(actions(&store), ["crew.proposal.create"]);
+}

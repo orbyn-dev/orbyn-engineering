@@ -109,6 +109,13 @@ fn acp_initializes(file: &std::path::Path) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|entry| entry["mode"] == "acp-initialize")
+        // The model preflight opens its own agent in a temporary probe directory.
+        .filter(|entry| {
+            !entry["cwd"]
+                .as_str()
+                .and_then(|path| std::path::Path::new(path).file_name())
+                .is_some_and(|name| name.to_string_lossy().starts_with("orbyn-probe-"))
+        })
         .map(|entry| serde_json::from_str(entry["args"][0].as_str().unwrap()).unwrap())
         .collect()
 }

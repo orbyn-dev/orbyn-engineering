@@ -65,7 +65,7 @@ pub(super) fn save(w: &World, limit: u32, pause: bool) {
 pub(super) fn capacity_frees(w: &World) {
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
         )

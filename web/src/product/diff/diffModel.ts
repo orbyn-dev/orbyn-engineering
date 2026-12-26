@@ -1,7 +1,7 @@
 import type { ExplorerChange } from "../../generated/ExplorerChange";
 import type { FileDiff } from "../../api/types";
 import { CHIP_EXCERPT_LIMIT } from "../composer/composerContext";
-import { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair } from "../../lib/diffPatch";
+import { gutterNumber, numberRows, parsePatch, splitRows, utf8Prefix, utf8Size, type DiffLine, type Row, type SplitPair } from "../../lib/diffPatch";
 
 export { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair };
 
@@ -152,7 +152,7 @@ export function extractHeaderMeta(patch: string): PatchHeaderMeta {
 
 /** Counts lines up to `LARGE_DIFF_LINES` without splitting a multi-megabyte string into an array. */
 export function measurePatch(patch: string): { bytes: number; lines: number; exceedsLines: boolean } {
-  const bytes = patch.length;
+  const bytes = utf8Size(patch);
   let lines = bytes > 0 ? 1 : 0;
   let pos = -1;
   while ((pos = patch.indexOf("\n", pos + 1)) !== -1) {
@@ -166,7 +166,7 @@ export function measurePatch(patch: string): { bytes: number; lines: number; exc
 
 /** Slices a large patch to a bounded preview window for initial render. */
 export function previewSlice(patch: string): string {
-  const capped = patch.length > LARGE_DIFF_PREVIEW_BYTES ? patch.slice(0, LARGE_DIFF_PREVIEW_BYTES) : patch;
+  const capped = utf8Prefix(patch, LARGE_DIFF_PREVIEW_BYTES);
   let count = 0;
   let idx = -1;
   while (count < LARGE_DIFF_PREVIEW_LINES) {

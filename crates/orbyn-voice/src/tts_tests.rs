@@ -7,8 +7,8 @@ fn os_native_and_fake_tts_pause_resume_stop_and_options() {
         (OsNativeTts::new(true), true),
     ] {
         assert_eq!(tts.is_enabled(), enabled);
+        assert_eq!(tts.is_available(), enabled && cfg!(target_os = "macos"));
         if !enabled {
-            assert!(!tts.is_available());
             tts.speak("hello world", Some("en-US")).unwrap();
             tts.speak_with_options("hello world", Some("en-US"), Some(0.5), None)
                 .unwrap();

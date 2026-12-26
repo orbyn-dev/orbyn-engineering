@@ -179,6 +179,7 @@ export function ThreadHeaderMenu({
     && relation !== "crew"
     && relation !== "subagent"
     && relation !== "side"
+    && relation !== "side_chat"
     && thread.imported_at === undefined
     && !thread.scratch
     && !thread.project_removed

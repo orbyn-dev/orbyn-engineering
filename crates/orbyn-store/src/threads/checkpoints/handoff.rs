@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use orbyn_contracts::{AgUiEvent, HistoricalItem, HistoricalItemKind, ThreadEvent};
+use orbyn_contracts::{AgUiEvent, HistoricalItem, HistoricalItemKind, Thread, ThreadEvent};
 use rusqlite::{OptionalExtension, params};
 
 use super::HANDOFF_BUDGET_CHARS;
 use super::budget::HandoffBudget;
 use super::selector::{SelectedHistory, extract_historical_items, select_history};
 use crate::error::Result;
+use crate::util::{new_id, now};
 use crate::{Store, event_row};
 
 fn rewound_through(event: &ThreadEvent) -> Option<i64> {
@@ -22,6 +23,73 @@ fn rewound_through(event: &ThreadEvent) -> Option<i64> {
 }
 
 impl Store {
+    /// A side conversation gets an independent, supervised session. Snapshot
+    /// only visible message text, never a live engine id, approvals or run events.
+    /// Reading the search index and creating the child in one transaction keeps
+    /// a streaming parent from changing the selected text halfway through.
+    pub fn create_side_chat(&self, parent: &Thread, title: &str) -> Result<Thread> {
+        let id = new_id();
+        self.commit(|tx, _| {
+            let mut query = tx.prepare(
+                "SELECT m.role, substr(m.text, -?2) FROM thread_messages m
+                 LEFT JOIN runs r ON r.id = m.run_key
+                 WHERE m.thread_id = ?1 AND m.role IN ('user', 'assistant') AND m.text <> ''
+                   AND (r.state IS NULL OR r.state <> 'cancelled')
+                   AND m.seq > COALESCE((
+                       SELECT MAX(seq) FROM thread_events
+                       WHERE thread_id = ?1 AND json_valid(event)
+                         AND json_extract(event, '$.type') = 'CUSTOM'
+                         AND json_extract(event, '$.name') = 'thread.cleared'
+                   ), 0)
+                   AND NOT (m.role = 'user' AND LTRIM(m.text, ?3) GLOB ?4)
+                 ORDER BY m.seq DESC LIMIT 128",
+            )?;
+            let mut budget = HANDOFF_BUDGET_CHARS;
+            let mut lines = Vec::new();
+            // Match trim_start on the full prompt before SQL clips its tail or counts rows.
+            const WHITESPACE: &str = concat!(
+                "\t\n\x0b\x0c\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}",
+                "\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}",
+                "\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}",
+            );
+            let nudge = format!("{}*", crate::threads::CHIEF_NUDGE_TAG_PREFIX);
+            let mut rows = query.query(params![parent.id, budget as i64, WHITESPACE, nudge])?;
+            while let Some(row) = rows.next()? {
+                let role: String = row.get(0)?;
+                let text: String = row.get(1)?;
+                let prefix = format!("{role}: ");
+                let cost = prefix.len() + usize::from(!lines.is_empty());
+                if budget <= cost {
+                    break;
+                }
+                let len = text.chars().count();
+                let keep = len.min(budget - cost);
+                let tail: String = text.chars().skip(len - keep).collect();
+                lines.push(format!("{prefix}{tail}"));
+                budget -= cost + keep;
+            }
+            lines.reverse();
+            let context = (!lines.is_empty()).then(|| lines.join("\n"));
+            // Re-read the parent's binding at insert, refusing a removed or
+            // moved project. The side never inherits elevated permissions.
+            let inserted = tx.execute(
+                "INSERT INTO threads (id, project_id, title, engine, model, cwd, worktree_path,
+                    worktree_branch, worktree_base, skill_profile, created_at, updated_at, position,
+                    parent_thread_id, relation, handoff, scratch, effort, options, permission_mode)
+                 SELECT ?1, project_id, ?2, engine, model, cwd, worktree_path, worktree_branch,
+                    worktree_base, skill_profile, ?3, ?3, (SELECT COALESCE(MIN(position), 0) - 1 FROM threads),
+                    id, 'side_chat', ?4, scratch, effort, options, 'supervised'
+                 FROM threads WHERE id = ?5 AND project_id = ?6 AND removed_project_name IS NULL",
+                params![id, title, now(), context, parent.id, parent.project_id],
+            )?;
+            if inserted != 1 {
+                return Err(crate::error::CoreError::NotFound("parent thread".into()));
+            }
+            Ok(())
+        })?;
+        self.thread(&id)
+    }
+
     /// Candidate handoff events up to `through`, respecting `/clear`, rewinds,
     /// cancelled runs, and `excluded_runs`.
     pub fn effective_handoff_events(

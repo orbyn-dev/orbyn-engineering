@@ -20,6 +20,7 @@ export function isChiefEligibleThread(thread: Thread | null | undefined): boolea
     && relation !== "crew"
     && relation !== "subagent"
     && relation !== "side"
+    && relation !== "side_chat"
   );
 }
 

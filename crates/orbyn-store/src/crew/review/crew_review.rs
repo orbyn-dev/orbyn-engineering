@@ -364,3 +364,35 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 }
+
+impl Store {
+    /// Same membership and order as crew_tasks_in_crew, without loading run
+    /// metadata or the worker's protected-file list into the redaction path.
+    pub fn crew_scrub_task_ids(&self, crew_id: &str) -> Result<Vec<String>> {
+        let reader = self.reader();
+        let mut stmt = reader.prepare_cached(
+            "SELECT t.id FROM crew_tasks t JOIN crew_runs r ON r.task_id=t.id
+             WHERE t.crew_id=?1 ORDER BY t.created_at, t.rowid",
+        )?;
+        Ok(stmt
+            .query_map([crew_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Batch the same ordered repros as crew_repros_of for crew-wide redaction.
+    pub fn crew_repros_of_tasks(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+        super::crew_flow_batch::run_chunked_vec(
+            self,
+            ids,
+            |marks| {
+                format!(
+                    "SELECT subject_id, repro FROM crew_finding_repros WHERE subject_id IN ({marks}) ORDER BY rowid"
+                )
+            },
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+}

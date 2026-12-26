@@ -317,6 +317,8 @@ impl ScopedDir {
 
 impl Drop for ScopedDir {
     fn drop(&mut self) {
+        #[cfg(test)]
+        super::runtime_install::record_scoped_dir_drop(&self.0);
         unlock_tree(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }

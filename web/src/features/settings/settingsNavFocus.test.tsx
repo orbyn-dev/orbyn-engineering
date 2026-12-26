@@ -70,6 +70,27 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     }
   });
 
+  it("leaves search and strip search focus alone while the IME owns the keyboard", async () => {
+    observeWidth(320);
+    render(<SettingsPage section="general" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Search settings" }));
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "shortcut" } });
+    const active = search.getAttribute("aria-activedescendant");
+    expect(active).toBeTruthy();
+    for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) {
+      fireEvent.keyDown(search, { key, isComposing: true });
+      expect(search).toHaveAttribute("aria-activedescendant", active);
+      expect(search).toHaveValue("shortcut");
+      expect(search).toHaveFocus();
+    }
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search).toHaveFocus();
+  });
+
   it("opens and closes narrow search via button or shortcut, and returns focus on Escape", async () => {
     const user = userEvent.setup();
     observeWidth(390);

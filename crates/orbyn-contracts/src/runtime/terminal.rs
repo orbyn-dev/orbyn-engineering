@@ -84,7 +84,7 @@ pub struct ProjectScript {
     pub icon: Option<String>,
     #[serde(default)]
     pub run_on_worktree_create: bool,
-    #[serde(default = "crate::crew::default_true", rename = "async")]
+    #[serde(default = "crate::serde_helpers::default_true", rename = "async")]
     #[ts(rename = "async")]
     pub asynchronous: bool,
     #[serde(default)]

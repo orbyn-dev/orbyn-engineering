@@ -530,7 +530,7 @@ async fn a_crew_turn_budget_that_cannot_be_read_refuses_a_new_start() {
     // database; the budget itself is still on disk and unread.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE settings")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -562,7 +562,7 @@ async fn a_crew_turn_budget_that_is_not_a_whole_number_refuses_a_new_start() {
     // What an older or damaged row leaves behind: the setting only ever writes a whole number.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("UPDATE settings SET value = '\"a few\"' WHERE key LIKE '%crew_turn_budget'")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -600,7 +600,7 @@ async fn a_crew_whose_turns_cannot_be_read_refuses_a_new_start() {
     .await;
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_autopilot_events")
         .unwrap();
     let prompts_before = w.prompts.lock().unwrap().len();
@@ -632,7 +632,7 @@ async fn a_correction_lookup_that_fails_marks_the_task_as_needing_a_person() {
     // The read of a task's review row is what fails, as under a damaged or locked database.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE crew_reviews")
         .unwrap();
     let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
@@ -853,7 +853,7 @@ async fn a_task_whose_first_prompt_is_queued_counts_a_turn() {
     .await;
     // Put the worker back to where a queued first prompt leaves it: no run, one queued message.
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute("DELETE FROM runs WHERE thread_id = ?1", [&thread])
             .unwrap();
         conn.execute(

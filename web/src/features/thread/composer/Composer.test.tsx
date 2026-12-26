@@ -137,7 +137,7 @@ describe("Composer", () => {
     withTerminalChip();
     const view = setup();
     await userEvent.type(box(), "/side explain{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Side chats are read-only");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open Side chat from the panel");
     expect(box()).toHaveValue("/side explain");
     expect(useComposerChips.getState().chips.t1).toHaveLength(1);
 

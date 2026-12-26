@@ -28,9 +28,8 @@ use self::device_support::{
 };
 use self::forge_support::{
     CHECK_NAME, FAKE_TOKEN, FakeIssues, ForgeFixture, IssueWorld, OTHER_HEAD, PULL_HEAD,
-    RecordedForgeCalls, a_pull, a_pull_detail, editable_issue_world, forge_runtime,
-    github_pull_world, issue_world, issue_world_at, merge_view, pull_world, recording_forge,
-    run_with_fixture, strings,
+    RecordedForgeCalls, a_pull, a_pull_detail, editable_issue_world, forge_runtime, issue_world,
+    issue_world_at, merge_view, pull_world, recording_forge, run_with_fixture, strings,
 };
 
 use super::definitions::TOOLS;
@@ -44,6 +43,33 @@ use super::render::{
     DEFAULT_RENDER_HEIGHT, MAX_RENDER_HEIGHT, MIN_RENDER_HEIGHT, render_height, render_title,
 };
 use super::*;
+
+/// Exercise scoped writes using only the identity resolved by the mock forge.
+async fn github_pull_world() -> IssueWorld {
+    let world = issue_world_at(false, "https://github.com/acme/app.git").await;
+    let account = "test-reviewer";
+    world
+        .core
+        .seed_forges_for_test(vec![orbyn_contracts::ForgeStatus {
+            id: "github".into(),
+            name: "GitHub".into(),
+            program: Some("gh".into()),
+            installed: true,
+            version: None,
+            signed_in: true,
+            enabled: true,
+            accounts: vec![account.into()],
+            host_accounts: vec![orbyn_contracts::ForgeHostAccount {
+                host: "github.com".into(),
+                account: account.into(),
+                active: true,
+                available: true,
+            }],
+            viewer: Some(account.into()),
+            problem: None,
+        }]);
+    world
+}
 
 /// The exact refusal a parser answers: `Invalid` with the sentence the tool shows its caller.
 fn invalid<T>(result: crate::error::Result<T>) -> String {
