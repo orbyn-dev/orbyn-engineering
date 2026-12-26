@@ -62,8 +62,39 @@ unsafe extern "C" {
     static kCGWindowBounds: CFTypeRef;
     fn CGWindowListCopyWindowInfo(option: u32, rel: u32) -> CFTypeRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFTypeRef, rect: *mut CgRect) -> u8;
+    fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> CgRect;
+}
+
+#[link(name = "proc")]
+unsafe extern "C" {
+    fn proc_pidpath(pid: i32, buffer: *mut c_void, size: u32) -> i32;
+}
+
+fn is_dock_surface(w: &WindowCandidate) -> bool {
+    if !super::compositor::candidate(w) {
+        return false;
+    }
+    let mut path = [0u8; 4096];
+    let mut ids = [0u32; 32];
+    let mut count = 0;
+    // SAFETY: libproc and Quartz receive writable buffers with their exact capacities.
+    unsafe {
+        if proc_pidpath(w.owner_pid, path.as_mut_ptr().cast(), path.len() as u32) <= 0
+            || CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) != 0
+        {
+            return false;
+        }
+    }
+    let Ok(executable) = CStr::from_bytes_until_nul(&path) else {
+        return false;
+    };
+    ids.iter().take(count as usize).any(|&id| {
+        // SAFETY: Quartz returns the active display's bounds by value in global points.
+        let b = unsafe { CGDisplayBounds(id) };
+        super::compositor::matches_surface(w, executable.to_bytes(), Rect::new(b.x, b.y, b.w, b.h))
+    })
 }
 
 unsafe fn cf_i32(val: CFTypeRef) -> Option<i32> {
@@ -113,7 +144,7 @@ pub(super) fn frontmost_other_app(self_pid: i32) -> Option<Retained<NSRunningApp
         })
 }
 
-pub(super) fn snapshot_window_candidates() -> Vec<WindowCandidate> {
+pub(crate) fn snapshot_window_candidates() -> Vec<WindowCandidate> {
     let mut pid_apps: HashMap<i32, (String, String)> = HashMap::new();
     for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
         // SAFETY: `NSRunningApplication` responds to `-processIdentifier` returning `pid_t`.
@@ -136,24 +167,24 @@ pub(super) fn snapshot_window_candidates() -> Vec<WindowCandidate> {
         for idx in 0..CFArrayGetCount(list) {
             let d = CFArrayGetValueAtIndex(list, idx);
             if d.is_null() {
-                continue;
+                out.clear();
+                break;
             }
-            let Some(wid) = cf_i32(CFDictionaryGetValue(d, kCGWindowNumber))
+            // Keep unidentified windows as blockers in Quartz z-order.
+            let wid = cf_i32(CFDictionaryGetValue(d, kCGWindowNumber))
                 .and_then(|v| u32::try_from(v).ok())
-            else {
-                continue;
-            };
-            let Some(pid) = cf_i32(CFDictionaryGetValue(d, kCGWindowOwnerPID)) else {
-                continue;
-            };
+                .unwrap_or(0);
+            let pid = cf_i32(CFDictionaryGetValue(d, kCGWindowOwnerPID)).unwrap_or(0);
             let br = CFDictionaryGetValue(d, kCGWindowBounds);
             let mut cg = CgRect::default();
             if br.is_null() || CGRectMakeWithDictionaryRepresentation(br, &raw mut cg) == 0 {
-                continue;
+                out.clear();
+                break;
             }
             let owner = cf_str(CFDictionaryGetValue(d, kCGWindowOwnerName)).unwrap_or_default();
             let (app_id, fb_name) = pid_apps.get(&pid).cloned().unwrap_or_default();
-            out.push(WindowCandidate {
+            let mut window = WindowCandidate {
+                dock_surface: false,
                 window_id: wid,
                 owner_pid: pid,
                 layer: cf_i32(CFDictionaryGetValue(d, kCGWindowLayer)).unwrap_or(-1),
@@ -161,8 +192,10 @@ pub(super) fn snapshot_window_candidates() -> Vec<WindowCandidate> {
                 app_name: if owner.is_empty() { fb_name } else { owner },
                 title: cf_str(CFDictionaryGetValue(d, kCGWindowName)).unwrap_or_default(),
                 bounds: Rect::new(cg.x, cg.y, cg.w, cg.h),
-                alpha: cf_f64(CFDictionaryGetValue(d, kCGWindowAlpha)).unwrap_or(1.0),
-            });
+                alpha: cf_f64(CFDictionaryGetValue(d, kCGWindowAlpha)).unwrap_or(f64::NAN),
+            };
+            window.dock_surface = is_dock_surface(&window);
+            out.push(window);
         }
         CFRelease(list);
     }

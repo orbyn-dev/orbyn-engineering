@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod compositor;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
@@ -111,6 +112,7 @@ pub struct WindowCandidate {
     pub title: String,
     pub bounds: Rect,
     pub alpha: f64,
+    pub dock_surface: bool,
 }
 
 /// Final outcome produced by the interactive Point & Chat selection overlay.
@@ -387,6 +389,7 @@ mod tests {
             title: name.into(),
             bounds: b,
             alpha: 1.0,
+            dock_surface: false,
         }
     }
 
