@@ -4276,19 +4276,15 @@ and Planned (Pi when `ORBYN_ENGINE_HOST_PI` is off, and ZCode). Not found, Unman
 from the same `ProviderFacts` the crew router's hard filters read. The Windows and Linux places an app is looked
 for are not verified on a real install.
 
-Provider detail pages in the beta are limited to Claude Code, Codex and OpenCode,
-including their named instances. Other registered providers retain their list and
-instance-edit controls, but cannot open an unbuilt detail page, including before
-the catalog arrives. The Needs attention rows keep to it as well: an engine outside
-the beta states its gap and offers no action, since both actions it could draw
-(Open, Sign in again) are rows of that page. OpenCode reports its version through
-the bounded CLI probe; compatibility still comes only from the authenticated
-manifest. Without an OpenCode entry its support stays Unknown. Its detail page
-shows reported version, login, location and models, and its Crew tier mapping row
-opens Settings › Crew: the mapping is built there (the `GET` and save routes under
-`/api/crew/settings/engine-tiers`), and both the row and that Settings page exist
-only while Crew Preview is on, so the row is left out when the service says Crew is
-off rather than linking to a page this device lacks.
+The Providers workspace gives OpenCode and other known engines Account & Connection,
+Models and Advanced tabs. Custom adapters omit Models. OpenCode reports its version
+through the bounded CLI probe. Without a signed OpenCode entry, the unsigned floor
+can flag a version below 1.14.19 as `BelowMinimum`. Otherwise the manifest reports
+`Unknown`. Only the authenticated manifest can establish tested versions.
+
+The service still exposes the Crew tier mapping through the read and save routes
+under `/api/crew/settings/engine-tiers`. The live Crew settings page has no mapping
+editor, so the OpenCode page has no link to one.
 
 The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
 describes the flag-on behavior. With the flag on, the driver offers protocol version 2 and carries both versions' fields in one
