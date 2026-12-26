@@ -428,7 +428,7 @@ impl Core {
         self: &Arc<Self>,
         req: LiveTalkerStartRequest,
     ) -> Result<LiveTalkerStatus> {
-        let voice_cfg = self.voice_config()?;
+        let (permit, voice_cfg) = self.live_start_settings()?;
         if !voice_cfg.enabled {
             return Err(CoreError::Invalid(
                 "Streaming Voice is disabled in settings.".into(),
@@ -470,7 +470,7 @@ impl Core {
             }
         };
         let (mic_input, output_sink) = open_live_io(req.external_audio)?;
-        self.start_checked_live_talker(req, backend, mic_input, output_sink, voice_cfg)
+        self.start_checked_live_talker(req, backend, mic_input, output_sink, voice_cfg, permit)
             .await
     }
 
@@ -492,7 +492,8 @@ impl Core {
         mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
-        self.start_checked_live_talker(req, backend, mic_input, output_sink, self.voice_config()?)
+        let (permit, voice_cfg) = self.live_start_settings()?;
+        self.start_checked_live_talker(req, backend, mic_input, output_sink, voice_cfg, permit)
             .await
     }
 
@@ -503,6 +504,7 @@ impl Core {
         mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
         voice_cfg: orbyn_contracts::VoiceConfig,
+        permit: tokio_util::sync::CancellationToken,
     ) -> Result<LiveTalkerStatus> {
         if self.voice_config()? != voice_cfg {
             return Err(CoreError::Invalid(
@@ -527,7 +529,8 @@ impl Core {
         self.voice
             .inner
             .live
-            .start_with_io(
+            .start_permitted(
+                permit,
                 backend,
                 config,
                 chief_chat,
