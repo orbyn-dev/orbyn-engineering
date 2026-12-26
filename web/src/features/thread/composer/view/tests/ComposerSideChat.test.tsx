@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import type { Run, Thread } from "../../../../../api/types";
+import { runHandlers } from "../../../../../product/shell/shortcuts";
 import { useUi } from "../../../../../product/state/ui";
 import { Composer } from "../../Composer";
 import { installComposerTransport } from "../../support/composerTransport";
@@ -12,7 +13,7 @@ const thread: Thread = {
 };
 const run = { id: "r1" } as Run;
 
-it("sends a live side question only to its own run endpoint", async () => {
+it.each([true, false])("keeps side sends isolated and gives only the page composer shortcuts (panel=%s)", async (panel) => {
   const chat: Thread = {
     ...thread,
     lifecycle: {
@@ -22,7 +23,12 @@ it("sends a live side question only to its own run endpoint", async () => {
   };
   const transport = installComposerTransport({ threads: { t1: chat }, run });
   useUi.setState({ drafts: { t1: "Why?", main: "Keep this" } });
-  render(<Composer thread={chat} engine={null} showContext={false} side keepSession />);
+  render(<Composer thread={chat} engine={null} showContext={false} side={panel} keepSession />);
+  const field = screen.getByRole("textbox");
+  field.blur();
+  act(() => { expect(runHandlers("composer.focus")).toBe(!panel); });
+  if (panel) expect(field).not.toHaveFocus();
+  else expect(field).toHaveFocus();
   await userEvent.type(screen.getByRole("textbox"), "{Enter}");
   await waitFor(() => expect(transport.requestsFor("POST", "/api/threads/t1/runs")).toHaveLength(1));
   expect(transport.requestsFor("POST", "/api/threads/main/runs")).toHaveLength(0);

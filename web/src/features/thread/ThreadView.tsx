@@ -450,7 +450,6 @@ export function ThreadView({ id }: { id: string }) {
                   ) : (
                     <Composer
                       keepSession
-                      side={thread.lifecycle?.relation === "side_chat"}
                       thread={thread}
                       engine={engine}
                       beforeSend={beforeSend}
