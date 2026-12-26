@@ -19,7 +19,7 @@ custom_setting = true
 
 # filesystem server
 [mcp_servers.filesystem]
-command = "npx"
+command = "mcp-fixture-cli"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
 env = { API_KEY = "secret-mcp-env" }
 enabled = true
@@ -30,7 +30,7 @@ http_headers = { Authorization = "Bearer secret-header" }
 "#;
 
 const SECRETS: &[&str] = &[
-    "npx",
+    "mcp-fixture-cli",
     "secret-mcp-arg",
     "@modelcontextprotocol",
     "secret-mcp-env",
@@ -323,7 +323,7 @@ fn mcp_add_update_rename_transport_remove_preview_apply_restore_and_reset() {
     assert!(!after.contains("[mcp_servers.filesystem]"));
     assert!(after.contains("[mcp_servers.workspace]"));
     assert!(
-        after.contains("npx")
+        after.contains("mcp-fixture-cli")
             && after.contains("secret-mcp-env")
             && after.contains("secret-mcp-arg")
     );
@@ -343,7 +343,10 @@ fn mcp_add_update_rename_transport_remove_preview_apply_restore_and_reset() {
         .unwrap();
     let after = std::fs::read_to_string(&path).unwrap();
     assert!(after.contains("http://workspace.example/mcp"));
-    assert_file_no(&after, &["npx", "secret-mcp-arg", "@modelcontextprotocol"]);
+    assert_file_no(
+        &after,
+        &["mcp-fixture-cli", "secret-mcp-arg", "@modelcontextprotocol"],
+    );
     assert!(after.contains("secret-mcp-env"), "env preserved: {after}");
     assert!(
         after.contains("enabled = true"),
