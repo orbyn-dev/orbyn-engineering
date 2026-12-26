@@ -36,11 +36,11 @@ import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
+import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, withSnapshotUploads, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, resolveDraftWorktreePurpose, spliceTextAt, uploadDraftAttachments, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -79,11 +79,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setReused = useDraftStore((state) => state.setReuseWorktree);
   const currentCheckout = useDraftStore((state) => state.currentCheckout);
   const fileInput = useRef<HTMLInputElement>(null);
-  const removeSnapshotText = (key: string) => {
-    setSnapShots(useDraftStore.getState().snapShots.map((entry) => entry.key === key
-      ? { ...entry, source: isSnapShotSource(entry.source) ? withoutAccessibleText(entry.source) : entry.source }
-      : entry));
-  };
   const dropSnapshot = (key: string, captureId: string) => {
     const shot = useDraftStore.getState().snapShots.find((entry) => entry.key === key);
     if (shot) URL.revokeObjectURL(shot.preview);
@@ -228,7 +223,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   /** Creates and starts one thread, cleaning up if Crew routing blocks before any uploads or runs. */
-  const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
+  const launch = async (choice: ModelChoice, purpose: string | null, text: string, includeText: boolean) => {
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
     const thread = await api.createThread(
@@ -258,16 +253,24 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     draftCrew.rememberForThread(thread.id);
     const effort = modelDefaults.overridden ? pickedEffort : (draftCrew.chief ? thread.effort : pickedEffort);
     const options = modelDefaults.overridden || Object.keys(extras).length > 0 ? extras : (draftCrew.chief ? thread.options : extras);
-    const attachmentIds = await uploadDraftAttachments(thread.id, files, snapShots);
-    const run = await api.startRun(
+    const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
+    const run = await withSnapshotUploads(
       thread.id,
-      text,
-      attachmentIds,
-      {
-        ...(effort ? { effort } : {}),
-        ...(options && Object.keys(options).length > 0 ? { options } : {}),
-        ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
-      },
+      snapShots,
+      (shotIds) => api.startRun(
+        thread.id,
+        text,
+        [...attached.map((file) => file.id), ...shotIds],
+        {
+          ...(effort ? { effort } : {}),
+          ...(options && Object.keys(options).length > 0 ? { options } : {}),
+          ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
+        },
+      ),
+      () => useUi.getState().draftProject === target
+        && files.every((file) => useDraftStore.getState().files.includes(file))
+        && snapShots.every((shot) => useDraftStore.getState().snapShots.includes(shot)),
+      includeText,
     );
     addPrompt(thread.id, { runId: run.id, text });
     return thread;
@@ -292,6 +295,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       setError(preBlock);
       return;
     }
+    const includeText = useUi.getState().snapshotIncludeAccessibility;
     setBusy(true);
     setError(null);
     try {
@@ -301,8 +305,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         setBusy(false);
         return;
       }
+      if (useDraftStore.getState().launch) {
+        setBusy(false);
+        return;
+      }
       const purpose = resolveDraftWorktreePurpose(worktree, reused, text, background);
-      const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
+      const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text, includeText);
       if (!launched) {
         setBusy(false);
         return;
@@ -314,7 +322,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         const remaining = useDraftStore.getState();
         setFiles(remaining.files.filter((file) => !files.includes(file)));
-        setSnapShots(remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.key === shot.key)));
+        const kept = remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.captureId === shot.captureId && sent.file === shot.file));
+        for (const shot of snapShots) {
+          if (!kept.some((entry) => entry.preview === shot.preview)) URL.revokeObjectURL(shot.preview);
+        }
+        setSnapShots(kept);
       }
       recordUserPrompt();
       if (background) {

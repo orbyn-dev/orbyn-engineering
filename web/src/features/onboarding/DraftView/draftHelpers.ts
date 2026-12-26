@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { slugify } from "../../../lib/format";
 import { ACCESS } from "../../../product/composer/access";
-import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { worktreePurpose, type DraftSnapShot } from "../../../product/state/draftStore";
+import { useUi } from "../../../product/state/ui";
+import { isSnapShotSource, withoutAccessibleText } from "../../snapshot";
+import { useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
 import type { CreateThread, PermissionMode, Thread } from "../../../api/types";
-import { isSnapShotSource, sourceBodyToSend, useSnapshot } from "../../snapshot";
-import { api, queryPreferences } from "../api";
+import { queryPreferences } from "../api";
+
+export function removeSnapshotText(key?: string) {
+  const { snapShots, setSnapShots } = useDraftStore.getState();
+  if (snapShots.length) setSnapShots(snapShots.map((shot) =>
+    (key === undefined || shot.key === key) && isSnapShotSource(shot.source) && shot.source.accessible_text !== undefined
+      ? { ...shot, source: withoutAccessibleText(shot.source) } : shot));
+}
+
+// A new-thread draft may be parked while another conversation is open.
+useUi.subscribe((state, previous) => {
+  if (previous.snapshotIncludeAccessibility && !state.snapshotIncludeAccessibility) removeSnapshotText();
+});
 
 export type OpenMenu = { kind: "checkout"; x: number; y: number; trigger?: HTMLElement };
 
@@ -91,33 +103,6 @@ export function buildDraftCreateThreadPayload(params: {
     ...(newWorktree && params.baseBranch.trim() ? { base_branch: params.baseBranch.trim() } : {}),
     skill_profile: null,
   };
-}
-
-/** Uploads draft files and Snap Shots onto a thread, discarding failed Snap Shot captures. */
-export async function uploadDraftAttachments(
-  threadId: string,
-  files: readonly File[],
-  snapShots: readonly DraftSnapShot[],
-): Promise<string[]> {
-  const attached = await Promise.all(files.map((file) => api.uploadAttachment(threadId, file)));
-  const shots = await Promise.all(
-    snapShots.map(async (shot) => {
-      try {
-        const kept = await api.uploadAttachment(threadId, shot.file);
-        if (isSnapShotSource(shot.source)) {
-          await api.attachmentSource(
-            kept.id,
-            sourceBodyToSend(shot.source, useUi.getState().snapshotIncludeAccessibility),
-          );
-        }
-        return kept;
-      } catch (failure) {
-        await useSnapshot.getState().discard(shot.captureId);
-        throw failure;
-      }
-    }),
-  );
-  return [...attached, ...shots].map((file) => file.id);
 }
 
 /** Inserts text into a draft string at a clamped selection range. */
