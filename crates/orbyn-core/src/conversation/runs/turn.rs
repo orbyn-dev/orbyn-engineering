@@ -28,6 +28,31 @@ enum StartResult {
 }
 
 impl RunManager {
+    fn capture_turn_plan(
+        &self,
+        thread: &Thread,
+        tier: EngineTier,
+        sent_prompt: String,
+        attach: bool,
+        retry: bool,
+        first_plan: &mut Option<SoloPlanStamp>,
+    ) -> Result<String> {
+        let (sent_prompt, plan) = if attach {
+            let (prompt, stamp) = self.with_session_plan(thread, tier, sent_prompt)?;
+            (prompt, Some(stamp))
+        } else {
+            (sent_prompt, None)
+        };
+        if retry && first_plan.as_ref() != plan.as_ref() {
+            return Err(CoreError::Invalid(
+                "The session plan changed during recovery. Review the current plan and send again."
+                    .into(),
+            ));
+        }
+        *first_plan = plan;
+        Ok(sent_prompt)
+    }
+
     // Resolve at dispatch, including after compaction. The stored plan is user
     // reference material and must never enter developer instructions or PTY input.
     pub(super) fn with_session_plan(

@@ -26,6 +26,17 @@ const MAX_OWNER_CHARS: usize = 128;
 const MAX_TOTAL_FIELD_BYTES: usize = 16384;
 
 impl Core {
+    /// Hold automatic updates until the lead's exact input revision is prepared.
+    /// Human edits bypass this guard and still invalidate stale dispatches.
+    pub(crate) fn guard_lead_plan(
+        &self,
+        thread: &Thread,
+        attach: bool,
+    ) -> Option<std::sync::MutexGuard<'_, ()>> {
+        (attach && self.is_crew_channel_parent_thread(thread))
+            .then(|| self.crew.lock_plan_sync(&thread.id))
+    }
+
     /// Notifies goal subscribers and syncs the parent thread's `SessionPlan` from the current goal.
     pub(in crate::crew) fn notify_goal_and_sync_plan(&self, thread_id: &str) {
         self.notify_goal_and_sync_plan_attach(thread_id, false);
@@ -350,6 +361,7 @@ impl Core {
     where
         F: FnMut(&SessionPlanState) -> Option<SessionPlan>,
     {
+        let sync = self.crew.lock_plan_sync(thread_id);
         for attempt in 0..=MAX_PLAN_SYNC_RETRIES {
             let state = match self.store.session_plan(thread_id) {
                 Ok(state) => state,
@@ -368,6 +380,7 @@ impl Core {
             };
             match self.store.update_session_plan(thread_id, &update) {
                 Ok(saved) => {
+                    drop(sync);
                     self.notify_session_plan_changed(thread_id);
                     return Some(saved);
                 }
