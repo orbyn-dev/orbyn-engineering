@@ -7424,6 +7424,13 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 
 ### Built-in Rust Streaming Voice
 
+Live calls end after five minutes without an accepted final user transcript. Muting, partial speech,
+status reads and assistant activity do not renew that deadline. Playback already in progress gets
+up to 15 more seconds. Core retires the matching call and sends one `Closed` event even when the
+backend never replies. A late stop or status read cannot end or revive a replacement call.
+For externally captured PCM, Core checks a supplied `session_id` against the active call before
+forwarding audio. Older clients can omit the field.
+
 On macOS, `orbynd` services the main run loop for Apple speech callbacks while a joined worker owns the Tokio runtime. Local Hybrid serializes speech submission and cancellation. It checks completion against the active utterance and bounds the wait by text length and speed, excluding intentional pauses. On uncertain completion it stops the queue without retrying the sentence. Captions continue independently. Local Hybrid emits `speaking` on observed playback and `listening` when speech completes. The client treats local assistant text as captions only.
 
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
