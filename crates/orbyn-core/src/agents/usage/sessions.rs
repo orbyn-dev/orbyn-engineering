@@ -12,11 +12,7 @@ use super::summarize::period_start;
 use crate::error::Result;
 use crate::store::{Store, StoredUsageRequest};
 
-fn parse_seconds(at: &str) -> Option<f64> {
-    time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339)
-        .ok()
-        .map(|at| at.unix_timestamp_nanos() as f64 / 1_000_000_000.0)
-}
+mod decode;
 
 fn joined(values: BTreeSet<String>) -> Option<String> {
     let list: Vec<String> = values
@@ -75,10 +71,10 @@ impl SessionAccum {
         ) {
             self.overlaps = true;
         }
-        if let Some(run) = row.run.as_deref()
-            && self.turns.insert(run.to_owned())
-            && let Some((output, seconds)) = timed
-        {
+        if let Some(run) = row.run.as_deref() {
+            self.turns.insert(run.to_owned());
+        }
+        if let Some((output, seconds)) = timed {
             self.timed_output = self.timed_output.saturating_add(output);
             self.timed_seconds += seconds;
         }
@@ -124,41 +120,7 @@ impl UsageCenter {
             .map(|(id, count, last)| (id, (count, last)))
             .collect();
 
-        // Decode speed from runs whose cumulative snapshots bound a decode window: the output
-        // delta between the first and last snapshot over the time between them. Single-frame
-        // calls carry no timing evidence and stay Unknown.
-        let mut snapshots: BTreeMap<String, Vec<(i64, f64, u64)>> = BTreeMap::new();
-        for row in store.usage_requests_iter(since.as_deref()) {
-            let row = row?;
-            if row.operation != "billable" || row.semantics != "cumulative" {
-                continue;
-            }
-            if let (Some(run), Some(output), Some(at)) = (
-                row.run.as_deref(),
-                row.output_tokens,
-                parse_seconds(&row.at),
-            ) {
-                snapshots
-                    .entry(run.to_owned())
-                    .or_default()
-                    .push((row.id, at, output));
-            }
-        }
-        let mut timed_runs: BTreeMap<String, (u64, f64)> = BTreeMap::new();
-        for (run, mut list) in snapshots {
-            list.sort_by_key(|(id, _, _)| *id);
-            let (Some(first), Some(last)) = (list.first(), list.last()) else {
-                continue;
-            };
-            if last.0 == first.0 {
-                continue;
-            }
-            let seconds = last.1 - first.1;
-            if seconds > 0.0 {
-                timed_runs.insert(run, (last.2.saturating_sub(first.2), seconds));
-            }
-        }
-
+        let timing = decode::windows(store, since.as_deref())?;
         let mut run_thread: BTreeMap<String, String> = BTreeMap::new();
         let mut groups: BTreeMap<String, SessionAccum> = BTreeMap::new();
         let mut unattributed = 0usize;
@@ -186,11 +148,7 @@ impl UsageCenter {
             {
                 continue;
             }
-            let timed = row
-                .run
-                .as_deref()
-                .and_then(|run| timed_runs.get(run))
-                .copied();
+            let timed = timing.get(&row.id).copied();
             groups.entry(thread_id).or_default().add(&row, timed);
         }
         if let Some(only) = thread {
@@ -380,8 +338,7 @@ mod tests {
     use crate::store::{Admission, NewProject, NewThread, NewUsageRequest};
     use crate::testing::TempDir;
 
-    #[test]
-    fn multi_row_run_counts_decode_timing_window_once_per_run() {
+    fn usage_thread() -> (TempDir, Store, String) {
         let dir = TempDir::new();
         let store = Store::open(&dir.path().join("store.sqlite3"), "test").unwrap();
         let project = store
@@ -408,25 +365,11 @@ mod tests {
                 scratch: false,
             })
             .unwrap();
-        let run1 = store
-            .admit_run(Admission {
-                thread_id: &thread.id,
-                prompt: "r1",
-                actor: "t",
-            })
-            .unwrap();
-        store
-            .finish_run(&run1.id, orbyn_contracts::RunState::Completed, None)
-            .unwrap();
-        let run2 = store
-            .admit_run(Admission {
-                thread_id: &thread.id,
-                prompt: "r2",
-                actor: "t",
-            })
-            .unwrap();
+        (dir, store, thread.id)
+    }
 
-        let row = |key: &str, run: &str, at: &str, semantics: &str, out: u64| NewUsageRequest {
+    fn row(key: &str, run: &str, at: &str, semantics: &str, out: u64) -> NewUsageRequest {
+        NewUsageRequest {
             request_key: key.into(),
             account: "acct".into(),
             harness: "codex".into(),
@@ -443,7 +386,91 @@ mod tests {
             operation: "billable".into(),
             overlap: "none".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn decode_speed_requires_a_continuous_counter_in_one_attempt() {
+        let (dir, store, thread_id) = usage_thread();
+        let run = store
+            .admit_run(Admission {
+                thread_id: &thread_id,
+                prompt: "measure",
+                actor: "t",
+            })
+            .unwrap();
+        let center = UsageCenter::new(dir.path()).unwrap();
+        let speed = || {
+            center
+                .session_page(&store, None, Some(&thread_id))
+                .unwrap()
+                .sessions[0]
+                .speed_tokens_per_second
         };
+        let snapshot = |second: u32, attempt: u32, output: u64| {
+            let mut request = row(
+                &format!("sample-{second}"),
+                &run.id,
+                &format!("2026-06-01T00:01:{second:02}Z"),
+                "cumulative",
+                output,
+            );
+            request.attempt = attempt;
+            assert!(store.record_usage_request(&request).unwrap());
+        };
+        // Single observations from other counters in the same run must stay isolated.
+        for (key, account, harness, session) in [
+            ("other-account", "different", "codex", None),
+            ("other-harness", "acct", "other", None),
+            ("other-session", "acct", "codex", Some("session")),
+        ] {
+            let mut sample = row(key, &run.id, "2026-06-01T00:00:00Z", "cumulative", 0);
+            sample.account = account.into();
+            sample.harness = harness.into();
+            sample.session = session.map(str::to_owned);
+            assert!(store.record_usage_request(&sample).unwrap());
+        }
+        snapshot(0, 0, 10);
+        assert_eq!(speed(), None, "different counters cannot form a window");
+        snapshot(1, 1, 100);
+        assert_eq!(
+            speed(),
+            None,
+            "one snapshot per attempt cannot measure speed"
+        );
+        snapshot(2, 1, 30);
+        assert_eq!(speed(), None, "a reset is not a measured zero");
+        snapshot(3, 1, 120);
+        assert_eq!(speed(), None, "a recovered counter still spans a reset");
+        snapshot(4, 2, 5);
+        snapshot(5, 2, 25);
+        assert_eq!(
+            speed(),
+            Some(20.0),
+            "only the continuous attempt contributes"
+        );
+    }
+
+    #[test]
+    fn multi_row_run_counts_decode_timing_window_once_per_run() {
+        let (dir, store, thread_id) = usage_thread();
+        let run1 = store
+            .admit_run(Admission {
+                thread_id: &thread_id,
+                prompt: "r1",
+                actor: "t",
+            })
+            .unwrap();
+        store
+            .finish_run(&run1.id, orbyn_contracts::RunState::Completed, None)
+            .unwrap();
+        let run2 = store
+            .admit_run(Admission {
+                thread_id: &thread_id,
+                prompt: "r2",
+                actor: "t",
+            })
+            .unwrap();
 
         // Run 1: cumulative window 100 tok / 10s (= 10 tok/s) plus 3 extra increment billable rows.
         store
@@ -497,7 +524,7 @@ mod tests {
 
         let page = UsageCenter::new(dir.path())
             .unwrap()
-            .session_page(&store, None, Some(&thread.id))
+            .session_page(&store, None, Some(&thread_id))
             .unwrap();
         let speed = page.sessions[0].speed_tokens_per_second.unwrap();
         let expected = 200.0 / 11.0;
