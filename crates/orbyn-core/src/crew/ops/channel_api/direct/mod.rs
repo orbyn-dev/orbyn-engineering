@@ -40,6 +40,20 @@ fn clipped(reason: &str) -> String {
     reason.chars().take(MAX_REASON_CHARS).collect()
 }
 
+// A display name in either roster can coincide with another bot's stable ID.
+fn direct_target(
+    project: &[CrewBotConfig],
+    defaults: &[CrewBotConfig],
+    target: &str,
+) -> Option<CrewBotConfig> {
+    let roster = || project.iter().chain(defaults);
+    roster()
+        .find(|bot| bot.id == target)
+        .or_else(|| roster().find(|bot| bot.id.eq_ignore_ascii_case(target.trim())))
+        .or_else(|| roster().find(|bot| bot_matches_identifier(bot, target)))
+        .cloned()
+}
+
 impl Core {
     /// Sends one human message to a bot's own conversation without a Chief inference turn.
     ///
@@ -111,13 +125,7 @@ impl Core {
         let profile = self
             .project_crew_store()
             .profile_with_staleness_and_models(&request.project_id, &statuses, &models, &custom)?;
-        let Some(bot) = profile
-            .roster
-            .iter()
-            .chain(global.default_roster.iter())
-            .find(|b| bot_matches_identifier(b, bot_id))
-            .cloned()
-        else {
+        let Some(bot) = direct_target(&profile.roster, &global.default_roster, bot_id) else {
             return Err(CoreError::Invalid(format!(
                 "bot '{bot_id}' is not enabled or not found in project crew profile"
             )));

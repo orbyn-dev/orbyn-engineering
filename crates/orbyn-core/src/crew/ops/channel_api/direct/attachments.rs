@@ -16,8 +16,8 @@ use orbyn_contracts::{
 };
 
 use super::super::require_non_empty_id;
+use super::direct_target;
 use crate::app::Core;
-use crate::crew::channel_router::bot_matches_identifier;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
@@ -70,13 +70,7 @@ impl Core {
         }
         let global = self.project_crew_store().global_settings()?;
         let stored = self.project_crew_store().profile(&thread.project_id)?;
-        let Some(bot) = stored
-            .roster
-            .iter()
-            .chain(global.default_roster.iter())
-            .find(|bot| bot_matches_identifier(bot, bot_id))
-            .cloned()
-        else {
+        let Some(bot) = direct_target(&stored.roster, &global.default_roster, bot_id) else {
             return Err(CoreError::Invalid(format!(
                 "bot '{bot_id}' is not enabled or not found in project crew profile"
             )));

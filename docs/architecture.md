@@ -4913,7 +4913,8 @@ snapshot (ids, names, mime types, sizes and kinds only — never bytes or paths)
 edited, removed, declined and delivered rows. Task-specific replies are declined explicitly, and
 the command accepts no permission, model or lease override.
 `GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
-launches nothing.
+launches nothing. Capability checks and submission both resolve an exact bot ID across
+the project and default rosters before accepting a display name.
 
 **Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
 names ready attachments of the parent thread (upload and photo conversion stay the existing

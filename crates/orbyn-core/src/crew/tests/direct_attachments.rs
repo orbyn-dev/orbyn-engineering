@@ -86,7 +86,19 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
     )
     .await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
-    save_roster(&w, &project);
+    // An earlier image-capable bot has the same display name as the file-only bot's ID.
+    let mut designer = bot("designer", "image-codex", CrewBotRole::Builder);
+    designer.name = "builder".into();
+    let builder = direct::bot("builder", "Build agent", CrewBotRole::Builder, true);
+    let profile = direct::profile(
+        &project,
+        ProjectCrewProfileState::Ready,
+        vec![designer, builder],
+    );
+    w.core
+        .store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
 
     let alpha = w
         .core
