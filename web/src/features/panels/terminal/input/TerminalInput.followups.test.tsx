@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import { api } from "../../../../api/client";
 import type { WireThreadEvent } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
@@ -83,6 +84,22 @@ describe("Undo after the engine started", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(removals()).toHaveLength(1));
     await waitFor(() => expect(toasts()).toContain("Took it out of the queue. Your text is back in the line."));
+  });
+  it("guards queued Undo with the original prompt after another window edits it", async () => {
+    const { field, user } = setup({ active: true });
+    await user.type(field, "why is it slow?{Enter}");
+    await screen.findByText(/Undo takes it out of the queue/);
+    const [original] = await api.queue(THREAD);
+    const edited = await api.editQueued(original!.id, "Check the new trace");
+    // The mock stores edits but needs the service's stale response supplied explicitly.
+    mock.fail("/api/queue/", 1, 409, "stale", "That queued message changed.");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(toasts()).toContain("Couldn't take it out of the queue. That queued message changed."));
+    expect(removals().map((call) => call.path)).toEqual([
+      `/api/queue/${edited.id}?expected_prompt_sha256=3fe6e0c5cd3c96a72257aea3cb2191c19c31598c1b59c40a55f5ae62094dc4c9`,
+    ]);
+    expect(await api.queue(THREAD)).toEqual([edited]);
+    expect(field.value).toBe("");
   });
   it("does not claim the run stopped when stopping failed", async () => {
     const { field, user } = setup();
