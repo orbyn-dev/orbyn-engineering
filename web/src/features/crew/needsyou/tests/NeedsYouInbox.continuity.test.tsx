@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRouteFocus } from "../../../../app/shell/focus";
 import type { MockApi } from "../../../../../mock/api";
 import { useConnection } from "../../../../product/state/connection";
+import { useRoute } from "../../../../product/state/route";
 import { installMockFetch } from "../../../../test-support";
 import { inApp } from "../../autopilot/approvals/test-support";
+import { SharedNeedsContext } from "../../sharedNeeds";
 import { NeedsYouInbox, resetInboxContinuity } from "../NeedsYouInbox";
+import { useNeedsYou } from "../useNeedsYou";
 
 let mock: MockApi;
 
@@ -42,6 +45,35 @@ function ShellHarness({ showInbox, hiddenView = false }: { showInbox: boolean; h
 }
 
 describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
+  it.each([0, 180])("restores the mounted Inbox to %i when Settings gives back the shared main scroller", async (position) => {
+    function KeptInbox() {
+      const route = useRoute();
+      const state = useNeedsYou(null);
+      return (
+        <SharedNeedsContext.Provider value={{ project: null, inboxProject: null, state, setRequestId: vi.fn() }}>
+          <ShellHarness showInbox hiddenView={route.name === "settings"} />
+        </SharedNeedsContext.Provider>
+      );
+    }
+    render(<KeptInbox />);
+    const list = await screen.findByRole("list", { name: "Needs you" });
+    const main = screen.getByRole("main");
+    main.scrollTop = position;
+    act(() => { main.dispatchEvent(new Event("scroll")); });
+    const go = (hash: string) => act(() => {
+      window.location.hash = hash;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    go("#/settings/general");
+    expect(list).not.toBeVisible();
+    main.scrollTop = 95;
+    act(() => { main.dispatchEvent(new Event("scroll")); });
+    go("#/crew/inbox");
+    expect(list).toBeVisible();
+    expect(main.scrollTop).toBe(position);
+    expect(main.hasAttribute("data-inbox-scroll-restored")).toBe(position > 0);
+  });
+
   it("keeps a newer scroll when the return frame runs after opening a question thread", async () => {
     mock.reset("crew-inbox-question");
     const user = userEvent.setup();
