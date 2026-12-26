@@ -86,7 +86,7 @@ impl RunManager {
         self: &Arc<Self>,
         thread_id: &str,
         run_id: &str,
-        prompt: &str,
+        replay_prompt: Option<&str>,
     ) {
         let Ok(thread) = self.store.thread(thread_id) else {
             return;
@@ -237,9 +237,9 @@ impl RunManager {
                     RecoveryCode::ContextRejected,
                     &base,
                 );
-                if channel_bot {
-                    // Q4: channel bots pause on the channel path (run_ended owns the checkpoint);
-                    // never auto-continue or host-trigger outside channel tracking.
+                // Channel bots own their checkpoint. A file-bearing turn cannot be
+                // reconstructed by any of the text-only retry paths below.
+                let Some(prompt) = replay_prompt.filter(|_| !channel_bot) else {
                     self.note_skip_owner(
                         &thread,
                         &route,
@@ -248,7 +248,7 @@ impl RunManager {
                         RecoveryCode::ReplayUnsafe,
                     );
                     return;
-                }
+                };
                 let pause = |code| {
                     self.pause_rejection(&thread, &route, &generation, code, episode.as_deref())
                 };
