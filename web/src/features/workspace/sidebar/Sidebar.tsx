@@ -141,10 +141,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
 
   const { presets, groupingCatalog } = useSidebarCatalog(list, projectFolders, projectGrouping, projectGroupingOverrides);
 
-  const scoped = useMemo(() => {
-    const all = Object.values(threads);
-    return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
-  }, [threads, projectFilter]);
+  const scoped = useMemo(() => Object.values(threads), [threads]);
   const threadBots = useThreadBots(scoped, crewPreview);
   const focusedId = useBotSessionFocusedThreadId();
   const hasFocused = useWorkspace((state) => Boolean(focusedId && state.threads[focusedId]));
@@ -175,7 +172,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
 
-  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, threads)), [activeOnly, list, projectFilter, threads]);
+  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, scoped)), [activeOnly, list, projectFilter, scoped]);
 
   useSelectionDismiss(selection, setSelection);
 
