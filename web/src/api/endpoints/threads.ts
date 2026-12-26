@@ -2,6 +2,7 @@ import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./
 import { sha256Hex } from "./sha256.ts";
 import { serviceUrl } from "../origin.ts";
 import type { EditQueuedMessage } from "../../generated/EditQueuedMessage";
+import type { CrewThreadMode } from "../../generated/CrewThreadMode";
 import type { CreateBranch } from "../../generated/CreateBranch";
 import type { JjStatus } from "../../generated/JjStatus";
 import type { McpAppToolInfo } from "../../generated/McpAppToolInfo";
@@ -52,6 +53,11 @@ import type {
 
 const q = encodeURIComponent;
 
+type Admission = { key: string; mode?: "solo" | "team" };
+const admissionOptions = (admission?: Admission) => admission && {
+  headers: { "Idempotency-Key": admission.key, ...(admission.mode ? { "X-Orbyn-Expected-Mode": admission.mode } : {}) },
+};
+
 export const threadEndpoints = {
   /** An MCP App's tool call, after the person confirmed it in the host's dialog. */
   mcpAppToolCall: (threadId: string, renderId: string, name: string, args: Record<string, unknown>) =>
@@ -85,11 +91,11 @@ export const threadEndpoints = {
     request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context?render_id=${q(renderId)}&note_id=${q(noteId)}`),
   queue: (threadId: string, signal?: AbortSignal) =>
     request<QueuedMessage[]>("GET", `/api/threads/${q(threadId)}/queue`, undefined, signal),
-  enqueue: (threadId: string, prompt: string, attachmentIds: string[]) =>
+  enqueue: (threadId: string, prompt: string, attachmentIds: string[], admission?: Admission) =>
     request<QueuedMessage>("POST", `/api/threads/${q(threadId)}/queue`, {
       prompt,
       attachment_ids: attachmentIds,
-    }),
+    }, undefined, admissionOptions(admission)),
   jjStatus: (threadId: string, signal?: AbortSignal) =>
     request<JjStatus | null>("GET", `/api/threads/${q(threadId)}/jj`, undefined, signal),
   threadSetup: (threadId: string, signal?: AbortSignal) =>
@@ -169,6 +175,7 @@ export const threadEndpoints = {
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
     request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
+  removeAttachment: (id: string) => request<void>("DELETE", `/api/attachments/${q(id)}`),
   uploadAttachment: async (threadId: string, file: File): Promise<Attachment> => {
     let response: Response;
     try {
@@ -193,6 +200,9 @@ export const threadEndpoints = {
   attachmentSource: (id: string, source: AttachmentSource) =>
     request<void>("PUT", `/api/attachments/${q(id)}/source`, source),
 
+  projectThreadModes: (projectId: string, threadIds: readonly string[]) =>
+    request<Record<string, CrewThreadMode | null>>("GET",
+      `/api/projects/${q(projectId)}/thread-modes?ids=${threadIds.map(q).join(",")}`),
   threads: (projectId: string, signal?: AbortSignal) =>
     request<Thread[]>("GET", `/api/threads?project_id=${q(projectId)}`, undefined, signal, { share: true }),
   openInEditor: (threadId: string, body: { path: string; editor: string; line?: number; column?: number; repo_id?: string }) =>
@@ -212,12 +222,13 @@ export const threadEndpoints = {
     prompt: string,
     attachmentIds: string[] = [],
     turn: Pick<StartRun, "model" | "effort" | "permission_mode" | "options" | "purpose"> = {},
+    admission?: Admission,
   ) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/runs`, {
       prompt,
       ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
       ...turn,
-    }),
+    }, undefined, admissionOptions(admission)),
   searchMessages: (query: string, signal?: AbortSignal) =>
     request<MessageSearch>("GET", `/api/search/messages?q=${q(query)}&limit=20`, undefined, signal),
   cancelRun: (runId: string) => request<void>("POST", `/api/runs/${q(runId)}/cancel`),

@@ -92,7 +92,7 @@ it("quick-launcher-shortcut-failed (Settings): shows inline amber error without 
 });
 
 it("shows conflict diagnostics from state.shortcut_message when a requested shortcut conflicts", async () => {
-  const conflict = "Global shortcut ⌘⇧K is already used by Point & Chat — choose a new key in Settings. Previous shortcut remains active.";
+  const conflict = "Global shortcut ⌘⇧K is already used by Point and Chat — choose a new key in Settings. Previous shortcut remains active.";
   const { transport } = mockTransport({ platform: "macos", shortcut_registered: false, shortcut_message: conflict });
   const baseInvoke = transport.invoke;
   transport.invoke = async (command, args) => {

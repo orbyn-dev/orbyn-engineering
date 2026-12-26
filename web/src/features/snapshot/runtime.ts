@@ -1,13 +1,8 @@
-/**
- * The Snap Shot runtime: reads the shell's state once, keeps the eight settings in the shell on every change, follows the
- * seven events, and runs one capture at a time. The PNG lives in this module's memory until the composer uploads it; no bytes
- * reach storage, a toast or a log. The page starts a capture only from `captureFromPerson` (the button) or the shell's
- * `snapshot://requested` event (the shortcut), and the result is always a draft the person sends.
- */
+/** One capture at a time. Keep pixels and optional text local until explicit Send. */
 import { create } from "zustand";
 import { navigate } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
-import { readSnapShotGate, type SnapShotClient } from "./shell";
+import { readSnapShotGate, snapshotTransport, type SnapShotClient } from "./shell";
 import {
   EXCLUDED_TEXT,
   withoutAccessibleText,
@@ -22,8 +17,11 @@ import {
   type SnapShotSetupAction,
   type SnapShotState,
   type SnapShotTarget,
+  type SnapShotTake,
 } from "./types";
 
+// Give the native 120-second interactive picker time to publish its terminal event.
+const PICKER_EVENT_TIMEOUT_MS = 125_000;
 const FLASH_MS = 120;
 const TOAST_MS = 6000;
 const MAX_BUFFERED_EVENT_IDS = 16;
@@ -51,6 +49,8 @@ interface SnapshotRuntimeState {
   refreshState(): Promise<void>;
   configureNow(): Promise<void>;
   registerTarget(target: SnapShotTarget | null): () => void;
+  registerPointChat(callback: () => void): () => void;
+  pickForPointChat(): Promise<SnapShotDraft | null>;
   captureFromPerson(): Promise<void>;
   discard(id: string): Promise<void>;
   receiveEvent(event: SnapShotEventName, payload?: unknown): void;
@@ -77,6 +77,8 @@ let textGeneration = 0;
 let testTextConsent: number | null = null;
 const currentTextConsent = () => useUi.getState().snapshotIncludeAccessibility ? textGeneration : null;
 let captureInFlight = false;
+let pointChat: (() => void) | null = null;
+let picker: { id: string; finish(event: SnapShotEventName, reason: unknown): void } | null = null;
 let stateSeq = 0;
 
 let discardedIds = new Set<string>();
@@ -174,18 +176,12 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       const gate = await readSnapShotGate();
       if (!gate) {
         set({ status: "hidden" });
+        const stop = await snapshotTransport()?.listen("snapshot://requested", () => {
+          get().receiveEvent("snapshot://requested");
+        }).catch(() => undefined);
+        if (stop) unlisten.push(stop);
         return;
       }
-      set({ status: "ready", client: gate.client, state: gate.state });
-      const stops: (() => void)[] = [];
-      for (const event of SNAPSHOT_EVENTS) {
-        try {
-          stops.push(await gate.client.on(event, (payload) => get().receiveEvent(event, payload)));
-        } catch {
-          // A shell that cannot carry events still answers the commands; the shortcut path is simply absent.
-        }
-      }
-      unlisten = stops;
       unsubscribePrefs = useUi.subscribe((state, previous) => {
         if (previous.snapshotIncludeAccessibility && !state.snapshotIncludeAccessibility) {
           textGeneration++;
@@ -197,6 +193,16 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
         sent = next;
         void get().configureNow();
       });
+      set({ status: "ready", client: gate.client, state: gate.state });
+      const stops: (() => void)[] = [];
+      for (const event of SNAPSHOT_EVENTS) {
+        try {
+          stops.push(await gate.client.on(event, (payload) => get().receiveEvent(event, payload)));
+        } catch {
+          // A shell that cannot carry events still answers the commands; the shortcut path is simply absent.
+        }
+      }
+      unlisten = stops;
       sent = serialized();
       await get().configureNow();
       // Only auto-open setup on boot when the user explicitly opted into Accessibility text that is not yet granted.
@@ -229,6 +235,66 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       set({ target: null });
       if (current.capture?.target === target) void get().discard(current.capture.id);
     };
+  },
+
+  registerPointChat(callback) {
+    pointChat = callback;
+    return () => {
+      if (pointChat === callback) pointChat = null;
+    };
+  },
+
+  async pickForPointChat() {
+    const { status, client, capture } = get();
+    if (!client || status !== "ready") throw new Error("Point and Chat requires the Orbyn desktop app.");
+    if (capture || testId !== null || captureInFlight) throw new Error("Finish the current selection first.");
+    const textConsent = currentTextConsent();
+    captureInFlight = true;
+    try {
+      const state = await client.state().catch(() => null);
+      if (!state?.supported) throw new Error("Point and Chat is unavailable on this device.");
+      if (!state.enabled || !useUi.getState().snapshotEnabled) throw new Error("Enable Point and Chat in Plugins.");
+      if (state.platform === "macos" && !state.permissions.screen_recording) {
+        throw new Error("Allow Screen Recording in System Settings.");
+      }
+      const result = await client.capture().catch(() => null);
+      if (!result) throw new Error("Could not start the selection. Try again.");
+      const { id } = result;
+      const ready = await new Promise<boolean>((resolve, reject) => {
+        const deadline = setTimeout(() => {
+          picker = null;
+          void get().discard(id);
+          reject(new Error("The selection timed out. Try again."));
+        }, PICKER_EVENT_TIMEOUT_MS);
+        picker = {
+          id,
+          finish(event, reason) {
+            if (event === "snapshot://started") return;
+            clearTimeout(deadline);
+            picker = null;
+            settleBufferedEvents(id);
+            if (event === "snapshot://ready") resolve(true);
+            else if (event === "snapshot://cancelled") resolve(false);
+            else if (event === "snapshot://excluded") reject(new Error(EXCLUDED_TEXT));
+            else if (reason === "permission") reject(new Error("Allow Screen Recording in System Settings."));
+            else if (typeof reason === "string" && Object.hasOwn(FAILURE_COPY, reason)) {
+              const copy = FAILURE_COPY[reason as SnapShotFailureReason];
+              reject(new Error(`${copy.title}. ${copy.body}`));
+            } else reject(new Error("Could not capture the selection. Try again."));
+          },
+        };
+        for (const held of takeBufferedEvents(id)) get().receiveEvent(held.event, held.payload);
+      });
+      if (!ready) return null;
+      try {
+        return draftFromTake(id, await client.take(id), textConsent);
+      } catch {
+        await client.discard(id).catch(() => undefined);
+        throw new Error("Could not read the selection. Try again.");
+      }
+    } finally {
+      captureInFlight = false;
+    }
   },
 
   async captureFromPerson() {
@@ -279,11 +345,29 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     }
     const runtime = get();
     if (event === "snapshot://requested") {
-      void runtime.captureFromPerson();
+      const enabled = runtime.status === "ready" && runtime.state?.enabled && useUi.getState().snapshotEnabled;
+      if (enabled && pointChat) pointChat();
+      else if (enabled && runtime.target) void runtime.captureFromPerson();
+      else {
+        void snapshotTransport()?.invoke("menubar_action", { action: { type: "open_orbyn" } }).catch(() => undefined);
+        if (enabled) {
+          toast("Open a chat to use Point and Chat.", "done", {
+            label: "Set up Point and Chat…", run: () => get().openSetup(),
+          });
+        } else {
+          toast("Point and Chat is unavailable. Check your plugin settings.", "failed", {
+            label: "Open Point and Chat", run: () => navigate({ name: "plugins", plugin: "snap_shot" }),
+          });
+        }
+      }
       return;
     }
     if (event === "snapshot://state_changed") {
       void runtime.refreshState();
+      return;
+    }
+    if (picker && picker.id === id) {
+      picker.finish(event, data.reason);
       return;
     }
     const current = runtime.capture;
@@ -376,8 +460,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     if (testId !== null || captureInFlight) return;
     const previous = get().testDraft;
     if (previous) void get().discard(previous.captureId);
-    testTextConsent = currentTextConsent();
     const generation = ++testGeneration;
+    testTextConsent = currentTextConsent();
     testId = undefined;
     set({ testCaptureWorked: false, testDraft: null });
     try {
@@ -418,6 +502,13 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 }));
 
+function draftFromTake(id: string, take: SnapShotTake, consent: number | null): SnapShotDraft {
+  const file = fileOfTake(take);
+  const source = consent !== null && consent === currentTextConsent() ? take.source : withoutAccessibleText(take.source);
+  return { captureId: id, name: take.name, file, source, preview: URL.createObjectURL(file),
+    ...(take.selection && { selection: take.selection }) };
+}
+
 /** Runs one ready capture through take and into the target. */
 async function takeAndDeliver(id: string, target: SnapShotTarget | null, generation: number | null, textConsent: number | null) {
   const wasTest = generation !== null;
@@ -439,30 +530,22 @@ async function takeAndDeliver(id: string, target: SnapShotTarget | null, generat
     await useSnapshot.getState().discard(id);
     return;
   }
-  let file: File;
+  let draft: SnapShotDraft;
   try {
-    file = fileOfTake(take);
+    draft = draftFromTake(id, take, textConsent);
   } catch {
     if (!wasTest) useSnapshot.setState({ capture: null });
     target?.phase(null);
     failureToast("capture_error");
     return;
   }
-  const preview = URL.createObjectURL(file);
-  const draft: SnapShotDraft = {
-    captureId: id,
-    file,
-    name: take.name,
-    preview,
-    source: textConsent !== null && textConsent === currentTextConsent() ? take.source : withoutAccessibleText(take.source),
-  };
   if (wasTest) useSnapshot.setState({ testCaptureWorked: true });
   else useSnapshot.setState({ capture: null });
   target?.phase(null);
   flash();
   if (target) await deliver(draft, target);
   else if (wasTest) useSnapshot.setState({ testDraft: draft });
-  else URL.revokeObjectURL(preview);
+  else URL.revokeObjectURL(draft.preview);
 }
 
 async function deliver(draft: SnapShotDraft, destination: SnapShotTarget) {
@@ -498,6 +581,8 @@ export function resetSnapshotRuntimeForTests(): void {
   sent = "";
   testId = null;
   captureInFlight = false;
+  pointChat = null;
+  picker = null;
   stateSeq = 0;
   testGeneration++;
   discardedIds = new Set<string>();

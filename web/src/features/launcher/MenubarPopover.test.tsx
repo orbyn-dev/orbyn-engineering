@@ -313,3 +313,11 @@ it("triggers Settings… action via callback or open_settings_quick_launcher com
     expect(invoke).toHaveBeenCalledWith("menubar_action", { action: { type: "open_settings_quick_launcher" } }),
   );
 });
+
+it("offers Point and Chat on macOS even without a registered shortcut", async () => {
+  const runAction = vi.fn().mockResolvedValue(undefined);
+  useQuickLauncher.setState({ runAction });
+  render(<MenubarPopover platform="macos" shortcutRegistered={false} usageText="Free" now={NOW} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Point and Chat" }));
+  expect(runAction).toHaveBeenCalledWith({ type: "point_and_chat" });
+});

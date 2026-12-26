@@ -1,3 +1,4 @@
+import { mockSmartDraft } from "./smart/smartFixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -47,6 +48,7 @@ describe("Voice shell & composer integration", () => {
   });
 
   afterEach(() => {
+    localStorage.removeItem("orbyn.voice.smart.v1." + thread.project_id);
     cleanup();
     useDictationStore.getState().reset();
     useVoiceStore.getState().reset();
@@ -201,6 +203,27 @@ describe("Voice shell & composer integration", () => {
       hotkey("toggle");
     });
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it("refines a real chat draft without sending and restores the original", async () => {
+    const refine = mockSmartDraft(thread.project_id);
+    const send = vi.spyOn(api, "startRun");
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "smart", listening: true, engine: "os_native", ready: true,
+    });
+    vi.spyOn(api, "voiceStop").mockResolvedValue({
+      session_id: "smart", stopped: true, last_transcript: "um check login",
+    });
+    render(<Composer thread={thread} engine={null} showContext />);
+    await act(async () => { useDictationStore.getState().startDictation(thread.id); });
+    fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+    fireEvent.click(await screen.findByText("Compare"));
+    expect(screen.getByRole("textbox")).toHaveValue("Check login.");
+    fireEvent.click(screen.getByText("Undo correction"));
+    expect(screen.getByRole("textbox")).toHaveValue("um check login");
+    expect(refine).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("keeps push-to-talk press and release from sending or stopping a composer draft", async () => {

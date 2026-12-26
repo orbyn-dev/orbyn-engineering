@@ -96,6 +96,7 @@ pub enum MenubarAction {
     },
     OpenOrbyn,
     OpenQuickLauncher,
+    PointAndChat,
     OpenSettingsQuickLauncher,
     NewThread {
         project_id: Option<String>,
@@ -548,14 +549,10 @@ fn validate_action(action: &MenubarAction) -> Result<(), &'static str> {
     match action {
         MenubarAction::FocusThread { thread_id } if !valid_id(thread_id) => Err(INVALID_ACTION),
         MenubarAction::NewThread { project_id, draft } => {
-            if let Some(pid) = project_id
-                && !valid_id(pid)
-            {
-                return Err(INVALID_ACTION);
-            }
-            if draft
-                .as_ref()
-                .is_some_and(|text| text.chars().count() > MAX_DRAFT_CHARS)
+            if project_id.as_ref().is_some_and(|pid| !valid_id(pid))
+                || draft
+                    .as_ref()
+                    .is_some_and(|text| text.chars().count() > MAX_DRAFT_CHARS)
             {
                 return Err(INVALID_ACTION);
             }
@@ -587,9 +584,12 @@ pub fn menubar_action(
             hide_overlays(&app);
             crate::reveal(&app);
         }
-        MenubarAction::OpenQuickLauncher => {
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || open_quick_launcher(&handle));
+        MenubarAction::OpenQuickLauncher => return quick_launcher_open(app, window),
+        MenubarAction::PointAndChat => {
+            // Leave the target app visible. Revealing Orbyn here would cover the selection.
+            hide_overlays(&app);
+            app.emit_to("main", "snapshot://requested", json!({}))
+                .map_err(|_| UNAVAILABLE)?;
         }
         MenubarAction::OpenSettingsQuickLauncher => {
             hide_overlays(&app);

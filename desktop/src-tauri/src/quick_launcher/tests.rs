@@ -461,7 +461,7 @@ fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_wit
     assert_eq!(reg.shortcut, Some(sc_a));
     assert!(reg.message.is_none());
 
-    // Claiming Point & Chat's default (Alt+Space) causes conflict if Quick Launcher requests it, while A stays live.
+    // Claiming Point and Chat's default (Alt+Space) causes conflict if Quick Launcher requests it, while A stays live.
     coord
         .try_claim(
             ShortcutOwner::PointAndChat,
@@ -479,6 +479,6 @@ fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_wit
     assert_eq!(reg.shortcut, Some(sc_a));
     assert!(!reg.registered);
     let msg = reg.message.as_deref().expect("conflict banner message");
-    assert!(msg.contains("Point & Chat"));
+    assert!(msg.contains("Point and Chat"));
     assert!(msg.contains("Previous shortcut remains active."));
 }

@@ -1,8 +1,8 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
-import { useLiveVoiceCallStore } from "../../voice";
+import { requireChiefChat, useLiveVoiceCallStore } from "../../voice";
 import { PluginsPage } from "../PluginsPage";
 import { resetPluginsStore, usePluginsStore } from "../state/pluginsStore";
 
@@ -50,6 +50,23 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(screen.getByRole("button", { name: "Preview Sage" })).toBeVisible();
   });
 
+  it("uses local audio and hides both legacy model controls for Voice Agent", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="streaming_voice" />);
+    try {
+      await user.click(await screen.findByRole("button", { name: "Voice routing mode" }));
+      await user.click(screen.getByRole("option", { name: /Voice Agent/ }));
+      await waitFor(() => expect(usePluginsStore.getState().overview?.voice).toMatchObject({
+        routing_mode: "chief_chat", live_provider: "local_hybrid",
+      }));
+      expect(screen.queryByRole("button", { name: "Live provider" })).toBeNull();
+      expect(screen.queryByLabelText("Fast companion model")).toBeNull();
+      expect(screen.getByText(/Voice Agent uses the model selected/)).toBeVisible();
+    } finally {
+      requireChiefChat(false);
+    }
+  });
+
   it("saves voice routing mode and optional fast companion model override (and clears when blank)", async () => {
     const user = userEvent.setup();
     render(<PluginsPage plugin="streaming_voice" />);
@@ -89,6 +106,29 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     await waitFor(() =>
       expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined(),
     );
+  });
+
+  it("requires an enabled service advertising Smart Dictation, independent of microphone readiness", async () => {
+    render(<PluginsPage plugin="streaming_voice" />);
+    await screen.findByRole("heading", { name: "Streaming Voice" });
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+    const overview = usePluginsStore.getState().overview!;
+    const status = { ready: false, engine: "os_native" as const, model_installed: false, listening: false };
+    const update = (enabled: boolean, capabilities?: string[]) => {
+      act(() => usePluginsStore.setState({
+        overview: { ...overview, voice: { ...overview.voice, enabled } },
+        voiceStatus: { ...status, capabilities },
+      }));
+    };
+    const section = () => screen.queryByRole("region", { name: "Smart Dictation" });
+    update(true);
+    expect(section()).toBeNull();
+    update(true, ["chief_chat"]);
+    expect(section()).toBeNull();
+    update(true, ["smart_dictation"]);
+    expect(section()).toBeVisible();
+    update(false, ["smart_dictation"]);
+    expect(section()).toBeNull();
   });
 
   it("shows honest Local · Unavailable when enabled without a ready recognizer and Local · Ready only when ready", async () => {

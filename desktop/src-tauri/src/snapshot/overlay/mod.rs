@@ -3,10 +3,12 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod compositor;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
-mod macos_windows;
+pub(crate) mod macos_windows;
+pub(crate) mod region;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -111,6 +113,7 @@ pub struct WindowCandidate {
     pub title: String,
     pub bounds: Rect,
     pub alpha: f64,
+    pub dock_surface: bool,
 }
 
 /// Final outcome produced by the interactive Point & Chat selection overlay.
@@ -122,14 +125,19 @@ pub enum SelectionOutcome {
         width: f64,
         height: f64,
         monitor_scale: f64,
+        pinned: Vec<WindowCandidate>,
     },
-    Window {
-        window_id: u32,
-        app_id: String,
-        app_name: String,
-        title: String,
+    Window(WindowCandidate, bool),
+    Element {
+        toggle: bool,
+        window: WindowCandidate,
+        point: Point,
         rect: Rect,
     },
+    Excluded {
+        app_name: String,
+    },
+    UnverifiedRegion,
     Cancelled,
 }
 
@@ -153,7 +161,7 @@ pub fn recv_outcome_with_stop(
     }
 }
 
-/// Normalizes a drag from `start` to `current`. Drags `< 8pt` return `None` (treated as Click).
+/// A marquee needs both edges to reach the threshold. A missing marquee alone does not imply a click.
 pub fn normalize_marquee(start: Point, current: Point) -> Option<Rect> {
     if !start.is_finite() || !current.is_finite() {
         return None;
@@ -163,30 +171,8 @@ pub fn normalize_marquee(start: Point, current: Point) -> Option<Rect> {
         .then(|| Rect::new(start.x.min(current.x), start.y.min(current.y), w, h))
 }
 
-/// Picks the topmost selectable window containing `cursor_cg` from front-to-back `candidates`,
-/// skipping Orbyn's own PID, layer != 0, tiny/invisible chrome, and protected/excluded apps.
-pub fn pick_hovered_window<'a>(
-    cursor_cg: Point,
-    candidates: &'a [WindowCandidate],
-    self_pid: i32,
-    excluded_apps: &[String],
-) -> Option<&'a WindowCandidate> {
-    if !cursor_cg.is_finite() {
-        return None;
-    }
-    candidates.iter().find(|w| {
-        w.window_id != 0
-            && w.owner_pid != self_pid
-            && w.layer == 0
-            && w.alpha.is_finite()
-            && w.alpha >= MIN_WINDOW_ALPHA
-            && w.bounds.is_valid()
-            && w.bounds.width >= MIN_WINDOW_DIM_PT
-            && w.bounds.height >= MIN_WINDOW_DIM_PT
-            && !orbyn_contracts::is_protected_app(&w.app_id, &w.app_name, excluded_apps)
-            && w.bounds.contains(cursor_cg)
-    })
-}
+mod safety;
+pub use safety::{pick_hovered_window, protected_overlap};
 
 pub fn appkit_point_to_cg(p: Point, primary_h: f64) -> Point {
     Point::new(p.x, primary_h - p.y)
@@ -323,8 +309,10 @@ pub fn format_dimensions_badge(w_pt: f64, h_pt: f64, scale: f64) -> String {
 
 pub fn format_hover_pill(app_name: Option<&str>) -> String {
     match app_name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(n) => format!("{n} · Click to capture · Drag to select region · Esc to cancel"),
-        None => "Click a window · Drag to select region · Esc to cancel".to_owned(),
+        Some(n) => {
+            format!("{n} · Click for Window · ⌥ Element · ⌘ Toggle · Drag for Area · Esc")
+        }
+        None => "Window · Hold ⌥ for Element · Drag for Area · Esc to cancel".to_owned(),
     }
 }
 
@@ -387,11 +375,12 @@ mod tests {
             title: name.into(),
             bounds: b,
             alpha: 1.0,
+            dock_surface: false,
         }
     }
 
     #[test]
-    fn normalize_marquee_and_pick_hovered_window_skip_orbyn_chrome_and_1password() {
+    fn normalize_marquee_and_pick_only_an_unobstructed_window() {
         let p = pt(100.0, 200.0);
         assert_eq!(normalize_marquee(p, p), None);
         assert_eq!(normalize_marquee(p, pt(107.9, 207.9)), None);
@@ -412,17 +401,10 @@ mod tests {
         }
 
         let (self_pid, full) = (4242, r(0.0, 0.0, 1440.0, 900.0));
-        let (box600, safari_r, tiny_r) = (
-            r(50.0, 50.0, 600.0, 500.0),
-            r(50.0, 50.0, 800.0, 600.0),
-            r(100.0, 100.0, 20.0, 20.0),
-        );
+        let (box600, safari_r) = (r(50.0, 50.0, 600.0, 500.0), r(50.0, 50.0, 800.0, 600.0));
         let mut ghost = win(5, 200, 0, "com.example.ghost", "Ghost", full);
         ghost.alpha = 0.0;
         let list = vec![
-            win(1, self_pid, 0, "com.orbyn.desktop", "Orbyn", full),
-            win(2, 100, 25, "com.apple.controlcenter", "Control", full),
-            win(3, 101, 0, "com.example.tiny", "Tiny", tiny_r),
             ghost,
             win(6, 300, 0, "com.1password.1password", "1Password", box600),
             win(7, 301, 0, "com.example.secret", "SecretVault", box600),
@@ -431,7 +413,8 @@ mod tests {
         ];
         let excl = vec!["com.example.secret".to_owned()];
         let pick = |x, y| pick_hovered_window(pt(x, y), &list, self_pid, &excl).unwrap();
-        assert_eq!(pick(110.0, 110.0).window_id, 8);
+        assert!(pick_hovered_window(pt(110., 110.), &list, self_pid, &excl).is_none());
+        assert_eq!(pick(700., 110.).window_id, 8);
         assert_eq!(pick(1100.0, 700.0).window_id, 9);
         let bg = vec![
             win(10, 401, 0, "com.apple.Notes", "Notes", full),
@@ -443,6 +426,50 @@ mod tests {
                 .window_id,
             10
         );
+    }
+
+    #[test]
+    fn protected_popover_blocks_click_and_area_but_not_adjacent_pixels() {
+        let popup = r(-30., 10., 12., 12.);
+        let list = [
+            win(1, 11, 7, "secret", "Popover", popup),
+            win(2, 22, 0, "editor", "Editor", r(-200., 0., 500., 400.)),
+        ];
+        let excluded = vec!["secret".to_owned()];
+        assert!(pick_hovered_window(pt(-20., 15.), &list, 99, &excluded).is_none());
+        assert_eq!(
+            protected_overlap(r(-19., 20., 20., 20.), &list, 99, &excluded),
+            Some(SelectionOutcome::Excluded {
+                app_name: "Popover".into()
+            })
+        );
+        assert!(protected_overlap(r(-18., 20., 20., 20.), &list, 99, &excluded).is_none());
+        assert!(protected_overlap(popup, &list, 11, &excluded).is_none());
+        assert_eq!(
+            pick_hovered_window(pt(-20., 15.), &list, 11, &excluded),
+            None
+        );
+    }
+
+    #[test]
+    fn capture_requires_the_same_window_owner_bundle_and_frame() {
+        let frame = r(-340., 20., 300., 400.);
+        let w = win(10, 20, 0, "editor", "Editor", frame);
+        assert!(w.matches_live(10, 20, "editor", frame));
+        assert!(!w.matches_live(11, 20, "editor", frame));
+        assert!(!w.matches_live(10, 21, "editor", frame));
+        assert!(!w.matches_live(10, 20, "other", frame));
+        assert!(!w.matches_live(10, 20, "", frame));
+        assert!(!w.matches_live(10, 20, "editor", Rect { x: -339., ..frame }));
+        assert!(!w.matches_live(
+            10,
+            20,
+            "editor",
+            Rect {
+                width: 301.,
+                ..frame
+            }
+        ));
     }
 
     #[test]
@@ -496,7 +523,7 @@ mod tests {
             Some((2000, 1200))
         );
         assert_eq!(format_dimensions_badge(480.0, 320.0, 2.0), "960 × 640");
-        assert!(format_hover_pill(Some("Safari")).starts_with("Safari · Click to capture"));
+        assert!(format_hover_pill(Some("Safari")).starts_with("Safari · Click for Window"));
 
         let (p1, m1) =
             diagnose_capture_error("SCShareableContent", "declined (-3801)", false, true);
@@ -515,19 +542,24 @@ mod tests {
             width: 300.0,
             height: 200.0,
             monitor_scale: 2.0,
+            pinned: vec![],
         };
         tx.send(region.clone()).unwrap();
         assert_eq!(
             recv_outcome_with_stop(&rx, &stop, Duration::from_millis(5), || {}),
             region
         );
-        let win = SelectionOutcome::Window {
-            window_id: 7,
-            app_id: "com.apple.Safari".into(),
-            app_name: "Safari".into(),
-            title: "Docs".into(),
-            rect: r(0.0, 0.0, 800.0, 600.0),
-        };
+        let win = SelectionOutcome::Window(
+            win(
+                7,
+                401,
+                0,
+                "com.apple.Safari",
+                "Safari",
+                r(0., 0., 800., 600.),
+            ),
+            false,
+        );
         tx.send(win.clone()).unwrap();
         assert_eq!(
             recv_outcome_with_stop(&rx, &stop, Duration::from_millis(5), || {}),

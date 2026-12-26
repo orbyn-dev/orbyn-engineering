@@ -38,3 +38,5 @@ export {
   rememberInitialThreadMode,
   type ChannelRouteOutcome,
 } from "./crew/useComposerCrew";
+export { postDirectBotMessage } from "./crew/session/sessionViewApi";
+export { getDirectAttachmentCapabilities } from "./crew/direct/attachments/directAttachmentApi";

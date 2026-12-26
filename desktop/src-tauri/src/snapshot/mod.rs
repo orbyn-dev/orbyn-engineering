@@ -13,6 +13,7 @@ mod flow;
 mod macos;
 mod overlay;
 mod pending;
+mod selection;
 pub(crate) mod settings;
 mod setup;
 pub(crate) mod shortcut;
@@ -263,6 +264,7 @@ impl SnapShot {
             Ok(mut stored) => *stored = settings,
             Err(_) => return Err("unavailable"),
         }
+        crate::menu::sync_point_and_chat(app);
         self.apply_shortcut(app);
         if let Some(ql) = app.try_state::<crate::quick_launcher::QuickLauncher>() {
             ql.retry_if_unregistered(app);

@@ -1,0 +1,57 @@
+import { useState } from "react";
+import { api } from "../../../api/client";
+import { useAsync } from "../../../lib/useAsync";
+import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
+import { navigate } from "../../../product/state/route";
+import { useDictationStore } from "../state/dictationStore";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
+
+async function listChiefChats(projectId: string, signal: AbortSignal) {
+  const { getProjectCrewProfile } = await import("../../crew");
+  const [projects, profile] = await Promise.all([api.projects(signal), getProjectCrewProfile(projectId, signal)]);
+  if (!projects.some(p => p.id === projectId && p.trusted) || profile.state !== "ready") return [];
+  const candidates = (await api.threads(projectId, signal)).filter(t =>
+    t.project_id === projectId && !t.project_removed && !t.scratch && !t.lifecycle?.archived_at &&
+    (!t.lifecycle?.relation || t.lifecycle.relation === "fork") && isOrbynHarnessEngine(t.engine));
+  const choices = [];
+  for (let index = 0; index < candidates.length; index += 64) {
+    if (signal.aborted) return [];
+    const batch = candidates.slice(index, index + 64);
+    const modes = await api.projectThreadModes(projectId, batch.map(t => t.id));
+    choices.push(...batch.filter(t => modes[t.id] === "team"));
+  }
+  return choices;
+}
+
+export function ChiefChatChooser({ projectId, threadId }: { projectId: string; threadId: string }) {
+  const [choosing, setChoosing] = useState(false);
+  const chats = useAsync("voice-chief-chats:" + projectId, signal => listChiefChats(projectId, signal),
+    { fresh: true, enabled: choosing });
+  const stop = useLiveVoiceCallStore(s => s.stopCall);
+  return (
+    <section className="lvo-overlay" role="region" aria-label="Choose a Chief of Staff chat">
+      <strong>Choose a Chief of Staff chat</strong>
+      {choosing ? <>
+        {chats.error ? <p role="alert">Couldn’t load Chief chats.</p> :
+          !chats.data ? <p role="status">Loading chats…</p> :
+          !chats.data.length ? <p role="status">No supported Chief chats in this project.</p> :
+          <div className="lvo-captions lvo-chief-choices">{chats.data.map(chat =>
+            <button key={chat.id} className="lvo-btn" type="button" onClick={() => {
+              void useLiveVoiceCallStore.getState().pauseChief();
+              navigate({ name: "thread", id: chat.id });
+            }}>{chat.title} (Team)</button>)}</div>}
+        <button type="button" className="lvo-btn" onClick={() => setChoosing(false)}>Cancel</button>
+      </> : <>
+        <p>This chat has no Chief of Staff. You can still dictate a draft here.</p>
+        <div className="lvo-controls">
+          <button className="lvo-btn" type="button" onClick={() => {
+            void stop();
+            useDictationStore.getState().startDictation(threadId);
+          }}>Use dictation</button>
+          <button type="button" className="lvo-btn lvo-btn-primary" onClick={() => setChoosing(true)}>Choose chat</button>
+          <button type="button" className="lvo-btn" onClick={() => void stop()}>End call</button>
+        </div>
+      </>}
+    </section>
+  );
+}
