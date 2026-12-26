@@ -52,6 +52,7 @@ let inFlightStartToken = 0;
 let inFlightStopPromise: Promise<boolean> | null = null;
 let inFlightStopToken = 0;
 let stopAwaitingStart = false;
+let pausing = false;
 let pendingOrphanStop = false;
 
 function clearStreamReconnectTimer(): void {
@@ -210,7 +211,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async startListening(threadId, opts) {
       const current = get();
-      if (!current.voiceEnabled) return false;
+      if (!current.voiceEnabled || pausing) return false;
       if (!canSendPersonKey()) {
         set({
           phase: "idle",
@@ -316,6 +317,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const draft = !before.autoDeliver && !shouldSend && !opts?.cancel ? opts?.onDraftFinal : undefined;
       const shouldCancel = !draft && (opts?.cancel === true || !shouldSend);
 
+      pausing = opts?.pause === true;
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
         try {
@@ -340,6 +342,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             ? await stopVoiceSession({ cancel: shouldCancel })
             : { stopped: false, session_id: null, last_transcript: null };
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
+
+          if (pausing) {
+            set({
+              phase: "idle", paused: true, vadActive: false, error: null,
+              activeSessionId: null, sessionContinuous: false,
+            });
+            return true;
+          }
 
           const latest = get();
           const transcript = extractStopTranscript(stopped, latest, before);
@@ -419,21 +429,21 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           return true;
         } catch (failure: unknown) {
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
-          set({
-            phase: "idle",
-            vadActive: false,
-            activeSessionId: null, sessionContinuous: false,
-            error: toVoiceErrorMessage(failure),
-          });
+          // A failed stop is not evidence that capture ended. Keep its owner for retry.
+          set({ error: toVoiceErrorMessage(failure) });
           return false;
-        } finally {
-          if (inFlightStopToken === stopToken) {
-            inFlightStopPromise = null;
-          }
         }
       })();
+      // Even an idle stop can complete synchronously. Register it before cleanup.
       inFlightStopPromise = stopTask;
-      return stopTask;
+      try {
+        return await stopTask;
+      } finally {
+        if (inFlightStopToken === stopToken) {
+          pausing = false;
+          inFlightStopPromise = null;
+        }
+      }
     },
 
     async toggleRecording(threadId) {
@@ -455,62 +465,29 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     async pause() {
-      const rSeq = resetSeq;
-      const myStartSeq = ++startSeq;
-      let needsDaemonStop = true;
-      if (inFlightStartPromise) {
-        stopAwaitingStart = true;
-        pendingOrphanStop = false;
-        try {
-          await inFlightStartPromise.catch(() => undefined);
-        } finally {
-          stopAwaitingStart = false;
-        }
-        if (rSeq !== resetSeq) return;
-        needsDaemonStop = pendingOrphanStop || get().activeSessionId !== null;
-        pendingOrphanStop = false;
-      }
-      if (myStartSeq !== startSeq || !get().voiceEnabled) {
-        if (needsDaemonStop) {
-          await stopVoiceSession({ cancel: true }).catch(() => undefined);
-        }
-        return;
-      }
-      set({
-        phase: "idle",
-        paused: true,
-        vadActive: false,
-        activeSessionId: null, sessionContinuous: false,
-      });
-      if (!needsDaemonStop) return;
-      try {
-        await stopVoiceSession({ cancel: true });
-      } catch (failure: unknown) {
-        if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return;
-        set({ error: toVoiceErrorMessage(failure) });
-      }
+      await get().stopListening({ cancel: true, pause: true });
     },
 
     async closePill() {
       const rSeq = resetSeq;
-      startSeq += 1;
+      if (!inFlightStopPromise) startSeq += 1;
       const s = get();
       const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
         ? s.stopListening({ send: false, cancel: true }) : null;
       const myStartSeq = startSeq;
-      if (stop) await stop;
+      if (stop && !(await stop)) return;
       if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 
     async dismissTray() {
       const rSeq = resetSeq;
-      startSeq += 1;
+      if (!inFlightStopPromise) startSeq += 1;
       const s = get();
       const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
         ? s.stopListening({ send: false, cancel: true }) : null;
       const myStartSeq = startSeq;
-      if (stop) await stop;
+      if (stop && !(await stop)) return;
       if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
@@ -543,6 +520,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     isTtsSuppressed() { return useLiveVoiceUiStore.getState().speakerMuted; },
 
     handleTranscriptEvent(event) {
+      // Pause cancels the turn. A late final must neither deliver it nor unlock Resume.
+      if (pausing) return;
       const prev = get();
       // Until Start acknowledges ownership, a native final may belong to the previous draft.
       if (earlyFinals && !prev.activeSessionId) {
@@ -570,6 +549,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     handleStatusEvent(status) {
+      // A status snapshot may predate a pending start or stop. Only its acknowledgement
+      // can settle that transition.
+      if (inFlightStartPromise || inFlightStopPromise) return;
       const muted = useLiveVoiceUiStore.getState().speakerMuted;
       if (muted && get().phase === "speaking") void stopVoiceTts();
       set((state) => {
@@ -589,6 +571,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       inFlightStartToken += 1;
       inFlightStopPromise = null;
       inFlightStopToken += 1;
+      pausing = false;
       stopAwaitingStart = false;
       pendingOrphanStop = false;
       resetVoiceBridgeState();

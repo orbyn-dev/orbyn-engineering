@@ -44,6 +44,7 @@ export interface VoiceState {
   stopListening(opts?: {
     send?: boolean;
     cancel?: boolean;
+    pause?: boolean;
     onDraftFinal?: (text: string) => void;
     onTranscriptFinal?: TranscriptFinalCallback;
   }): Promise<boolean>;
