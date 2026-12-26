@@ -91,18 +91,27 @@ async fn list_queue(
 async fn enqueue(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     ApiJson(body): ApiJson<EnqueueMessage>,
 ) -> ApiResult<impl IntoResponse> {
+    let attempt = super::runs::send_attempt(&headers, "queue", &body)?;
+    if let Some(key) = &attempt
+        && let Some(message) = state.core.runs.replay_queue(&id, key, &body.prompt)?
+    {
+        return Ok((StatusCode::CREATED, Json(message)));
+    }
     let wanted = ModelSelection {
         model: body.model,
         effort: body.effort,
         options: body.options,
     };
     state.core.check_turn(&id, &wanted).await?;
-    let message = state
-        .core
-        .runs
-        .enqueue_with(&id, &body.prompt, &body.attachment_ids, &wanted)?;
+    let runs = &state.core.runs;
+    let message = if let Some(key) = &attempt {
+        runs.enqueue_once(&id, &body.prompt, &body.attachment_ids, &wanted, key)?
+    } else {
+        runs.enqueue_with(&id, &body.prompt, &body.attachment_ids, &wanted)?
+    };
     Ok((StatusCode::CREATED, Json(message)))
 }
 
