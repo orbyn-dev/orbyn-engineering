@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
@@ -109,6 +109,34 @@ pub(super) async fn voice_tts_stop(
     })))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChiefModelQuery {
+    thread_id: String,
+}
+
+pub(super) async fn chief_model(
+    State(state): State<AppState>,
+    Query(query): Query<ChiefModelQuery>,
+) -> ApiResult<impl IntoResponse> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Use the local voice service.",
+        ));
+    }
+    let selection =
+        tokio::task::spawn_blocking(move || state.core.voice_chief_model(&query.thread_id))
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| CoreError::Invalid("Chief chat model unavailable.".into()))?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(selection),
+    ))
+}
+
 pub(super) async fn voice_live_status(
     State(state): State<AppState>,
 ) -> ApiResult<impl IntoResponse> {
@@ -126,6 +154,23 @@ pub(super) async fn voice_live_start(
             CoreError::Invalid(format!("Invalid live talker start request: {err}"))
         })?
     };
+    if req.call_id.is_some()
+        || req.expected_routing_mode == Some(orbyn_contracts::VoiceRoutingMode::ChiefChat)
+    {
+        return Err(
+            CoreError::Invalid("Use the guarded Voice Agent start endpoint.".into()).into(),
+        );
+    }
+    Ok(Json(state.core.start_live_talker(req).await?))
+}
+
+pub(super) async fn voice_live_start_session(
+    State(state): State<AppState>,
+    Json(req): Json<LiveTalkerStartRequest>,
+) -> ApiResult<impl IntoResponse> {
+    if req.call_id.is_none() {
+        return Err(CoreError::Invalid("Missing call ID.".into()).into());
+    }
     Ok(Json(state.core.start_live_talker(req).await?))
 }
 
@@ -133,8 +178,34 @@ pub(super) async fn voice_live_stop(State(state): State<AppState>) -> ApiResult<
     Ok(Json(state.core.stop_live_talker().await))
 }
 
+pub(super) async fn voice_live_stop_session(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> ApiResult<impl IntoResponse> {
+    let expected = body["expected_session_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| CoreError::Invalid("Expected a live session ID.".into()))?;
+    Ok(Json(state.core.stop_live_talker_session(expected).await))
+}
+
 pub(super) async fn voice_catalog(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.voice_catalog()))
+}
+
+pub(super) async fn voice_refine(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Refine dictation on the computer running the app.",
+        ));
+    }
+    let req = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("Invalid dictation request.".into()))?;
+    Ok(Json(state.core.refine_dictation(req).await))
 }
 
 pub(super) async fn voice_preview(
@@ -169,6 +240,24 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
     .unwrap();
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let mut state = AppState::new(Arc::new(core), access, true, None);
+    let mut config = state.core.voice_config().unwrap();
+    config.enabled = true;
+    state.core.set_voice_config(config).unwrap();
+    async fn status(state: &AppState) -> Value {
+        let response = super::voice_status(State(state.clone()))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    assert!(status(&state).await.get("capabilities").is_none());
+    let refine = voice_refine(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
+    assert_eq!(refine.status(), StatusCode::FORBIDDEN);
     let denied = voice_stream(State(state.clone())).await.into_response();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let body = axum::body::to_bytes(denied.into_body(), 4096)
@@ -180,6 +269,13 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
     );
 
     state.remote = false;
+    assert!(
+        status(&state).await["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|feature| feature == "smart_dictation")
+    );
     let accepted = voice_stream(State(state)).await.into_response();
     assert_eq!(accepted.status(), StatusCode::OK);
     let mut frames = accepted.into_body().into_data_stream();
@@ -290,6 +386,20 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let state = AppState::new(Arc::clone(&core), access, false, None);
 
+    let missing = || {
+        Query(ChiefModelQuery {
+            thread_id: "missing".into(),
+        })
+    };
+    let mut remote = state.clone();
+    remote.remote = true;
+    let denied = chief_model(State(remote), missing()).await.into_response();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let unavailable = chief_model(State(state.clone()), missing())
+        .await
+        .into_response();
+    assert_eq!(unavailable.status(), StatusCode::BAD_REQUEST);
+
     // Status works while inactive and defaults to local_hybrid without Computer Use tools.
     let status_res = voice_live_status(State(state.clone()))
         .await
@@ -336,7 +446,34 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     assert_eq!(started_json["provider"], "local_hybrid");
     assert_eq!(started_json["screen_frames_enabled"], false);
 
-    let stopped = voice_live_stop(State(state)).await.into_response();
+    let legacy_chief = voice_live_start(
+        State(state.clone()),
+        Bytes::from_static(br#"{"call_id":"voice-0123456789abcdef0123456789abcdef","expected_routing_mode":"chief_chat","external_audio":true}"#),
+    ).await.into_response();
+    assert_eq!(legacy_chief.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        core.live_talker_status().unwrap().session_id.as_deref(),
+        started_json["session_id"].as_str()
+    );
+
+    let missing = voice_live_stop_session(State(state.clone()), Json(serde_json::json!({})))
+        .await
+        .into_response();
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    let stale = voice_live_stop_session(
+        State(state.clone()),
+        Json(serde_json::json!({"expected_session_id": "old"})),
+    )
+    .await
+    .into_response();
+    assert_eq!(stale.status(), StatusCode::OK);
+    assert!(core.live_talker_status().unwrap().active);
+    let stopped = voice_live_stop_session(
+        State(state),
+        Json(serde_json::json!({"expected_session_id": started_json["session_id"]})),
+    )
+    .await
+    .into_response();
     assert_eq!(stopped.status(), StatusCode::OK);
     let stopped_json: Value = serde_json::from_slice(
         &axum::body::to_bytes(stopped.into_body(), 4096)

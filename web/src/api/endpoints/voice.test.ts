@@ -432,8 +432,24 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const interrupted = await api.voiceLiveInterrupt();
     expect(interrupted).toEqual({ ok: true });
 
+    expect(await api.voiceLiveStopSession("wrong")).toEqual({ stopped: false, session_id: null });
+    expect((await api.voiceLiveStatus()).active).toBe(true);
+    expect((await api.voiceLiveStopSession(started.session_id!)).stopped).toBe(true);
+    await api.voiceLiveStart();
     const stopped = await api.voiceLiveStop();
     expect(stopped.stopped).toBe(true);
+
+    await api.updateVoiceConfig({ ...await api.voiceConfig(), routing_mode: "chief_chat" });
+    const first = "voice-0123456789abcdef0123456789abcdef";
+    const next = "voice-0123456789abcdef0123456789abcde1";
+    await expect(api.voiceLiveStart({ thread_id: "t-done" })).rejects.toThrow();
+    await expect(api.voiceLiveStart({ call_id: first })).rejects.toThrow();
+    await api.voiceLiveStopSession(first);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: first })).rejects.toThrow();
+    expect((await api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).session_id).toBe(next);
+    await expect(api.voiceLiveStart({ expected_routing_mode: "chief_chat", call_id: next })).rejects.toThrow();
+    await api.voiceLiveStopSession(first);
+    expect((await api.voiceLiveStatus()).session_id).toBe(next);
   });
 
   it("parses structured Live Talker SSE events across split chunks and aborts cleanly", async () => {
@@ -504,6 +520,22 @@ describe("mock plugins voice & computer-consent scenario", () => {
 
     await waitFor(() => expect(statuses).toHaveLength(1));
     expect(statuses[0]).toMatchObject({ active: true, provider: "openai_realtime", tools: ["x"] });
+    stop();
+  });
+
+  it("accepts split Chief receipts only with consistent run identity and state", async () => {
+    const queued = { type: "chief_handoff", session_id: "a", thread_id: "t", request_id: "request",
+      queued_message_id: "q", prompt: "Review login", run_id: null, state: "queued" };
+    const running = { ...queued, run_id: "run", state: "running" };
+    const frames = [queued, { ...queued, state: "running" }, { ...running, state: "queued" },
+      { ...queued, thread_id: "" }, { ...running, state: "unknown" }, running]
+      .map(r => `event: chief_handoff\ndata: ${JSON.stringify(r)}\n\n`).join("");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([frames.slice(0, 58), frames.slice(58)])));
+    const onEvent = vi.fn();
+    const onClose = vi.fn();
+    const stop = api.subscribeVoiceLiveStream({ onEvent, onClose });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onEvent.mock.calls).toEqual([[queued], [running]]);
     stop();
   });
 

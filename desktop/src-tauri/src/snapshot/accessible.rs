@@ -140,23 +140,11 @@ pub fn collect<T: Tree>(tree: &T, root: &T::Node, budget: &Budget) -> Option<Str
     Some(text)
 }
 
-/// The first title that matches `wanted` exactly. An empty `wanted` never matches.
-pub fn pick_window_index(titles: &[String], wanted: &str) -> Option<usize> {
-    if wanted.is_empty() {
-        return None;
-    }
-    titles.iter().position(|title| title == wanted)
-}
-
-/// What window of the captured app the reader should use.
+/// The only AX window that may supply text for a selected image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowChoice {
-    /// The window at this index in `AXWindows` has the captured window's exact title.
     Exact(usize),
-    /// No title matched, but the app's focused window is positively the captured window.
     Focused,
-    /// No title matched and the focused window is not shown to be the captured one, so no window
-    /// may be read: another window of the same app holds different text.
     Skip,
 }
 
@@ -171,31 +159,39 @@ pub struct WindowIdentity {
     pub title: String,
 }
 
-/// Whether two identities are positively the same window. A number both sides expose is
-/// conclusive; otherwise a non-empty exact title is the evidence the security review allows.
-/// Unknown or empty values are never evidence, so the caller never falls back to another window
-/// without a match.
-pub fn same_window(captured: &WindowIdentity, focused: &WindowIdentity) -> bool {
-    match (captured.number, focused.number) {
-        (Some(captured), Some(focused)) => captured == focused,
-        _ => !captured.title.is_empty() && captured.title == focused.title,
-    }
-}
-
-/// Chooses the window to read: an exact title match always wins; with no match, the app's focused
-/// window may be read only when `same_window` proves it is the captured window.
+/// WindowServer identity wins even when a title has changed. Only a unique
+/// title in the complete AX window list can substitute for a missing number.
+/// Never use focus alone to break a tie between same-title windows.
 pub fn window_choice(
-    titles: &[String],
+    windows: &[WindowIdentity],
     captured: &WindowIdentity,
     focused: &WindowIdentity,
 ) -> WindowChoice {
-    if let Some(index) = pick_window_index(titles, &captured.title) {
-        return WindowChoice::Exact(index);
+    if let Some(number) = captured.number {
+        if let Some(index) = windows.iter().position(|w| w.number == Some(number)) {
+            return WindowChoice::Exact(index);
+        }
+        if focused.number == Some(number) {
+            return WindowChoice::Focused;
+        }
     }
-    if same_window(captured, focused) {
-        WindowChoice::Focused
-    } else {
-        WindowChoice::Skip
+    if captured.title.is_empty()
+        || windows.iter().any(|w| w.title.is_empty())
+        || (captured.number.is_some()
+            && focused.number.is_some()
+            && focused.title == captured.title)
+    {
+        return WindowChoice::Skip;
+    }
+    let mut matches = windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.title == captured.title);
+    match (matches.next(), matches.next()) {
+        (Some((index, w)), None) if w.number.is_none() || captured.number.is_none() => {
+            WindowChoice::Exact(index)
+        }
+        _ => WindowChoice::Skip,
     }
 }
 
@@ -462,19 +458,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_title_matches_the_first_exact_title() {
-        let titles = vec!["Notes".to_owned(), "Mail".to_owned(), "Notes".to_owned()];
-
-        assert_eq!(pick_window_index(&titles, "Notes"), Some(0));
-        assert_eq!(pick_window_index(&titles, "Mail"), Some(1));
-        assert_eq!(pick_window_index(&titles, "notes"), None);
-        assert_eq!(pick_window_index(&titles, "Note"), None);
-        assert_eq!(pick_window_index(&titles, " Notes"), None);
-        assert_eq!(pick_window_index(&titles, ""), None);
-        assert_eq!(pick_window_index(&[], "Notes"), None);
-    }
-
-    #[test]
     fn the_utf8_buffer_is_three_bytes_per_utf16_unit_plus_four() {
         assert_eq!(utf8_buffer_len(0), 4);
         assert_eq!(utf8_buffer_len(1), 7);
@@ -591,79 +574,6 @@ mod tests {
         assert_eq!(collect(&arena, &root, &budget), None);
     }
 
-    fn identity(number: Option<i64>, title: &str) -> WindowIdentity {
-        WindowIdentity {
-            number,
-            title: title.to_owned(),
-        }
-    }
-
-    #[test]
-    fn two_windows_are_the_same_only_on_positive_identity_evidence() {
-        // A WindowServer number both sides expose is conclusive, the title cannot override it.
-        assert!(same_window(
-            &identity(Some(42), "Notes"),
-            &identity(Some(42), "")
-        ));
-        assert!(!same_window(
-            &identity(Some(42), "Notes"),
-            &identity(Some(43), "Notes")
-        ));
-        // Without both numbers a non-empty exact title is the evidence the review allows.
-        assert!(same_window(
-            &identity(Some(42), "Notes"),
-            &identity(None, "Notes")
-        ));
-        assert!(same_window(
-            &identity(None, "Notes"),
-            &identity(None, "Notes")
-        ));
-        // Unknown or empty is never evidence, so the safe default is no fallback.
-        assert!(!same_window(&identity(None, ""), &identity(None, "")));
-        // An equal number is evidence on its own; only an absent number needs a used title.
-        assert!(same_window(
-            &identity(Some(42), ""),
-            &identity(Some(42), "")
-        ));
-        assert!(!same_window(
-            &identity(None, "Notes"),
-            &identity(None, "Mail")
-        ));
-        assert!(!same_window(&identity(None, "Notes"), &identity(None, "")));
-    }
-
-    #[test]
-    fn a_window_choice_needs_a_title_match_or_the_focused_identity() {
-        let titles = vec!["Notes".to_owned(), "Mail".to_owned()];
-        let captured = identity(Some(42), "Notes");
-
-        assert_eq!(
-            window_choice(&titles, &captured, &identity(Some(42), "")),
-            WindowChoice::Exact(0)
-        );
-        let plan = identity(Some(42), "Plan");
-        assert_eq!(
-            window_choice(&titles, &plan, &identity(Some(42), "Plan")),
-            WindowChoice::Focused
-        );
-        assert_eq!(
-            window_choice(&titles, &plan, &identity(None, "")),
-            WindowChoice::Skip
-        );
-        assert_eq!(
-            window_choice(&titles, &plan, &identity(Some(7), "Other")),
-            WindowChoice::Skip
-        );
-        assert_eq!(
-            window_choice(&titles, &identity(None, ""), &identity(None, "")),
-            WindowChoice::Skip
-        );
-        assert_eq!(
-            window_choice(&[], &plan, &identity(None, "Plan")),
-            WindowChoice::Focused
-        );
-    }
-
     #[test]
     fn the_budget_decides_whether_a_read_may_continue() {
         let budget = Budget::new();
@@ -680,3 +590,6 @@ mod tests {
         assert!(!may_read(&stopped));
     }
 }
+
+#[cfg(test)]
+mod window_tests;

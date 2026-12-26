@@ -263,6 +263,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
         false,
         None,
         None,
+        None,
         events_tx,
         Arc::clone(&service.inner.tts),
         true,

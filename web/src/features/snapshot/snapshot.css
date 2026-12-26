@@ -74,8 +74,7 @@
   min-width: 0;
 }
 
-.snapshot-thumb,
-.snapshot-detail-thumb {
+.snapshot-thumb {
   display: flex;
   flex: none;
   align-items: center;
@@ -104,11 +103,10 @@ button.snapshot-thumb:focus-visible {
   outline-offset: 2px;
 }
 
-.snapshot-thumb img,
-.snapshot-detail-thumb img {
+.snapshot-thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .snapshot-thumb-empty {
@@ -135,6 +133,7 @@ button.snapshot-thumb:focus-visible {
 }
 
 .snapshot-chip-title {
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -193,7 +192,31 @@ button.snapshot-thumb:focus-visible {
   border-bottom: 1px solid var(--line);
 }
 
-.snapshot-detail-thumb { width: 120px; height: 78px; }
+.dialog.snapshot-details { width: min(720px, calc(100vw - 32px)); }
+.snapshot-review {
+  flex: none;
+  max-height: 45dvh;
+  overflow: auto;
+  background: var(--raise);
+}
+.snapshot-review button {
+  display: block;
+  width: 100%;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.snapshot-review img {
+  display: block;
+  width: 100%;
+  max-height: 45dvh;
+  object-fit: contain;
+}
+.snapshot-review button[data-actual-size] { width: max-content; margin: auto; cursor: zoom-out; }
+.snapshot-review button[data-actual-size] img { width: auto; max-width: none; max-height: none; }
+.snapshot-review button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+
 .snapshot-detail-head > span:last-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .snapshot-detail-head small { color: var(--t3); font-size: 11.5px; }
 
@@ -335,13 +358,21 @@ button.snapshot-thumb:focus-visible {
 
 @media (max-width: 700px) {
   .snapshot-chip { margin: 0 8px 8px; }
+  .snapshot-chip-title,
+  .snapshot-chip-text small {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .snapshot-setup-row { align-items: flex-start; flex-direction: column; gap: 6px; }
   .snapshot-setup-control { justify-content: flex-start; }
 }
 
 /* The draft chip takes the strip's width, over the rows of ordinary files. */
-.attachment-strip li.attachment-snapshot { flex: 1 0 100%; }
-.attachment-strip li.attachment-snapshot .snapshot-chip { margin: 0 0 4px; }
+.attachment-strip li.attachment-snapshot { flex: 1 0 100%; min-width: 0; }
+.attachment-strip li.attachment-snapshot .snapshot-chip { width: 100%; margin: 0 0 4px; }
 
 .pb-snap { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .snapshot-preview-settings { padding-top: 0; }

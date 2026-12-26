@@ -1,3 +1,4 @@
+import { beginModelWrite, useLiveVoiceCallStore } from "../../../voice";
 import { api } from "../../api";
 import type { PermissionMode, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
@@ -27,14 +28,23 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
   };
   const pickModel = async (next: { engine: string; model: string | null }) => {
     setError(null);
+    let release: ((saved: boolean) => Promise<void>) | undefined;
+    let finish: ((saved: boolean) => void) | undefined;
     try {
+      finish = beginModelWrite(thread.id);
+      const call = useLiveVoiceCallStore.getState();
+      release = await call.holdChiefInput(thread.id);
       const updated =
         next.engine === thread.engine
           ? await api.patchThread(thread.id, next.model ? { model: next.model } : {})
           : await api.switchEngine(thread.id, next.engine, next.model);
       putThread(updated);
+      finish(true);
+      await release(updated.engine === "orbyn-harness");
       if (thread.lifecycle?.relation !== "side_chat") setPrefs({ lastModel: { ...next, effort: updated.effort ?? null } });
     } catch (failure) {
+      finish?.(false);
+      await release?.(false);
       setError(`Couldn't change the model. ${toFailure(failure).message}`);
     }
   };

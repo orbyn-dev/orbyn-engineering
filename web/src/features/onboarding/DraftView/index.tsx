@@ -1,5 +1,5 @@
 import { recordUserPrompt } from "../../workspace";
-import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
+import { useSmartDictation, ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
@@ -36,11 +36,11 @@ import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
+import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, snapshotSubmission, withSnapshotUploads, type SnapShotSource, type SnapShotDraft } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, resolveDraftWorktreePurpose, spliceTextAt, uploadDraftAttachments, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -79,11 +79,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setReused = useDraftStore((state) => state.setReuseWorktree);
   const currentCheckout = useDraftStore((state) => state.currentCheckout);
   const fileInput = useRef<HTMLInputElement>(null);
-  const removeSnapshotText = (key: string) => {
-    setSnapShots(useDraftStore.getState().snapShots.map((entry) => entry.key === key
-      ? { ...entry, source: isSnapShotSource(entry.source) ? withoutAccessibleText(entry.source) : entry.source }
-      : entry));
-  };
   const dropSnapshot = (key: string, captureId: string) => {
     const shot = useDraftStore.getState().snapShots.find((entry) => entry.key === key);
     if (shot) URL.revokeObjectURL(shot.preview);
@@ -111,15 +106,17 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
   useDraftPreviewScope(checkoutLoading || checkoutError ? null : project?.id ?? null, worktree, reused);
+  const appendSnapshots = (drafts: SnapShotDraft[]) => {
+    setSnapShots([...useDraftStore.getState().snapShots, ...drafts.map((draft) => ({ ...draft, key: draft.captureId }))]);
+  };
   const snapshot = useSnapshotDraftFlow({
     kind: "draft",
     scopeKey: JSON.stringify([chosenProject ?? project?.id, worktree]),
     threadId: null,
     label: "new-thread composer",
     focus: () => field.current?.focus(),
-    receive: async (draft) => {
-      setSnapShots([...useDraftStore.getState().snapShots, { key: draft.captureId, file: draft.file, name: draft.name, preview: draft.preview, source: draft.source, captureId: draft.captureId }]);
-    },
+    receive: async (draft) => appendSnapshots([draft]),
+    batch: { field, draftKey: DRAFT_KEY, append: appendSnapshots },
   });
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -179,7 +176,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (chosenProject || projectsLoaded) setPrefs({ draftProject: target });
   }, [chosenProject, target, occupied, projectsLoaded, setPrefs]);
 
-  const insertDictatedTranscript = useCallback((text: string) => {
+  const plainDictation = useCallback((text: string) => {
     const cur = useUi.getState().drafts[DRAFT_KEY] ?? "";
     const el = field.current;
     const inserted = insertTranscriptAt(cur, text, el?.selectionStart ?? cur.length, el?.selectionEnd ?? cur.length);
@@ -189,6 +186,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setDraft(DRAFT_KEY, inserted.next);
     el?.focus();
   }, [setDraft]);
+  const { insertDictatedTranscript, speechReview } = useSmartDictation({
+    id: DRAFT_KEY, project: target, engine: engine?.id, model: pickedModel, field, caret: pendingCaret,
+    plain: plainDictation,
+  });
 
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
@@ -228,25 +229,31 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   /** Creates and starts one thread, cleaning up if Crew routing blocks before any uploads or runs. */
-  const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
+  const launch = async (choice: ModelChoice, purpose: string | null, text: string, includeText: boolean) => {
     const hasAttachments = files.length > 0 || snapShots.length > 0;
+    const stillCurrent = () => useUi.getState().draftProject === target
+      && files.every((file) => useDraftStore.getState().files.includes(file))
+      && snapShots.every((shot) => useDraftStore.getState().snapShots.includes(shot));
+    const selection = {
+      projectId: project?.id ?? null, engine: choice.engine, model: choice.model, effort: pickedEffort,
+      options: extras, modelDefaultsOverridden: modelDefaults.overridden, chief: draftCrew.chief, reused, baseBranch,
+    };
+    const submission = snapShots.length ? snapshotSubmission(
+      snapShots, text, project ? draftCrew.mode : undefined,
+      [target, selection, access, worktree],
+      files, stillCurrent, includeText,
+    ) : null;
+    if (submission?.replay) {
+      const { thread, send } = submission.replay;
+      useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
+      const run = await send();
+      if (run) addPrompt(thread.id, { runId: run.id, text });
+      return thread;
+    }
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
-    const thread = await api.createThread(
-      buildDraftCreateThreadPayload({
-        projectId: project?.id ?? null,
-        engine: choice.engine,
-        model: choice.model,
-        effort: pickedEffort,
-        options: extras,
-        modelDefaultsOverridden: modelDefaults.overridden,
-        chief: draftCrew.chief,
-        title: null,
-        purpose,
-        reused,
-        branchSeed: text,
-        baseBranch,
-      }),
-    );
+    const thread = await api.createThread(buildDraftCreateThreadPayload({
+      ...selection, title: null, purpose, branchSeed: text,
+    }));
     useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
     const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
@@ -258,18 +265,23 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     draftCrew.rememberForThread(thread.id);
     const effort = modelDefaults.overridden ? pickedEffort : (draftCrew.chief ? thread.effort : pickedEffort);
     const options = modelDefaults.overridden || Object.keys(extras).length > 0 ? extras : (draftCrew.chief ? thread.options : extras);
-    const attachmentIds = await uploadDraftAttachments(thread.id, files, snapShots);
-    const run = await api.startRun(
+    const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
+    const run = await withSnapshotUploads(
       thread.id,
-      text,
-      attachmentIds,
-      {
-        ...(effort ? { effort } : {}),
-        ...(options && Object.keys(options).length > 0 ? { options } : {}),
-        ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
+      snapShots,
+      (shotIds) => {
+        const ids = [...attached.map((file) => file.id), ...shotIds];
+        const turn = {
+          ...(effort ? { effort } : {}),
+          ...(options && Object.keys(options).length > 0 ? { options } : {}),
+          ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
+        };
+        return submission ? submission.submit({ thread, route: "run", ids, turn }) : api.startRun(thread.id, text, ids, turn);
       },
+      stillCurrent,
+      includeText,
     );
-    addPrompt(thread.id, { runId: run.id, text });
+    if (run) addPrompt(thread.id, { runId: run.id, text });
     return thread;
   };
 
@@ -292,6 +304,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       setError(preBlock);
       return;
     }
+    const includeText = useUi.getState().snapshotIncludeAccessibility;
     setBusy(true);
     setError(null);
     try {
@@ -301,8 +314,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         setBusy(false);
         return;
       }
+      if (useDraftStore.getState().launch) {
+        setBusy(false);
+        return;
+      }
       const purpose = resolveDraftWorktreePurpose(worktree, reused, text, background);
-      const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
+      const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text, includeText);
       if (!launched) {
         setBusy(false);
         return;
@@ -314,7 +331,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         const remaining = useDraftStore.getState();
         setFiles(remaining.files.filter((file) => !files.includes(file)));
-        setSnapShots(remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.key === shot.key)));
+        const kept = remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.captureId === shot.captureId && sent.file === shot.file));
+        for (const shot of snapShots) {
+          if (!kept.some((entry) => entry.preview === shot.preview)) URL.revokeObjectURL(shot.preview);
+        }
+        setSnapShots(kept);
       }
       recordUserPrompt();
       if (background) {
@@ -429,6 +450,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
+                  {speechReview}
                   <ComposerDictationBar threadId={DRAFT_KEY} onInsertTranscript={insertDictatedTranscript} />
                   <ComposerVoiceTray setupOnly />
                   <textarea

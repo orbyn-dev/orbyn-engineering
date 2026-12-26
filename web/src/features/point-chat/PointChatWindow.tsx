@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { bridge } from "../../api/bridge";
+import { isRecord } from "../../lib/storage";
+import type { PointChatAction, PointChatView } from "./model";
+import { pointChatChannel } from "./channel";
+import { Panel } from "./Panel";
+import "./pointChat.css";
+
+export function PointChatWindow({ session }: { session: string }) {
+  const [view, setView] = useState<PointChatView>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const content = useRef<HTMLDivElement>(null);
+  const act = useCallback(async (action: PointChatAction, views?: string) => {
+    try {
+      await bridge()?.invoke?.("point_chat_action", { session, action, views });
+    } catch {
+      setFailed(true);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFailed(true), 5000);
+    const channel = pointChatChannel((payload) => {
+      if (!isRecord(payload) || !Array.isArray(payload.picks) || !Array.isArray(payload.destinations)) return;
+      window.clearTimeout(timer);
+      setFailed(false);
+      setView(payload as unknown as PointChatView);
+    });
+    if (channel) void act({ kind: "ready" }, channel.id);
+    else setFailed(true);
+    return () => { window.clearTimeout(timer); channel?.dispose(); };
+  }, [act, attempt]);
+
+  useLayoutEffect(() => {
+    if (!view?.theme) return;
+    const root = document.documentElement;
+    root.dataset.theme = view.theme === "light" ? "light" : "dark";
+    root.dataset.preset = view.theme === "dim" ? "dim" : "";
+  }, [view?.theme]);
+
+  useLayoutEffect(() => {
+    const node = content.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    let height = 0;
+    const observer = new ResizeObserver(() => {
+      const next = Math.ceil(node.getBoundingClientRect().height);
+      if (next && height !== next) {
+        height = next;
+        act({ kind: "resize", height });
+      }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [act]);
+
+  return <div className="pc-window"><div ref={content}>
+    {failed && <div role="alert">Couldn’t connect to Orbyn.
+      <button onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
+      <button onClick={() => void act({ kind: "discard" })}>Close</button>
+    </div>}
+    {!view && !failed && <p role="status">Connecting to Orbyn…</p>}
+    {view && <Panel view={view} act={act} />}
+  </div></div>;
+}

@@ -1,8 +1,8 @@
 import { Mic, Square } from "lucide-react";
-import { canSendPersonKey } from "../../../api/personKey";
-import { IconButton } from "../../../ui/controls";
-import { useVoiceStore } from "../state/voiceStore";
-import "./voice.css";
+import { canSendPersonKey } from "../../../../api/personKey";
+import { IconButton } from "../../../../ui/controls";
+import { useVoiceStore } from "../../state/voiceStore";
+import "../voice.css";
 
 const WAVE_BARS = [0, 1, 2, 3, 4] as const;
 const VOICE_SETUP_GUIDANCE =

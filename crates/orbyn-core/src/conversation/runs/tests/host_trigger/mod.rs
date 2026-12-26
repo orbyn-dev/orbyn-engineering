@@ -1,6 +1,7 @@
 //! Order 3 Slice 3: bounded host trigger at a safe boundary, default OFF, and retry-once
 //! after a confirmed context rejection with one successful reduction.
 
+mod attachments;
 mod long_thread;
 mod policy;
 mod q4;
@@ -221,7 +222,7 @@ async fn host_trigger_is_off_by_default() {
     // Await the same hook the run-end path calls; disabled means it is a no-op.
     f.core
         .runs
-        .recovery_after_run(&f.thread, &run.id, "hello")
+        .recovery_after_run(&f.thread, &run.id, Some("hello"))
         .await;
     assert_eq!(f.core.store.run_count(&f.thread).unwrap(), 1);
     let codes = recovery_codes(&f.core, &f.thread);

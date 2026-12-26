@@ -8,7 +8,7 @@ import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { LiveVoiceHeader } from "../ui/LiveVoiceHeader";
-import { ComposerDictateButton, ComposerDictationBar } from "../ui/ComposerDictationControls";
+import { ComposerDictateButton, ComposerDictationBar } from "../ui/composer/ComposerDictationControls";
 
 import { installFakeSpeechRec } from "./test-support";
 
