@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { holdFetch } from "../../../wire.test-support";
@@ -59,7 +59,14 @@ const digestPosts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) =>
   String(url) === "/api/crew/autopilot/digest/schedule/set" && init?.method === "POST");
 const digestBody = (call: readonly unknown[]) => JSON.parse(String((call[1] as RequestInit | undefined)?.body));
 
-it("saves the daily digest time on blur, not on every change", async () => {
+// The browser reports minutes west of UTC. JSON serializes negative zero as zero.
+it.each([
+  { browserOffset: 0, wireOffset: 0 },
+  { browserOffset: -330, wireOffset: 330 },
+  { browserOffset: 480, wireOffset: -480 },
+])("saves the daily digest time only on blur with UTC offset $wireOffset", async ({ browserOffset, wireOffset }) => {
+  const offset = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(browserOffset);
+  onTestFinished(() => offset.mockRestore());
   render(<DeviceNotifications />);
   const time = await screen.findByLabelText("Daily digest time");
   await waitFor(() => expect(time).toBeEnabled());
@@ -69,7 +76,7 @@ it("saves the daily digest time on blur, not on every change", async () => {
   expect(time).toHaveValue("09:30");
   fireEvent.blur(time);
   await waitFor(() => expect(digestPosts()).toHaveLength(1));
-  expect(digestBody(digestPosts()[0]!)).toEqual({ time: "09:30", utc_offset_minutes: -new Date().getTimezoneOffset() });
+  expect(digestBody(digestPosts()[0]!)).toEqual({ time: "09:30", utc_offset_minutes: wireOffset });
   expect(time).toHaveValue("09:30");
 });
 
