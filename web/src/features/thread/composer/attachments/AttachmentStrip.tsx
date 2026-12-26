@@ -2,7 +2,7 @@ import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { attachmentKindOf, attachmentMetaText } from "./attachmentMeta";
 import type { ConversionKind } from "./photoConversion";
-import { SnapshotDraftChip, useSnapshot, type SnapShotSource } from "../../../snapshot";
+import { SnapshotDraftChip, useSnapshot, type SnapShotDraft } from "../../../snapshot";
 
 /** A photo the service is converting or shrinking (parity B8, hidden until core does it): what it is doing and the line to say so. */
 export interface PhotoConversion {
@@ -23,7 +23,7 @@ export interface ShownAttachment {
   failure: string | null;
   conversion?: PhotoConversion;
   /** A Snap Shot draft: where it came from, and the shell's id for a discard when the person removes it. */
-  snapshot?: { source: SnapShotSource; captureId: string };
+  snapshot?: Pick<SnapShotDraft, "source" | "captureId" | "recipient">;
 }
 
 function PhotoChip({

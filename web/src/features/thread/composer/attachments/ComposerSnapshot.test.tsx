@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../../api/client";
 import type { Attachment, EngineStatus, QueuedMessage, Run, Thread } from "../../../../api/types";
 import { createSnapshotMock } from "../../../../../mock/snapshot";
+import { useConnection } from "../../../../product/state/connection";
+import * as crew from "../../../crew";
+import { clearInitialThreadModes, rememberInitialThreadMode } from "../../crew/useComposerCrew";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -429,4 +432,146 @@ it("transfers a panel batch locally after mount without replacing draft text or 
   expect(upload).not.toHaveBeenCalled();
   expect(start).not.toHaveBeenCalled();
   expect(enqueue).not.toHaveBeenCalled();
+});
+
+describe("the reviewed recipient survives transfer to a Crew-ready project", () => {
+  const original = crew.useCrewProfiles.getState();
+  afterEach(() => {
+    useConnection.setState({ crewPreview: false });
+    crew.useCrewProfiles.setState(original, true);
+    clearInitialThreadModes();
+  });
+  async function mountSolo(direct = false) {
+    useConnection.setState({ crewPreview: true });
+    crew.useCrewProfiles.setState({
+      projects: { p: { ...original.getProjectProfile("p"), status: "ready", defaultThreadMode: "team" } },
+      hydrateProject: vi.fn(),
+    });
+    const post = vi.spyOn(crew, "postThreadChannel");
+    const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "shot" } as Attachment);
+    vi.spyOn(api, "attachmentSource").mockResolvedValue();
+    const start = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run" } as Run);
+    const latest = vi.spyOn(api, "thread").mockResolvedValue(thread);
+    const modes = vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t1: "solo" });
+    view();
+    const toggleMenu = () => fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    toggleMenu();
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    toggleMenu();
+    if (direct) return { post, upload, start, modes, latest };
+    const recipient = { projectId: "p", threadId: "t1", mode: "solo" as const, engine: thread.engine, model: thread.model };
+    await act(async () => {
+      rememberInitialThreadMode("t1", recipient.mode);
+      await transferSnapshots("t1", [{
+        recipient, captureId: "one", file: new File(["a"], "a"), name: "a", preview: "blob:one", source: sourceOf(),
+      }], "Question", () => true);
+    });
+    toggleMenu();
+    expect(screen.getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+    toggleMenu();
+    return { post, upload, start, modes, latest };
+  }
+
+  it("starts only a guarded Solo run without writing the thread mode", async () => {
+    const { post, start, modes } = await mountSolo();
+    await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "Question", ["shot"], undefined,
+      expect.objectContaining({ mode: "solo" })));
+    expect(modes).toHaveBeenCalledWith("p", ["t1"]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each(["project_id", "engine", "model", "offline"])("rechecks the pinned recipient after upload on %s drift", async (field) => {
+    const { latest, upload, start, post } = await mountSolo();
+    const remove = vi.spyOn(api, "removeAttachment").mockResolvedValue();
+    const enqueue = vi.spyOn(api, "enqueue");
+    let finish!: (attachment: Attachment) => void;
+    upload.mockReturnValue(new Promise<Attachment>((resolve) => { finish = resolve; }));
+    await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    if (field === "offline") latest.mockRejectedValueOnce(new Error("offline"));
+    else latest.mockResolvedValueOnce({ ...thread, [field]: "other" });
+    finish({ id: "pending" } as Attachment);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("pending"));
+    expect(latest).toHaveBeenCalledWith("t1");
+    expect(start).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+  });
+
+  it.each(["engine", "model", "offline"])("keeps the original admission across a blocked %s retry", async (reason) => {
+    const { latest, upload, start, post } = await mountSolo();
+    const remove = vi.spyOn(api, "removeAttachment");
+    const queue = vi.spyOn(api, "enqueue");
+    start.mockRejectedValueOnce(new Error("lost response"));
+    const user = userEvent.setup();
+    const send = () => user.type(screen.getByRole("textbox"), "{Enter}");
+    await send();
+    await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    const original = start.mock.calls[0]!;
+    expect(original[4]?.key).toBeTruthy();
+    expect(original[2]).toEqual(["shot"]);
+    if (reason === "offline") latest.mockRejectedValueOnce(new Error("offline"));
+    else latest.mockResolvedValueOnce({ ...thread, [reason]: "other" });
+    await send();
+    expect(await screen.findByText(/verify the selected conversation and model/)).toBeVisible();
+    expect(start).toHaveBeenCalledOnce();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+    await send();
+    await waitFor(() => expect(start.mock.calls).toEqual([original, original]));
+    expect(upload).toHaveBeenCalledOnce();
+    expect(queue).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("explains how to initialize an unset mode for a direct capture without changing the audience", async () => {
+    const { modes, post, upload, start } = await mountSolo(true);
+    modes.mockResolvedValue({ t1: null });
+    const user = userEvent.setup();
+    await user.click(await snapShot(user));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.type(screen.getByRole("textbox"), "Question{Enter}");
+    expect(await screen.findByText(/send a text-only message in Team/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+    expect(post).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("stops and cleans up if the reply scope changes during upload", async () => {
+    const { upload, start } = await mountSolo();
+    const remove = vi.spyOn(api, "removeAttachment").mockResolvedValue();
+    const source = vi.spyOn(api, "attachmentSource");
+    let finish!: (attachment: Attachment) => void;
+    upload.mockReturnValue(new Promise<Attachment>((resolve) => { finish = resolve; }));
+    await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    act(() => rememberInitialThreadMode("t1", "team"));
+    finish({ id: "pending" } as Attachment);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("pending"));
+    expect(source).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+  });
+
+  it.each(["toggle", "offline", "changed"])("keeps the draft and uploads nothing after %s", async (reason) => {
+    const { post, upload, start, modes } = await mountSolo();
+    const user = userEvent.setup();
+    if (reason === "toggle") {
+      await user.click(screen.getByRole("button", { name: "Composer actions" }));
+      await user.click(screen.getByRole("tab", { name: "Team" }));
+    }
+    if (reason === "offline") modes.mockRejectedValue(new Error("offline"));
+    if (reason === "changed") modes.mockResolvedValue({ t1: "team" });
+    await user.click(screen.getByRole("textbox"));
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/draft is kept|Check the conversation mode/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+    expect(post).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
 });

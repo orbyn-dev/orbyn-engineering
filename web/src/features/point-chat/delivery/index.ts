@@ -5,6 +5,8 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
+import { verifySnapshotMode } from "../../snapshot";
+import { rememberInitialThreadMode } from "../../thread";
 import { inaccessible, type Destination } from "./destinations";
 import type { Receipt } from "./send";
 
@@ -23,12 +25,19 @@ export async function openDelivery(receipt: Receipt) {
   if (botId) useUi.getState().openPanelTab(botTabId(botId));
 }
 
-export async function openDestination({ projectId, threadId, kind }: Destination) {
-  if (!threadId || (kind !== "solo" && kind !== "channel")) throw new Error("Choose an existing conversation.");
-  const thread = await api.thread(threadId);
-  if (thread.project_id !== projectId || inaccessible(thread)) throw new Error("Choose another conversation.");
+export async function openDestination(destination: Destination, current: () => boolean) {
+  const { projectId, threadId, kind, engine, model } = destination;
+  if (!threadId || destination.botId || destination.reason || (kind !== "solo" && kind !== "channel")) {
+    throw new Error("Choose an existing conversation.");
+  }
+  const mode = kind === "solo" ? "solo" : "team";
+  const [thread] = await Promise.all([api.thread(threadId), verifySnapshotMode(projectId, threadId, mode)]);
+  if (!current() || thread.id !== threadId || thread.project_id !== projectId || inaccessible(thread) ||
+      thread.scratch || thread.engine !== engine || thread.model !== model) throw new Error("Choose another conversation.");
+  rememberInitialThreadMode(threadId, mode);
   useWorkspace.getState().putThread(thread);
   navigate({ name: "thread", id: threadId });
+  return { projectId, threadId, engine, model, mode } as const;
 }
 
 type Result = { phase: "reply" | "approval"; message: string };
