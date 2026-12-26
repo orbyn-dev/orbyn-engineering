@@ -381,10 +381,10 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
             });
           }}
           footer={(
-            <AdvancedGroup id="providers-advanced" label="Advanced" summary="Update checks and saved logins">
+            <AdvancedGroup id="providers-advanced" label="Advanced" summary="Provider updates and saved sign-ins">
               <PreferenceGroups groups={[{ title: "", rows: [
                 { key: "enable_provider_update_checks", title: settingsLabel("providers-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
-                { key: "prefer_saved_login", title: settingsLabel("providers-prefer-saved-login"), description: "Ignore API keys and endpoint overrides inherited from this computer’s environment so engines use their saved sign-in." },
+                { key: "prefer_saved_login", title: settingsLabel("providers-prefer-saved-login"), description: "Use each provider’s saved sign-in. Ignore API keys and custom endpoints set through environment variables." },
               ] }]} />
             </AdvancedGroup>
           )}

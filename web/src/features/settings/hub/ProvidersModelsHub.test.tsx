@@ -44,29 +44,29 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     // Redundant cross-link stub rows removed from Providers & Models.
     expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open Tools & Apps" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toHaveAttribute("aria-expanded", "false");
 
     // Opening + Add provider hides sibling hub cards and syncs URL hash.
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?view=add-provider");
-    expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Git, pull requests & accounts" })).toBeNull();
 
     // Clicking Providers & Models in the Settings sidebar returns cleanly to the Provider Index.
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toBeVisible();
 
     // Opening a Provider Detail hides sibling hub cards and syncs URL hash; sidebar click returns to index.
     await user.click(screen.getByRole("button", { name: "Open Claude Code" }));
     expect(await screen.findByRole("button", { name: "All providers" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?provider=claude");
-    expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Git, pull requests & accounts" })).toBeNull();
 
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toBeVisible();
   });
 
   it.each([
@@ -75,18 +75,18 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     ["#/settings/git", "Git & PRs"],
     ["#/settings/worktrees", "Worktrees"],
     ["#/settings/source-control?tab=forges", "Forges & Accounts"],
-  ])("opens Git, Pull Requests & Forges expanded on %s with tab %s selected", async (hash, tabLabel) => {
+  ])("opens Git, pull requests & accounts expanded on %s with tab %s selected", async (hash, tabLabel) => {
     window.location.hash = hash;
     render(<RoutedSettings />);
 
-    const disclosure = await screen.findByRole("button", { name: "Git, Pull Requests & Forges" });
+    const disclosure = await screen.findByRole("button", { name: "Git, pull requests & accounts" });
     expect(disclosure).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("tab", { name: tabLabel })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("expands Git, Pull Requests & Forges when navigating from #/settings/providers to #/settings/worktrees", async () => {
+  it("expands Git, pull requests & accounts when navigating from #/settings/providers to #/settings/worktrees", async () => {
     render(<RoutedSettings />);
-    const disclosure = await screen.findByRole("button", { name: "Git, Pull Requests & Forges" });
+    const disclosure = await screen.findByRole("button", { name: "Git, pull requests & accounts" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
 
     act(() => {
@@ -94,7 +94,7 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Git, pull requests & accounts" })).toHaveAttribute("aria-expanded", "true"));
     expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
   });
 

@@ -84,6 +84,17 @@ describe("Settings › Vault & Redaction (#4638)", () => {
     await waitFor(() => expect(screen.queryByText("STRIPE_SECRET_KEY")).toBeNull());
   });
 
+  it("distinguishes an unreadable Vault from an empty one until retry succeeds", async () => {
+    mock.fail("/api/vault/items", 1, 500, "internal", "Storage unavailable.", "GET");
+    render(<VaultSection />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByText("No saved secrets yet.")).toBeNull();
+    expect(screen.queryByText(/Local Keychain/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add item" })).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("No saved secrets yet.")).toBeVisible();
+  });
+
   it("renders a flat concise empty state without duplicate Vault heading or 0-count filter strip", async () => {
     const { container } = render(<VaultSection />);
     expect(await screen.findByText("No saved secrets yet.")).toBeVisible();

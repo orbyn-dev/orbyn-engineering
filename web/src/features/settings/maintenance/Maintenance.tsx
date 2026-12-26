@@ -1,3 +1,4 @@
+import { SettingsJumps } from "../SettingsJumps";
 import { StorageHygieneCard } from "./storage/StorageHygieneCard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
@@ -480,6 +481,7 @@ export function MaintenanceSection() {
 
   return (
     <>
+      <SettingsJumps section="maintenance" />
       <VersionCard info={info.data} update={downloadedUpdate} />
       <SettingGroup title="App updates" dataUpdateState={noChannel ? "unavailable" : "configured"}>
         {!noChannel && offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
@@ -494,7 +496,11 @@ export function MaintenanceSection() {
         </SettingsBanner> : null}
         {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         {prefError ? <SettingsBanner tone="err">{prefError}</SettingsBanner> : null}
-        <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description="Automatic installs while idle. Check & notify checks in the background and waits for you. Manual checks only when you ask.">
+        <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description={noChannel ? undefined : {
+          automatic: "Orbyn installs updates when idle.",
+          notify: "Orbyn checks in the background and waits for you to install updates.",
+          off: "Choose Check for updates to look for a new version.",
+        }[effectiveMode]}>
           <Segmented<AppUpdateMode> label={modeTitle} value={effectiveMode}
             options={UPDATE_MODES.map((option) => ({ ...option, disabled: noChannel || savingPref !== null || !modeRow || !settings.data }))}
             onChange={(next) => void savePref("app_update_mode", next)} />
@@ -527,7 +533,7 @@ export function MaintenanceSection() {
           onCheckNow={() => void check()}
           noChannel={noChannel}
         />
-        <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume threads the update interrupted">
+        <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume interrupted threads after an update">
           <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} hideLabel onChange={(on) => void savePref("continue_threads_after_update", on)} />
         </SettingRow>
       </SettingGroup>
@@ -538,7 +544,7 @@ export function MaintenanceSection() {
         <ConnectionStatusBlock />
         <AccountComputeStatus />
       </AdvancedGroup>
-      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Traces, metrics, and logs OTLP endpoints">
+      <AdvancedGroup id="maintenance-telemetry" label="OpenTelemetry export" summary="Choose where to send traces, metrics and logs">
         <TelemetryGroup />
       </AdvancedGroup>
       <AdvancedGroup id="maintenance-this-device" label="This device" summary="Default theme and environment icon published to remote viewers">

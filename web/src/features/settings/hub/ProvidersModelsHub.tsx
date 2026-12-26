@@ -1,3 +1,4 @@
+import { SettingsJumps } from "../SettingsJumps";
 import { useState } from "react";
 import { useRoute } from "../../../product/state/route";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
@@ -21,14 +22,15 @@ export function ProvidersModelsHub() {
 
   return (
     <>
+      {!inSubView ? <SettingsJumps section="providers" /> : null}
       <ProvidersSection onSubViewChange={setInSubView} />
       {!inSubView ? (
         <>
           <OrbynHarnessPage embedded />
           <AdvancedGroup
             id="providers-git-prs"
-            label="Git, Pull Requests & Forges"
-            summary="Commit style, PR templates, worktrees, repository access, and issue trackers"
+            label="Git, pull requests & accounts"
+            summary="Commit style, PR templates, worktrees, repository access and issue trackers"
             defaultOpen={gitTabRequested}
             openSignal={gitOpenSignal}
           >

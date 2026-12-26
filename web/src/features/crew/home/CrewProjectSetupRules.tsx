@@ -229,7 +229,7 @@ export function SetupRulesCard({
           </div>
         </div>
 
-        <div className="ch-rule-row">
+        <div className="ch-rule-row" id="crew-default-new-thread-mode" tabIndex={-1}>
           <div className="ch-rule-copy">
             <b>Default mode for new threads</b>
             <small>
@@ -276,7 +276,7 @@ export function SetupRulesCard({
           </div>
         </div>
 
-        <div className="ch-rule-row">
+        <div className="ch-rule-row" id="crew-chief-communication" tabIndex={-1}>
           <div className="ch-rule-copy">
             <b>Chief communication</b>
             <small>

@@ -1,3 +1,4 @@
+import { SettingsJumps } from "../SettingsJumps";
 import { settingsLabel } from "../settingsSearch";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
@@ -24,10 +25,11 @@ export function GeneralSection() {
 
   return (
     <>
+      <SettingsJumps section="general" />
       <WelcomeStepsRows />
       <AppearanceSection />
       <SettingGroup title="Notifications">
-        <SettingRow title={settingsLabel("general-thread-notifications")} description="When a thread finishes, fails or needs you">
+        <SettingRow title={settingsLabel("general-thread-notifications")} description="Desktop alerts appear when Orbyn is in the background. Sound can play while you work.">
           <Segmented
             label="Thread notifications"
             value={notifications ? (sound ? "both" : "alert") : sound ? "sound" : "off"}
@@ -46,7 +48,7 @@ export function GeneralSection() {
         </SettingRow>
         <Toggle
           title={settingsLabel("general-in-app-notifications")}
-          description="A toast when another thread finishes, fails or needs input"
+          description="Show a banner in Orbyn when another thread finishes, fails or needs input."
           on={inApp}
           set={(on) => setPrefs({ inAppNotifications: on })}
         />

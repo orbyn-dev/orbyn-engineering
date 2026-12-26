@@ -63,6 +63,7 @@ function rowsOf(rules: KeybindingViewRule[], unbound: { rule: KeybindingViewRule
 export function KeybindingsSection() {
   const view = useAsync("keybindings", load, { keep: true });
   const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const captureRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => { if (editing) captureRef.current?.focus(); }, [editing]);
@@ -72,6 +73,10 @@ export function KeybindingsSection() {
   const pushToast = useUi((state) => state.pushToast);
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const query = filter.trim().toLowerCase();
+  const visibleRules = view.status === "ready" ? rowsOf(view.data.rules, unbound).filter((rule) =>
+    !rule.remove && [commandLabel(rule.command), rule.command, whenPhrase(rule.when), rule.key, formatShortcut(rule.key)]
+      .join(" ").toLowerCase().includes(query)) : [];
   const customRules = view.status === "ready" ? view.data.rules.filter((rule) => !rule.remove && isCustom(rule)) : [];
   const unboundRestorable = view.status === "ready"
     ? unbound.filter((entry) => !view.data.rules.some((rule) => sameRow(rule, entry.rule)) && ((entry.rule.default_keys?.length ?? 0) > 0 || !isCustom(entry.rule)))
@@ -186,7 +191,7 @@ export function KeybindingsSection() {
       <div className="kb-toolbar">
         <label className="set-find">
           <Search size={13} aria-hidden />
-          <input aria-label="Filter keybindings" placeholder="Find a shortcut" value={filter} onChange={(event) => setFilter(event.target.value)} />
+          <input ref={filterRef} aria-label="Filter keybindings" placeholder="Find a shortcut" value={filter} onChange={(event) => setFilter(event.target.value)} />
         </label>
         {customCount > 0 ? (
           <NativeButton size="sm" onClick={() => setResettingAll(true)}>Reset all</NativeButton>
@@ -230,9 +235,7 @@ export function KeybindingsSection() {
               <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>
                 <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
               </div>
-              {rowsOf(view.data.rules, unbound)
-                .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
-                .map((rule) => {
+              {visibleRules.map((rule) => {
                   const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
                   const defaultKey = rule.default_keys?.[0] || (!isCustom(rule) ? rule.key : undefined);
                   const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
@@ -268,6 +271,12 @@ export function KeybindingsSection() {
                 })}
             </div>
           </div>
+          {query && visibleRules.length === 0 ? (
+            <div className="kb-toolbar">
+              <span role="status">No matching shortcuts.</span>
+              <NativeButton size="sm" onClick={() => { setFilter(""); filterRef.current?.focus(); }}>Clear filter</NativeButton>
+            </div>
+          ) : null}
           {menu ? (
             <Menu
               x={menu.x}

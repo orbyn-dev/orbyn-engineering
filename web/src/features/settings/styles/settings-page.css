@@ -101,13 +101,25 @@
   flex-direction: column;
   gap: 2px;
 }
+.settings-category {
+  margin: 16px 10px 3px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-weight: 550;
+  line-height: 1.5;
+}
+.settings-category:first-child { margin-top: 8px; }
+.settings-nav-strip .settings-category { display: none; }
 .settings-nav a {
   display: flex;
+  flex-shrink: 0;
+  line-height: 1.35;
   align-items: center;
   gap: 9px;
-  height: 32px;
+  height: auto;
   min-height: 32px;
-  padding: 0 10px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-7);
   color: var(--color-textSoft);
   font-size: var(--text-nav);
@@ -145,6 +157,7 @@
   font-weight: 550;
 }
 .settings-main {
+  --settings-width: 984px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -158,8 +171,8 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
+  max-width: var(--settings-width);
+  margin-inline: auto;
   padding: 8px 32px 6px;
 }
 .shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
@@ -179,13 +192,15 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scroll-padding-block: 12px;
 }
 .settings-body {
   display: flex;
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: none;
+  max-width: var(--settings-width);
+  margin-inline: auto;
   /* Clear the bottom-right toast stack while the page is scrolled to its end. */
   padding: 6px 32px 76px;
 }
@@ -277,20 +292,19 @@ p.settings-scope {
   display: flex;
   flex-direction: column;
 }
-/* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink, so a settings group, a
-   Usage section and a skill's section read alike. */
-.setting-group > h2 {
-  padding: 18px 0 4px;
+/* Separate Settings headings from the individual preference labels. */
+.settings-body .setting-group > h2 {
+  padding: 24px 0 8px;
   color: var(--color-text);
-  font-size: var(--text-small);
-  font-weight: 500;
-  line-height: 19px;
+  font-size: var(--text-nav);
+  font-weight: 600;
+  line-height: 1.5;
 }
 .settings-body .section > h2 {
-  padding: 16px 0 6px;
-  font-size: var(--text-small);
-  font-weight: 500;
-  line-height: 19px;
+  padding: 22px 0 8px;
+  font-size: var(--text-nav);
+  font-weight: 600;
+  line-height: 1.5;
 }
 .setting-group-desc {
   padding: 0 0 6px;
@@ -466,15 +480,7 @@ p.settings-scope {
   background: var(--color-rowHover);
   color: var(--color-text);
 }
-.settings-nav a {
-  flex-shrink: 0;
-  height: 32px;
-  min-height: 32px;
-  gap: 9px;
-  padding-block: 0;
-  line-height: 1.35;
-}
-/* The wide side panel: flat list of the 8 top-level Settings sections. At 767px and below the horizontal
+/* The wide side panel: grouped list of the 8 top-level Settings sections. At 767px and below the horizontal
    category strip in settings-extras.css takes its place. */
 @media (min-width: 768px) {
   /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
@@ -515,4 +521,29 @@ p.settings-scope {
   .settings-group-list:first-child > .settings-group { padding-top: 4px; }
   /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
   .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+}
+
+/* Shortcuts to groups on longer pages. */
+.settings-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0 0 12px;
+}
+.settings-jumps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 2px 9px;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-sunken);
+  font-size: var(--text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+.settings-jumps a:hover,
+.settings-jumps a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

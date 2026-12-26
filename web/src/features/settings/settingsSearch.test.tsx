@@ -32,6 +32,23 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
+it("finds common task names across all eight sections as the first result", () => {
+  for (const [query, target] of [
+    ["mute notifications", "general-thread-notifications"],
+    ["bot voice language", "crew-default-team-template"],
+    ["git branch prefix", "source-control-branch-prefix"],
+    ["clean up old worktrees", "source-control-automatic-worktree-cleanup"],
+    ["gitlab account", "source-control-repository-access"],
+    ["default project folder", "projects-base-directory"],
+    ["voice shortcut", "maintenance-shortcuts"],
+    ["full access", "chat-default-access-mode"],
+    ["environment variables", "secrets-vault"],
+    ["log retention", "maintenance-logs-days"],
+  ] as const) {
+    expect(searchSettings(query, false)[0]?.id, query).toBe(target);
+  }
+});
+
 it("finds the macOS-only quit confirmation on macOS and nowhere else", () => {
   expect(searchSettings("quit confirmation", true, undefined, true).map((item) => item.id)).toEqual(["general-quit-confirmation"]);
   expect(searchSettings("quit confirmation", true, undefined, false)).toEqual([]);
@@ -105,7 +122,7 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
   const link = results.getByRole("option", { name: "Open pull request links here · Providers & Models" });
-  expect(link).toHaveTextContent("Settings › Providers & Models");
+  expect(link).toHaveTextContent("Workspace › Providers & Models");
   const row = document.getElementById("source-control-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
   await user.click(link);
@@ -229,6 +246,8 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
 });
 
 it.each([
+  ["Chief communication", "Chief communication · Crew & Bots", "crew-chief-communication"],
+  ["Service & diagnostics", "Service & diagnostics · System", "maintenance-diagnostics"],
   ["Poll pull requests", "Poll pull requests in the background · Providers & Models", "source-control-poll-pull-requests"],
   ["Prefer saved logins", "Prefer saved logins · Providers & Models", "providers-prefer-saved-login"],
   ["Device notifications", "Device notifications · Crew & Bots", "crew-device-notifications"],
@@ -429,4 +448,15 @@ it("resolves renamed section aliases and updated General/Projects/Keybindings se
   for (const removed of ["unpin confirmation", "archive confirmation", "delete confirmation", "details tab rows", "project grouping", "project order", "thread order", "working section", "git fetch interval", "provider health interval", "quiet time before"]) {
     expect(searchSettings(removed, true), removed).toEqual([]);
   }
+});
+
+it("opens the project folder setting and explains what happens to existing projects", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  render(<Harness />);
+  await user.type(screen.getByRole("combobox", { name: "Search settings" }), "default project folder");
+  await user.click(screen.getByRole("option", { name: "Base directory · Projects" }));
+  expect(await screen.findByText(/Existing projects stay where they are/)).toBeVisible();
+  await waitFor(() => expect(document.getElementById("projects-base-directory")).toHaveFocus());
 });

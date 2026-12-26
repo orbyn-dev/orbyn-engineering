@@ -19,13 +19,13 @@ it("s-general: Notifications and App & power show Thread notifications, In-app t
   render(<GeneralSection />);
 
   expect(screen.getByText("Thread notifications")).toBeVisible();
-  expect(screen.getByText("When a thread finishes, fails or needs you")).toBeVisible();
+  expect(screen.getByText("Desktop alerts appear when Orbyn is in the background. Sound can play while you work.")).toBeVisible();
   const notifications = screen.getByRole("radiogroup", { name: "Thread notifications" });
   for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
   expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
 
   expect(screen.getByText("In-app toasts", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
+  expect(screen.getByText("Show a banner in Orbyn when another thread finishes, fails or needs input.")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Scheduled run alerts" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Terminal agents waiting for you" })).toBeVisible();
 
