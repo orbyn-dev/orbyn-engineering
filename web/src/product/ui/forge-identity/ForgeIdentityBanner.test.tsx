@@ -159,7 +159,7 @@ describe("ForgeIdentityBanner", () => {
     const blocked = current.status !== "ready";
     const line = blocked ? BLOCKED_UNAVAILABLE.problem! : "github.com/team/a · @red · repository rule";
     expect(await screen.findByText(line)).toBeVisible();
-    expect(onBlockedChange).toHaveBeenLastCalledWith(blocked);
+    await waitFor(() => expect(onBlockedChange).toHaveBeenLastCalledWith(blocked));
     onBlockedChange.mockClear();
     await act(async () => { finishOther(blocked ? READY_IDENTITY : BLOCKED_UNAVAILABLE); });
     await act(async () => { finishFirst(); });
