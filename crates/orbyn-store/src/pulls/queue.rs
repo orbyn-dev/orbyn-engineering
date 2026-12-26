@@ -2,6 +2,8 @@
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
 mod enqueue;
+mod ownership;
+pub(crate) use ownership::require_attachment;
 mod reorder;
 
 use std::collections::HashSet;
@@ -49,6 +51,9 @@ fn enqueue_in(
     force_hold: bool,
     crew_note: bool,
 ) -> Result<String> {
+    for id in attachments {
+        require_attachment(tx, thread_id, id)?;
+    }
     let id = new_id();
     let stamp = now();
     let ids = serde_json::to_string(attachments)?;
@@ -400,14 +405,7 @@ impl Store {
         let source = serde_json::to_string(source)?;
         let stamp = now();
         self.commit(|tx, _| {
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ?1)",
-                [attachment_id],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Err(CoreError::NotFound("attachment".into()));
-            }
+            Self::draft_attachment_path(tx, attachment_id)?;
             tx.execute(
                 "INSERT INTO attachment_sources (attachment_id, source, created_at)
                  VALUES (?1, ?2, ?3)
@@ -434,39 +432,6 @@ impl Store {
             .map(|text| parse_json(0, text))
             .transpose()
             .map_err(CoreError::from)
-    }
-
-    /// Whether the thread's queued messages or a run it admitted already name this attachment.
-    pub fn attachment_is_sent(&self, attachment_id: &str, thread_id: &str) -> Result<bool> {
-        Ok(self.reader().query_row(
-            "SELECT EXISTS (
-                 SELECT 1 FROM queued_messages q, json_each(q.attachment_ids) item
-                 WHERE q.thread_id = ?1 AND item.value = ?2
-             ) OR EXISTS (
-                 SELECT 1 FROM thread_setup s
-                 WHERE s.thread_id = ?1 AND s.attachment_ids IS NOT NULL
-                   AND EXISTS (
-                       SELECT 1 FROM json_each(s.attachment_ids) item WHERE item.value = ?2
-                   )
-             ) OR EXISTS (
-                 SELECT 1 FROM thread_events e
-                 WHERE e.thread_id = ?1
-                   AND json_extract(e.event, '$.type') = 'CUSTOM'
-                   AND json_extract(e.event, '$.name') = 'user.attachments'
-                   AND json_type(e.event, '$.value.attachments') = 'array'
-                   AND EXISTS (
-                       SELECT 1 FROM json_each(e.event, '$.value.attachments') item
-                       WHERE json_extract(item.value, '$.id') = ?2
-                   )
-             ) OR EXISTS (
-                 SELECT 1 FROM crew_direct_messages m, json_each(m.attachments) item
-                 WHERE m.parent_thread_id = ?1
-                   AND m.status IN ('queued', 'accepted', 'delivered', 'uncertain')
-                   AND json_extract(item.value, '$.id') = ?2
-             )",
-            params![thread_id, attachment_id],
-            |row| row.get(0),
-        )?)
     }
 
     /// Links a pull request of one repository of the thread; the thread's own project is its primary repository.
@@ -797,15 +762,10 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deletes the record and returns the stored file's path.
+    /// Deletes an unsent record and returns the stored file's path.
     pub fn remove_attachment(&self, id: &str) -> Result<String> {
         self.commit(|tx, _| {
-            let path: String = tx
-                .query_row("SELECT path FROM attachments WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("attachment".into()))?;
+            let path = Self::draft_attachment_path(tx, id)?;
             tx.execute(
                 "DELETE FROM attachment_sources WHERE attachment_id = ?1",
                 [id],

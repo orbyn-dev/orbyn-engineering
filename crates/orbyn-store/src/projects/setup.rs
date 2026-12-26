@@ -61,6 +61,15 @@ pub(crate) fn capture_input(
     prompt: &str,
     attachments: &[String],
 ) -> Result<()> {
+    for id in attachments {
+        if tx.execute(
+            "UPDATE attachments SET admitted = 1 WHERE id = ?1 AND thread_id = ?2",
+            params![id, run.thread_id],
+        )? != 1
+        {
+            return Err(CoreError::Invalid("That attachment is not ready.".into()));
+        }
+    }
     let selection = tx
         .query_row(
             "SELECT t.engine, t.model, t.effort, t.options FROM threads t
@@ -170,30 +179,6 @@ impl Store {
             )
             .optional()?
             .flatten())
-    }
-
-    /// Capture the first admission and its attachments in the same transaction.
-    pub fn admit_prepared_run(
-        &self,
-        admission: crate::Admission<'_>,
-        attachments: &[String],
-        goal: Option<(&orbyn_contracts::CrewGoal, Option<&str>)>,
-    ) -> Result<Run> {
-        self.run_changed(self.commit(|tx, appended| {
-            let run = crate::runs::admit_in(tx, appended, &self.epoch, &admission)?;
-            capture_input(tx, &run, admission.prompt, attachments)?;
-            if let Some((goal, expected)) = goal {
-                crate::crew_goal::record_planning(
-                    tx,
-                    &self.epoch,
-                    admission.thread_id,
-                    &run.id,
-                    goal,
-                    expected,
-                )?;
-            }
-            Ok(run)
-        }))
     }
 
     /// Terminal run history stays immutable. Retry creates a new admission and
@@ -583,6 +568,7 @@ mod tests {
                 [serde_json::to_string(&script).unwrap()],
             )
             .unwrap();
+        crate::tests::seed_attachment(&old, &made.id, "attachment");
         let first = old
             .admit_prepared_run(
                 Admission {

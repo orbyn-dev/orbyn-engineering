@@ -5,7 +5,7 @@ use super::store_sql as sql;
 pub const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL),
     (2, THREAD_LIFECYCLE),
-    (3, COMPOSER),
+    (3, sql!("threads/composer/schema.sql")),
     (4, TIMELINE),
     (5, CHECKPOINTS),
     (6, PULL_REQUESTS),
@@ -188,6 +188,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (162, sql!("threads/chief_comms/runs_chief_comms.sql")),
     (163, sql!("perf_indexes.sql")),
     (164, sql!("fts_search.sql")),
+    (165, sql!("threads/composer/attachment_admission.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -531,32 +532,6 @@ ALTER TABLE threads ADD COLUMN auto_settle INTEGER;
 ALTER TABLE threads ADD COLUMN settle_hold INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE threads ADD COLUMN position REAL NOT NULL DEFAULT 0;
 CREATE INDEX threads_by_parent ON threads(parent_thread_id);
-"#;
-
-const COMPOSER: &str = r#"
-ALTER TABLE threads ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'supervised';
-ALTER TABLE threads ADD COLUMN plan_mode INTEGER NOT NULL DEFAULT 0;
-CREATE TABLE queued_messages (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    prompt TEXT NOT NULL,
-    attachment_ids TEXT NOT NULL,
-    held INTEGER NOT NULL DEFAULT 0,
-    -- Sent next, ahead of the order, and not held by the stop it caused.
-    urgent INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX queued_by_thread ON queued_messages(thread_id, urgent);
-CREATE TABLE attachments (
-    id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    mime TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX attachments_by_thread ON attachments(thread_id);
 "#;
 
 const TIMELINE: &str = r#"

@@ -355,6 +355,12 @@ starts, a run logs `CUSTOM user.attachments` with each record's id, name, media 
 and size, so a transcript shows what the message carried without asking the engine.
 `GET /api/attachments/:id/content` returns those bytes while the record lives. `PUT /api/attachments/:id/source` keeps a Snap Shot's app name, title, app id and accessible text beside an image before it is sent; it answers `404` for an unknown or already sent attachment, `422 unsupported_type` for a non-image and `413 source_too_large` past a character limit.
 
+Only unsent attachments can be deleted individually or have their source changed.
+Both operations check ownership in the same SQLite transaction as the write.
+Run admission claims each input before launch, including promotion from the queue.
+A queued message or a pending or accepted Crew direct message also protects its inputs.
+Cleanup of an owned attachment answers `404` and keeps its bytes.
+
 A photo can be converted before it is stored: `POST /api/threads/:id/attachments/convert?name=`
 takes the photo as its body and answers `ConvertedPhoto`, the stored attachment the run
 sends instead. A PNG, JPEG or WebP over 10 MiB is written smaller until it fits, and one
