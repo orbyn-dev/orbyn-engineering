@@ -25,6 +25,7 @@ import {
   INITIAL_VOICE_DATA,
   reduceStatusEvent,
   reduceTranscriptEvent,
+  reduceWindowSharing,
   sessionMatchesEvent,
   type VoiceState,
 } from "./voiceReducers";
@@ -176,10 +177,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               voiceLocale: snapshot.voiceLocale,
               turnEndSilenceMs: snapshot.turnEndSilenceMs,
               ttsReplies: snapshot.ttsReplies,
+              ...reduceWindowSharing(state, snapshot.includeActiveWindowDefault),
             }
           : {}),
         computerUseEnabled: snapshot.computerUseEnabled,
-        includeActiveWindow: state.includeActiveWindow || snapshot.includeActiveWindowDefault,
         modelReady: snapshot.modelReady,
         error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
         ...(disabledByConfig ? DISABLED_VOICE_RESET : {}),
