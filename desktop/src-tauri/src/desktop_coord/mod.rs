@@ -3,6 +3,7 @@
 
 #[allow(dead_code)]
 pub mod audio_arbiter;
+pub mod point_chat;
 #[allow(dead_code)]
 pub mod shortcuts;
 #[allow(dead_code)]

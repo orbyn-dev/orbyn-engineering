@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "point-chat",
+  "description": "A temporary prompt can send typed actions to its own capture session in main.",
+  "windows": ["point-chat"],
+  "local": true,
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-point-chat-action"
+  ]
+}
