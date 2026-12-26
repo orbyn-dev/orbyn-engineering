@@ -36,6 +36,7 @@
 // The `default` entry has no quirks, so the generic parser, the agent's own tool naming and the
 // generic model catalog apply.
 
+import { isAbsolute, resolve } from "node:path";
 import {
   ANTIGRAVITY_CLIENT_CAPABILITIES,
   ANTIGRAVITY_DEFAULT_ENV,
@@ -302,6 +303,26 @@ export const DEEPSEEK_CONFIG_IDS = Object.freeze({
   effort: DEEPSEEK_EFFORT_CONFIG_ID,
 });
 
+// OpenCode may replace the read tool's title with its path when
+// requesting permission. Keep that target in rawInput for Core's path checks.
+function presentOpenCodePermission(params, call, current) {
+  if (!current || params.tool !== undefined || params.input !== undefined) return;
+  const { origin, tracked, rawCall, cwd } = current;
+  if (origin.name !== "read" || rawCall.name !== "read" || rawCall.kind !== "read") return;
+  const path = tracked.rawInput?.path;
+  if (origin.title !== "read" || origin.kind !== "read" || tracked.kind !== "read" || call.kind !== "read") return;
+  if (typeof path !== "string" || !path.trim() || rawCall.title !== path || rawCall.rawInput?.path !== path) return;
+  if (typeof cwd !== "string" || !isAbsolute(cwd) || tracked.title !== "read") return;
+  const absolute = resolve(cwd, path);
+  for (const entry of [tracked, rawCall]) {
+    if (entry.status !== undefined && !["pending", "in_progress"].includes(entry.status)) return;
+    if (Object.keys(entry.rawInput).some((key) => !["path", "offset", "limit"].includes(key))) return;
+    if (!Array.isArray(entry.locations) || !entry.locations.length || entry.locations.some((loc) =>
+      typeof loc?.path !== "string" || !isAbsolute(loc.path) || resolve(loc.path) !== absolute)) return;
+  }
+  return { toolCall: { ...call, title: "read" } };
+}
+
 export const ACP_AGENTS = Object.freeze({
   default: Object.freeze({
     extractElicitationForm: undefined,
@@ -427,6 +448,7 @@ export const ACP_AGENTS = Object.freeze({
   }),
   opencode: Object.freeze({
     extractElicitationForm: extractOpenCodeElicitationForm,
+    presentPermission: presentOpenCodePermission,
     normalizeToolCall: undefined,
   }),
 });
