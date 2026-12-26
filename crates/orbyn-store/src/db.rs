@@ -95,9 +95,8 @@ impl Store {
                     Ok(())
                 }
                 Err(error) => {
-                    for _ in 0..INITIAL_READ_POOL_SIZE {
-                        idle.push(Connection::open_in_memory()?);
-                    }
+                    *idle =
+                        read_pool::open_connections(Path::new(":memory:"), INITIAL_READ_POOL_SIZE)?;
                     Err(error)
                 }
             }

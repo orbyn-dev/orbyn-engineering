@@ -67,10 +67,8 @@ pub(crate) fn configure_writer(conn: &Connection, fast_test: bool) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn configure_reader(conn: &Connection, fast_test: bool, query_only: bool) -> Result<()> {
-    if query_only {
-        conn.pragma_update(None, "query_only", "ON")?;
-    }
+pub(crate) fn configure_reader(conn: &Connection, fast_test: bool) -> Result<()> {
+    conn.pragma_update(None, "query_only", "ON")?;
     conn.pragma_update(None, "cache_size", if fast_test { -2_048 } else { -32_768 })?;
     Ok(())
 }

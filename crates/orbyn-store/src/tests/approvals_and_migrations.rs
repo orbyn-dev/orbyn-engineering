@@ -463,7 +463,7 @@ fn sqlite_pragmas_and_optimize_apply_without_fast_test_gate() {
 
     let reader = rusqlite::Connection::open(&prod_path).unwrap();
     crate::db::pragmas::apply_common(&reader, false).unwrap();
-    crate::db::pragmas::configure_reader(&reader, false, true).unwrap();
+    crate::db::pragmas::configure_reader(&reader, false).unwrap();
     assert_eq!(p(&reader, "cache_size"), -32_768);
     assert_eq!(p(&reader, "query_only"), 1);
     assert!(p(&reader, "mmap_size") >= 0);

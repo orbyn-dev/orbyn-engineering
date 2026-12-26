@@ -21,17 +21,16 @@ pub(crate) const READ_POOL_SIZE: usize = 8;
 /// Connections opened eagerly on startup; additional readers open lazily up to `READ_POOL_SIZE`.
 pub(crate) const INITIAL_READ_POOL_SIZE: usize = 2;
 
-fn open_reader(path: &Path, query_only: bool) -> Result<Connection> {
+fn open_reader(path: &Path) -> Result<Connection> {
     let conn = connect(path)?;
-    configure_reader(&conn, fast_test_sqlite(), query_only)?;
+    configure_reader(&conn, fast_test_sqlite())?;
     Ok(conn)
 }
 
 pub(crate) fn open_connections(path: &Path, count: usize) -> Result<Vec<Connection>> {
     let mut connections = Vec::with_capacity(count);
     for _ in 0..count {
-        // Pooled readers defer `query_only = ON` until existing `.reader()` write callers migrate to `.writer()`.
-        connections.push(open_reader(path, false)?);
+        connections.push(open_reader(path)?);
     }
     Ok(connections)
 }
@@ -97,7 +96,7 @@ impl ReadPool {
         }
         state.active += 1;
         drop(state);
-        let connection = open_reader(&self.path, true);
+        let connection = open_reader(&self.path);
         if connection.is_err() {
             self.release_snapshot();
         }
@@ -152,7 +151,7 @@ impl ReadPool {
             if state.checked_out + state.opening < self.max_capacity {
                 state.opening += 1;
                 drop(state);
-                let opened = open_reader(&self.path, false);
+                let opened = open_reader(&self.path);
                 state = self
                     .state
                     .lock()

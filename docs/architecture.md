@@ -6652,7 +6652,8 @@ web UI does not surface it automatically. To recover it manually, stop Orbyn, re
 fresh database and its `-wal`/`-shm` files, and rename the quarantined file and its
 sidecars back to the original name. The store logs a warning with the quarantined path. Restart recovery sweeps one immediate
 transaction and each matches an index from migration 144 instead of scanning JSON
-columns. Reads borrow one of four pooled WAL connections (bounded, released on drop), so
+columns. Reads borrow one of up to eight query-only WAL connections (two opened initially, released on drop).
+Private review mutations use the same serialized writer as other changes, so
 concurrent reads do not queue behind one connection lock; an in-place store reset pauses new
 snapshot streams, waits for active ones, then drains the pool before swapping every
 connection. Paged usage streams hold one snapshot connection outside the fixed pool so
