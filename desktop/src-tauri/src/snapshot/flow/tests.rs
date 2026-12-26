@@ -71,6 +71,7 @@ impl Capturer for Fake {
 
 fn sample(accessible_text: Option<&str>) -> Result<Captured, Failure> {
     Ok(Captured {
+        selection: None,
         png: b"png bytes".to_vec(),
         app_name: "Notes".to_owned(),
         window_title: "Weekly plan".to_owned(),
@@ -101,6 +102,7 @@ fn cancelled_by_user() -> Result<Captured, Failure> {
 
 fn oversized() -> Result<Captured, Failure> {
     Ok(Captured {
+        selection: None,
         png: vec![0; MAX_PNG_BYTES + 1],
         app_name: String::new(),
         window_title: String::new(),

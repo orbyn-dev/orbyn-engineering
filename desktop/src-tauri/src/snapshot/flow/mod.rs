@@ -75,6 +75,7 @@ impl Failure {
 }
 
 pub struct Captured {
+    pub selection: Option<super::selection::Selection>,
     pub png: Vec<u8>,
     pub app_name: String,
     pub window_title: String,
@@ -310,7 +311,7 @@ impl Flow {
             );
             return;
         }
-        let capture = Capture::new(
+        let mut capture = Capture::new(
             captured.png,
             captured.app_name,
             captured.window_title,
@@ -319,6 +320,7 @@ impl Flow {
         )
         .with_dimensions(captured.width, captured.height)
         .with_accessible_text(captured.accessible_text);
+        capture.selection = captured.selection;
         let stored = match self.pending.lock() {
             Ok(mut pending) => {
                 pending.insert_with_id(id.to_owned(), capture);

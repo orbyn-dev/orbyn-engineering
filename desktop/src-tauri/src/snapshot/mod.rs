@@ -13,6 +13,7 @@ mod flow;
 mod macos;
 mod overlay;
 mod pending;
+mod selection;
 pub(crate) mod settings;
 mod setup;
 pub(crate) mod shortcut;

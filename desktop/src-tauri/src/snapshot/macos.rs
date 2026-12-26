@@ -210,13 +210,20 @@ impl MacCapturer {
         if self.stop.load(Ordering::SeqCst) {
             return Err(Failure::Cancelled);
         }
-        match outcome {
+        let selection = super::selection::Selection::from_outcome(&outcome);
+        let mut capture = match outcome {
             SelectionOutcome::Excluded { app_name } => Err(Failure::Excluded { app_name }),
             SelectionOutcome::UnverifiedRegion => Err(Failure::Region(RegionFailure::Unverified)),
             SelectionOutcome::Cancelled => Err(Failure::Cancelled),
-            SelectionOutcome::Window(window) => {
-                self.capture_selected_window(window, own_pid, is_excluded)
+            SelectionOutcome::Window(window, _) => {
+                self.capture_selected_window(window, None, own_pid, is_excluded)
             }
+            SelectionOutcome::Element {
+                window,
+                point,
+                rect,
+                ..
+            } => self.capture_selected_window(window, Some((point, rect)), own_pid, is_excluded),
             SelectionOutcome::Region {
                 pinned,
                 display_x,
@@ -231,12 +238,15 @@ impl MacCapturer {
                 own_pid,
                 is_excluded,
             ),
-        }
+        }?;
+        capture.selection = selection;
+        Ok(capture)
     }
 
     fn capture_selected_window(
         &self,
         selected: overlay::WindowCandidate,
+        element: Option<(overlay::Point, Rect)>,
         own_pid: i32,
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
@@ -267,11 +277,16 @@ impl MacCapturer {
         {
             return Err(Failure::NoWindow);
         }
+        if let Some((point, rect)) = element
+            && super::ax::geometry::hit_test(point, &selected) != Some(rect)
+        {
+            return Err(Failure::NoWindow);
+        }
         let mut app_name = application.application_name();
         if app_name.is_empty() {
-            app_name = selected.app_name;
+            app_name = selected.app_name.clone();
         }
-        let window_title = live.title().unwrap_or(selected.title);
+
         if application.process_id() == own_pid || is_excluded(&app_id, &app_name) {
             return Err(Failure::Excluded { app_name });
         }
@@ -289,8 +304,36 @@ impl MacCapturer {
             .with_width(width)
             .with_height(height)
             .with_shows_cursor(false);
+        let config = if element.is_some() {
+            config
+                .with_ignores_shadows_single_window(true)
+                .map_err(|_| Failure::NoWindow)?
+        } else {
+            config
+        };
         let image = SCScreenshotManager::capture_image(&filter, &config)
             .map_err(|e| fail_sc("SCScreenshotManager::capture_image", &e.to_string()))?;
+        if let Some((point, rect)) = element {
+            // Crop the isolated window, never the desktop behind the highlighted control.
+            if super::ax::geometry::hit_test(point, &selected) != Some(rect) {
+                return Err(Failure::NoWindow);
+            }
+            let (w, h) = cg_size(&image)?;
+            let crop = region_to_backing_pixel_rect(rect, bounds, w, h).ok_or(Failure::NoWindow)?;
+            let rgba = image.rgba_data().map_err(|_| Failure::NoWindow)?;
+            let mut pixels = crop_rgba(&rgba, w, h, crop).ok_or(Failure::NoWindow)?;
+            return Ok(Captured {
+                selection: None,
+                png: encode_rgba_to_png(&mut pixels, crop.width, crop.height)?,
+                app_name,
+                app_id,
+                window_title: format!("{} × {}", crop.width, crop.height),
+                width: Some(crop.width),
+                height: Some(crop.height),
+                accessible_text: None,
+            });
+        }
+        let window_title = live.title().unwrap_or(selected.title);
         let (png, actual_w, actual_h) = encode_cgimage_png(&image)?;
 
         let accessible_text = if self.include_accessibility && !self.stop.load(Ordering::SeqCst) {
@@ -304,6 +347,7 @@ impl MacCapturer {
         };
 
         Ok(Captured {
+            selection: None,
             png,
             app_name,
             window_title,
@@ -397,6 +441,7 @@ impl MacCapturer {
             .map_err(|_| Failure::Region(RegionFailure::Crop))?;
 
         Ok(Captured {
+            selection: None,
             png,
             app_name: "Screen Region".to_owned(),
             window_title: format!("{} × {}", crop.width, crop.height),
