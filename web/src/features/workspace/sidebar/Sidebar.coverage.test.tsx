@@ -9,6 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
+import "./DeleteThreadsDialog"; // Preload the real chunk before timing the interaction.
 import { makeSidebarProject as project, makeSidebarThread } from "./tests/test-support";
 
 const NOW = Date.now();
@@ -289,7 +290,6 @@ describe("folders and Ledger", () => {
     render(<Sidebar route={home} />);
     const heads = [...document.querySelectorAll(".ledger-head")].map((head) => head.textContent);
     expect(heads).toEqual(expect.arrayContaining(["Needs you1", "Done today1"]));
-    // The Ledger row names the reason in lower case.
     expect(within(screen.getByRole("link", { name: /Rebuild search index/ })).getByText("terminal")).toBeVisible();
     useAttention.getState().reset();
   });

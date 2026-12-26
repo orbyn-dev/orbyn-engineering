@@ -415,6 +415,12 @@ describe("useVoiceStore", () => {
 
     // Native abort cancel ({ send: false } -> voice_cancel).
     expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
+    // A second native failure must not be mistaken for an unknown owner and sent to HTTP.
+    invoke.mockRejectedValueOnce(new Error("Busy")).mockRejectedValueOnce(new Error("Still busy"));
+    await useVoiceStore.getState().pause();
+    await useVoiceStore.getState().pause();
+    expect(httpStop).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({ activeSessionId: "vs-native-1", error: "Still busy" });
     await useVoiceStore.getState().stopListening({ send: false });
     expect(invoke).toHaveBeenCalledWith("voice_cancel", undefined);
 

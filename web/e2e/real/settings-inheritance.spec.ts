@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { desktopPerson } from "./desktop-person";
+import { serviceBinaries } from "./service/binaries";
 import { firstLine, stopChild as stop } from "./service/helpers";
 
 const web = resolve(import.meta.dirname, "../..");
@@ -22,15 +23,16 @@ test("project settings explain inheritance and reset only their own override", a
     writeFileSync(join(library, ".gitignore"), "repo/\n");
     writeFileSync(join(library, "skills/catalog.json"), '{"skills":[{"name":"how","category":"Engineering practice"}]}\n');
     writeFileSync(join(library, "skills/how/SKILL.md"), '---\nname: how\ndescription: "Trace behavior"\n---\n');
+    const { bin, fake } = serviceBinaries(web, process.env.ORBYN_BIN);
     const kept = ["PATH", "Path", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG"];
     const env = { ...Object.fromEntries(kept.filter((key) => process.env[key]).map((key) => [key, process.env[key]])),
       HOME: profile, CFFIXED_USER_HOME: profile, USERPROFILE: profile, ORBYN_OFFLINE: "1",
-      ORBYN_CLAUDE_BIN: join(profile, "no-claude"), ORBYN_CODEX_BIN: process.env.ORBYN_FAKE_ENGINE ?? resolve(process.env.ORBYN_BIN ?? resolve(web, "../target/debug/orbynd"), "../orbyn-fake-engine"),
+      ORBYN_CLAUDE_BIN: join(profile, "no-claude"), ORBYN_CODEX_BIN: process.env.ORBYN_FAKE_ENGINE ?? fake,
       CODEX_HOME: join(profile, "codex"), CLAUDE_CONFIG_DIR: join(profile, "claude"),
       GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
     const git = (...args: string[]) => execFileSync("git", args, { cwd: library, env, stdio: "ignore" });
     git("init", "-q"); git("add", "."); git("commit", "-qm", "Fixture");
-    const service = spawn(process.env.ORBYN_BIN ?? resolve(web, "../target/debug/orbynd"),
+    const service = spawn(bin,
       ["serve", "--parent-stdin", "--data-dir", join(profile, "data"), "--workspace-url", library],
       { env, stdio: ["pipe", "pipe", "inherit"] });
     children.push(service);

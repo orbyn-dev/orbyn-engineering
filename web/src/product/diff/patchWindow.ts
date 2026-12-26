@@ -50,7 +50,7 @@ export function buildSplitIndex(
 /** Finds the nearest scroll container for the patch (`.x2main` in DiffPanel, or nearest scrollable ancestor). */
 export function findScrollParent(element: HTMLElement | null): HTMLElement | null {
   if (!element) return null;
-  const panelScroller = element.closest<HTMLElement>(".x2main");
+  const panelScroller = element.closest<HTMLElement>(".ide-diff-scroll, .x2main");
   if (panelScroller) return panelScroller;
   let node = element.parentElement;
   while (node && node !== document.body && node !== document.documentElement) {
@@ -135,7 +135,9 @@ export function usePatchWindow(root: RefObject<HTMLDivElement | null>, itemCount
     measure(true);
   }, [itemCount, measure]);
 
-  const windowed = view.height > 0 && itemCount > VIRTUALIZE_THRESHOLD;
+  // On first commit the scroll host is still unmeasured. Mount only the overscan
+  // until layout supplies its height, instead of creating and discarding every row.
+  const windowed = (!view.measured || view.height > 0) && itemCount > VIRTUALIZE_THRESHOLD;
   const maxTop = Math.max(0, itemCount * ROW_HEIGHT_ESTIMATE - view.height);
   const effectiveTop = Math.max(0, Math.min(view.top, maxTop));
   const start = windowed ? Math.max(0, Math.min(itemCount, Math.floor(effectiveTop / ROW_HEIGHT_ESTIMATE) - OVERSCAN)) : 0;

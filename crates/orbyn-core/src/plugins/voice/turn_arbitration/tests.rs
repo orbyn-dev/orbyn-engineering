@@ -567,8 +567,16 @@ async fn route_voice_turn_steers_queues_admits_paired_turns_and_wires_live_tools
     wait_tools(&handle, 7).await;
     assert_tool(&handle, 5, "queued");
     assert_tool(&handle, 6, "queued");
+    let first = prompts.lock().unwrap().len();
     g_non_steer.notify_one();
-    wait_prompt(&prompts, "Queued steer").await;
+    // Each queued message launches a separate run. Check each launch in order
+    // so a slow drain cannot hide a missing or reordered intermediate turn.
+    let queued = ["Follow up after", "Queued delegate", "Queued steer"];
+    for (offset, expected) in queued.iter().enumerate() {
+        let index = first + offset;
+        wait_for(expected, || prompts.lock().unwrap().len() > index).await;
+        assert!(prompts.lock().unwrap()[index].contains(*expected));
+    }
     wait_idle(&core).await;
 
     // 3. steer_task on idle thread falls back cleanly to enqueue.

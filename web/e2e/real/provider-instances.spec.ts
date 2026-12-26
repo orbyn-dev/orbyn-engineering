@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { dirname, join, resolve } from "node:path";
-import { startProject, type Service } from "./service";
+import { dirname, join } from "node:path";
+import { FAKE_ENGINE as executable, startProject, type Service } from "./service";
 
 // Engine bindings use the system backend even with ORBYN_E2E_MEMORY_CREDENTIALS.
 // These synthetic accounts have no secrets. Mirror the empty web/mock read fixtures
@@ -21,7 +21,6 @@ test.beforeEach(async ({ page }) => {
 const formatArgs = (list: string[]) => list.map((arg) => (arg === "" || /[\s"]/.test(arg) ? JSON.stringify(arg) : arg)).join(" ");
 
 type Instance = { id: string; driver: string; name?: string; program?: string; args?: string[]; enabled: boolean; accent?: string; forward?: unknown };
-const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd")), "orbyn-fake-engine");
 const instances = async (service: Service) => (await service.api<{ key: string; value: Instance[] }[]>("GET", "/api/preferences")).find((row) => row.key === "provider_instances")!.value;
 const seed = (service: Service, rows: Instance[]) => service.api("PUT", "/api/preferences", { values: { provider_instances: rows } });
 const local = (id = "work"): Instance => ({ id, driver: "_local_acp", name: id === "work" ? "Work" : id, program: executable, args: ["acp", "two literal words", ""], enabled: true, forward: { keep: id } });
@@ -113,7 +112,7 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
   try {
     await seed(service, [named("work", "Work"), local("peer")]); const seen = writes(page); await open(page, service);
     await page.getByRole("button", { name: "Open Claude Code", exact: true }).click();
-    await page.getByRole("tab", { name: "Connections", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "Account & Connection", exact: true, selected: true })).toBeVisible();
     await edit(page, "Work").click();
     const external = [ { ...named("work", "Work"), name: "External", forward: { keep: "external" } }, local("peer") ];
     await seed(service, external);
@@ -134,7 +133,7 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => instances(service)).toEqual([{ ...external[0], name: "Draft work" }, external[1]]);
     expect(seen).toHaveLength(2);
-    // The renamed account remains in Claude Code's Connections tab.
+    // The renamed account remains in Claude Code's Account & Connection tab.
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("heading", { name: "Draft work · account", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove Draft work", exact: true }).click();

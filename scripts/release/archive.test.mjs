@@ -20,7 +20,11 @@ function makeTree(stage, { mtime = 1700000000, reverse = false } = {}) {
   mkdirSync(join(stage, "dir"), { recursive: true });
   mkdirSync(join(stage, "empty"), { recursive: true });
   mkdirSync(join(stage, "deep"), { recursive: true });
-  const files = [["a.txt", "alpha\n", 0o644], ["b.txt", "beta\n", 0o644], ["dir/c.txt", "gamma\n", 0o644], ["dir/run.sh", "#!/bin/sh\necho ok\n", 0o755]];
+  const script = "#!/bin/sh\necho ok\n";
+  const files = [
+    ["a.txt", "alpha\n", 0o644], ["b.txt", "beta\n", 0o644], ["dir/c.txt", "gamma\n", 0o644],
+    ["dir/run.sh", script, 0o755], ["dir/source.sh", script, 0o644],
+  ];
   const ordered = reverse ? [...files].reverse() : files;
   for (const [rel, content, mode] of ordered) {
     const full = join(stage, ...rel.split("/"));
@@ -104,12 +108,17 @@ test("the same tree produces the same archive regardless of file mtimes and crea
   assert.ok(at(a.longPath) < at("./dir"));
   assert.ok(at("./dir") < at("./dir/c.txt"));
   assert.ok(at("./dir/c.txt") < at("./dir/run.sh"));
-  assert.ok(at("./dir/run.sh") < at("./empty"));
+  assert.ok(at("./dir/run.sh") < at("./dir/source.sh"));
+  assert.ok(at("./dir/source.sh") < at("./empty"));
+  // Node on Windows cannot set POSIX execute bits. A shebang or .sh suffix alone never grants them.
+  const executable = process.platform !== "win32";
+  assert.equal((statSync(join(stageA, "dir", "run.sh")).mode & 0o111) !== 0, executable);
   for (const entry of entries) {
     assert.equal(entry.mtime, 0, "every tar header records the fixed mtime");
     assert.equal(entry.uid, 0);
     assert.equal(entry.gid, 0);
-    assert.equal(entry.mode, entry.path === "./dir/run.sh" ? 0o755 : entry.type === "5" ? 0o755 : 0o644);
+    const isExecutable = executable && entry.path === "./dir/run.sh";
+    assert.equal(entry.mode, entry.type === "5" || isExecutable ? 0o755 : 0o644, entry.path);
   }
   assert.equal(entries.find((entry) => entry.path === "./a.txt").data, "alpha\n");
   assert.equal(entries.find((entry) => entry.path === a.longPath).data, "long\n");
