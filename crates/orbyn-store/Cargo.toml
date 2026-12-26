@@ -8,7 +8,7 @@ license-file.workspace = true
 
 [features]
 # Enables fast test SQLite PRAGMAs and test-only store helpers for orbyn-core / orbynd tests.
-test-support = ["orbyn-util/test-support"]
+test-support = ["orbyn-util/test-support", "rusqlite/trace"]
 
 [dependencies]
 orbyn-contracts = { path = "../orbyn-contracts" }

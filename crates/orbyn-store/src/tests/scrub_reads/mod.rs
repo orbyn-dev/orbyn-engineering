@@ -1,8 +1,5 @@
 //! Verify statement budgets with real SQLite traces, including a second chunk.
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use rusqlite::trace::{TraceEvent, TraceEventCodes};
+use std::sync::atomic::Ordering;
 
 use super::perf_budgets::seed_perf_db;
 use crate::Store;
@@ -23,32 +20,10 @@ fn board(n: usize) -> (TempDir, Store, Vec<String>) {
     (dir, store, ids)
 }
 
-fn trace(store: &Store) -> Arc<AtomicUsize> {
-    let calls = Arc::new(AtomicUsize::new(0));
-    store.read.exclusive(|readers| {
-        for reader in readers {
-            let count = Arc::clone(&calls);
-            reader
-                .trace_v2(
-                    TraceEventCodes::SQLITE_TRACE_STMT,
-                    Some(move |event: TraceEvent<'_>| {
-                        if let TraceEvent::Stmt(_, sql) = event
-                            && (sql.starts_with("SELECT") || sql.starts_with("WITH"))
-                        {
-                            count.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }),
-                )
-                .unwrap();
-        }
-    });
-    calls
-}
-
 #[test]
 fn crew_redaction_reads_scale_by_chunks() {
     let (_dir, store, ids) = board(501);
-    let calls = trace(&store);
+    let calls = store.trace_reader_queries_for_test();
     let scrub_ids = store.crew_scrub_task_ids("crew-perf").unwrap();
     assert_eq!(scrub_ids.len(), ids.len());
     assert_eq!(calls.swap(0, Ordering::Relaxed), 1);
