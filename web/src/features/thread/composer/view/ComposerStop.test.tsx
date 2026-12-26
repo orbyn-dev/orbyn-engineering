@@ -382,6 +382,38 @@ describe("Composer stop run guard, keyboard routing and focus", () => {
     }
   });
 
+  it("offers Force stop after a sibling confirms Stop even if the local cancel hangs then fails", async () => {
+    vi.useFakeTimers();
+    resetStopRunRegistry();
+    const post = vi.fn();
+    let peer!: BroadcastChannel;
+    vi.stubGlobal("BroadcastChannel", class {
+      constructor(name: string) {
+        if (name === STOP_RUNS_CHANNEL) peer = this as unknown as BroadcastChannel;
+      }
+      postMessage = post;
+      close() {}
+    });
+    try {
+      const cancel = transport.defer("POST", "/api/runs/r1/cancel");
+      render(<Composer thread={makeThread("t1", makeRun("r1"))} engine={null} showContext />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop" })); });
+      expect(post).toHaveBeenCalledWith({ type: "begin", runId: "r1" });
+      act(() => peer.onmessage?.(new MessageEvent("message", { data: { type: "complete", runId: "r1" } })));
+      act(() => vi.advanceTimersByTime(FORCE_STOP_AFTER_MS));
+      expect(screen.getByRole("button", { name: "Force stop" })).toBeEnabled();
+
+      await act(async () => cancel.resolveError("internal", "Late local error", 500));
+      expect(screen.queryByText(/Late local error/)).toBeNull();
+      expect(post).not.toHaveBeenCalledWith({ type: "fail", runId: "r1" });
+      expect(screen.getByRole("button", { name: "Force stop" })).toBeEnabled();
+      expect(transport.requestsFor("POST", "/api/runs/r1/cancel")).toHaveLength(1);
+    } finally {
+      act(() => resetStopRunRegistry());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resets StopNotice late, forcing, and error state across runId/threadId changes and ignores stale forceStop settlements", async () => {
     vi.useFakeTimers();
     try {
