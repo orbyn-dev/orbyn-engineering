@@ -177,7 +177,7 @@ export default function SnapshotPreview() {
       setSnapshotPreviewQuiet(!TOAST_FRAMES.has(frame));
       useUi.getState().setPrefs({
         snapshotEnabled: !frame.endsWith("-off") && frame !== "snapshot-settings-linux" && !frame.includes("off-narrow"),
-        snapshotIncludeAccessibility: frame === "snapshot-settings-accessibility" || frame === "snapshot-setup-accessibility",
+        snapshotIncludeAccessibility: frame === "snapshot-details" || frame === "snapshot-settings-accessibility" || frame === "snapshot-setup-accessibility",
         snapshotExcludedApps: frame.includes("excluded") ? ["com.example.vault", "com.example.notes-secure"] : [],
       });
       await useSnapshot.getState().start();

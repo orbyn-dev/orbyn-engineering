@@ -155,6 +155,7 @@ describe("a finished capture", () => {
   });
 
   it("shows app name, title and accessible text as text only", async () => {
+    useUi.setState({ snapshotIncludeAccessibility: true });
     const hostile = "<img src=x onerror=\"window.__snapPwned=1\">";
     mock.setTake(takeOf({
       source: sourceOf({ app_name: hostile, window_title: "<a href=\"https://evil.example\">Sign in</a>", accessible_text: "<script>window.__snapPwned=1</script>" }),
