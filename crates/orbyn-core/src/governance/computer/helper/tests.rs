@@ -189,7 +189,11 @@ fn staging_skips_overwrite_when_hash_matches_and_updates_on_change() {
         );
     }
     let u = Some(Path::new("/u"));
-    let exp = Path::new("/u/Library/Application Support/Orbyn Engineering/Computer Use");
+    let exp = if cfg!(target_os = "macos") {
+        Path::new("/Applications")
+    } else {
+        Path::new("/u/Library/Application Support/Orbyn Engineering/Computer Use")
+    };
     assert_eq!(resolve_stage_dir_from(Some(&stage), u), Some(stage));
     assert_eq!(resolve_stage_dir_from(None, u), Some(exp.into()));
 
@@ -549,3 +553,5 @@ async fn unavailable_permissions_eperm_liveness_and_orphan_termination() {
         .expect("wait child");
     assert!(!status.success());
 }
+
+mod staging;
