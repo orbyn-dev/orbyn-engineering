@@ -55,6 +55,7 @@ export interface VoiceStopResponse {
 
 /** Optional request payload for `POST /api/voice/live/start`. */
 export interface LiveTalkerStartRequest {
+  expected_routing_mode?: import("../../generated/VoiceRoutingMode").VoiceRoutingMode;
   provider?: LiveTalkerProvider;
   thread_id?: string;
   locale?: string;
