@@ -204,6 +204,11 @@ share one transaction; a failed unwind transaction is returned to the caller. Af
 
 ## Thread lifecycle
 
+Hovering or focusing a sidebar thread can start a bounded read of its event log.
+Opening the thread takes over that read and cancels its expiry timer. Leaving
+the chat releases the listener immediately, including when returning to Inbox.
+A failed read retries on open. An unused preview expires after ten seconds.
+
 Settling removes a pin and ends a snooze; it needs no active run and closes the
 thread's terminals. Un-settling returns a thread to the top and holds off automatic
 settling until new activity. Archiving hides a thread and refuses new runs. Your
@@ -244,10 +249,20 @@ Issue and pull request conversations use the same Chief selection. Scheduled
 tasks, webhook deliveries and review guide generation keep their own engine and
 model through a service-only job path. Imported transcripts retain their history.
 
-New side chats are closed to creation. Old `side`, `subagent` and `crew` records
-remain readable and refuse direct user messages, steering and queued sends.
-Bring back adds a legacy side chat's own messages to the idle parent's next handoff
-once and leaves its engine session alone. Ordinary independent forks remain available.
+**Side chat.** A person can open Side chat from the thread panel and ask a
+question even during a parent run. A side fork starts a supervised `side_chat`
+child with up to 16,000 characters from the last 128 nonempty user and
+assistant messages in the parent conversation. It has its own
+transcript, provider, model and engine session. The family endpoint retains
+these children for reopening while the sidebar hides them. Switching
+models or sending another side message leaves the parent run alone.
+
+Bringing an answer back appends the chosen text to the parent's draft for
+review. It does not submit, queue or steer a turn. The histories stay separate.
+Legacy `side`, `subagent` and `crew` records still refuse direct user messages,
+steering and queued sends. The legacy Bring back endpoint copies an old side
+chat's messages to the idle parent's next handoff once. Ordinary independent
+forks remain available.
 
 Project folders in the thread sidebar use the same local project-scope catalog as
 settings. The client sends its repository, repository-path or separate recipe and
@@ -321,7 +336,7 @@ than an invented default. Built-in mode instructions and Orbyn's separate thread
 context are both retained. The collaboration mode does not widen permissions.
 
 `response_streaming_mode` (a device choice, never per project) `turn` holds a reply's text until that message ends;
-`paragraph` is the default and writes it as it comes, merged over 33 ms. Reasoning and
+`paragraph` is the default and writes it as it comes, merged over 60 ms. Reasoning and
 tools always go out as they happen. Steering answers `delivered` or `queued`: an engine
 with no mid-turn input takes it on the next turn, and an engine that refuses one sends it
 to the queue with a `steer.failed` note. The person's own `message_id` is used for the
@@ -1260,7 +1275,10 @@ ran a `SessionStart` hook before any input, and it starts the person's MCP serve
 same way, so a process that is never adopted runs them for nothing. That is why it
 is off unless asked for. The next run on that
 thread adopts it only when it is the run right after the one that started it, the
-process is still alive, and every launch input gives the same key, which also names
+process is still alive, and every launch input gives the same key. The idle process receives
+only the ordinary workspace context. The next turn resolves its own instructions and other
+dynamic inputs before comparing the entire context. A changed branch, handoff or attachment
+therefore requires a fresh process. The key also names
 the CLI's path, size and modified time and the `prefer_saved_login` state. Anything
 else ends it unused and launches as usual. Its MCP token carries the thread's write scope
 but no run until a run adopts it, and is revoked whenever the process goes unadopted:
@@ -1316,7 +1334,7 @@ an inclusive prompt count. A request key deduplicates repeated terminal frames, 
 same request imported again; cumulative snapshots collapse to the latest reading per session and
 attempt; replacement corrections supersede the row they name without rewriting it; retries are
 new requests. Retention is bounded: rows older than 90 days by `created_at` are pruned in bounded
-batches on write, in one bounded batch per startup open, and by explicit prune; explicit
+batches on the first insert and every 64 inserts thereafter, on startup and by explicit prune. Explicit
 prune keeps at most 50,000 newest rows, and repeated startup opens remove over-cap backlog
 one bounded batch at a time. Reads stream effective rows in bounded SQL pages over one read
 snapshot taken on a connection outside the pooled readers, resolving replacement and
@@ -2623,6 +2641,11 @@ In the trusted local Activity view, All keeps the run list mounted. Each of the
 five supporting records loads on expansion. Closing a record or changing projects
 cancels its read. The [Activity frame](https://github.com/orbyn-dev/orbyn-designs/blob/05e41efa/artifacts/engineer-designs.html#crew-activity)
 tracks Continuity, Workspace access, Always-On, Compare evidence and Feature health.
+
+Crew lesson and skill proposal reads use pooled readers. Deleting a lesson hides it
+immediately. Only Undo can still retrieve it during the next ten seconds. Lesson
+and proposal writes and periodic lifecycle ticks purge expired deletions, recording each
+`crew.lesson.purge` audit entry and remembered fingerprint in the same transaction.
 
 A new open CI failure, design drift or dependency observation challenges matching
 features and evaluates the connected routine roots. Current challenged decision
@@ -4013,7 +4036,7 @@ never matches a compound command (`;`, `|`, `&`, redirection, substitution), so
 ## Event stream
 
 Every run event is stored in `thread_events` with a per-thread `seq`, and followers
-are woken after commit. Text from an engine is merged for up to 33 ms or 8 KiB before it
+are woken after commit. Text from an engine is merged for up to 60 ms or 8 KiB before it
 is written, and anything else flushes it first, so order holds. Tool traffic is bounded
 per tool: arguments at 16 KiB, output at 8 KiB with a notice, and after 64 tools a run
 keeps a tool's row and not its output. Raw items stay whole for the inspector. A follower carries only a position and always reads from
@@ -7097,7 +7120,7 @@ every method, path and which routes need a credential.
 | `DELETE /api/projects/:id?delete_files=&confirm=` | `ProjectRemoval`: unregisters; `delete_files` is `400` unless Orbyn made the folder, and can be `409 project_has_work` |
 | `GET /api/fs/browse?path=` | `FsListing` for the folder picker; no `path` means home. Folders only, never a `.`-named one, and on Windows never one marked hidden or system and never a junction or link, which a person does not pick as a project and some of which loop when opened. A filesystem root, a Windows drive or a share, also lists the mounted drives that can be read, first, because nothing is above a root |
 | `GET /api/threads?project_id=&archived=`, `POST /api/threads`, `GET, DELETE /api/threads/:id` | Threads; no `project_id` on create makes a scratch folder |
-| `GET /api/threads/:id/family` | `ThreadFamily`: the topmost thread and every thread below it, so any member answers the same tree; the stored edge is `parent_thread_id` with its `fork`, `side` or `subagent` relation, and archived members stay |
+| `GET /api/threads/:id/family` | `ThreadFamily`: the topmost thread and every thread below it, so any member answers the same tree; the stored edge is `parent_thread_id` with its `fork`, `side_chat`, legacy `side`, `crew` or `subagent` relation, and archived members stay |
 | `POST /api/threads/batch` | `BatchThreads` to `BatchThreadResult[]`; at most 100 entries, oversized batches return `400 invalid_input` before creating any thread; one item failure does not stop an accepted batch |
 | `POST /api/threads/:id/delegate` | `DelegateTask`: a child thread that reports back |
 | `POST /api/threads/:id/project` | `MoveThread`, before the first run; no `project_id` means a new scratch folder |
@@ -7381,7 +7404,7 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
   route return 403 (`local_only`) before a receiver opens. The client uses the standalone route when the service
   lacks the shared stream or rejects the topic as unsupported. A 401 or 403 never triggers that fallback.
 - Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture; while status is not ready, the composer mic, voice tray, floating pill, and in-app hotkey handlers stay hidden or inert.
-- **Global shortcut, capture modes, TTS & active window context:** Desktop registers `voice.hotkey` as an OS global shortcut (`desktop/src-tauri/src/voice/hotkey.rs`) supporting `dictation`, `push_to_talk` (press/release), and `continuous` hands-free modes, with an in-app keyboard fallback while focused. Native desktop `Final` transcripts auto-deliver even when the main window is unfocused, deduplicated per `(sessionId, utteranceSeq)`. `tts_replies` drives in-process macOS `AVSpeechSynthesizer` playback (`crates/orbyn-voice/src/tts.rs`, `crates/orbyn-voice/src/tts_macos.m`) with immediate barge-in interruption via `POST /api/voice/tts/stop`. Opt-in `include_active_window_default` queries the frontmost macOS app/window (`desktop/src-tauri/src/voice/active_window.rs`) and formats context through `VoiceTranscriptRouter` while hard-excluding password managers, Keychain Access, Passwords, and OS auth dialogs.
+- **Global shortcut, capture modes, TTS & active window context:** Desktop registers `voice.hotkey` as an OS global shortcut (`desktop/src-tauri/src/voice/hotkey.rs`) supporting `dictation`, `push_to_talk` (press/release), and `continuous` hands-free modes, with an in-app keyboard fallback while focused. Native desktop `Final` transcripts auto-deliver even when the main window is unfocused, deduplicated per `(sessionId, utteranceSeq)`. `tts_replies` drives in-process macOS `AVSpeechSynthesizer` playback (`crates/orbyn-voice/src/tts.rs`, `crates/orbyn-voice/src/tts_macos.m`) with immediate barge-in interruption via `POST /api/voice/tts/stop`. Opt-in `include_active_window_default` queries the frontmost macOS app/window (`desktop/src-tauri/src/voice/active_window.rs`) and formats context through `VoiceTranscriptRouter` while hard-excluding password managers, Keychain Access, Passwords, and OS auth dialogs. The pill sets window sharing for the next session. Its choice survives refreshes until the saved default changes or voice is disabled or reset. Native speech playback and automatic window capture are currently available only on macOS.
 - **Pipeline & current runtime status:** `cpal` 16 kHz mono capture (with macOS `AVAudioEngine` `VoiceProcessingIO` hardware AEC via `crates/orbyn-voice/src/audio_aec_macos.m`), `cpal` 24 kHz mono PCM ring-buffer output sink with instant barge-in flush (`crates/orbyn-voice/src/playback.rs`), live 32 ms mic frame capture wired into `LiveTalkerController`, calibrated `AdaptiveSpeechVad` (`adaptive_spectral`: energy + ZCR + speech-band ratio + 8-band Goertzel spectral flatness with `400–900 ms` turn-end silence; optional `silero_vad.onnx` weights verified on disk), exact macOS `AVSpeechSynthesizerDelegate` completion callbacks and `0.75x–1.5x` speech speed (`tts_rate`) + `locale` (`auto` or BCP-47) propagation, curated voice catalog (`GET /api/voice/catalog`) and one-click preview (`POST /api/voice/preview`), the single-shot and continuous voice session state machine (`crates/orbyn-voice/src/session.rs`), SHA-256 model manifest verification, dynamic `sherpa-onnx` C-API streaming (`crates/orbyn-voice/src/asr/sherpa_ffi.rs`), and the in-process macOS `SFSpeechRecognizer` Objective-C bridge (`crates/orbyn-voice/src/asr/macos_speech_bridge.m`) are built and tested, with automatic fallback (`Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`). Local macOS dev builds can use `scripts/macos/make-dev-signing-cert.sh` with `scripts/sign-adhoc-macos.sh` to preserve macOS TCC grants across rebuilds.
 - **Floating non-activating `live-pill` window (`desktop/src-tauri/src/live_pill/`, `web/src/features/live-pill/`, `web/src/features/voice/ui/LivePillCoordinator.tsx`):**
   - Always-on-top floating window (`WebviewUrl::App("index.html#/live-pill")`) with `Ready`, `Voice`, and `Approval` modes that stays visible across spaces without stealing focus from target applications: configured as a non-activating `NSPanel` with an anti-self-click `NSEvent` monitor on macOS (`macos.rs`) and a `WS_EX_NOACTIVATE` topmost tool window on Windows (`windows.rs`).
@@ -7395,7 +7418,7 @@ Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src
 
 - **Tool exposure & execution gating (`crates/orbyn-core/src/tools/mcp/computer.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`):**
   - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read and click-through overlay tools in `GuideOnly`, full desktop control tools in `Controlled`).
-  - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `overlay.draw` (`computer_draw`), `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations and stops any active display capture stream. Without a desktop shell these actions fail. `pointer_pause` is shown as Unavailable until it is wired to the desktop safety monitor.
+  - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `overlay.draw` (`computer_draw`), `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations and stops any active display capture stream. Without a desktop shell these actions fail. The saved `pointer_pause` setting controls pointer takeover in the native safety monitor. The desktop bridge applies updates directly only when the helper does not own safety.
   - Execution gating (`check_computer_gate_phase`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `app_consent: Some("ask")` in `PreApproval` for unconsented apps so `ComputerConsentCard` / `live-pill` can prompt, and `PolicyDenied` in `PostApproval` if still unconsented).
   - macOS OS permissions (`Accessibility`, `Screen Recording`, `Microphone`) are probed and opened via the Tauri `permissions_guide` (`desktop/src-tauri/src/computer_safety/permissions_guide.rs`) rather than gated inside `orbyn-core`.
 - **3-tier semantic risk policy (`Safe` / `Risky` / `Forbidden`, `crates/orbyn-core/src/governance/computer/risk/mod.rs`, `risk/hint.rs`):**

@@ -378,3 +378,69 @@ fn fts_bench_20k_search_and_100k_backfill() {
     );
     assert!(speedup >= 10.0, "expected >= 10x, got {speedup:.1}x");
 }
+
+#[test]
+fn paged_search_breaks_same_thread_ties_by_run_and_message_at_the_hit_limit() {
+    let f = fixture();
+    let s = &f.store;
+    // Both run and message id are needed to distinguish the tied rows. The
+    // short CJK fallback also scans a nonmatching row before the first hit.
+    s.writer()
+        .execute(
+            "INSERT INTO thread_messages(thread_id,run_key,message_id,seq,role,ts,text) VALUES
+            (?1,'a','skip',8,'assistant','now','unrelated'),
+            (?1,'b','m',7,'assistant','now','oauth 日本 three'),
+            (?1,'a','n',7,'assistant','now','oauth 日本 two'),
+            (?1,'a','m',7,'assistant','now','oauth 日本 one'),
+            (?1,'c','m',6,'assistant','now','oauth 日本 four')",
+            [&f.thread],
+        )
+        .unwrap();
+    let expected = [
+        "oauth 日本 one",
+        "oauth 日本 two",
+        "oauth 日本 three",
+        "oauth 日本 four",
+    ];
+    for term in ["auth", "日本"] {
+        for limit in [2, 4] {
+            let sc = scope(None, Some(f.thread.clone()), Some(limit));
+            let mut cursor = SearchCursor::default();
+            let mut snippets = Vec::new();
+            // Five candidates plus one final empty page must exhaust the scan.
+            for _ in 0..6 {
+                if cursor.done() {
+                    break;
+                }
+                let page = s.search_messages_page(term, &sc, &mut cursor, 1).unwrap();
+                snippets.extend(page.hits.into_iter().map(|hit| hit.snippet));
+            }
+            assert!(cursor.done(), "{term}, limit {limit}");
+            assert_eq!(snippets, expected[..limit], "{term}, limit {limit}");
+            assert_eq!(cursor.truncated(), limit < expected.len());
+        }
+    }
+}
+
+#[test]
+fn memory_search_keeps_rowid_mapping_after_vacuum() {
+    let f = fixture();
+    let s = &f.store;
+    s.writer().execute_batch(
+        "INSERT INTO memories(id,title,lesson,scope,saved_by,status,created_at,updated_at) VALUES
+         ('first','first','one','personal','me','approved','now','now'),
+         ('middle','removed','two','personal','me','approved','now','now'),
+         ('last','surviving','three','personal','me','approved','now','now');
+         DELETE FROM memories WHERE id='middle';",
+    ).unwrap();
+    s.repair_database().unwrap();
+    assert_eq!(mems(s, "surviving"), ["last"]);
+    assert!(mems(s, "removed").is_empty());
+    // rank=1 also compares the inverted index against its external content.
+    s.writer()
+        .execute(
+            "INSERT INTO memories_fts(memories_fts,rank) VALUES ('integrity-check',1)",
+            [],
+        )
+        .unwrap();
+}

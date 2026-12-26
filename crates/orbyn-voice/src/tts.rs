@@ -77,8 +77,6 @@ pub trait TtsEngine: Send + Sync {
 #[cfg(target_os = "macos")]
 mod macos_ffi {
     use std::ffi::{CString, c_char, c_void};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use tokio::sync::watch;
 
@@ -108,8 +106,6 @@ mod macos_ffi {
     }
 
     struct CompletionBridgeCtx {
-        speaking: Arc<AtomicBool>,
-        paused: Arc<AtomicBool>,
         completion_tx: watch::Sender<u64>,
     }
 
@@ -120,8 +116,8 @@ mod macos_ffi {
         // SAFETY: `orbyn_macos_tts_destroy` waits on `NSCondition` until all in-flight callbacks
         // exit before returning to Rust, so `ctx` stays valid for the full callback duration.
         let bridge = unsafe { &*(ctx as *const CompletionBridgeCtx) };
-        bridge.paused.store(false, Ordering::Release);
-        bridge.speaking.store(false, Ordering::Release);
+        // A new utterance may already own the synthesizer. Wake waiters only.
+        // The native delegate checks utterance identity under its condition lock.
         bridge.completion_tx.send_modify(|n| *n = n.wrapping_add(1));
     }
 
@@ -135,20 +131,12 @@ mod macos_ffi {
     unsafe impl Send for MacosTtsHandle {}
 
     impl MacosTtsHandle {
-        pub(super) fn create(
-            speaking: Arc<AtomicBool>,
-            paused: Arc<AtomicBool>,
-            completion_tx: watch::Sender<u64>,
-        ) -> Option<Self> {
+        pub(super) fn create(completion_tx: watch::Sender<u64>) -> Option<Self> {
             let ptr = unsafe { orbyn_macos_tts_create() };
             if ptr.is_null() {
                 return None;
             }
-            let ctx = Box::into_raw(Box::new(CompletionBridgeCtx {
-                speaking,
-                paused,
-                completion_tx,
-            }));
+            let ctx = Box::into_raw(Box::new(CompletionBridgeCtx { completion_tx }));
             unsafe {
                 orbyn_macos_tts_set_completion_callback(
                     ptr,
@@ -225,10 +213,6 @@ mod macos_ffi {
 pub struct OsNativeTts {
     enabled: bool,
     #[cfg(target_os = "macos")]
-    speaking: std::sync::Arc<AtomicBool>,
-    #[cfg(target_os = "macos")]
-    paused: std::sync::Arc<AtomicBool>,
-    #[cfg(target_os = "macos")]
     completion_tx: watch::Sender<u64>,
     #[cfg(target_os = "macos")]
     handle: Mutex<Option<macos_ffi::MacosTtsHandle>>,
@@ -247,10 +231,6 @@ impl OsNativeTts {
         let (completion_tx, _) = watch::channel(0_u64);
         Self {
             enabled,
-            #[cfg(target_os = "macos")]
-            speaking: std::sync::Arc::new(AtomicBool::new(false)),
-            #[cfg(target_os = "macos")]
-            paused: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(target_os = "macos")]
             completion_tx,
             #[cfg(target_os = "macos")]
@@ -271,7 +251,7 @@ impl OsNativeTts {
 
 impl TtsEngine for OsNativeTts {
     fn is_available(&self) -> bool {
-        self.enabled && cfg!(any(target_os = "macos", windows))
+        self.enabled && cfg!(target_os = "macos")
     }
 
     fn speak(&self, text: &str, locale: Option<&str>) -> VoiceResult<()> {
@@ -301,22 +281,15 @@ impl TtsEngine for OsNativeTts {
             let handle = match *guard {
                 Some(ref existing) => existing,
                 None => {
-                    let created = macos_ffi::MacosTtsHandle::create(
-                        std::sync::Arc::clone(&self.speaking),
-                        std::sync::Arc::clone(&self.paused),
-                        self.completion_tx.clone(),
-                    )
-                    .ok_or_else(|| VoiceError::RuntimeUnavailable {
-                        engine: "os_native_tts".to_string(),
-                        detail: "AVSpeechSynthesizer could not be initialized".to_string(),
-                    })?;
+                    let created = macos_ffi::MacosTtsHandle::create(self.completion_tx.clone())
+                        .ok_or_else(|| VoiceError::RuntimeUnavailable {
+                            engine: "os_native_tts".to_string(),
+                            detail: "AVSpeechSynthesizer could not be initialized".to_string(),
+                        })?;
                     guard.insert(created)
                 }
             };
-            self.paused.store(false, Ordering::Release);
-            self.speaking.store(true, Ordering::Release);
             if !handle.speak(trimmed, locale, voice_name, rate) {
-                self.speaking.store(false, Ordering::Release);
                 return Err(VoiceError::Tts(
                     "AVSpeechSynthesizer rejected utterance".to_string(),
                 ));
@@ -344,59 +317,40 @@ impl TtsEngine for OsNativeTts {
 
     fn is_speaking(&self) -> bool {
         #[cfg(target_os = "macos")]
-        if self.speaking.load(Ordering::Acquire)
-            && let Ok(guard) = self.handle.lock()
-            && let Some(handle) = guard.as_ref()
-        {
-            let active = handle.is_speaking();
-            if !active {
-                self.paused.store(false, Ordering::Release);
-                self.speaking.store(false, Ordering::Release);
-            }
-            return active;
+        if let Ok(g) = self.handle.lock() {
+            return g
+                .as_ref()
+                .is_some_and(macos_ffi::MacosTtsHandle::is_speaking);
         }
         false
     }
 
     fn pause(&self) -> VoiceResult<bool> {
         #[cfg(target_os = "macos")]
-        if self.enabled && self.speaking.load(Ordering::Acquire) {
+        if self.enabled {
             let g = self
                 .handle
                 .lock()
                 .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
-            let ok = g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::pause);
-            if ok && self.speaking.load(Ordering::Acquire) {
-                self.paused.store(true, Ordering::Release);
-                return Ok(true);
-            }
+            return Ok(g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::pause));
         }
         Ok(false)
     }
     fn resume(&self) -> VoiceResult<bool> {
         #[cfg(target_os = "macos")]
-        if self.enabled && self.paused.load(Ordering::Acquire) {
+        if self.enabled {
             let g = self
                 .handle
                 .lock()
                 .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
-            let ok = g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::resume);
-            self.paused.store(false, Ordering::Release);
-            return Ok(ok);
+            return Ok(g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::resume));
         }
         Ok(false)
     }
     fn is_paused(&self) -> bool {
         #[cfg(target_os = "macos")]
-        if self.paused.load(Ordering::Acquire)
-            && let Ok(g) = self.handle.lock()
-            && let Some(h) = g.as_ref()
-        {
-            let p = h.is_paused();
-            if !p {
-                self.paused.store(false, Ordering::Release);
-            }
-            return p;
+        if let Ok(g) = self.handle.lock() {
+            return g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::is_paused);
         }
         false
     }
@@ -412,8 +366,6 @@ impl TtsEngine for OsNativeTts {
     fn stop(&self) -> VoiceResult<()> {
         #[cfg(target_os = "macos")]
         {
-            self.paused.store(false, Ordering::Release);
-            self.speaking.store(false, Ordering::Release);
             let guard = self
                 .handle
                 .lock()

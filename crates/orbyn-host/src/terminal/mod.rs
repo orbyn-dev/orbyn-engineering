@@ -201,6 +201,15 @@ impl TerminalManager {
             .map(|entry| entry.session.clone())
     }
 
+    /// Owners of live terminals with the given id, e.g. sessions that may hold a checkout.
+    pub fn live_owners_named(&self, id: &str) -> Vec<String> {
+        lock(&self.sessions)
+            .iter()
+            .filter(|((_, name), entry)| name == id && entry.session.is_alive())
+            .map(|((owner, _), _)| owner.clone())
+            .collect()
+    }
+
     /// The group a terminal belongs to, so a split can join it.
     pub fn group_of(&self, thread_id: &str, id: &str) -> Option<String> {
         lock(&self.sessions)

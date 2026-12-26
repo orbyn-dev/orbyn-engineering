@@ -67,7 +67,7 @@ pub(crate) fn validate_import(
                 receipt.candidate_id == entry.reality_candidate_id && receipt.digest == *hash
             })
         })
-        || reality_measurement_digest(&binding, &record.digest, expected) != digest
+        || reality_measurement_digest(&binding, &record.digest, expected)? != digest
     {
         return Err(stale());
     }

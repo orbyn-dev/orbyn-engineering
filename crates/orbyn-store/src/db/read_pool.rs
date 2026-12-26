@@ -295,6 +295,38 @@ impl Drop for ReadGuard<'_> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl crate::Store {
+    /// Count actual read statements across this fixture's pooled connections.
+    pub fn trace_reader_queries_for_test(&self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        self.read.exclusive(|readers| {
+            for reader in readers {
+                let count = Arc::clone(&calls);
+                reader
+                    .trace_v2(
+                        TraceEventCodes::SQLITE_TRACE_STMT,
+                        Some(move |event: TraceEvent<'_>| {
+                            if let TraceEvent::Stmt(_, sql) = event
+                                && (sql.trim_start().starts_with("SELECT")
+                                    || sql.trim_start().starts_with("WITH"))
+                            {
+                                count.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }),
+                    )
+                    .unwrap();
+            }
+        });
+        calls
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

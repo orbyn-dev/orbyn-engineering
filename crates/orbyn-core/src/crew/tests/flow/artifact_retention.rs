@@ -54,7 +54,7 @@ fn age_task(w: &crate::crew::tests::support::harness::World, id: &str, days: i64
     let at = crate::util::format_unix(crate::util::unix_now() - days * 86_400);
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET updated_at = ?1 WHERE id = ?2",
             rusqlite::params![at, id],
@@ -270,7 +270,7 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
     assert_eq!(audit_count, 1);
 
     // Immutability trigger rejects UPDATE on crew_artifact_prunes.
-    let update_err = w.core.store.reader().execute(
+    let update_err = w.core.store.writer_for_test().execute(
         "UPDATE crew_artifact_prunes SET pruned_reason = 'manual' WHERE task_id = ?1",
         [&old_closed],
     );
@@ -290,7 +290,7 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
     // Deleting from crew_tasks cascades cleanly without being blocked by the immutability trigger.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute("DELETE FROM crew_tasks WHERE id = ?1", [&old_closed])
         .unwrap();
     assert!(
@@ -481,7 +481,7 @@ async fn manual_prune_is_idempotent_handles_linked_fixes_and_distinguishes_no_ar
     // If linked fix task is non-final, both eligibility and manual prune refuse!
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET state = 'running' WHERE id = ?1",
             [&fix_id],
@@ -507,7 +507,7 @@ async fn manual_prune_is_idempotent_handles_linked_fixes_and_distinguishes_no_ar
     // Once fix task is final, manual prune on work_id prunes the fix's building evidence too.
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET state = 'passed' WHERE id = ?1",
             [&fix_id],

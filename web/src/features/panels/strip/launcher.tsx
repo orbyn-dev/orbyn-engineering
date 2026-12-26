@@ -8,7 +8,7 @@ import type { DevicesEntry } from "../../devices";
 import type { PanelTabMeta } from "./PanelTabBar";
 import { LAUNCHER_COMMANDS, PRIMARY_TAB_IDS, RIGHT_TABS, orderChanged } from "./tabs";
 
-const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools"];
+const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools", "side-chat"];
 
 /** The Devices row after Review and comments: shown only when the service supports Devices. */
 export function deviceLauncherItem(): MenuItem {

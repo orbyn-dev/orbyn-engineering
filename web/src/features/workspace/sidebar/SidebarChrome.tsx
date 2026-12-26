@@ -271,7 +271,7 @@ export function SlimSidebar({ route }: { route: Route }) {
     const visible = new Set((visibleProjects ?? []).map((project) => project.id));
     const byProject = Object.values(threads).filter((thread) => visible.has(thread.project_id) && (!projectFilter.length || projectFilter.includes(thread.project_id)));
     const known = new Set(byProject.map((thread) => thread.id));
-    return byProject.filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && !isNestedSubagentThread(thread, known) && !isCrewSubagentThread(thread));
+    return byProject.filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side" && thread.lifecycle?.relation !== "side_chat" && !isNestedSubagentThread(thread, known) && !isCrewSubagentThread(thread));
   }, [threads, visibleProjects, projectFilter]);
   const byThread = useThreadBots(scoped, crewPreview).byThread;
   const recent = useMemo(() => [...scoped].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4), [scoped]);

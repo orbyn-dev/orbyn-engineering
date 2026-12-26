@@ -87,6 +87,12 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Load locked Cargo manifests for the license inventory
+        shell: bash
+        run: |
+          # The inventory spans both lockfiles, including optional and other-platform crates.
+          cargo metadata --locked --all-features --format-version 1 --manifest-path Cargo.toml > /dev/null
+          cargo metadata --locked --all-features --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null
       - name: Prepare offline voice models
         shell: bash
         run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
@@ -362,6 +368,12 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Load locked Cargo manifests for the license inventory
+        shell: bash
+        run: |
+          # The inventory spans both lockfiles, including optional and other-platform crates.
+          cargo metadata --locked --all-features --format-version 1 --manifest-path Cargo.toml > /dev/null
+          cargo metadata --locked --all-features --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null
       - name: Prepare offline voice models
         shell: bash
         run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice

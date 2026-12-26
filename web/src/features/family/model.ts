@@ -4,12 +4,15 @@ import { compactAge } from "../../lib/format";
 import { runStateLabels } from "../../product/runs/stateLabels";
 
 /** How a thread was made from another one. The service sends the word; any other word is not drawn. */
-export type Relation = "fork" | "side" | "subagent";
+export type Relation = "fork" | "side" | "side_chat" | "subagent";
 
-const LABELS: Record<Relation, string> = { fork: "Fork", side: "Side chat", subagent: "Subagent" };
+const LABELS: Record<Relation, string> = { fork: "Fork", side: "Side chat", side_chat: "Side chat", subagent: "Subagent" };
+
+const knownRelation = (word: string | null | undefined): word is Relation =>
+  word === "fork" || word === "side" || word === "side_chat" || word === "subagent";
 
 export const relationLabel = (word: string | null | undefined): string | null =>
-  word === "fork" || word === "side" || word === "subagent" ? LABELS[word] : null;
+  knownRelation(word) ? LABELS[word] : null;
 
 export interface FamilyRow {
   thread: Thread;
@@ -41,7 +44,7 @@ export function familyRows(family: ThreadFamily, currentId: string): FamilyRow[]
     return {
       thread,
       depth: depthOf(thread),
-      relation: word === "fork" || word === "side" || word === "subagent" ? word : null,
+      relation: knownRelation(word) ? word : null,
       root: thread.id === family.root_thread_id,
       current: thread.id === currentId,
     };

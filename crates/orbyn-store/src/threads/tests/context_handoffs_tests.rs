@@ -1,5 +1,7 @@
 //! Migration 160, structured handoff ledger, session watermarks, and effective handoff event tests.
 
+mod side_chat;
+
 use crate::migrations;
 use crate::tests::{admit, fixture, legacy_db_at};
 use crate::{AuditRecord, Store};

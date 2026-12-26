@@ -266,10 +266,7 @@ async fn a_branch_is_pushed_without_a_thread() {
         dir.path(),
         &["init", "-q", "--bare", origin.to_str().unwrap()],
     );
-    run_git(
-        &repo,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
+    support::local_forge::add_push_remote(&repo, &origin);
     let project = service.project(&repo, true).await;
 
     let (status, body) = service
@@ -298,10 +295,22 @@ async fn a_branch_is_pushed_without_a_thread() {
 async fn a_branch_action_refuses_what_it_cannot_do() {
     let dir = TempDir::new();
     let service = start(&dir).await;
-    let project = service.project(&checkout(&dir), true).await;
+    let repo = checkout(&dir);
+    let project = service.project(&repo, true).await;
     let path = format!("/api/projects/{project}/branches/action");
 
-    // No `origin` remote at all.
+    // A missing origin fails the identity check before the push phase.
+    let (status, body) = service
+        .send(
+            &path,
+            serde_json::json!({ "branch": "feat/login", "push": true }),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["code"], "unsupported", "{body}");
+
+    // A configured remote that cannot serve the push still returns a failed phase.
+    support::local_forge::add_push_remote(&repo, &dir.path().join("missing.git"));
     let (status, body) = service
         .send(
             &path,

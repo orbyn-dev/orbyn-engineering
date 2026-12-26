@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use flate2::read::GzDecoder;
@@ -153,6 +154,27 @@ pub(super) fn take_blocking_io_threads()
     std::mem::take(&mut *guard)
 }
 
+#[cfg(test)]
+static SCOPED_DIR_DROPS: std::sync::Mutex<Vec<(std::path::PathBuf, std::thread::ThreadId)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(super) fn record_scoped_dir_drop(path: &Path) {
+    SCOPED_DIR_DROPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((path.to_path_buf(), std::thread::current().id()));
+}
+
+#[cfg(test)]
+pub(super) fn take_scoped_dir_drops() -> Vec<(std::path::PathBuf, std::thread::ThreadId)> {
+    std::mem::take(
+        &mut *SCOPED_DIR_DROPS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
 enum DownloadWriteMsg {
     Chunk(Vec<u8>),
     Finish,
@@ -162,6 +184,15 @@ pub async fn download_verified_asset(
     http: &reqwest::Client,
     asset: &rt::AntigravityCliReleaseAsset,
     dest: &Path,
+) -> Result<u64> {
+    download_asset(http, asset, dest, None).await
+}
+
+async fn download_asset(
+    http: &reqwest::Client,
+    asset: &rt::AntigravityCliReleaseAsset,
+    dest: &Path,
+    staging: Option<&StagingCleanup>,
 ) -> Result<u64> {
     let resp = http
         .get(&asset.url)
@@ -181,7 +212,7 @@ pub async fn download_verified_asset(
     let dest_path = dest.to_path_buf();
     let expected_sha512 = asset.sha512.clone();
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    let writer = tokio::task::spawn_blocking(move || -> Result<()> {
+    let writer = spawn_staged(staging, move || -> Result<()> {
         #[cfg(test)]
         {
             LAST_BLOCKING_IO_THREADS
@@ -264,6 +295,51 @@ fn unpack_staged_asset(
     Ok(bytes)
 }
 
+/// Removes a staging folder off the Tokio worker, on success, failure and cancellation.
+pub(super) struct StagingCleanup(Option<Arc<ScopedDir>>);
+
+/// Aborting the installer detaches a running blocking task. Keep its files alive
+/// until that task has closed its handles, even if it hasn't started work yet.
+pub(super) fn spawn_staged<T: Send + 'static>(
+    staging: Option<&StagingCleanup>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    let guard = staging.map(|s| Arc::clone(s.dir()));
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        work()
+    })
+}
+
+impl StagingCleanup {
+    pub(super) fn new(dir: ScopedDir) -> Self {
+        Self(Some(Arc::new(dir)))
+    }
+
+    fn dir(&self) -> &Arc<ScopedDir> {
+        self.0.as_ref().expect("staging is held until finish")
+    }
+
+    async fn finish(mut self) {
+        if let Some(staging) = self.0.take() {
+            let _ = tokio::task::spawn_blocking(move || drop(staging)).await;
+        }
+    }
+}
+
+impl Drop for StagingCleanup {
+    fn drop(&mut self) {
+        let Some(staging) = self.0.take().and_then(Arc::into_inner) else {
+            return;
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || drop(staging));
+        } else {
+            drop(staging);
+        }
+    }
+}
+
 pub async fn install_asset(
     data_dir: &Path,
     http: &reqwest::Client,
@@ -278,7 +354,7 @@ pub async fn install_asset(
     let version = asset.version.clone();
     let release_prep = release_id.clone();
     let staging = tokio::task::spawn_blocking(
-        move || -> Result<std::result::Result<ScopedDir, rt::AntigravityExecutable>> {
+        move || -> Result<std::result::Result<StagingCleanup, rt::AntigravityExecutable>> {
             if is_symlink(&managed_prep) || is_symlink(&versions_prep) {
                 return Err(err_unavailable(
                     "The managed Antigravity directory is a symbolic link.",
@@ -292,7 +368,10 @@ pub async fn install_asset(
             {
                 return Ok(Err(existing));
             }
-            Ok(Ok(ScopedDir::create_in(&versions_prep, ".install-")?))
+            Ok(Ok(StagingCleanup::new(ScopedDir::create_in(
+                &versions_prep,
+                ".install-",
+            )?)))
         },
     )
     .await
@@ -301,37 +380,42 @@ pub async fn install_asset(
         Ok(dir) => dir,
         Err(existing) => return Ok(existing),
     };
-    let archive_path = staging.0.join("download");
-    download_verified_asset(http, asset, &archive_path).await?;
-    let runtime_dir = staging.0.join("runtime");
-    let exe_path = runtime_dir.join(&asset.executable_name);
-    let format = asset.format;
-    let archive_unpack = archive_path.clone();
-    let runtime_unpack = runtime_dir.clone();
-    let exe_name_unpack = asset.executable_name.clone();
-    let bytes = tokio::task::spawn_blocking(move || {
-        unpack_staged_asset(format, &archive_unpack, &runtime_unpack, &exe_name_unpack)
-    })
-    .await
-    .map_err(|err| CoreError::Internal(format!("Antigravity unpack task failed: {err}")))??;
-    validate_acp_executable(&exe_path, &asset.version).await?;
-    let version_activate = asset.version.clone();
-    let exe_name_activate = asset.executable_name.clone();
-    tokio::task::spawn_blocking(move || {
-        let activated = activate_staged_release(
-            &managed_dir,
-            &versions_dir,
-            &runtime_dir,
-            &release_id,
-            &version_activate,
-            &exe_name_activate,
-            bytes,
-        );
-        drop(staging);
-        activated
-    })
-    .await
-    .map_err(|err| CoreError::Internal(format!("Antigravity activation task failed: {err}")))?
+    let held = Some(&staging);
+    let staging_root = &staging.dir().0;
+    let installed = async move {
+        let archive_path = staging_root.join("download");
+        download_asset(http, asset, &archive_path, held).await?;
+        let runtime_dir = staging_root.join("runtime");
+        let exe_path = runtime_dir.join(&asset.executable_name);
+        let format = asset.format;
+        let archive_unpack = archive_path.clone();
+        let runtime_unpack = runtime_dir.clone();
+        let exe_name_unpack = asset.executable_name.clone();
+        let bytes = spawn_staged(held, move || {
+            unpack_staged_asset(format, &archive_unpack, &runtime_unpack, &exe_name_unpack)
+        })
+        .await
+        .map_err(|err| CoreError::Internal(format!("Antigravity unpack task failed: {err}")))??;
+        validate_acp_executable(&exe_path, &asset.version).await?;
+        let version_activate = asset.version.clone();
+        let exe_name_activate = asset.executable_name.clone();
+        spawn_staged(held, move || {
+            activate_staged_release(
+                &managed_dir,
+                &versions_dir,
+                &runtime_dir,
+                &release_id,
+                &version_activate,
+                &exe_name_activate,
+                bytes,
+            )
+        })
+        .await
+        .map_err(|err| CoreError::Internal(format!("Antigravity activation task failed: {err}")))?
+    }
+    .await;
+    staging.finish().await;
+    installed
 }
 
 pub(crate) fn activate_staged_release(

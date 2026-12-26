@@ -31,6 +31,35 @@ describe("useVoiceStore disable lifecycle", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps the pill choice across refreshes but applies a changed window-sharing default", async () => {
+    const overview = pluginsOverviewPayload(true);
+    overview.voice.include_active_window_default = true;
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue(overview);
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true, engine: "builtin_sherpa", model_installed: true, listening: false,
+    });
+    const store = useVoiceStore.getState;
+    await store().bootstrap();
+    expect(store().includeActiveWindow).toBe(true);
+    store().toggleIncludeActiveWindow();
+    await store().bootstrap();
+    expect(store().includeActiveWindow).toBe(false);
+
+    store().toggleIncludeActiveWindow();
+    overview.voice.include_active_window_default = false;
+    await store().bootstrap();
+    expect(store().includeActiveWindow).toBe(false);
+    store().toggleIncludeActiveWindow();
+    await store().bootstrap();
+    expect(store().includeActiveWindow).toBe(true);
+
+    overview.voice.enabled = false;
+    await store().bootstrap();
+    overview.voice.enabled = true;
+    await store().bootstrap();
+    expect(store().includeActiveWindow).toBe(false);
+  });
+
   it("resets active voice UI state and closes active stream when bootstrap reports voiceEnabled: false, then re-opens on re-enable", async () => {
     hub.withoutSharedStream();
     const closeStream1 = vi.fn();

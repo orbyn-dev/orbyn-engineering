@@ -5,7 +5,7 @@ import { startProject, type PullFixture, type Service } from "./service";
 /**
  * Narrow-window and phone layouts of the two forge-backed frames against a real `orbynd` and the stand-in `gh`:
  *
- * - palette-prs-narrow: at 640×700, `.palette` takes `min(576px, calc(100vw - 32px))` (576 px), a long pull request title
+ * - palette-prs-narrow: at 640×700, `.palette` takes `min(560px, calc(100vw - 32px))` (560 px), a long pull request title
  *   cuts with an ellipsis while `#number` stays whole on one line at the end of the row, and nothing overflows sideways.
  * - t3gap-linked-pr-phone: at 390×844, `#/pulls/:project/:number` switches `.pull-cols` to one track (`minmax(0, 1fr)` under
  *   `@media (max-width: 899px)`), stacking Change breakdown and Linked threads in a single column below the tabs with no
@@ -80,9 +80,9 @@ test("palette-prs-narrow: command palette width, truncated PR title, whole #numb
   const dialog = page.getByRole("dialog", { name: "Search chats" });
   await expect(dialog).toBeVisible();
 
-  // `.palette` sets `width: min(576px, calc(100vw - 32px))` -> 576 px inside a 640 px viewport.
+  // `.palette` sets `width: min(560px, calc(100vw - 32px))` -> 560 px inside a 640 px viewport.
   const dialogBox = await rect(dialog);
-  expect(dialogBox.width).toBeCloseTo(576, 0);
+  expect(dialogBox.width).toBeCloseTo(560, 0);
   expect(dialogBox.x).toBeGreaterThanOrEqual(15);
   expect(dialogBox.right).toBeLessThanOrEqual(NARROW.width - 15);
 

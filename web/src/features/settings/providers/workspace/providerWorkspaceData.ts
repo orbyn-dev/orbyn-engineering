@@ -80,10 +80,6 @@ export function baseEngineFor(engines: readonly EngineStatus[], family: string):
   return engines.find((engine) => engine.id === family) ?? engines.find((engine) => engine.instance_of === family) ?? null;
 }
 
-export function instancesOf(engines: readonly EngineStatus[], family: string): EngineStatus[] {
-  return engines.filter((engine) => engine.instance_of === family);
-}
-
 /** Human display label for a provider instance, stripping the `Provider · ` prefix instead of falling back to raw IDs. */
 export function instanceLabel(engine: Pick<EngineStatus, "id" | "name" | "instance_of">): string {
   const split = engine.name.indexOf(" · ");
@@ -106,17 +102,6 @@ export function isCustomAdapter(engine: EngineStatus): boolean {
   if (priorityFamilyOf(engine)) return false;
   if (family === "acp" || family === "_local_acp" || engine.id.startsWith("_local_acp")) return true;
   return !KNOWN_LIMITED_FAMILIES.has(family);
-}
-
-export function priorityDisplays(engine: EngineStatus): { title: string; kind: string } {
-  const family = priorityFamilyOf(engine);
-  if (family) {
-    const found = PRIORITY_PROVIDERS.find((entry) => entry.id === family)!;
-    return { title: found.name, kind: found.kind };
-  }
-  if (engine.tier === "native") return { title: engine.name, kind: "External CLI" };
-  if (engine.tier === "acp") return { title: engine.name, kind: "External ACP" };
-  return { title: engine.name, kind: engine.tier === "terminal" ? "Terminal" : "External service" };
 }
 
 export function shortenHome(path: string): string {

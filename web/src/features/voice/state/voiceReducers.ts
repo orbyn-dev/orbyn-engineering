@@ -26,6 +26,7 @@ export interface VoiceState {
   activeSessionId: string | null;
   routedByServerSessionId: string | null;
   includeActiveWindow: boolean;
+  includeActiveWindowDefault: boolean | null;
   activeWindow: VoiceActiveWindow | null;
   activeThreadId: string | null;
   error: string | null;
@@ -81,6 +82,7 @@ export const INITIAL_VOICE_DATA = {
   activeSessionId: null as string | null,
   routedByServerSessionId: null as string | null,
   includeActiveWindow: false,
+  includeActiveWindowDefault: null,
   activeWindow: null as VoiceActiveWindow | null,
   activeThreadId: null as string | null,
   error: null as string | null,
@@ -90,6 +92,9 @@ export const INITIAL_VOICE_DATA = {
 };
 
 export const DISABLED_VOICE_RESET = {
+  includeActiveWindow: false,
+  includeActiveWindowDefault: null,
+  activeWindow: null,
   phase: "idle" as VoicePhase,
   paused: false,
   pillOpen: false,
@@ -201,5 +206,15 @@ export function reduceStatusEvent(
     phase: nextPhase,
     vadActive: nextPhase === "listening" ? state.vadActive : false,
     ...(nextPhase !== "listening" ? { sessionContinuous: false } : {}),
+  };
+}
+
+// A refresh of unrelated settings must preserve the user's choice on the pill.
+export function reduceWindowSharing(state: VoiceState, includeActiveWindowDefault: boolean) {
+  return {
+    includeActiveWindowDefault,
+    includeActiveWindow: state.includeActiveWindowDefault === includeActiveWindowDefault
+      ? state.includeActiveWindow
+      : includeActiveWindowDefault,
   };
 }

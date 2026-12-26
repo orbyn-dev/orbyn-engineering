@@ -11,7 +11,7 @@ fn age(w: &crate::crew::tests::support::harness::World, id: &str, days: i64) {
     let at = crate::util::format_unix(crate::util::unix_now() - days * 86_400);
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute(
             "UPDATE crew_tasks SET updated_at = ?1 WHERE id = ?2",
             rusqlite::params![at, id],

@@ -317,7 +317,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
   const engines = useWorkspace((state) => state.engines.data);
-  const crew = useComposerCrew(thread, thread.lifecycle?.relation === "side", thread.active_run != null, (m) => { if (m) pushToast(m); });
+  const crew = useComposerCrew(thread, (thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat"), thread.active_run != null, (m) => { if (m) pushToast(m); });
   const canShow = !thread.active_run && thread.last_run_state === "failed" && !thread.lifecycle?.limit && Boolean(items);
   const failure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
   const failedEngineId = failure ? failedEngineOf(failure, thread.engine) : null;
@@ -445,7 +445,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
   const pending = useRef(false);
   const crew = useComposerCrew(
     thread ?? ({ id: threadId, project_id: "" } as Thread),
-    !thread || thread.lifecycle?.relation === "side",
+    !thread || (thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat"),
     thread?.active_run != null,
     (message) => {
       if (message) pushToast(message);

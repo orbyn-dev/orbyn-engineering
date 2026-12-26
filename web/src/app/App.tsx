@@ -234,6 +234,14 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     preflightedRef.current = false;
     const abort = new AbortController();
     bootAbortRef.current = abort;
+    // Each sign-in or retry owns its 401 handler, including concurrent preflight reads.
+    setUnauthorizedHandler(() => {
+      if (abort.signal.aborted) return;
+      abort.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+      setBoot({ state: "sign-in" });
+    });
     setBoot({ state: "loading" });
     const preflight = canPreflightBoot();
     preflightedRef.current = preflight;
@@ -244,6 +252,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     }
     api.info(abort.signal).then(
       (info) => {
+        if (abort.signal.aborted) return;
         adoptEnvironmentTheme(info.environment_theme);
         useConnection.setState({ remote: info.remote, crewPreview: info.crew_preview === true });
         const upgraded = upgradeToast(info);
@@ -266,15 +275,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
     };
   }, []);
 
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      bootAbortRef.current?.abort();
-      clearBootPrefetch();
-      preflightedRef.current = false;
-      setBoot({ state: "sign-in" });
-    });
-    return start();
-  }, [start]);
+  useEffect(start, [start]);
 
   const ready = boot.state === "ready";
   useEffect(() => {

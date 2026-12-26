@@ -197,7 +197,7 @@ async fn a_failing_provenance_write_is_recorded_in_the_ledger_and_does_not_fail_
     // Every hunk insert aborts, so the provenance write fails after the merge row is stored.
     m.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -342,7 +342,7 @@ async fn a_failure_row_has_a_fixed_reason_and_no_path_and_the_merge_reads_as_not
     let m = merging(Mode::On, |_| vec![("src/feature.txt", "feature\n")]).await;
     m.w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused /secret/place'); END;",
         )
@@ -392,7 +392,7 @@ async fn a_failed_record_is_retried_once_the_cause_is_gone_and_is_then_marked_re
     let merge = one_link(&chained_merges(&w, 1).await);
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -430,7 +430,7 @@ async fn a_failed_record_is_retried_once_the_cause_is_gone_and_is_then_marked_re
     assert_eq!(retried.body["attempt"], 1, "the first retry");
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TRIGGER no_hunks;")
         .unwrap();
     retry_provenance(&w.core.store).await;
@@ -476,7 +476,7 @@ async fn a_failure_is_retried_three_times_then_left_so_it_cannot_hold_back_newer
         .expect("the other chain merge");
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
@@ -581,7 +581,7 @@ async fn a_retry_failure_row_never_copies_the_why_of_an_old_style_row() {
         .unwrap();
     w.core
         .store
-        .reader()
+        .writer_for_test()
         .execute_batch(
             "CREATE TRIGGER no_hunks BEFORE INSERT ON crew_hunks BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )

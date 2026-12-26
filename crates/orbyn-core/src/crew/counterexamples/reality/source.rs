@@ -189,7 +189,7 @@ impl MeasurementSource for CounterexampleMeasurementSource {
             &binding,
             &comparison_record.digest,
             &evidence.gate_receipt_digests,
-        );
+        )?;
         Ok(Measurements {
             project: project.to_owned(),
             comparison: comparison.to_owned(),

@@ -199,4 +199,20 @@ mod store_error_tests {
         };
         assert!(core.issue_scopes(&conn).await.is_err());
     }
+
+    #[tokio::test]
+    async fn project_resolution_surfaces_tracker_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.store
+            .writer_for_test()
+            .execute_batch("DROP TABLE issue_trackers")
+            .unwrap();
+        let result = core
+            .resolve_issue_project_id(TrackerKind::Github, "owner/repo", None)
+            .await;
+        assert!(matches!(result, Err(CoreError::Store(_))));
+    }
 }

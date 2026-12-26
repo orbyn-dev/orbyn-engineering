@@ -17,6 +17,7 @@ mod plugins;
 mod providers;
 mod pulls;
 mod runtime;
+mod serde_helpers;
 mod threads;
 mod tools;
 mod voice;

@@ -255,47 +255,30 @@ pub fn split_git_patch(patch: &[u8]) -> Vec<&[u8]> {
 /// that reads two ways is left to the per-file fallback. Renames and copies never reach here, so
 /// both sides of the header name the same path.
 pub fn patch_chunk_is_for(chunk: &[u8], path: &str) -> bool {
-    let Some(header) = chunk.split(|byte| *byte == b'\n').next() else {
-        return false;
-    };
-    let Some(rest) = header.strip_prefix(b"diff --git ") else {
-        return false;
-    };
-    let path = path.as_bytes();
-    if rest.first() == Some(&b'"') {
-        // The quoted form keeps the path's spaces inside the quotes; unescape it, then compare
-        // both complete fields.
-        return quoted_header_fields(header).is_some_and(|(source, destination)| {
-            header_fields_are_for(&source, &destination, path)
-        });
-    }
-    // An unquoted path can hold spaces, so its two fields cannot be split at a space. Their widths
-    // follow from the path itself, and a space has to separate them.
-    let fields = if rest.len() == 2 * path.len() + 5 && rest[2 + path.len()] == b' ' {
-        Some((&rest[..2 + path.len()], &rest[3 + path.len()..]))
-    } else if rest.len() == 2 * path.len() + 1 && rest[path.len()] == b' ' {
-        Some((&rest[..path.len()], &rest[path.len() + 1..]))
-    } else {
-        None
-    };
-    fields.is_some_and(|(source, destination)| header_fields_are_for(source, destination, path))
+    patch_chunk_path(chunk).as_deref() == Some(path.as_bytes())
 }
 
-/// Whether a header's two complete fields name path: both on their own for "diff.noprefix", or both
-/// behind a one-byte prefix, the default "a/" and "b/" or a mnemonic pair such as "c/" and "w/".
-/// Two equal prefixes can be read as either form, so they are left to the per-file fallback; Git
-/// never writes them for a non-rename.
-fn header_fields_are_for(source: &[u8], destination: &[u8], path: &[u8]) -> bool {
-    if source == path && destination == path {
-        return true;
+/// A non-rename has equal-width fields even when the path contains spaces.
+/// Keep the common unquoted case borrowed from the patch.
+pub(crate) fn patch_chunk_path(chunk: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    let header = chunk.split(|byte| *byte == b'\n').next()?;
+    let rest = header.strip_prefix(b"diff --git ")?;
+    if rest.first() == Some(&b'"') {
+        let (source, destination) = quoted_header_fields(header)?;
+        return shared_path(&source, &destination).map(|path| Cow::Owned(path.to_vec()));
     }
-    let (Some((source_prefix, source_path)), Some((destination_prefix, destination_path))) = (
-        strip_git_path_prefix(source),
-        strip_git_path_prefix(destination),
-    ) else {
-        return false;
-    };
-    source_prefix != destination_prefix && source_path == path && destination_path == path
+    let (source, tail) = rest.split_at(rest.len() / 2);
+    shared_path(source, tail.strip_prefix(b" ")?).map(Cow::Borrowed)
+}
+
+fn shared_path<'a>(source: &'a [u8], destination: &[u8]) -> Option<&'a [u8]> {
+    if source == destination {
+        return Some(source);
+    }
+    let (left, path) = strip_git_path_prefix(source)?;
+    let (right, other) = strip_git_path_prefix(destination)?;
+    (left != right && path == other).then_some(path)
 }
 
 /// The one-byte Git diff prefix ("a/", "b/", "c/", "w/") and the path behind it; None when the

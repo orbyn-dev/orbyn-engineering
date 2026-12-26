@@ -296,10 +296,16 @@ impl ChatCompletionsStreamParser {
                         })?,
                     };
                     let entry = self.tool_calls.entry((choice_idx, tc_idx)).or_default();
-                    if let Some(id) = non_empty_str(tc.get("id"))
-                        && entry.id.is_empty()
-                    {
-                        entry.id = id.to_owned();
+                    if let Some(id) = non_empty_str(tc.get("id")) {
+                        if entry.id.is_empty() {
+                            entry.id = id.to_owned();
+                        } else if entry.id != id {
+                            // Index-only fragments cannot disambiguate these calls.
+                            return Err(ProtocolError::InvalidToolCall {
+                                call_id: id.to_owned(),
+                                reason: "tool call index changed identity within one choice".into(),
+                            });
+                        }
                     }
                     if let Some(func) = tc.get("function").and_then(Value::as_object) {
                         if let Some(name) = non_empty_str(func.get("name")) {

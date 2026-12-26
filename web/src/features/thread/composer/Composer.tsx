@@ -67,7 +67,7 @@ export function Composer({
   beforeSend,
   onSendFailed,
   showContext,
-  side = false,
+  side: inSidePanel = false,
   keepSession = false,
   fieldRef,
   actionContributions,
@@ -87,6 +87,7 @@ export function Composer({
   /** Optional override for composer bar action contributions (primarily for tests). */
   actionContributions?: readonly ContributionEntry<ComposerActionContributionProps>[];
 }) {
+  const side = inSidePanel || thread.lifecycle?.relation === "side_chat";
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
   const defaultSteer = useUi((state) => state.followUpBehavior === "steer");
@@ -371,7 +372,7 @@ export function Composer({
   }, []);
 
   const controls = useComposerControls({
-    side,
+    side: inSidePanel,
     thread,
     engine,
     busy,
@@ -507,7 +508,7 @@ export function Composer({
               cancelUpload={cancel}
               onRemoveSnapshotText={removeSnapshotText}
             />
-            <span id="composer-help" className="sr-only">
+            <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
               Enter to send, Shift+Enter for a new line
             </span>
             <ComposerBar

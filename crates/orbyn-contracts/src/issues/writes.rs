@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{IssueCloseReason, IssueReaction, TrackerKind};
+use crate::serde_helpers::required;
 
 wire! {
 /// The first message of a thread started from an issue, framed so the issue's text is data (docs/issues.md).
@@ -176,7 +177,7 @@ wire! {
 pub struct SetProjectIssueTracker {
     /// The tracker to bind; `null` unbinds. The field is required: a body without it is refused rather than read as
     /// an unbind a client did not ask for.
-    #[serde(deserialize_with = "crate::crew::required")]
+    #[serde(deserialize_with = "required")]
     pub tracker: Option<TrackerKind>,
     /// The one scope of the connection the project's issues come from; required when binding.
     #[serde(default)]

@@ -11,6 +11,10 @@ use crate::conversation::search::{SearchCursor, SearchPage, SearchScope};
 use crate::error::Result;
 
 impl Core {
+    pub fn thread_permission_mode(&self, id: &str) -> Result<orbyn_contracts::PermissionMode> {
+        self.store.thread_permission_mode(id)
+    }
+
     pub fn thread(&self, id: &str) -> Result<Thread> {
         self.store.thread(id)
     }

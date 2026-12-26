@@ -3,8 +3,8 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
+import { INBOX_LEAD_TITLE, seedReadingPosition, INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 import { browserTreeMemory, clearResources, daemonRssMb, journey, mean, quietFrames, raw, readResources, round, stats, twoFrames, type Journey } from "./harness";
-import { INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 
 /**
  * Kernel pilot release UI performance matrix (maintainer harness; one candidate per run).
@@ -31,6 +31,8 @@ if (!MODES.includes(MODE)) throw new Error(`PERF_MODE must be one of ${MODES.joi
 const selectionEnv: Record<string, string> = MODE === "legacy" ? { ORBYN_KERNEL_READS: "legacy" } : MODE === "registered" ? { ORBYN_KERNEL_READS: "crew.briefing.read.v1,thread.plan.read.v1" } : {};
 const OUT = process.env.PERF_OUT ?? `perf-kernel-${MODE}.json`;
 const COLD = Number(process.env.PERF_COLD ?? 30);
+// Optional because every sample launches a new browser. The daemon and the seeded thread stay warm.
+const INBOX_COLD = Number(process.env.PERF_INBOX_COLD ?? 0);
 const WARM = Number(process.env.PERF_WARM ?? 100);
 const ACT = Number(process.env.PERF_ACT ?? 100);
 const LONG_TURNS = Number(process.env.PERF_TURNS ?? 100);
@@ -106,6 +108,9 @@ async function makeThread(title: string, turns: number): Promise<string> {
     await api("POST", `/api/threads/${thread.id}/runs`, { prompt: `[scene:chunk] turn ${n}` });
     await settled(thread.id);
   }
+  // The inspector returns at most 500 rows. Reused scene ids silently overwrite earlier turns.
+  const items = await api<unknown[]>("GET", `/api/threads/${thread.id}/items`);
+  expect(items, "distinct inspector items after seeding").toHaveLength(Math.min(turns * 50, 500));
   return thread.id;
 }
 
@@ -127,7 +132,7 @@ async function seedBriefing() {
 }
 
 async function seedCrewInbox() {
-  // A 500 GB floor is above the remote /tmp tmpfs, so the trusted project raises a live low-disk
+  // A 500 GB floor is above the fixture volume’s available space, so the trusted project raises a live low-disk
   // Needs-you row alongside the worker-backed task_needs_person row.
   await api("PUT", "/api/preferences", { values: { crew_min_free_gb: 500 } });
   let items: { kind: string; thread_id?: string | null; name?: string }[] = [];
@@ -163,7 +168,7 @@ test.beforeAll(async () => {
   await api("POST", `/api/projects/${projectId}/trust`);
   const engines = await api<{ id: string; name: string }[]>("GET", "/api/engines");
   engine = engines.find((e) => /codex/i.test(e.id) || /codex/i.test(e.name))?.id ?? engines[0]!.id;
-  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, worker_capable_claude: true, fixture: "protocol-double scenes + worker-capable fake Claude; synthetic trusted project in /tmp" };
+  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, worker_capable_claude: true, fixture: "protocol-double scenes + worker-capable fake Claude; synthetic trusted project in the temporary directory" };
   const seedStarted = performance.now();
   threadA = await makeThread("Kernel thread A", 2);
   threadB = await makeThread("Kernel thread B", 2);
@@ -425,6 +430,25 @@ test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timi
   } finally {
     await verifyCtx.browser.close();
   }
+  if (INBOX_COLD > 0) {
+    const replies: number[] = [];
+    const feedback: number[] = [];
+    for (let i = 0; i < INBOX_COLD; i++) {
+      const { browser, page } = await fresh();
+      try {
+        const sample = await measureInboxChatWarm(page, service.page, inboxThreadSeed, 1, 0);
+        replies.push(...sample.open_chat.raw.page_ms);
+        feedback.push(...sample.row_hidden_ms.raw);
+      } finally {
+        await browser.close();
+      }
+    }
+    report.crew_inbox_fresh = {
+      label: "First Open thread in fresh Chromium against the same warm daemon. Row disappearance is a feedback proxy.",
+      reply_ms: { ...stats(replies), raw: replies },
+      row_hidden_ms: { ...stats(feedback), raw: feedback },
+    };
+  }
   const warmCtx = await fresh();
   try {
     const timing = await measureInboxChatWarm(warmCtx.page, service.page, inboxThreadSeed, WARM);
@@ -443,15 +467,10 @@ for (const reconnect of [false, true]) {
   test(`Crew Inbox <-> chat across threads with a delayed plan response${reconnect ? " and reconnect" : ""}`, async () => {
     const { browser, page } = await fresh();
     try {
-      if (reconnect) {
-        // A sidebar hover starts a separate ten-second prefetch. Isolate the visible subscriber here.
-        await installInboxInterruption(page, inboxThreadSeed.thread_id);
-        await page.goto(`${service.page}#/threads/${threadLong}`);
-      } else {
-        await page.goto(service.page);
-        await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
-        await openThread(page, threadLong, "Kernel long thread", false);
-      }
+      if (reconnect) await installInboxInterruption(page, inboxThreadSeed.thread_id);
+      await page.goto(service.page);
+      await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
+      await openThread(page, threadLong, "Kernel long thread", false);
       report[reconnect ? "crew_inbox_reconnect" : "crew_inbox_switch"] =
         await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed, reconnect);
     } finally {
@@ -478,6 +497,72 @@ test("large conversation history open and memory", async () => {
     }
     const after = { ...(await heap()), daemon_rss_mb: daemonRssMb(service.dataDir), browser_tree: browserTreeMemory() };
     report.large_history = { label: "large conversation history open (opens count below the 100-warm target; disclosed)", turns: LONG_TURNS, items_per_turn: 50, items: LONG_TURNS * 50, open: { page_ms: mean(opens, "page_ms"), wall_ms: mean(opens, "wall_ms"), raw: raw(opens) }, memory: { before, after } };
+  } finally {
+    await browser.close();
+  }
+});
+
+// Run last so the live turn does not change the seeded history used for timing.
+test("Crew Inbox <-> chat preserves a live draft through panel resize", async () => {
+  const { browser, page } = await fresh();
+  try {
+    await page.goto(service.page);
+    await openThread(page, threadLong, "Kernel long thread");
+    const sends: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && /\/threads\/[^/]+\/(runs|queue|steer)$/.test(path)) sends.push(path);
+    });
+    await api("POST", `/api/threads/${threadLong}/runs`, { prompt: "[scene:stream]" });
+    await expect(page.getByText("Streamed line 60.")).toBeVisible();
+    const original = page.getByRole("textbox", { name: "Message Kernel long thread", exact: true });
+    const transcript = page.locator(".transcript");
+    const { seededComposer } = await seedReadingPosition(page, original, transcript);
+    // A virtual list can revise the height of rows above the viewport after resize.
+    // Measure the visible message itself against the transcript's top edge.
+    const anchor = await transcript.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const row = Array.from(el.querySelectorAll<HTMLElement>("[data-entry]")).find((item) => item.getBoundingClientRect().bottom > top);
+      if (!row?.dataset.entry || row.getBoundingClientRect().top >= el.getBoundingClientRect().bottom) throw new Error("No visible entry");
+      return { key: row.dataset.entry, offset: row.getBoundingClientRect().top - top };
+    });
+    await page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first().click();
+    const row = page.locator(`li[data-request-id="${inboxThreadSeed.row_id}"]`);
+    await row.getByRole("button", { name: /^Open thread\b/ }).click();
+    const lead = page.getByRole("textbox", { name: `Message ${INBOX_LEAD_TITLE}`, exact: true });
+    await expect(lead).toHaveValue("");
+    await lead.fill("Only for the lead");
+    await page.getByRole("button", { name: "Show side panel", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Thread context" });
+    await expect(panel).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await twoFrames(page);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect(lead).toHaveValue("Only for the lead");
+    await page.locator(`li[data-thread-item="${threadLong}"]`).getByText("Kernel long thread", { exact: true }).first().click();
+    await expect(original).toHaveValue(seededComposer.value);
+    await expect(original).toBeFocused();
+    await expect(lead).toBeHidden();
+    expect(new URL(page.url()).hash).toContain(`#/threads/${threadLong}`);
+    const active = await api<{ active_run: unknown; project_id: string }>("GET", `/api/threads/${threadLong}`);
+    expect(active.active_run).toBeTruthy();
+    expect(active.project_id).toBe(projectId);
+    const ticks = transcript.getByText(/^Tick \d+\.$/);
+    const previous = await ticks.count();
+    await expect.poll(() => ticks.count()).toBeGreaterThan(previous);
+    await expect(original).toHaveValue(seededComposer.value);
+    await expect(original).toBeFocused();
+    expect(sends).toEqual([]);
+    const selection = await original.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
+    expect(selection).toEqual([seededComposer.selectionStart, seededComposer.selectionEnd]);
+    await expect(transcript).toHaveAttribute("data-following", "false");
+    const drift = await transcript.evaluate((el, saved) => {
+      const row = el.querySelector(`[data-entry="${CSS.escape(saved.key)}"]`);
+      if (!row) throw new Error("Reading position no longer mounted");
+      return Math.abs(row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset);
+    }, anchor);
+    expect(drift).toBeLessThanOrEqual(120);
+    report.live_panel_switch = { selection, anchor_delta_px: drift, live_on_return: true, ticks_before: previous, ticks_after: await ticks.count(), sends };
   } finally {
     await browser.close();
   }

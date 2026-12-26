@@ -1,5 +1,5 @@
 import { isHistoricalRecord } from "../crew/AskChief";
-import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
+import { Check, CornerUpLeft, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
@@ -35,6 +35,15 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = (thread && engineById(engines, thread.engine)?.name) || "The engine";
   const readOnly = isHistoricalRecord(thread);
+  const parentId = thread?.lifecycle?.relation === "side_chat" ? thread.lifecycle.parent_thread_id : null;
+  const parent = useWorkspace((state) => parentId ? state.threads[parentId] : undefined);
+  const addToMain = () => {
+    if (!parent) return;
+    const ui = useUi.getState();
+    const draft = ui.drafts[parent.id] ?? "";
+    ui.setDraft(parent.id, draft + (draft ? "\n\n" : "") + "From a side chat:\n" + text.trim());
+    pushToast("Added to your main draft. Review it before sending.");
+  };
   const busy = thread ? thread.active_run !== null : true;
 
   const copy = () => {
@@ -83,6 +92,12 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
+      {parent && parent.project_id === thread?.project_id && !isHistoricalRecord(parent) && !parent.lifecycle?.archived_at &&
+        !parent.project_removed && role === "assistant" && done && text.trim() ? (
+        <IconButton label="Add to main draft" onClick={addToMain}>
+          <CornerUpLeft size={14} aria-hidden />
+        </IconButton>
+      ) : null}
       {!readOnly && role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"
@@ -97,7 +112,7 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}
-      {!readOnly && role === "assistant" && runId ? (
+      {!readOnly && thread?.lifecycle?.relation !== "side_chat" && role === "assistant" && runId ? (
         <IconButton label="Fork from this response" onClick={() => void fork()}>
           <GitBranch size={14} aria-hidden />
         </IconButton>

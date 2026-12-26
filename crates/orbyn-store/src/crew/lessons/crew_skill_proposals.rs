@@ -18,7 +18,7 @@ use serde_json::json;
 use super::Store;
 use super::crew_lessons::{audit, audit_person};
 use crate::error::{CoreError, Result};
-use crate::util::{new_id, now};
+use crate::util::{new_id, now, unix_now};
 
 /// The longest proposal text, in characters.
 pub const PROPOSAL_TEXT_MAX: usize = 600;
@@ -160,8 +160,7 @@ impl Store {
 
     /// One proposal by id, whatever its state.
     pub fn skill_proposal(&self, id: &str) -> Result<Option<CrewSkillProposal>> {
-        let conn = self.reader();
-        read_proposal(&conn, id)
+        read_proposal(&self.reader(), id)
     }
 
     /// The groups of three or more active lessons of one repository that have no proposal yet, one query, newest lesson
@@ -234,6 +233,7 @@ impl Store {
             if exists {
                 return Ok(None);
             }
+            Self::purge_expired_lessons(tx, unix_now())?;
             let id = format!("prop_{}", new_id());
             audit(
                 tx,
@@ -277,6 +277,7 @@ impl Store {
             let current = require_proposal(tx, id)?;
             check_open(&current)?;
             check_seen(&current, seen_rev)?;
+            Self::purge_expired_lessons(tx, unix_now())?;
             let rev = current.rev.saturating_add(1);
             audit_person(
                 tx,
@@ -303,6 +304,7 @@ impl Store {
             let current = require_proposal(tx, id)?;
             check_open(&current)?;
             check_seen(&current, seen_rev)?;
+            Self::purge_expired_lessons(tx, unix_now())?;
             let rev = current.rev.saturating_add(1);
             audit_person(tx, "crew.proposal.dismiss", id, json!({ "rev": rev }))?;
             let at = now();

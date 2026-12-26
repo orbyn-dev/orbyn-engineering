@@ -297,11 +297,6 @@ pub(super) async fn editable_issue_world() -> IssueWorld {
     .await
 }
 
-/// The same world over a GitHub origin, for the CI tools that read `gh` runs.
-pub(super) async fn github_pull_world() -> IssueWorld {
-    issue_world_at(false, "https://github.com/acme/app.git").await
-}
-
 pub(super) async fn issue_world_at(connected: bool, origin: &str) -> IssueWorld {
     issue_world_reader(connected, origin, FakeIssues::new()).await
 }
@@ -546,6 +541,13 @@ pub(super) fn run_with_fixture<T>(
     future: impl std::future::Future<Output = T>,
 ) -> T {
     use std::task::{Context, Poll, Waker};
+    let future = orbyn_scm::forge::auth_context::with_token_resolver(
+        Arc::new(|host, account| match (host, account) {
+            ("github.com", "test-reviewer") => Ok(FAKE_TOKEN.into()),
+            _ => Err(CoreError::PolicyDenied("Unknown test account".into())),
+        }),
+        future,
+    );
     let scoped = with_crew_fixture(fixture, async move { runtime.block_on(future) });
     let mut scoped = std::pin::pin!(scoped);
     match std::future::Future::poll(scoped.as_mut(), &mut Context::from_waker(Waker::noop())) {
