@@ -50,6 +50,7 @@ const onQuitGuardLoadError = () => {
 };
 
 const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
+const loadPointChat = () => import("../features/point-chat").then((m) => m.PointChatRuntime);
 const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
 const loadLauncherRuntime = () => import("../features/launcher").then((m) => m.LauncherRuntime);
 const LauncherWindowHost = lazy(() => import("../features/launcher").then((module) => ({ default: module.LauncherWindowHost })));
@@ -403,6 +404,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
             </Suspense>
           ) : (
             <>
+              <DeferredHost label="PointChatRuntime" load={loadPointChat} />
               <DeferredHost label="LauncherRuntime" load={loadLauncherRuntime} />
               <Shell />
             </>

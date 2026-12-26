@@ -212,6 +212,10 @@ pub fn start_monitor(app: &AppHandle) -> PowerMonitorHandle {
             Ok(mut guard) => *guard = snapshot,
             Err(poisoned) => *poisoned.into_inner() = snapshot,
         }
+        if snapshot.locked {
+            use tauri::Emitter;
+            let _ = app_for_sink.emit_to("main", "snapshot://locked", ());
+        }
         crate::tell_core(&app_for_sink, snapshot.to_json());
     });
     let inner = macos::MacosMonitor::start(sink);

@@ -279,6 +279,12 @@ export function MenubarPopover({
           <span className="menubar-shortcut">{mod}N</span>
         </button>
 
+        {platform === "macos" ? (
+          <button type="button" className="menubar-action" onClick={() => void runAction({ type: "point_and_chat" })}>
+            <span>Point and Chat</span>
+          </button>
+        ) : null}
+
         <button type="button" className="menubar-action" onClick={openQuickLauncher}>
           <span>Search chats</span>
           <span className="menubar-shortcut">{shortcutRegistered ? shortcut : "no shortcut"}</span>
