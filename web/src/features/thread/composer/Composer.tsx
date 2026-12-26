@@ -1,4 +1,4 @@
-import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
+import { useSmartDictation, ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import {
   useCallback,
   useEffect,
@@ -408,15 +408,9 @@ export function Composer({
     [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle, crew.crewActions],
   );
 
-  const insertDictatedTranscript = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const current = useUi.getState().drafts[thread.id] ?? "";
-    const next = current.trim() ? `${current.trimEnd()} ${trimmed}` : trimmed;
-    setDraft(thread.id, next);
-    caretAfterEdit.current = next.length;
-    field.current?.focus();
-  }, [field, setDraft, thread.id]);
+  const { insertDictatedTranscript, speechReview } = useSmartDictation({
+    id: thread.id, project: thread.project_id, engine: thread.engine, model: thread.model, field, caret: caretAfterEdit,
+  });
 
   return (
     <>
@@ -497,6 +491,7 @@ export function Composer({
               overBy={overBy}
               voiceShelf={
                 <>
+                  {speechReview}
                   <ComposerDictationBar threadId={thread.id} onInsertTranscript={insertDictatedTranscript} />
                   <ComposerVoiceTray threadId={thread.id} setupOnly />
                 </>

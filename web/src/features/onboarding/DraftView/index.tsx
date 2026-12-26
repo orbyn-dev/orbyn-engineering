@@ -1,5 +1,5 @@
 import { recordUserPrompt } from "../../workspace";
-import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
+import { useSmartDictation, ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
@@ -179,7 +179,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (chosenProject || projectsLoaded) setPrefs({ draftProject: target });
   }, [chosenProject, target, occupied, projectsLoaded, setPrefs]);
 
-  const insertDictatedTranscript = useCallback((text: string) => {
+  const plainDictation = useCallback((text: string) => {
     const cur = useUi.getState().drafts[DRAFT_KEY] ?? "";
     const el = field.current;
     const inserted = insertTranscriptAt(cur, text, el?.selectionStart ?? cur.length, el?.selectionEnd ?? cur.length);
@@ -189,6 +189,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setDraft(DRAFT_KEY, inserted.next);
     el?.focus();
   }, [setDraft]);
+  const { insertDictatedTranscript, speechReview } = useSmartDictation({
+    id: DRAFT_KEY, project: target, engine: engine?.id, model: pickedModel, field, caret: pendingCaret,
+    plain: plainDictation,
+  });
 
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
@@ -429,6 +433,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
+                  {speechReview}
                   <ComposerDictationBar threadId={DRAFT_KEY} onInsertTranscript={insertDictatedTranscript} />
                   <ComposerVoiceTray setupOnly />
                   <textarea
