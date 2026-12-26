@@ -342,7 +342,7 @@ describe("Plugin detail pages", () => {
         <PluginsPage plugin="snap_shot" />
       </>,
     );
-    expect(await screen.findByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Point and Chat" })).toBeVisible();
     await waitForOverviewSettled();
     expect(await screen.findByText(/requires the Orbyn desktop app/i)).toBeVisible();
     view.unmount();

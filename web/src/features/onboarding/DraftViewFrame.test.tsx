@@ -333,10 +333,24 @@ it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, c
   act(() => useDraftStore.getState().setFiles([]));
   expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
 
-  act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("Draft via dictation"); });
+  vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+  vi.spyOn(api, "voiceStart").mockResolvedValue({
+    session_id: "new-draft", listening: true, ready: true, engine: "os_native",
+  });
+  vi.spyOn(api, "voiceStop").mockResolvedValue({
+    stopped: true, session_id: "new-draft", last_transcript: "Draft via dictation",
+  });
+  const send = vi.spyOn(api, "startRun");
+  await act(async () => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); });
+  act(() => useVoiceStore.getState().handleTranscriptEvent({
+    session_id: "new-draft", utterance_seq: 1, text: "Draft via dictation",
+    is_final: true, vad_active: false, source: "native",
+  }));
   expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
   await user.click(screen.getByRole("button", { name: "Insert dictation" }));
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation");
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation"));
+  expect(send).not.toHaveBeenCalled();
+  expect(createSpy).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 

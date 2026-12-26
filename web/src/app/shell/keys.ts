@@ -14,6 +14,8 @@ import { useUi } from "../../product/state/ui";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
 import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey } from "../../features/voice/api/voiceBridge";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
+import { useDictationStore } from "../../features/voice/state/dictationStore";
+// eslint-disable-next-line architecture/boundaries -- keep the voice runtime lazy
 import { isNativeVoiceHotkeyRegistered, useVoiceStore } from "../../features/voice/state/voiceStore";
 import { FALLBACK_RULES, actionIdFromCommand, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
@@ -254,6 +256,7 @@ export function useGlobalKeys(route: Route) {
       const voiceState = useVoiceStore.getState();
       if (
         !event.repeat &&
+        !useDictationStore.getState().active &&
         voiceState.voiceEnabled &&
         voiceState.modelReady &&
         !isNativeVoiceHotkeyRegistered() &&

@@ -40,6 +40,7 @@ pub fn routes() -> Router<AppState> {
         .merge(restore::routes())
         .route("/api/threads/{id}/project", post(move_thread))
         .route("/api/threads/{id}/adopt", post(adopt_scratch))
+        .route("/api/projects/{id}/thread-modes", get(thread_modes))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route(
             "/api/threads/{id}",
@@ -153,6 +154,25 @@ async fn stop_background_task(
 struct ThreadsQuery {
     project_id: Option<String>,
     archived: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadModesQuery {
+    ids: String,
+}
+
+async fn thread_modes(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    Query(query): Query<ThreadModesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    run_blocking(move || {
+        let ids = query.ids.split(',').take(65).collect::<Vec<_>>();
+        let modes = state.core.project_thread_modes(&project, &ids)?;
+        Ok(([("Cache-Control", "no-store")], Json(modes)))
+    })
+    .await
 }
 
 async fn list_threads(

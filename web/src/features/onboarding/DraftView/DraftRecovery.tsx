@@ -40,7 +40,7 @@ export function ReviewLaunch({ onDismiss }: { onDismiss(): void }) {
   return <>
     {unavailable && <p role="status">Recovery is unavailable after a reload. Check recent threads and attachments before sending.</p>}
     {missing && <div className="composer-error" role="alert">
-      <p>Attachments didn’t survive the reload. Reattach files or capture a new Snap Shot before sending.</p>
+      <p>Attachments didn’t survive the reload. Reattach files or use Point and Chat again before sending.</p>
       <NativeButton size="sm" onClick={() => useDraftStore.setState({ missingAttachments: false })}>
         {attached ? "Use current attachments" : "Continue without attachments"}
       </NativeButton>

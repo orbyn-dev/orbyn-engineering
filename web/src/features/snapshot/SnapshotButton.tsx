@@ -30,13 +30,14 @@ export function SnapshotButton({
         type="button"
         role="menuitem"
         className={capturing ? "composer-plus-item on" : "composer-plus-item"}
-        aria-label="Snap Shot"
-        title={`Snap Shot · ${hint}`}
+        aria-label="Point and Chat"
+        title={`Point and Chat · ${hint}`}
         data-thread={threadId ?? "new"}
         onClick={onClick}
       >
         <Scan size={17} aria-hidden />
-        <span className="composer-plus-label">Snap Shot</span>
+        <span className="composer-plus-label">Point and Chat</span>
+        <kbd className="composer-plus-kbd">{hint}</kbd>
       </button>
     );
   }
@@ -45,8 +46,8 @@ export function SnapshotButton({
       variant="ghost"
       size="sm"
       className={capturing ? "icon-btn snapshot-button on" : "icon-btn snapshot-button"}
-      aria-label="Snap Shot"
-      title={`Snap Shot · ${hint}`}
+      aria-label="Point and Chat"
+      title={`Point and Chat · ${hint}`}
       data-thread={threadId ?? "new"}
       icon={<Scan size={16} aria-hidden />}
       onClick={onClick}
