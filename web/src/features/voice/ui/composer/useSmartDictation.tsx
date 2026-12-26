@@ -5,7 +5,7 @@ import { useUi } from "../../../../product/state/ui";
 import { supportsVoiceFeature } from "../../state/voiceCapabilities";
 import { useVoiceStore } from "../../state/voiceStore";
 import { useDictationStore } from "../../state/dictationStore";
-import { insertSpeech, refineSpeech, replaceSpeech } from "../../state/smartDictation";
+import { insertSpeech, refineSpeech, replaceSpeech, SMART_DICTATION_TIMEOUT_MS } from "../../state/smartDictation";
 import { readSmartPrefs, resolveSmartChat, resolveSmartModel, watchSmartPrefs, type SmartPrefs } from "../../state/smartDictationPrefs";
 import { SpeechReview, type ReviewPhase } from "./SpeechReview";
 
@@ -90,7 +90,7 @@ export function useSmartDictation(owner: Owner) {
   };
 
   const run = async (span: Review["span"], prefs: SmartPrefs) => {
-    const expiresAt = performance.now() + 3000;
+    const expiresAt = performance.now() + SMART_DICTATION_TIMEOUT_MS;
     inflight.current?.abort();
     if (!project || !prefs.enabled) return;
     const job = new AbortController();
