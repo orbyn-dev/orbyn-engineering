@@ -3,53 +3,13 @@
 //! answer never holds (a check's command, output or claim). Checks run for real in temporary git repositories; the stored tasks have
 //! no worker.
 
-use std::ops::Deref;
-use std::path::PathBuf;
-
-use orbyn_core::CoreConfig;
-use orbyn_core::crew::fixtures::{self, ThreadSeed, git};
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::crew::rerun::fixtures::task_in;
 use serde_json::{Value, json};
 
-use super::fixture;
-
-pub(super) struct Served {
-    inner: fixture::Served,
-}
-
-impl Deref for Served {
-    type Target = fixture::Served;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let inner = fixture::serve_configured(
-        &format!("orbynd-rerun-{name}"),
-        remote,
-        fixture::default_access(),
-        "token",
-        |dir, config| {
-            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-            config.crew_preview = preview;
-            config.crew_confine_workers = false;
-        },
-    );
-    Served { inner }
-}
+use super::crew_check_fixture::{Served, serve};
 
 impl Served {
-    /// A repository with one commit, as a checkout.
-    pub(super) fn checkout(&self, name: &str) -> PathBuf {
-        let repo = self.dir.join(name);
-        git(&repo, &["init", "-q"]);
-        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
-        git(&repo, &["add", "."]);
-        git(&repo, &["commit", "-q", "-m", "base"]);
-        repo
-    }
-
     async fn rerun_as(&self, id: &str, body: Option<&str>, token: Option<&str>) -> (u16, Value) {
         let url = format!(
             "http://127.0.0.1:{}/api/crew/tasks/{id}/rerun-checks",
@@ -72,15 +32,6 @@ impl Served {
 
     async fn rerun(&self, id: &str, body: Option<&str>) -> (u16, Value) {
         self.rerun_as(id, body, Some("token")).await
-    }
-
-    pub(super) fn audit(&self, prefix: &str) -> Vec<String> {
-        let mut rows = self.core.store.list_audit(None, 200).unwrap();
-        rows.reverse();
-        rows.into_iter()
-            .map(|row| row.action)
-            .filter(|action| action.starts_with(prefix))
-            .collect()
     }
 }
 
