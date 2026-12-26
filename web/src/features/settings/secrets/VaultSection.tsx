@@ -101,15 +101,15 @@ export function VaultSection() {
   return (
     <>
       <section id="secrets-vault" tabIndex={-1} className="vault-section" aria-label="Local encrypted Vault" data-vault-panel="encrypted">
-        <div className="vault-head">
+        {data ? <div className="vault-head">
           <div className="vault-head-title">
-            <span className="vault-badge"><Lock size={12} aria-hidden /><span>{data?.cipher ?? "XChaCha20-Poly1305"} · {data ? BACKENDS[data.backend] : "Local Keychain"}</span></span>
+            <span className="vault-badge"><Lock size={12} aria-hidden /><span>{data.cipher} · {BACKENDS[data.backend]}</span></span>
           </div>
           {items.length > 0 ? (
             <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => setDialog({ editing: null })}>Add item</Button>
           ) : null}
-        </div>
-        {items.length > 0 ? <p className="vault-subtitle">Local encrypted secrets, never synced to the cloud.</p> : null}
+        </div> : null}
+        {data ? <p className="vault-subtitle">Orbyn stores secrets encrypted on this device. Open Redaction rules to choose which values to mask.</p> : null}
         {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
         {read.error && !data ? <SettingsBanner tone="err" actions={<Button small onClick={read.reload}>Try again</Button>}>Vault could not be read. {read.error.message}</SettingsBanner> : null}
         {items.length > 0 ? (
@@ -118,7 +118,7 @@ export function VaultSection() {
             <div className="vault-search"><Search size={13} className="vault-search-icon" aria-hidden /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter vault items…" aria-label="Filter vault items" /></div>
           </div>
         ) : null}
-        {!data && !read.error ? <p className="muted" role="status">Loading…</p> : filtered.length === 0 ? (
+        {!data ? (read.error ? null : <p className="muted" role="status">Loading…</p>) : filtered.length === 0 ? (
           items.length === 0 ? (
             <div className="vault-empty">
               <p className="vault-empty-text">No saved secrets yet.</p>

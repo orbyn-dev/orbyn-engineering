@@ -60,6 +60,12 @@ it("draws shortcuts as key caps and names the command a shortcut clashes with", 
   expect(screen.getByText(/Archive thread and Delete both use/)).toBeVisible();
   await userEvent.type(screen.getByRole("textbox", { name: "Filter keybindings" }), "archive");
   expect(screen.queryByText("Search chats")).toBeNull();
+  const filter = screen.getByRole("textbox", { name: "Filter keybindings" });
+  await userEvent.type(filter, "zzz");
+  expect(screen.getByText("No matching shortcuts.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+  expect(filter).toHaveFocus();
+  expect(screen.getByText("Search chats")).toBeVisible();
 });
 
 it("s-x-licences: opens the licence lists from System & About and narrows them by package name", async () => {

@@ -15,6 +15,11 @@ import { makeProject, resetCrewSettingsTest } from "./test-support";
 
 let mock: MockApi;
 
+async function saveTeam(user: ReturnType<typeof userEvent.setup>, project: string) {
+  await user.click(screen.getByRole("button", { name: "Save team setup" }));
+  await screen.findByText(`${project} · Saved`);
+}
+
 async function pickModel(
   user: ReturnType<typeof userEvent.setup>,
   triggerLabel: string,
@@ -46,7 +51,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     const scopeBar = screen.getByRole("region", { name: "Settings scope" });
     expect(within(scopeBar).getByText("Global defaults")).toBeVisible();
-    expect(within(scopeBar).getByText("Choose a specific project to edit a per-project override")).toBeVisible();
+    expect(within(scopeBar).getByText("Choose a project to customize its team.")).toBeVisible();
     expect(screen.getByText("Applies to projects using global defaults")).toBeVisible();
 
     // Update global role while on All projects, then switch to p-web (useGlobalDefaults === true)
@@ -56,19 +61,22 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(scopeSelect);
     await user.click(screen.getByRole("option", { name: "orbyn-web" }));
     expect(within(scopeBar).getByText("Using global defaults")).toBeVisible();
+    expect(within(scopeBar).getByText("Changes apply only to orbyn-web.")).toBeVisible();
     expect(within(scopeBar).queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
-    expect(screen.getByText("Using global defaults for orbyn-web")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     expect(screen.getByRole("switch", { name: "Enable Builder" })).not.toBeChecked();
-
+    expect(document.getElementById("crew-chief-communication")).toHaveAttribute("tabindex", "-1");
+    expect(document.getElementById("crew-default-new-thread-mode")).toHaveAttribute("tabindex", "-1");
     await user.click(scopeSelect);
     await user.click(screen.getByRole("option", { name: "orbyn-app" }));
     expect(within(scopeBar).getByText("Not set up yet")).toBeVisible();
     expect(within(scopeBar).queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
 
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
+    await saveTeam(user, "orbyn-app");
     expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(false);
     expect(within(scopeBar).getByText("Project override")).toBeVisible();
-    expect(screen.getByText("Custom team for orbyn-app")).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Enable Builder" })).toBeChecked();
 
     const resetButton = within(scopeBar).getByRole("button", { name: "Reset to global defaults" });
     await user.click(resetButton);
@@ -108,9 +116,13 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const mode = () => within(screen.getByRole("tablist", { name: "Default mode for new threads" }));
     await waitFor(() => expect(useCrewProfiles.getState().projects["p-app"]?.maxParallelBots).toBe(7));
     await user.click(picker()); await user.click(screen.getByRole("option", { name: "orbyn-app" }));
-    expect(screen.getByText("orbyn-app · Team · Inherited")).toBeVisible();
-    await user.click(mode().getByRole("tab", { name: "Chief of Staff (Team)" }));
-    expect(screen.getByText("orbyn-app · Team · Project override")).toBeVisible();
+    const projectMode = () => within(screen.getByRole("radiogroup", { name: "Default mode for new threads" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    expect(projectMode().getByRole("radio", { name: "Chief of Staff (Team)" })).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Use inherited value" })).toBeNull();
+    await user.click(projectMode().getByRole("radio", { name: "Chief of Staff (Team)" }));
+    await saveTeam(user, "orbyn-app");
+    expect(useCrewProfiles.getState().projects["p-app"]?.defaultThreadMode).toBe("team");
     await user.click(picker()); await user.click(screen.getByRole("option", { name: "All projects" }));
     await user.click(mode().getByRole("tab", { name: "Solo" }));
     await act(async () => {
@@ -122,9 +134,11 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     useCrewProfiles.setState({ projects: {} });
     render(<CrewSettingsPage />);
     await user.click(picker()); await user.click(screen.getByRole("option", { name: "orbyn-app" }));
-    expect(await screen.findByText("orbyn-app · Team · Project override")).toBeVisible();
+    await screen.findByRole("button", { name: "Use inherited value" });
+    expect(projectMode().getByRole("radio", { name: "Chief of Staff (Team)" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Use inherited value" }));
-    expect(screen.getByText("orbyn-app · Solo · Inherited")).toBeVisible();
+    expect(projectMode().getByRole("radio", { name: "Solo" })).toBeChecked();
+    await saveTeam(user, "orbyn-app");
     await act(async () => {
       const saved = await useCrewProfiles.getState().hydrateProject("p-app");
       expect(saved.defaultThreadMode).toBeNull();
@@ -495,50 +509,32 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       worktreeCleanup: "manual" as const,
       roles: globalRoles,
     };
-    const appInitial = {
-      ...buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "unconfigured"),
+    const initialProfile = (project: string) => ({
+      ...buildDefaultProjectProfile(project, DEFAULT_CREW_GLOBAL, "unconfigured"),
       useGlobalDefaults: true,
       maxParallelBots: 2,
       turnLimit: 40,
       worktreeCleanup: "on_archive" as const,
       defaultThreadMode: null,
-    };
-    const webInitial = {
-      ...buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "unconfigured"),
-      useGlobalDefaults: true,
-      maxParallelBots: 2,
-      turnLimit: 40,
-      worktreeCleanup: "on_archive" as const,
-      defaultThreadMode: null,
-    };
-    mock.crewChannel.handle("PUT", "/api/crew/settings", toWireGlobalSettings(seededGlobal));
-    mock.crewChannel.handle(
-      "PUT",
-      "/api/crew/projects/p-app/profile",
-      toWireProjectProfile(appInitial, seededGlobal),
-    );
-    mock.crewChannel.handle(
-      "PUT",
-      "/api/crew/projects/p-web/profile",
-      toWireProjectProfile(webInitial, seededGlobal),
-    );
-    useCrewProfiles.setState({
-      global: seededGlobal,
-      projects: {
-        "p-app": appInitial,
-        "p-web": webInitial,
-      },
     });
+    const projects = { "p-app": initialProfile("p-app"), "p-web": initialProfile("p-web") };
+    mock.crewChannel.handle("PUT", "/api/crew/settings", toWireGlobalSettings(seededGlobal));
+    for (const [id, profile] of Object.entries(projects)) {
+      mock.crewChannel.handle("PUT", `/api/crew/projects/${id}/profile`, toWireProjectProfile(profile, seededGlobal));
+    }
+    useCrewProfiles.setState({ global: seededGlobal, projects });
 
     render(<CrewSettingsPage />);
     const scopeBar = screen.getByRole("region", { name: "Settings scope" });
     const scopeSelect = within(scopeBar).getByRole("button", { name: "Applying settings for" });
 
     // Select p-app and toggle Default mode for new threads -> must keep displayed global turnLimit/worktreeCleanup/maxParallelBots/roles.
-    await user.click(scopeSelect); await user.click(screen.getByRole("option", { name: "orbyn-app" }));
-    const threadTabs = screen.getByRole("tablist", { name: "Default mode for new threads" });
-    await user.click(within(threadTabs).getByRole("tab", { name: "Solo" }));
-
+    await user.click(scopeSelect);
+    await user.click(screen.getByRole("option", { name: "orbyn-app" }));
+    const threadModes = await screen.findByRole("radiogroup", { name: "Default mode for new threads" });
+    await user.click(within(threadModes).getByRole("radio", { name: "Solo" }));
+    expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(true);
+    await saveTeam(user, "orbyn-app");
     const appProfile = useCrewProfiles.getState().projects["p-app"];
     expect(appProfile).toMatchObject({
       useGlobalDefaults: false,
@@ -552,9 +548,12 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("team");
 
     // Select p-web and edit via sibling handlers (maxParallelBots, cleanup, updateRole, addRole, removeRole).
-    await user.click(scopeSelect); await user.click(screen.getByRole("option", { name: "orbyn-web" }));
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.click(scopeSelect);
+    await user.click(screen.getByRole("option", { name: "orbyn-web" }));
+
     await user.click(screen.getByRole("button", { name: "Increase max parallel bots" }));
+    expect(useCrewProfiles.getState().projects["p-web"]?.useGlobalDefaults).toBe(true);
+    await saveTeam(user, "orbyn-web");
 
     expect(useCrewProfiles.getState().projects["p-web"]).toMatchObject({
       useGlobalDefaults: false,
@@ -566,8 +565,9 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" })); await user.click(screen.getByRole("option", { name: "When task finishes" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "Add role" }));
+    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "+ Add role" }));
+    await saveTeam(user, "orbyn-web");
 
     const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
     expect(webAfterAdd).toMatchObject({

@@ -301,7 +301,9 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
       (selection.reason === "checkout_missing" || selection.reason === "checkout_changed")
         ? "This checkout is no longer available in the selected project and environment."
         : "This project is no longer available."}</p> : !group ?
-      <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
+      <><p className="setting-line-desc">{catalog.groups.length > 0
+        ? "Choose Manage to change a project’s name, icon, checkouts or actions."
+        : "No projects yet. Add one from the workspace to manage it here."}</p>
         {catalog.groups.length > 0 ? (
           <SettingGroup
             id={catalog.groups.length > 1 ? "projects-actions" : undefined}
@@ -328,7 +330,7 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
         <PreferenceGroups groups={[{ title: "", rows: [{
           key: "add_project_base_directory",
           title: "Base directory",
-          description: "Default folder where new projects are created.",
+          description: "New projects start in this folder. Existing projects stay where they are.",
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
         {catalog.groups.length <= 1 ? (

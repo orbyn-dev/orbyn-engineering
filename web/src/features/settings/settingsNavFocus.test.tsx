@@ -32,10 +32,10 @@ describe("the wide settings panel", () => {
     const links = within(nav).getAllByRole("link").map((link) => link.textContent);
     expect(links).toEqual([
       "General",
+      "Keybindings",
       "Crew & Bots",
       "Providers & Models",
       "Projects",
-      "Keybindings",
       "Permissions & Safety",
       "Vault",
       "System",
