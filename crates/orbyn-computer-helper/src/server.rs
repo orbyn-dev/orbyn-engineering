@@ -535,7 +535,7 @@ async fn handle_connection(
                 | HelperRequest::Hello { .. }
         );
         if urgent {
-            let result = dispatch_authenticated(&envelope, &shared).await;
+            let result = dispatch_authenticated(&envelope, &shared, None).await;
             if is_shutdown {
                 rpc_tasks.drain(..).for_each(|t| t.abort());
                 if let Some(handle) = event_forwarder.take() {
@@ -560,9 +560,10 @@ async fn handle_connection(
             continue;
         };
         let (task_shared, task_tx) = (Arc::clone(&shared), out_tx.clone());
+        let ticket = shared.safety.input_ticket();
         rpc_tasks.push(tokio::spawn(async move {
             let _rpc_permit = rpc_permit;
-            let result = dispatch_authenticated(&envelope, &task_shared).await;
+            let result = dispatch_authenticated(&envelope, &task_shared, ticket).await;
             let _ = send_reply(&task_tx, envelope.id, result, WRITE_FRAME_TIMEOUT).await;
         }));
     }

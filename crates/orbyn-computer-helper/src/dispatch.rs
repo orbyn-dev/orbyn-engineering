@@ -79,7 +79,24 @@ pub(crate) fn authenticate_hello(
 pub(crate) async fn dispatch_authenticated(
     envelope: &HelperRequestEnvelope,
     shared: &SharedState,
+    input_ticket: Option<u64>,
 ) -> HelperResult {
+    if matches!(
+        &envelope.request,
+        HelperRequest::ActivateWindow { .. }
+            | HelperRequest::Pointer { .. }
+            | HelperRequest::Key { .. }
+            | HelperRequest::Paste { .. }
+            | HelperRequest::AxAction { .. }
+            | HelperRequest::LaunchApp { .. }
+            | HelperRequest::CloseApp { .. }
+    ) && (input_ticket.is_none() || shared.safety.input_ticket() != input_ticket)
+    {
+        return HelperResult::err(
+            HelperErrorKind::Unavailable,
+            "Computer Use is paused or unarmed. Check Accessibility and Input Monitoring for Orbyn Computer Use in System Settings, then start a new session.",
+        );
+    }
     match &envelope.request {
         HelperRequest::Hello { .. } => authenticate_hello(envelope, &shared.auth_token).0,
         HelperRequest::Health => HelperResult::ok(HelperPayload::Health(HelperHealth {
@@ -227,11 +244,18 @@ pub(crate) async fn dispatch_authenticated(
             pointer_pause,
             double_esc_abort,
             initial_anchor,
-        } => HelperResult::ok(HelperPayload::SafetyStatus(shared.safety.start(
-            *pointer_pause,
-            *double_esc_abort,
-            *initial_anchor,
-        ))),
+        } => {
+            let status = shared
+                .safety
+                .start(*pointer_pause, *double_esc_abort, *initial_anchor);
+            if !status.active && !status.paused_by_human && !status.aborted_by_esc {
+                return HelperResult::err(
+                    HelperErrorKind::Unavailable,
+                    "Cannot monitor human input. Allow Accessibility and Input Monitoring for Orbyn Computer Use in System Settings, then restart Computer Use.",
+                );
+            }
+            HelperResult::ok(HelperPayload::SafetyStatus(status))
+        }
         HelperRequest::SafetyConfigure {
             pointer_pause,
             double_esc_abort,
