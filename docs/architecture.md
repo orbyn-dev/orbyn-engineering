@@ -7392,6 +7392,8 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 
 ### Built-in Rust Streaming Voice
 
+On macOS, `orbynd` services the main run loop for Apple speech callbacks while a joined worker owns the Tokio runtime. Local Hybrid serializes speech submission and cancellation. It checks completion against the active utterance and bounds the wait by text length and speed, excluding intentional pauses. On uncertain completion it stops the queue without retrying the sentence. Captions continue independently.
+
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
 
 - The local window stream carries the `voice` topic. Each subscription starts with `{kind: "status", event}`, then

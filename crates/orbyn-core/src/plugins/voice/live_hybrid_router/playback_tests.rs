@@ -1,0 +1,160 @@
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use orbyn_voice::live::LiveTalkerEvent;
+use orbyn_voice::tts::{FakeTtsEngine, TtsEngine};
+use tokio::sync::{broadcast, mpsc, watch};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+use super::{LocalHybridCancel, LocalHybridRouter, TtsSpeakOptions, tts_drain::speech_budget};
+
+fn fixture() -> (
+    LocalHybridRouter,
+    Arc<FakeTtsEngine>,
+    u64,
+    CancellationToken,
+) {
+    let cancel = Arc::new(LocalHybridCancel::new());
+    let tok = CancellationToken::new();
+    let (gen_id, _) = cancel.swap_active(Some(tok.clone()));
+    let tts = Arc::new(FakeTtsEngine::new());
+    let router = LocalHybridRouter::new(
+        Weak::new(),
+        cancel,
+        broadcast::channel(16).0,
+        tts.clone(),
+        TtsSpeakOptions::default(),
+    );
+    (router, tts, gen_id, tok)
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_completion_fails_once_without_replaying_or_advancing() {
+    let (router, tts, gen_id, tok) = fixture();
+    let mut events = router.events_tx.subscribe();
+    let (tx, rx) = mpsc::channel(2);
+    tx.try_send("First.".to_owned()).unwrap();
+    tx.try_send("Next.".to_owned()).unwrap();
+    drop(tx);
+    timeout(
+        Duration::from_secs(20),
+        router.drain_tts(rx, TtsSpeakOptions::default(), gen_id, tok),
+    )
+    .await
+    .expect("drain must not wait forever");
+    assert_eq!(tts.spoken_texts(), ["First."]);
+    assert_eq!(tts.stop_count(), 1);
+    assert!(!tts.is_speaking());
+    assert!(
+        matches!(events.try_recv(), Ok(LiveTalkerEvent::Error { message }) if message.contains("timed out"))
+    );
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_speech_and_pause_keep_their_budget_despite_a_late_notification() {
+    let (router, tts, gen_id, tok) = fixture();
+    let budget = speech_budget("First.", Some(0.75));
+    assert!(budget > speech_budget("First.", Some(1.0)));
+    let (late, rx) = watch::channel(0);
+    tts.speak("First.", None).unwrap();
+    assert!(tts.pause().unwrap());
+    let wait = router.wait_for_speech(Some(rx), budget, gen_id, &tok);
+    tokio::pin!(wait);
+    assert!(timeout(budget * 2, &mut wait).await.is_err());
+    assert!(tts.resume().unwrap());
+    late.send(1).unwrap();
+    assert!(
+        timeout(budget - Duration::from_secs(1), &mut wait)
+            .await
+            .is_err()
+    );
+    tts.finish_speaking();
+    // Even if the real notification was lost, idle playback recovers on the next check.
+    timeout(Duration::from_secs(1), wait)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_waiter_cannot_stop_replacement_or_drop_a_repeated_sentence() {
+    let (router, tts, gen_id, tok) = fixture();
+    let tx = router.spawn_tts_drain(TtsSpeakOptions::default(), gen_id, tok);
+    tx.send("Old.".into()).await.unwrap();
+    tx.send("Stale.".into()).await.unwrap();
+    let wait_for = |count| {
+        let tts = tts.clone();
+        async move {
+            timeout(Duration::from_secs(5), async {
+                while tts.spoken_texts().len() < count || !tts.is_speaking() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    wait_for(1).await;
+    router.cancel_active_turn();
+    let tok = CancellationToken::new();
+    let (next, _) = router.cancel.swap_active(Some(tok.clone()));
+    let replacement = router.spawn_tts_drain(TtsSpeakOptions::default(), next, tok);
+    for _ in 0..2 {
+        replacement.send("Again.".into()).await.unwrap();
+    }
+    wait_for(2).await;
+    timeout(Duration::from_secs(5), tx.closed()).await.unwrap();
+    assert_eq!(tts.stop_count(), 1);
+    assert!(tts.is_speaking());
+    tts.finish_speaking();
+    wait_for(3).await;
+    assert_eq!(tts.spoken_texts(), ["Old.", "Again.", "Again."]);
+    tts.finish_speaking();
+}
+
+#[tokio::test]
+async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() {
+    use orbyn_voice::live::{LiveTalkerConfig, LocalHybridBackend};
+
+    let controller = Arc::new(super::LiveTalkerController::new());
+    let tts: Arc<dyn TtsEngine> = Arc::new(FakeTtsEngine::new());
+    let start = || {
+        controller.start_with_io(
+            Box::new(LocalHybridBackend::new(tts.clone())),
+            LiveTalkerConfig::default(),
+            None,
+            None,
+            broadcast::channel(16).0,
+            tts.clone(),
+            false,
+            None,
+            Arc::new(orbyn_voice::NoopAudioOutputSink),
+        )
+    };
+    start().await.unwrap();
+    tts.speak("First call.", None).unwrap();
+    let old = controller
+        .active_session_snapshot()
+        .unwrap()
+        .backend
+        .unwrap();
+    let released = Arc::downgrade(&old);
+    let held = old.lock_owned().await;
+    controller.deactivate_now(&tts);
+    assert!(!tts.is_speaking());
+    start().await.unwrap();
+    tts.speak("Replacement.", None).unwrap();
+    drop(held);
+    timeout(Duration::from_secs(5), async {
+        while released.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(tts.is_speaking());
+    drop(controller);
+    assert!(!tts.is_speaking());
+}

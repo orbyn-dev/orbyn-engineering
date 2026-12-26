@@ -338,8 +338,12 @@ impl LiveTalkerBackend for LocalHybridBackend {
     }
 
     async fn close(&mut self) -> VoiceResult<()> {
-        self.mark_assistant_finished();
         let _ = self.tts.stop();
+        self.close_after_tts_stop().await
+    }
+
+    async fn close_after_tts_stop(&mut self) -> VoiceResult<()> {
+        self.mark_assistant_finished();
         if let Ok(mut guard) = self.state.lock() {
             guard.connected = false;
         }

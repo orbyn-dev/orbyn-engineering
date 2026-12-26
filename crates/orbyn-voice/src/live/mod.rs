@@ -358,6 +358,11 @@ pub trait LiveTalkerBackend: Send + Sync {
 
     /// Cleanly closes the live talker session and emits [`LiveTalkerEvent::Closed`].
     async fn close(&mut self) -> VoiceResult<()>;
+
+    /// Controller already stopped shared speech. Deferred cleanup must not stop a newer call.
+    async fn close_after_tts_stop(&mut self) -> VoiceResult<()> {
+        self.close().await
+    }
 }
 
 /// Recorded tool result observed by [`FakeLiveTalkerBackend`].
