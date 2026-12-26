@@ -10,10 +10,16 @@ use crate::error::{CoreError, Result};
 pub(super) enum Action<'a> {
     Status,
     Cancel,
+    CancelBuild,
+    Clarify,
     Correct(&'a str),
 }
 
-pub(super) fn parse(text: &str) -> Option<Action<'_>> {
+pub(super) fn parse<'a>(
+    text: &'a str,
+    receipt: Option<&ChiefHandoffReceipt>,
+    generation: u64,
+) -> Option<Action<'a>> {
     let command = text.trim().trim_end_matches(['.', '!']).trim();
     let lower = command.to_ascii_lowercase();
     let command = lower.strip_prefix("please ").unwrap_or(&lower);
@@ -43,16 +49,33 @@ pub(super) fn parse(text: &str) -> Option<Action<'_>> {
     ) {
         return Some(Action::Cancel);
     }
+    if command == "cancel the build" {
+        return Some(Action::CancelBuild);
+    }
+    let explicit = command.strip_prefix("correct the task to ");
     let correction = command
         .strip_prefix("actually, i meant ")
         .or_else(|| command.strip_prefix("actually i meant "))
-        .or_else(|| command.strip_prefix("correct the task to "))?;
-    if correction.trim().is_empty() || correction.ends_with('?') || correction.starts_with('/') {
+        .or(explicit)?
+        .trim();
+    if correction.is_empty() || correction.ends_with('?') || correction.starts_with('/') {
         return None;
+    }
+    // Each final turn and playback interruption advances the router generation,
+    // including aborted turns that never made it into conversation history.
+    if explicit.is_none()
+        && !receipt.is_some_and(|r| {
+            generation.checked_sub(1).is_some_and(|previous| {
+                r.request_id == super::chief_turn_id(&r.session_id, previous)
+            })
+        })
+    {
+        return Some(Action::Clarify);
     }
     Some(Action::Correct(text.trim()))
 }
 
+const WHICH_BUILD: &str = "Which build should I cancel? Select it in the Chief chat.";
 const UNAVAILABLE: &str = "I can't confirm a task for this call. Check the Chief chat.";
 const UNCHANGED: &str = "That task isn't running. I haven't changed anything.";
 
@@ -64,8 +87,15 @@ pub(super) fn apply(
     receipt: Option<&mut ChiefHandoffReceipt>,
     action: Action<'_>,
 ) -> &'static str {
+    if action == Action::Clarify {
+        return "Did you mean to correct the task or our conversation?";
+    }
     let Some(receipt) = receipt else {
-        return UNAVAILABLE;
+        return if action == Action::CancelBuild {
+            WHICH_BUILD
+        } else {
+            UNAVAILABLE
+        };
     };
     if receipt.session_id != session_id
         || receipt.thread_id != tid
@@ -109,7 +139,9 @@ fn apply_bound(
                         return Err(CoreError::Stale("The original instruction changed.".into()));
                     }
                     receipt.state = if message.held { "held" } else { "queued" }.into();
-                    return Ok(if action != Action::Status {
+                    return Ok(if action == Action::CancelBuild {
+                        WHICH_BUILD
+                    } else if action != Action::Status {
                         UNCHANGED
                     } else if message.held {
                         "The task is on hold in the Chief chat."
@@ -160,12 +192,36 @@ fn apply_bound(
             .active_run
             .is_none_or(|active| active.id != run.id)
     {
-        return Ok(UNCHANGED);
+        return Ok(if action == Action::CancelBuild {
+            WHICH_BUILD
+        } else {
+            UNCHANGED
+        });
     }
     match action {
-        Action::Cancel => {
+        Action::Cancel | Action::CancelBuild => {
+            if action == Action::CancelBuild {
+                let prompt = receipt
+                    .prompt
+                    .trim_end_matches(['.', '!'])
+                    .to_ascii_lowercase();
+                if !matches!(
+                    prompt.as_str(),
+                    "build the app"
+                        | "build the project"
+                        | "build the application"
+                        | "run the build"
+                        | "run a build"
+                ) || !core.store.list_queue(tid)?.is_empty()
+                {
+                    return Ok(WHICH_BUILD);
+                }
+            }
             core.runs.cancel(&run.id)?;
             Ok("I requested cancellation of that task.")
+        }
+        Action::Correct(_) if run.state == RunState::AwaitingApproval => {
+            Ok("The task is waiting for your approval in chat.")
         }
         Action::Correct(prompt) => {
             if core
@@ -178,7 +234,7 @@ fn apply_bound(
                 Ok("I couldn't deliver that correction. Check the Chief chat.")
             }
         }
-        Action::Status => unreachable!(),
+        Action::Status | Action::Clarify => unreachable!(),
     }
 }
 
@@ -199,13 +255,21 @@ mod tests {
             "don't cancel that task",
             "cancel that task?",
             "cancel that task and run tests",
+            "don't cancel the build",
+            "cancel the build?",
+            "cancel the build and deploy",
+            "approve",
+            "Actually, I meant   /approve",
         ] {
-            assert_eq!(parse(text), None);
+            assert_eq!(parse(text, None, 1), None);
         }
-        assert_eq!(parse("Cancel that task."), Some(Action::Cancel));
-        assert_eq!(parse("How is the task going?"), Some(Action::Status));
+        assert_eq!(parse("Cancel that task.", None, 1), Some(Action::Cancel));
+        assert_eq!(
+            parse("How is the task going?", None, 1),
+            Some(Action::Status)
+        );
         let correction = "Actually, I meant staging";
-        assert_eq!(parse(correction), Some(Action::Correct(correction)));
+        assert_eq!(parse(correction, None, 1), Some(Action::Clarify));
     }
 
     #[tokio::test]
@@ -264,6 +328,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancel_the_build_requires_one_confirmed_build() {
+        let (build, _gate) = RunStep::gated("Built.");
+        let (driver, _, _) = ArbitrationDriver::new(vec![build]);
+        let (_dir, core, _, tid) = live_test_core(driver).await;
+        let mut receipt = handoff::enqueue_build_for_test(&core, &tid, "session");
+        let id = receipt.run_id.clone().unwrap();
+        wait_for("active build", || {
+            core.store.run(&id).unwrap().state == RunState::Running
+        })
+        .await;
+        let other = core.runs.enqueue(&tid, "Build the project", &[]).unwrap();
+        let cancel = parse("Cancel the build", Some(&receipt), 1).unwrap();
+        assert_eq!(
+            apply_bound(&core, &mut receipt, cancel).unwrap(),
+            WHICH_BUILD
+        );
+        assert_eq!(core.store.run(&id).unwrap().state, RunState::Running);
+        core.store.remove_queued(&other.id).unwrap();
+        let cancel = parse("Cancel the build", Some(&receipt), 2).unwrap();
+        assert_eq!(
+            apply_bound(&core, &mut receipt, cancel).unwrap(),
+            "I requested cancellation of that task."
+        );
+        wait_idle(&core).await;
+        assert_eq!(core.store.run(&id).unwrap().state, RunState::Cancelled);
+    }
+
+    #[tokio::test]
     async fn controls_follow_one_promotion_and_never_target_its_successor() {
         let (mut first, release) = RunStep::gated("First finished.");
         let steers = Arc::new(Mutex::new(Vec::new()));
@@ -272,12 +364,12 @@ mod tests {
         let (second, _gate) = RunStep::gated("Second finished.");
         let (driver, _, _) = ArbitrationDriver::new(vec![first, second]);
         let (_dir, core, _, tid) = live_test_core(driver).await;
-        let item = core.runs.enqueue(&tid, "Check login", &[]).unwrap();
+        let item = core.runs.enqueue(&tid, "Build the app", &[]).unwrap();
         let mut receipt = ChiefHandoffReceipt {
             thread_id: tid.clone(),
             session_id: "session".into(),
-            request_id: "one".into(),
-            prompt: "Check login".into(),
+            request_id: "voice-session-1".into(),
+            prompt: "Build the app".into(),
             queued_message_id: item.id,
             run_id: None,
             state: "queued".into(),
@@ -300,9 +392,18 @@ mod tests {
         refresh(&core, &mut tracked);
         assert_eq!(tracked.run_id.as_ref(), Some(&original));
         assert_eq!(tracked.state, "running");
-        let correction = "Actually, I meant staging";
+        let correction = "Actually, I meant Staging";
+        let adjacent = parse(correction, Some(&receipt), 2).unwrap();
+        assert_eq!(adjacent, Action::Correct(correction));
+        // Interrupted or superseded turns leave a gap even without a saved reply.
+        assert_eq!(parse(correction, Some(&receipt), 3), Some(Action::Clarify));
+        let explicit = "Correct the task to Build iOS.";
         assert_eq!(
-            apply_bound(&core, &mut receipt, Action::Correct(correction)).unwrap(),
+            parse(explicit, Some(&receipt), 4),
+            Some(Action::Correct(explicit))
+        );
+        assert_eq!(
+            apply_bound(&core, &mut receipt, adjacent).unwrap(),
             "I sent the correction to the running task."
         );
         wait_for("one correction", || steers.lock().unwrap().len() == 1).await;
@@ -333,6 +434,12 @@ mod tests {
         assert!(apply_bound(&core, &mut receipt, Action::Cancel).is_err());
         receipt.thread_id = tid.clone();
         receipt.prompt = "Different task".into();
+        let cancel = parse("Cancel the build.", Some(&receipt), 5).unwrap();
+        assert_eq!(
+            apply_bound(&core, &mut receipt, cancel).unwrap(),
+            WHICH_BUILD
+        );
+        assert_eq!(core.store.run(&next.id).unwrap().state, RunState::Running);
         assert_eq!(
             apply_bound(&core, &mut receipt, Action::Cancel).unwrap(),
             "I requested cancellation of that task."

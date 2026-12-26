@@ -499,3 +499,73 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
     let p = build_fast_talker_system_prompt(&build_fast_talker_context(&core, tid, Some("en-US")));
     assert!(p.contains("computer_act") && p.contains("computer_draw"));
 }
+
+#[tokio::test]
+async fn chief_conversation_never_corrects_an_earlier_build() {
+    use super::{FastTalkerBrain, LocalHybridRouter, controls, handoff};
+    use crate::plugins::voice::live_hybrid_router::LocalHybridCancel;
+
+    let (mut build, finish) = RunStep::gated("Built.");
+    let steers = Arc::new(Mutex::new(Vec::new()));
+    build.steerable = true;
+    build.steers_out = Some(steers.clone());
+    let h = setup_live(vec![build], vec![], Some(Fast)).await;
+    let session = h.core.live_talker_status().unwrap().session_id.unwrap();
+    let receipt = handoff::enqueue_build_for_test(&h.core, &h.tid, &session);
+    let run_id = receipt.run_id.clone().unwrap();
+    wait_for("running build", || {
+        h.core.store.run(&run_id).unwrap().state == RunState::Running
+    })
+    .await;
+    let cancel = Arc::new(LocalHybridCancel::new());
+    let router = LocalHybridRouter::new(
+        std::sync::Weak::new(),
+        cancel.clone(),
+        tokio::sync::broadcast::channel(16).0,
+        h.tts.clone(),
+        Default::default(),
+        true,
+    );
+    let (client, seen) = FakeClient::new(vec![reply(&["It's noon in Paris."])]);
+    // Seed the receipt at generation zero. Exercise the real conversational
+    // turn and control paths without replacing the managed account resolver.
+    let memory = Arc::new(Mutex::new(VoiceMemory {
+        handoff: Some(receipt),
+        ..Default::default()
+    }));
+    for (generation, text) in [
+        (1, "What time is it in Paris?"),
+        (2, "Actually, I meant London."),
+    ] {
+        cancel.cancel_active_turn();
+        FastTalkerBrain::run_turn(
+            &router,
+            &h.core,
+            &h.tid,
+            text.into(),
+            client.clone(),
+            vec![handoff::tool()],
+            Default::default(),
+            &memory,
+            generation,
+            &CancellationToken::new(),
+        )
+        .await;
+    }
+    let mut receipt = {
+        let mem = memory.lock().unwrap();
+        assert_eq!(
+            mem.snapshot().last().unwrap().text,
+            "Did you mean to correct the task or our conversation?"
+        );
+        mem.handoff.clone().unwrap()
+    };
+    controls::refresh(&h.core, &mut receipt);
+    assert_eq!(receipt.state, "running");
+    assert_eq!(receipt.run_id, Some(run_id));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    finish.notify_one();
+    wait_idle(&h.core).await;
+    assert!(steers.lock().unwrap().is_empty());
+    assert_eq!(h.prompts.lock().unwrap().len(), 1);
+}
