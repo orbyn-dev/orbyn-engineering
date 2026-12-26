@@ -53,10 +53,10 @@ describe("the new-thread composer", () => {
   it("holds a capture as a draft chip and uploads and sources it only when the person sends", async () => {
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    expect(await screen.findByText("Snap Shot · Safari")).toBeVisible();
+    expect(await screen.findByText("Point and Chat · Safari")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Review capture" })).toBeNull();
     expect(screen.getByText(/Not sent yet/)).toBeVisible();
     expect(screen.getByRole("textbox")).toHaveFocus();
@@ -85,12 +85,12 @@ describe("the new-thread composer", () => {
   it("discards a held capture when its chip is removed before sending", async () => {
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await screen.findByText("Snap Shot · Safari");
-    await user.click(screen.getByRole("button", { name: "Remove Snap Shot · Safari" }));
+    await screen.findByText("Point and Chat · Safari");
+    await user.click(screen.getByRole("button", { name: "Remove Point and Chat · Safari" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } }));
-    expect(screen.queryByText("Snap Shot · Safari")).toBeNull();
+    expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
     expect(uploads()).toHaveLength(0);
   });
 });

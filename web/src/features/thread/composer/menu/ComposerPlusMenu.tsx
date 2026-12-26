@@ -62,7 +62,9 @@ export function ComposerPlusMenu({
   const snapshotStatus = useSnapshot((state) => state.status);
   const snapshotSupported = useSnapshot((state) => state.state?.supported ?? false);
   const snapshotPlatform = useSnapshot((state) => state.state?.platform);
-  const showPointAndChat = snapshotStatus === "ready" && snapshotSupported;
+  // An enabled composer already contributes its own capture action.
+  const snapshotEnabled = useSnapshot((state) => state.state?.enabled);
+  const showPointAndChat = snapshotStatus === "ready" && snapshotSupported && !snapshotEnabled;
   const pointAndChatBadge = snapshotShortcutLabel(snapshotShortcut, snapshotPlatform ? snapshotPlatform === "macos" : undefined);
 
   useEffect(() => {

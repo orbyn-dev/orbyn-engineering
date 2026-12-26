@@ -362,8 +362,8 @@ fn builtin_and_beta_plugins(
         ),
         (
             "snap_shot",
-            "Snap Shot",
-            "Instant region & window screenshot capture into chat.",
+            "Point and Chat",
+            "Click a window or drag around an area. Your selection goes into a draft.",
             PluginGroup::Builtin,
             true,
             "#/plugins/snap_shot",

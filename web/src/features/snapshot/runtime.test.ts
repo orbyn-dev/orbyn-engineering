@@ -284,10 +284,10 @@ describe("capturing", () => {
     await useSnapshot.getState().captureFromPerson();
     mock.emit("snapshot://failed", { id: useSnapshot.getState().capture!.id, reason: "permission" });
     await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Screen Recording is not allowed"));
-    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Allow Screen Recording");
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Open System Settings");
   });
 
-  it("accepts the test capture's own id, which snapshot_capture did not return", async () => {
+  it("keeps test selections out of an active composer and discards them on retry and close", async () => {
     mock.setTake(takeOf());
     await start();
     useUi.getState().setPrefs({ snapshotEnabled: true });
@@ -295,11 +295,24 @@ describe("capturing", () => {
     const { target, delivered } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
     await useSnapshot.getState().testCapture();
-    expect(mock.calls.at(-1)).toEqual({ command: "snapshot_setup", args: { action: "test_capture" } });
-    mock.emit("snapshot://started", { id: "test-1" });
-    mock.emit("snapshot://ready", { id: "test-1" });
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    expect(useSnapshot.getState().testCaptureWorked).toBe(true);
+    expect(mock.calls.at(-1)).toEqual(expect.objectContaining({ command: "snapshot_capture" }));
+    mock.emit("snapshot://started", { id: "snap-1" });
+    mock.emit("snapshot://ready", { id: "snap-1" });
+    await vi.waitFor(() => expect(useSnapshot.getState().testDraft?.captureId).toBe("snap-1"));
+    expect(delivered).toHaveLength(0);
+    await useSnapshot.getState().testCapture();
+    expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } });
+    useSnapshot.getState().closeSetup();
+    expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-2" } });
+    useSnapshot.getState().openSetup();
+    await useSnapshot.getState().testCapture();
+    mock.emit("snapshot://ready", { id: "snap-2" });
+    mock.emit("snapshot://ready", { id: "snap-3" });
+    await vi.waitFor(() => expect(useSnapshot.getState().testDraft?.captureId).toBe("snap-3"));
+    expect(mock.calls).not.toContainEqual({ command: "snapshot_take", args: { id: "snap-2" } });
+    useSnapshot.getState().closeSetup();
+    expect(useSnapshot.getState().testDraft).toBeNull();
+    expect(delivered).toHaveLength(0);
   });
 
   it("flashes for 120 ms when a capture is ready", async () => {
@@ -421,7 +434,7 @@ describe("failures and exclusions", () => {
     await vi.waitFor(() =>
       expect(useUi.getState().toasts.at(-1)?.text).toBe("Screen Recording is not allowed. Screen Recording permission is required in System Settings."),
     );
-    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Allow Screen Recording");
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Open System Settings");
 
     await useSnapshot.getState().captureFromPerson();
     mock.emit("snapshot://failed", {

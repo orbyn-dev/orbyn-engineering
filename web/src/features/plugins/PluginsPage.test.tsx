@@ -27,7 +27,7 @@ describe("PluginsPage Hub", () => {
     const builtin = await screen.findByRole("region", { name: "Built-in" });
     for (const name of [
       "Streaming Voice",
-      "Snap Shot",
+      "Point and Chat",
       "Browser & Page Checks",
       "Semantic Code (sem)",
       "Code Mode (PTC)",
@@ -193,13 +193,13 @@ describe("PluginsPage Hub", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveAttribute("data-plugins-error", "detail");
     expect(alert).toHaveTextContent("Couldn't load plugins. The plugin service did not answer.");
-    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Enable Snap Shot" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "Point and Chat" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Enable Point and Chat" })).toBeDisabled();
     expect(screen.queryByText("Plugin not found")).toBeNull();
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Point and Chat" })).toBeVisible();
   });
 
   it("opens Manage sources dialog and shows PageBar-aligned not-found state for unknown IDs", async () => {
@@ -265,12 +265,12 @@ describe("PluginsPage Hub", () => {
     }
   });
 
-  it("keeps Snap Shot out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
+  it("keeps Point and Chat out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
     expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Configure in Plugins" })).toBeNull();
-    expect(screen.queryByText("Snap Shot")).toBeNull();
+    expect(screen.queryByText("Point and Chat")).toBeNull();
     general.unmount();
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);

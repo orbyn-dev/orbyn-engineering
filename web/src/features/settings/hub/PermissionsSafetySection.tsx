@@ -90,17 +90,17 @@ export function PermissionsSafetySection() {
           ) : null}
           <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
         </SettingRow>
-        <SettingRow settingId="general-screen-recording" title={settingsLabel("general-screen-recording")} description="Required for Snap Shot screen capture, visual observation, and guidance overlays.">
+        <SettingRow settingId="general-screen-recording" title={settingsLabel("general-screen-recording")} description="Required for Point and Chat, visual observation, and guidance overlays.">
           <StatusPill
             tone={!desktopBridge ? "idle" : screenRecordingGranted ? "done" : "waiting"}
             label={!desktopBridge ? "Desktop app" : screenRecordingGranted ? "Granted" : "Not granted"}
           />
-          <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
+          <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Point and Chat</LinkButton>
         </SettingRow>
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">
-        <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Snap Shot screen capture (system keychains remain protected; up to 64 apps)." stacked>
+        <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Point and Chat screen capture (system keychains remain protected; up to 64 apps)." stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
             <input id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
             <NativeButton type="submit" size="sm" variant="secondary" icon={<Plus size={13} aria-hidden />}>Add app</NativeButton>

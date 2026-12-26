@@ -33,10 +33,10 @@ describe("the setup dialog", () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    expect(within(dialog).getByText("Required to capture a window or area.")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Open System Settings" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_setup", args: { action: "allow_screen_recording" } }));
     expect(within(dialog).queryByText("Granted")).toBeNull();
     expect(within(dialog).getByText("Waiting")).toBeVisible();
@@ -53,7 +53,7 @@ describe("the setup dialog", () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: "accessibility" }));
     useUi.getState().setPrefs({ snapshotIncludeAccessibility: true, snapshotEnabled: true });
     view();
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
     expect(within(dialog).queryByText("Accessibility")).toBeNull();
     expect(mock.calls).not.toContainEqual({ command: "snapshot_setup", args: { action: "allow_accessibility" } });
@@ -68,22 +68,23 @@ describe("the setup dialog", () => {
     expect(screen.queryByText(/reads the answer again/)).toBeNull();
   });
 
-  it("shows the restart note until Screen Recording is granted", async () => {
+  it("checks again without capturing or reopening System Settings", async () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText(RESTART_NOTE)).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    await user.click(within(dialog).getByRole("button", { name: "Open System Settings" }));
     await waitFor(() => expect(within(dialog).getByText("Waiting")).toBeVisible());
-    expect(within(dialog).getByText(RESTART_NOTE)).toBeVisible();
 
     act(() => {
       mock.setState({ permissions: { screen_recording: true, accessibility: false }, needs_setup: null });
-      window.dispatchEvent(new Event("focus"));
+
     });
-    await waitFor(() => expect(within(dialog).getByText("Granted")).toBeVisible());
+    await user.click(within(dialog).getByRole("button", { name: "Check again" }));
+    expect(await within(dialog).findByText("Granted")).toBeVisible();
+    expect(mock.calls.filter(({ command }) => command === "snapshot_setup")).toHaveLength(1);
+    expect(mock.calls.some(({ command }) => command === "snapshot_capture")).toBe(false);
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
   });
 
@@ -95,12 +96,12 @@ describe("the setup dialog", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: "Snap Shot" }));
+      fireEvent.click(screen.getByRole("switch", { name: "Point and Chat" }));
       await vi.advanceTimersByTimeAsync(0);
     });
-    const dialog = screen.getByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = screen.getByRole("dialog", { name: "Set up Point and Chat" });
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Open System Settings" }));
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(useSnapshot.getState().waitingFor).toBe("screen_recording");
@@ -115,15 +116,15 @@ describe("the setup dialog", () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: null }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).getByText("Screen Recording")).toBeVisible();
     expect(within(dialog).queryByText("Accessibility")).toBeNull();
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Test capture" }));
-    await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_setup", args: { action: "test_capture" } }));
+    await user.click(within(dialog).getByRole("button", { name: "Test selection" }));
+    await waitFor(() => expect(mock.calls).toContainEqual(expect.objectContaining({ command: "snapshot_capture" })));
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(screen.queryByRole("dialog", { name: "Set up Snap Shot" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Set up Point and Chat" })).toBeNull();
   });
 
   it("keeps a test capture as a dismissible draft chip when no composer is under the dialog", async () => {
@@ -133,22 +134,22 @@ describe("the setup dialog", () => {
     view();
     await waitFor(() => expect(useSnapshot.getState().status).toBe("ready"));
     useSnapshot.getState().openSetup();
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    await user.click(within(dialog).getByRole("button", { name: "Test capture" }));
-    mock.emit("snapshot://started", { id: "test-4" });
-    mock.emit("snapshot://ready", { id: "test-4" });
-    expect(await screen.findByText("Snap Shot · Safari")).toBeVisible();
-    expect(screen.getByText(/Not sent yet/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Remove Snap Shot · Safari" }));
-    await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "test-4" } }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    await user.click(within(dialog).getByRole("button", { name: "Test selection" }));
+    mock.emit("snapshot://started", { id: "snap-1" });
+    mock.emit("snapshot://ready", { id: "snap-1" });
+    expect(await screen.findByText("Point and Chat · Safari")).toBeVisible();
+    expect(screen.getByText("Your test stays on this device.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } }));
   });
 
   it("on Windows has no permission step, describes capture border and keeps accessibility disabled with no Planned pill", async () => {
     mock.setState(macState({ supported: true, platform: "windows", permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();
     view();
-    await user.click(await screen.findByRole("switch", { name: "Snap Shot" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).getByText("No permission required on Windows.")).toBeVisible();
     expect(within(dialog).getByText("Capture border")).toBeVisible();
     expect(within(dialog).getByText("Unavailable on Windows — image only.")).toBeVisible();
@@ -157,11 +158,11 @@ describe("the setup dialog", () => {
     expect(screen.getByRole("switch", { name: "Include accessibility text" })).toBeDisabled();
   });
 
-  it("shows the updated Snap Shot copy and macOS local-rebuild guidance when Screen Recording is missing", async () => {
+  it("shows the updated Point and Chat copy and macOS local-rebuild guidance when Screen Recording is missing", async () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" }));
     useUi.getState().setPrefs({ snapshotEnabled: true });
     view();
-    expect(await screen.findByText("Select any window or region on screen and attach it directly to your chat.")).toBeVisible();
+    expect(await screen.findByText("Click a window or drag around an area. Your selection goes into a draft.")).toBeVisible();
     expect(
       screen.getByText(
         "Screen Recording is not allowed. Allow it in System Settings, then try a capture. On a local rebuild, remove (-) and re-add (+) Orbyn Engineering.app under Privacy & Security.",
