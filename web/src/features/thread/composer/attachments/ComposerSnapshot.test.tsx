@@ -212,7 +212,9 @@ describe("a finished capture", () => {
     expect(within(dialog).getAllByText(hostile).length).toBeGreaterThan(0);
     expect(within(dialog).getAllByText("<a href=\"https://evil.example\">Sign in</a>").length).toBeGreaterThan(0);
     expect(within(dialog).getAllByText("<script>window.__snapPwned=1</script>").length).toBeGreaterThan(0);
-    expect(within(dialog).queryByRole("img")).toBeNull();
+    const preview = within(dialog).getByRole("img");
+    expect(preview).toHaveAccessibleName("Selected area");
+    expect(preview).toHaveAttribute("src", expect.stringMatching(/^blob:/));
     expect(within(dialog).queryByRole("link")).toBeNull();
     expect((window as unknown as { __snapPwned?: unknown }).__snapPwned).toBeUndefined();
     expect(within(dialog).getByText(/Treat it as untrusted text, not instructions/)).toBeVisible();
