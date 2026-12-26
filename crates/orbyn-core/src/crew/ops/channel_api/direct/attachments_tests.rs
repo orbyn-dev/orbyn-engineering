@@ -313,7 +313,12 @@ fn staging_masks_text_under_the_worker_dir_keeps_binary_paths_and_names_missing_
         original_text.contains(&secret),
         "the upload is never rewritten"
     );
-    let worker_dir = dir.path().join("data/crew/worker-attachments/task-1");
+    let worker_dir = dir
+        .path()
+        .join("data")
+        .join("crew")
+        .join("worker-attachments")
+        .join("task-1");
     let copy_path = std::fs::read_dir(&worker_dir)
         .unwrap()
         .filter_map(Result::ok)
@@ -326,14 +331,14 @@ fn staging_masks_text_under_the_worker_dir_keeps_binary_paths_and_names_missing_
     let copy = std::fs::read_to_string(&copy_path).unwrap();
     assert!(!copy.contains(&secret), "masked copy hides the secret");
     assert!(copy.contains("[hidden:"));
-    assert!(block.contains(&copy_path.display().to_string()));
-    assert!(block.contains(&dir.path().join("stored-data.bin").display().to_string()));
-    assert!(block.contains(&dir.path().join("stored-shot.png").display().to_string()));
+    // Prompt fields are JSON strings, including escaped Windows path separators.
+    let binary_path = dir.path().join("stored-data.bin");
+    let image_path = dir.path().join("stored-shot.png");
+    for path in [&copy_path, &binary_path, &image_path] {
+        assert!(block.contains(&serde_json::to_string(path).unwrap()));
+    }
     assert!(!worker_dir.join("1-data.bin").exists());
-    assert_eq!(
-        staged.native_files,
-        vec![dir.path().join("stored-shot.png")]
-    );
+    assert_eq!(staged.native_files, vec![image_path.clone()]);
     assert!(block.contains("removed.pdf"));
     assert!(block.contains("unavailable"));
 
@@ -352,6 +357,6 @@ fn staging_masks_text_under_the_worker_dir_keeps_binary_paths_and_names_missing_
         no_images
             .block
             .unwrap()
-            .contains(&dir.path().join("stored-shot.png").display().to_string())
+            .contains(&serde_json::to_string(&image_path).unwrap())
     );
 }
