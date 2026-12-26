@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use tokio::time::{Duration, Instant, sleep_until};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use super::{LiveRuntimeState, LiveTalkerController, LiveTalkerEvent};
+use super::{LiveRuntimeState, LiveTalkerController};
 
 const IDLE: Duration = Duration::from_secs(300);
 const PLAYBACK_GRACE: Duration = Duration::from_secs(15);
@@ -101,7 +101,8 @@ mod tests {
     use super::*;
     use crate::plugins::voice::LiveTalkerTranscriptRequest;
     use orbyn_voice::live::{
-        FakeLiveTalkerBackend, FakeLiveTalkerHandle, LiveTalkerConfig, LiveTalkerProvider,
+        FakeLiveTalkerBackend, FakeLiveTalkerHandle, LiveTalkerConfig, LiveTalkerEvent,
+        LiveTalkerProvider,
     };
     use orbyn_voice::playback::NoopAudioOutputSink;
     use orbyn_voice::tts::{FakeTtsEngine, TtsEngine};
