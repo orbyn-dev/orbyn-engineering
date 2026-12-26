@@ -6,6 +6,7 @@
 //! `git rev-parse HEAD`, only when `git` runs and answers a 40-character hex id. A build outside a git checkout, without `git`,
 //! with a repository that only encloses this workspace, or with any other answer names no revision and still builds. No network is used and nothing here can fail the build.
 
+use std::path::Path;
 use std::process::Command;
 
 fn main() {
@@ -30,10 +31,33 @@ fn main() {
     if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"])
         && let Some(path) = git(&["rev-parse", "--git-path", &branch])
     {
-        println!("cargo:rerun-if-changed={path}");
+        watch_branch(Path::new(&path));
     }
     if let Some(revision) = git(&["rev-parse", "HEAD"]).filter(|rev| is_commit_id(rev)) {
         println!("cargo:rustc-env=ORBYN_SOURCE_REVISION={revision}");
+    }
+}
+
+fn watch_branch(loose: &Path) {
+    if loose.is_file() {
+        println!("cargo:rerun-if-changed={}", loose.display());
+        return;
+    }
+    // A missing input makes Cargo rebuild every time. A packed branch can change
+    // in packed-refs, or its next commit can create a loose ref under refs/heads.
+    if let Some(packed) = git(&["rev-parse", "--git-path", "packed-refs"])
+        && Path::new(&packed).is_file()
+    {
+        println!("cargo:rerun-if-changed={packed}");
+    }
+    if let Some(refs) = git(&["rev-parse", "--git-path", "refs"])
+        && let Some(parent) = loose
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(&refs))
+            .find(|dir| dir.is_dir())
+    {
+        println!("cargo:rerun-if-changed={}", parent.display());
     }
 }
 
