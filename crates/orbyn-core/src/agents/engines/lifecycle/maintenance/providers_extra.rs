@@ -129,7 +129,9 @@ const PI_SPEC: PackageSpec = PackageSpec {
     native_owner: |_| false,
 };
 
-fn extract_exec_target(script: &str) -> Option<&str> {
+pub(super) fn extract_exec_target(script: &str) -> Option<&str> {
+    use std::path::{Component, Prefix};
+
     for line in script.lines() {
         let trimmed = line.trim_start_matches([' ', '\t']);
         let Some(after_exec) = trimmed.strip_prefix("exec") else {
@@ -139,25 +141,24 @@ fn extract_exec_target(script: &str) -> Option<&str> {
             continue;
         }
         let arg = after_exec.trim_start_matches([' ', '\t']);
-        if let Some(rest) = arg.strip_prefix('"') {
-            if let Some(end) = rest.find('"') {
-                let target = &rest[..end];
-                if target.starts_with('/') {
-                    return Some(target);
-                }
-            }
-        } else if let Some(rest) = arg.strip_prefix('\'') {
-            if let Some(end) = rest.find('\'') {
-                let target = &rest[..end];
-                if target.starts_with('/') {
-                    return Some(target);
-                }
-            }
+        let target = if let Some(quote @ ('"' | '\'')) = arg.chars().next() {
+            let Some((target, _)) = arg[1..].split_once(quote) else {
+                continue;
+            };
+            target
         } else {
-            let target = arg.split_whitespace().next()?;
-            if target.starts_with('/') {
-                return Some(target);
+            arg.split_whitespace().next()?
+        };
+        // Extend Unix wrappers to drive paths without adding network or device probes.
+        let path = Path::new(target);
+        let drive = match path.components().next() {
+            Some(Component::Prefix(prefix)) => {
+                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
             }
+            _ => false,
+        };
+        if target.starts_with('/') || (drive && path.is_absolute()) {
+            return Some(target);
         }
     }
     None

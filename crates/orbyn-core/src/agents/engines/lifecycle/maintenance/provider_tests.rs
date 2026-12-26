@@ -375,6 +375,27 @@ fn fx_darwin_gate_brew_nix_macports_and_native() {
 }
 
 #[test]
+fn pi_wrapper_recognizes_quoted_and_bare_executables_without_resolving_relative_paths() {
+    use super::providers_extra::extract_exec_target;
+
+    for target in [
+        "/opt/pi/bin/pi",
+        #[cfg(windows)]
+        r"C:\tools\pi.exe",
+        #[cfg(windows)]
+        "C:/tools/pi.exe",
+    ] {
+        for quote in ["", "'", "\""] {
+            let script = format!("#!/bin/sh\nexec {quote}{target}{quote} \"$@\"");
+            assert_eq!(extract_exec_target(&script), Some(target));
+        }
+    }
+    for target in ["pi", "./pi", r"C:pi", r"\\server\share\pi.exe"] {
+        assert_eq!(extract_exec_target(&format!("exec {target}")), None);
+    }
+}
+
+#[test]
 fn pi_bun_binary_fallback_and_self_update_override() {
     let tmp = crate::testing::TempDir::new();
     let release_dir = tmp.path().join("pi-release");
