@@ -6,7 +6,7 @@ import { useVoiceStore } from "../../state/voiceStore";
 import { mockSmartCapability, profile } from "./smartFixture";
 import { useUi } from "../../../../product/state/ui";
 import { useDictationStore } from "../../state/dictationStore";
-import { saveSmartPrefs } from "../../state/smartDictationPrefs";
+import { readSmartPrefs, saveSmartPrefs } from "../../state/smartDictationPrefs";
 import { useSmartDictation } from "../../ui/composer/useSmartDictation";
 
 const ok = { outcome: "refined" as const, text: "Check login.", elapsed_ms: 1 };
@@ -119,5 +119,63 @@ it("retries an unavailable correction without reinserting the transcript", async
   fireEvent.click(screen.getByText("Insert"));
   fireEvent.click(await screen.findByText("Try again"));
   expect(await screen.findByText("Compare")).toBeVisible();
+  expect(screen.getByRole("textbox")).toHaveValue("Keep old text Check login.");
+});
+
+it.each(["disable", "off-on", "remote consent", "storage", "delayed event", "clear storage", "denied save", "level"])(
+  "keeps the unsent draft and drops delayed Smart responses after %s", async mode => {
+    let finish!: (value: typeof ok) => void;
+    const request = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const prefs = readSmartPrefs("p");
+    if (mode === "remote consent") {
+      const route = "https://editor.example/v1";
+      vi.mocked(api.listHarnessProfiles).mockResolvedValue({ profiles: [{
+        ...profile, normalized_route: route, auth_mode: "bearer_key", is_local_loopback: false, has_credential: true,
+      }] });
+      saveSmartPrefs("p", { ...prefs, consent: JSON.stringify(["local", 2, "editor", route]) });
+    }
+    render(<Editor />);
+    fireEvent.click(screen.getByText("Insert"));
+    await waitFor(() => expect(request).toHaveBeenCalledOnce());
+    const key = "orbyn.voice.smart.v1.p";
+    const field = screen.getByRole("textbox");
+    const expected = "Keep old text " + raw + (mode === "storage" ? " plus my edits" : "");
+    if (mode === "storage") fireEvent.change(field, { target: { value: expected } });
+    act(() => {
+      if (mode === "storage" || mode === "clear storage") {
+        localStorage.removeItem(key);
+        window.dispatchEvent(new StorageEvent("storage", { key: mode === "storage" ? key : null }));
+      } else if (mode === "delayed event") {
+        // The other tab switched off and back on before the storage events arrived.
+        localStorage.setItem(key, JSON.stringify({ ...prefs, revision: [1, 2, 3, 4] }));
+      } else if (mode === "denied save") {
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+        vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+        expect(saveSmartPrefs("p", { ...prefs, enabled: false })).toBe(false);
+      } else if (mode === "level") {
+        saveSmartPrefs("p", { ...prefs, level: "advanced" });
+      } else if (mode === "remote consent") {
+        expect(request.mock.calls[0]![0].allow_remote).toBe(true);
+        saveSmartPrefs("p", { ...prefs, consent: null });
+      } else {
+        saveSmartPrefs("p", { ...prefs, enabled: false });
+        if (mode === "off-on") saveSmartPrefs("p", prefs);
+      }
+    });
+    if (mode !== "delayed event") expect(request.mock.calls[0]![1].aborted).toBe(true);
+    await act(async () => finish(ok));
+    expect(field).toHaveValue(expected);
+    expect(screen.queryByLabelText("Smart Dictation")).toBeNull();
+  },
+);
+
+it("keeps the current correction when another project's settings change", async () => {
+  let finish!: (value: typeof ok) => void;
+  const request = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  render(<Editor />);
+  fireEvent.click(screen.getByText("Insert"));
+  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  saveSmartPrefs("other", { ...readSmartPrefs("p"), enabled: false });
+  await act(async () => finish(ok));
   expect(screen.getByRole("textbox")).toHaveValue("Keep old text Check login.");
 });
