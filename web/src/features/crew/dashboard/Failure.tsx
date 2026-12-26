@@ -24,7 +24,7 @@ export function Failure({ failure, onRetry }: { failure: ApiFailure; onRetry: ()
           <button type="button" className="cx-btn" onClick={onRetry}>Try again</button>
         </span>
       </div>
-      <small className="cx-t10f" style={{ overflowWrap: "anywhere" }}>{detail.slice(0, 300)}</small>
+      <small className="cx-t10f" style={{ overflowWrap: "anywhere" }}>{detail}</small>
     </>
   );
 }
