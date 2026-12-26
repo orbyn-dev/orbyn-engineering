@@ -2,6 +2,8 @@
 //! Each change and its log notice commit together, so a client following the
 //! thread sees it without polling.
 
+mod permissions;
+
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
@@ -177,6 +179,17 @@ pub struct LimitStop {
 impl Store {
     /// Applies one patch in one transaction: it lands whole or not at all.
     pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
+        self.update_thread_if_mode(id, patch, actor, None)
+    }
+
+    /// Rejects the whole patch if the mode used to authorize it has changed.
+    pub fn update_thread_if_mode(
+        &self,
+        id: &str,
+        patch: &UpdateThread,
+        actor: &str,
+        expected: Option<orbyn_contracts::PermissionMode>,
+    ) -> Result<Thread> {
         let snooze = patch
             .snoozed_until
             .as_deref()
@@ -211,6 +224,7 @@ impl Store {
             if !exists {
                 return Err(CoreError::NotFound("thread".into()));
             }
+            permissions::check_expected(tx, id, expected)?;
             let busy = has_active_run(tx, id)?;
             let stamp = now();
             if let Some(title) = &title {
@@ -253,38 +267,7 @@ impl Store {
                 crate::profiles::mark_customized(tx, id)?;
             }
             if let Some(mode) = patch.permission_mode {
-                tx.execute(
-                    "UPDATE threads SET permission_mode = ?2 WHERE id = ?1",
-                    params![id, crate::wire_name(mode)?],
-                )?;
-                audit(
-                    tx,
-                    actor,
-                    "thread.permission_mode",
-                    id,
-                    json!({ "mode": mode }),
-                )?;
-                notify(tx, appended, id, "permission_mode")?;
-                // A run copies its mode when it starts, so a change made while one is
-                // live applies from the next run; the thread says so.
-                let live: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM runs WHERE thread_id = ?1
-                     AND state IN ('starting', 'running', 'awaiting_approval'))",
-                    [id],
-                    |row| row.get(0),
-                )?;
-                if live {
-                    insert_event(
-                        tx,
-                        appended,
-                        id,
-                        None,
-                        &AgUiEvent::Custom {
-                            name: "permission.updated".into(),
-                            value: json!({ "mode": mode, "applies": "next_run" }),
-                        },
-                    )?;
-                }
+                permissions::apply(tx, appended, id, actor, mode)?;
             }
             apply_selection(
                 tx,

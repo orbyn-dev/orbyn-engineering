@@ -51,21 +51,11 @@ async fn start_run(
         body.result_schema.clone(),
         body.purpose,
     )?;
-    let wanted = ModelSelection {
-        model: body.model.clone(),
-        effort: body.effort.clone(),
-        options: body.options.clone(),
-    };
     // A run may ask for a looser permission mode. Raising it grants an engine more, so it needs the person key (#441,
     // docs/worker-token-isolation.md); keeping or lowering the mode stays `Local`.
-    let needs_key = |wanted_mode: PermissionMode| -> ApiResult<bool> {
-        let thread = state.core.thread(&id)?;
-        let current = thread
-            .lifecycle
-            .as_ref()
-            .map_or(PermissionMode::Supervised, |l| l.permission_mode);
-        let checked = wanted_mode.looser_than(current);
-        if checked {
+    let thread = state.core.thread(&id)?;
+    let needs_key = |wanted: PermissionMode, current: PermissionMode| -> ApiResult<()> {
+        if wanted.looser_than(current) {
             state.access.person_check_field(
                 &headers,
                 "POST",
@@ -73,20 +63,32 @@ async fn start_run(
                 "permission_mode",
             )?;
         }
-        Ok(checked)
+        Ok(())
     };
-    let person_checked = body
-        .permission_mode
-        .map(needs_key)
-        .transpose()?
-        .unwrap_or(false);
-    state.core.check_turn(&id, &wanted).await?;
+    if let Some(wanted) = body.permission_mode {
+        let current = thread
+            .lifecycle
+            .as_ref()
+            .map_or(PermissionMode::Supervised, |lifecycle| {
+                lifecycle.permission_mode
+            });
+        needs_key(wanted, current)?;
+    }
+    let wanted = ModelSelection {
+        model: body.model.clone(),
+        effort: body.effort.clone(),
+        options: body.options.clone(),
+    };
+    state.core.check_turn_for(&thread, &wanted).await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
-        if let Some(mode) = body.permission_mode
-            && !person_checked
-        {
-            needs_key(mode)?;
-        }
+        // Reauthorize after the await and bind that decision to the writer transaction.
+        let expected = if let Some(mode) = body.permission_mode {
+            let current = state.core.thread_permission_mode(&id)?;
+            needs_key(mode, current)?;
+            Some(current)
+        } else {
+            None
+        };
         let patch = UpdateThread {
             permission_mode: body.permission_mode,
             model: wanted.model,
@@ -94,7 +96,9 @@ async fn start_run(
             options: Some(wanted.options),
             ..UpdateThread::default()
         };
-        state.core.update_thread(&id, &patch, LOCAL_USER)?;
+        state
+            .core
+            .update_thread_if_mode(&id, &patch, LOCAL_USER, expected)?;
     }
     let run = state.core.runs.admit_with_result(
         &id,

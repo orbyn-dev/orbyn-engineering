@@ -18,6 +18,7 @@ mod crew_batch_budgets;
 mod hydration;
 mod migration_checksums;
 mod perf_budgets;
+mod permissions;
 mod read_pool;
 mod runs_and_admission;
 mod scrub_reads;
