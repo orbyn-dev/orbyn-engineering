@@ -7,7 +7,7 @@ import { useVoiceStore } from "../../state/voiceStore";
 import { useDictationStore } from "../../state/dictationStore";
 import { insertSpeech, refineSpeech, replaceSpeech } from "../../state/smartDictation";
 import { readSmartPrefs, resolveSmartChat, resolveSmartModel, watchSmartPrefs, type SmartPrefs } from "../../state/smartDictationPrefs";
-import { SpeechReview, type ReviewPhase } from "./SpeechReview";
+import { SpeechReview, SpeechStatus, type ReviewPhase } from "./SpeechReview";
 
 interface Owner {
   id: string;
@@ -189,7 +189,10 @@ export function useSmartDictation(owner: Owner) {
 
   return {
     insertDictatedTranscript: insert,
-    speechReview: enabled && review && <SpeechReview key={review.phase} phase={review.phase} original={review.span.original}
-      suggestion={review.suggestion} act={act} />,
+    speechReview: enabled && <>
+      <SpeechStatus phase={review?.phase} />
+      {review && <SpeechReview key={review.phase} field={field} phase={review.phase} original={review.span.original}
+        suggestion={review.suggestion} act={act} />}
+    </>,
   };
 }

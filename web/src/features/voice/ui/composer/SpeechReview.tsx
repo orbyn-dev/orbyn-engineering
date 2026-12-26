@@ -1,17 +1,41 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { navigate } from "../../../../product/state/route";
 import "./speechReview.css";
 
 export type ReviewPhase = "pending" | "original" | "review" | "conflict" | "timeout" | "unavailable";
 
+const messages: Record<ReviewPhase, string> = {
+  pending: "Correcting draft…",
+  original: "Original restored.",
+  timeout: "Correction timed out. Your original text is here.",
+  unavailable: "Correction unavailable. Your original text is here.",
+  review: "Smart Dictation · Undo correction",
+  conflict: "Draft changed · Suggestion",
+};
+
+export function SpeechStatus({ phase }: { phase?: ReviewPhase }) {
+  return <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+    {phase && messages[phase]}
+  </span>;
+}
+
 interface Props {
+  field: RefObject<HTMLTextAreaElement | null>;
   phase: ReviewPhase;
   original: string;
   suggestion?: string;
   act: (action: "undo" | "discard" | "stop" | "dismiss" | "retry") => void;
 }
 
-export function SpeechReview({ phase, original, suggestion, act }: Props) {
+export function SpeechReview({ phase, original, suggestion, act, field }: Props) {
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const controls = section.current;
+    const composer = field.current;
+    return () => {
+      if (controls?.contains(document.activeElement)) composer?.focus();
+    };
+  }, [field]);
   const [compare, setCompare] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   const copy = async () => {
@@ -24,19 +48,15 @@ export function SpeechReview({ phase, original, suggestion, act }: Props) {
     }
   };
   return (
-    <section className="speech-review" aria-label="Smart Dictation">
+    <section ref={section} className="speech-review" aria-label="Smart Dictation">
       <div>
         <strong>Smart Dictation</strong>
         <button className="speech-review-link" type="button" onClick={() => navigate({ name: "plugins", plugin: "streaming_voice" })}>Settings</button>
       </div>
       {compare && <div className="speech-review-note"><small>Original</small><p>{original}</p></div>}
-      {phase === "conflict" && <div className="speech-review-note"><small>Draft changed · Suggestion</small><p>{suggestion}</p></div>}
-      <div role="status">
-        {phase === "pending" && "Correcting draft…"}
-        {phase === "original" && "Original restored."}
-        {phase === "timeout" && "Correction timed out. Your original text is here."}
-        {phase === "unavailable" && "Correction unavailable. Your original text is here."}
-        {copyStatus}
+      {phase === "conflict" && <div className="speech-review-note"><small>{messages.conflict}</small><p>{suggestion}</p></div>}
+      <div className="speech-review-status" aria-live="polite">
+        {phase === "conflict" ? copyStatus : phase !== "review" && <span aria-hidden="true">{messages[phase]}</span>}
       </div>
       <div>
         {phase === "pending" && <button type="button" onClick={() => act("stop")}>Stop correction</button>}
