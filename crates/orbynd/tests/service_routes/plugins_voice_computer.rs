@@ -345,8 +345,8 @@ async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
     );
     let key = service.person_key.clone().expect("person key enabled");
 
-    // 1. POST /api/voice/start and /api/voice/stop reject missing person key with 403.
-    for path in ["/api/voice/start", "/api/voice/stop"] {
+    // 1. Voice mutations reject missing person key with 403.
+    for path in ["/api/voice/start", "/api/voice/stop", "/api/voice/refine"] {
         let resp = service
             .client
             .post(format!("{}{path}", service.url))

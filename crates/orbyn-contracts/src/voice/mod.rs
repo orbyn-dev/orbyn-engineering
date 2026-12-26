@@ -242,6 +242,48 @@ pub struct VoiceCatalog {
 }
 }
 
+wire_enum! {
+pub enum VoiceRefineLevel {
+    Light,
+    Balanced,
+    Advanced,
+}
+}
+
+wire_enum! {
+pub enum VoiceRefineOutcome {
+    Refined,
+    Unchanged,
+    Unavailable,
+    Timeout,
+    Unsafe,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct VoiceRefineRequest {
+    pub text: String,
+    pub level: VoiceRefineLevel,
+    pub profile_id: String,
+    #[ts(type = "number")]
+    pub profile_revision: u64,
+    pub model_id: String,
+    pub allow_remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub glossary: Option<Vec<String>>,
+}
+}
+
+wire! {
+pub struct VoiceRefineResponse {
+    pub text: String,
+    pub outcome: VoiceRefineOutcome,
+    pub elapsed_ms: u32,
+}
+}
+
 wire! {
 #[derive(Default)]
 pub struct VoicePreviewRequest {

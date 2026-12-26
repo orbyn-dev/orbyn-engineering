@@ -137,6 +137,21 @@ pub(super) async fn voice_catalog(State(state): State<AppState>) -> ApiResult<im
     Ok(Json(state.core.voice_catalog()))
 }
 
+pub(super) async fn voice_refine(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Refine dictation on the computer running the app.",
+        ));
+    }
+    let req = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("Invalid dictation request.".into()))?;
+    Ok(Json(state.core.refine_dictation(req).await))
+}
+
 pub(super) async fn voice_preview(
     State(state): State<AppState>,
     body: Bytes,
@@ -169,6 +184,10 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
     .unwrap();
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let mut state = AppState::new(Arc::new(core), access, true, None);
+    let refine = voice_refine(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
+    assert_eq!(refine.status(), StatusCode::FORBIDDEN);
     let denied = voice_stream(State(state.clone())).await.into_response();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let body = axum::body::to_bytes(denied.into_body(), 4096)
