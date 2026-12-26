@@ -5,7 +5,8 @@ import { createSnapshotMock, DETAILS_FRAME_TEXT } from "../../../mock/snapshot";
 import { installSnapshotTransport } from "./shell";
 import { resetSnapshotRuntimeForTests } from "./runtime";
 import SnapshotPreview from "./SnapshotPreview";
-import { macState } from "./snapshotFixture.test-support";
+import { SnapshotDraftChip } from "./SnapshotChip";
+import { macState, sourceOf } from "./snapshotFixture.test-support";
 
 // Each preview frame draws its own state. jsdom has no layout, so the narrow frames (a 640 px viewport in the catalog,
 // no width prop and no data hook in the page) are asserted by the same text as their wide frame plus the frame id the
@@ -236,6 +237,18 @@ describe("the capturing, captured, no-thread and details frames", () => {
     await waitFor(() => expect(screen.getByText("Point and Chat · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
     expect(page()).not.toContain("it is a draft in Fix login redirect");
+  });
+
+  it("shows region dimensions once in the chip and once in details", async () => {
+    const user = userEvent.setup();
+    const source = sourceOf({ app_name: "Screen Region", window_title: "689 × 212", width: 689, height: 212 });
+    render(<SnapshotDraftChip name="Area.png" preview={null} source={source} onRemove={() => {}} />);
+    expect(screen.getByText(/^Not sent yet · 689 × 212 · /)).toBeVisible();
+    expect(count("689 × 212")).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Show Point and Chat details" }));
+    const details = within(await screen.findByRole("dialog", { name: "Point and Chat details" }));
+    expect(details.getByText(/689 × 212/)).toHaveTextContent("689 × 212 · captured");
+    expect(details.queryByText("Window title")).toBeNull();
   });
 
   it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
