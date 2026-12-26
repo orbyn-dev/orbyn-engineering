@@ -214,6 +214,38 @@ describe("Live voice redial ownership", () => {
     expect(call()).toMatchObject({ active: true, sessionId: "B", status: "listening" });
   });
 
+  it.each(["current", "hung up"])("cleans up a %s start with a lost reply before redial can execute", async (owner) => {
+    let active: string | null = null;
+    let loseReply!: () => void;
+    let release!: () => void;
+    const start = vi.spyOn(api, "voiceLiveStart")
+      .mockImplementationOnce(() => new Promise((_, reject) => {
+        loseReply = () => { active = "A"; reject(new Error("Reply lost")); };
+      }))
+      .mockImplementationOnce(async () => {
+        expect(active).toBeNull();
+        active = "B";
+        return liveStatus({ session_id: active });
+      });
+    const first = call().startCall();
+    if (owner === "hung up") await call().stopCall();
+    vi.mocked(api.voiceLiveStop).mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => { active = null; resolve({ stopped: true, session_id: "A" }); };
+    }));
+    const queued = owner === "hung up" ? call().startCall() : null;
+    loseReply();
+    expect(await first).toBe(false);
+    expect(active).toBe("A");
+    expect(release).toBeDefined();
+    if (!queued) expect(call()).toMatchObject({ status: "error", error: "Reply lost" });
+    const second = queued ?? call().startCall();
+    expect(start).toHaveBeenCalledTimes(1);
+    release();
+    expect(await second).toBe(true);
+    expect(active).toBe("B");
+    expect(call().sessionId).toBe("B");
+  });
+
   it("releases a late start even when the next attempt fails", async () => {
     let reply!: (status: LiveTalkerStatus) => void;
     vi.spyOn(api, "voiceLiveStart")
@@ -225,7 +257,8 @@ describe("Live voice redial ownership", () => {
     reply(liveStatus({ session_id: "A" }));
     expect(await first).toBe(false);
     expect(await second).toBe(false);
-    expect(api.voiceLiveStop).toHaveBeenCalledTimes(2);
+    // Hangup, cleanup of the late A, and cleanup of B's uncertain start.
+    expect(api.voiceLiveStop).toHaveBeenCalledTimes(3);
     expect(call()).toMatchObject({ status: "error", sessionId: null, error: "Replacement unavailable" });
   });
 

@@ -351,7 +351,6 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
-      if (seq !== callSeq) return false;
     }
     if (seq !== callSeq) return false;
     if (typeof api.voiceLiveStart !== "function") {
@@ -386,8 +385,8 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
           lastDesktopSpeaking = false;
           await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: persisted?.engine ?? null, locale: locale ?? res.locale ?? persisted?.locale ?? null, turnEndSilenceMs: persisted?.turnEndSilenceMs ?? null });
         } catch (captureErr: unknown) {
-          if (seq !== callSeq) return false;
           void stopDesktopCaptureSafe(true);
+          if (seq !== callSeq) return false;
           set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: errorText(captureErr) });
           return false;
         }
@@ -405,9 +404,11 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       attachLiveStream(seq, set, get);
       return true;
     } catch (failure: unknown) {
+      // Start can take effect even when its reply is lost. Register cleanup
+      // before releasing the start barrier, including after a local hangup.
+      if (endStart) void stopDesktopCaptureSafe(true);
       if (seq !== callSeq) return false;
       teardownLiveStream();
-      void stopDesktopCaptureSafe();
       set({ active: true, status: "error", sessionId: null, error: errorText(failure) });
       return false;
     } finally {
