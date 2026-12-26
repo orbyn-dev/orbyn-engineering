@@ -233,7 +233,7 @@ export function QueuedMessages({
               <IconButton
                 label={nudge ? "Remove queued Chief update request" : "Remove queued bot results"}
                 disabled={reordering}
-                onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}
+                onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id, item.prompt)); }}
               >
                 <X size={14} aria-hidden />
               </IconButton>
@@ -313,7 +313,7 @@ export function QueuedMessages({
                             return ignoreStaleConflict(api.removeQueued(item.id, item.prompt));
                           }
                           if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
-                            return api.removeQueued(result.queued_message_id);
+                            return ignoreStaleConflict(api.removeQueued(result.queued_message_id, item.prompt));
                           }
                           return undefined;
                         })
@@ -343,7 +343,7 @@ export function QueuedMessages({
                   <Send size={14} aria-hidden />
                 </IconButton>
               )}
-              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}>
+              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id, item.prompt)); }}>
                 <X size={14} aria-hidden />
               </IconButton>
             </div>

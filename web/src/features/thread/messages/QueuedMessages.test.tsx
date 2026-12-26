@@ -142,7 +142,7 @@ describe("QueuedMessages", () => {
     }
     const removeWake = within(queue).getByRole("button", { name: "Remove queued bot results" });
     await user.click(removeWake);
-    expect(removeSpy).toHaveBeenCalledWith("q-wake");
+    expect(removeSpy).toHaveBeenCalledWith("q-wake", WAKE_XML);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
     // Human queued message beside it keeps all four normal controls.
@@ -248,6 +248,19 @@ describe("QueuedMessages", () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
+  it("guards removal of an attached row against another window's edit", async () => {
+    const remove = vi.spyOn(api, "removeQueued")
+      .mockRejectedValue(new ApiFailure("stale", "Queued message changed.", 409));
+    const onChange = vi.fn();
+    render(
+      <QueuedMessages threadId="t1" running canSteer items={[queued("q1", "Read file", false, ["file"])]} onChange={onChange} />,
+    );
+    expect(screen.queryByRole("button", { name: /^Add to the running turn/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Remove: Read file" }));
+    expect(remove).toHaveBeenCalledWith("q1", "Read file");
+    expect(await screen.findByText("Queued message changed.")).toBeVisible();
+  });
+
   it("removes the newly enqueued duplicate and preserves the original row when steer falls back to queued", async () => {
     const steer = vi
       .spyOn(api, "steer")
@@ -267,8 +280,8 @@ describe("QueuedMessages", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
     await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "check edge cases", expect.any(String)));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id"));
-    expect(remove).not.toHaveBeenCalledWith("q1");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id", "check edge cases"));
+    expect(remove).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
   });
 
