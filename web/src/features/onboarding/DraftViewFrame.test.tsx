@@ -325,13 +325,21 @@ it("drops failed recognition from the previous project before another draft can 
 it("refines new-chat speech without creating a thread", async () => {
   const user = userEvent.setup();
   setupVoiceDraft();
-  const refine = mockSmartDraft("a");
+  let finish!: () => void;
+  const refine = mockSmartDraft("a").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ outcome: "refined", text: "Check login.", elapsed_ms: 1 });
+  }));
   const create = vi.spyOn(api, "createThread");
   render(<DraftView projectId="a" />);
   act(() => useDictationStore.setState({
     threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "um check login",
   }));
   await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  await waitFor(() => expect(refine).toHaveBeenCalledOnce());
+  const project = screen.getByRole("button", { name: "Fixture" });
+  project.focus();
+  await act(async () => finish());
+  expect(project).toHaveFocus();
   expect(await screen.findByText("Compare")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Check login.");
   await user.click(screen.getByText("Discard"));

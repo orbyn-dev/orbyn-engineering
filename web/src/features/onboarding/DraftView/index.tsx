@@ -164,7 +164,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     if (pendingCaret.current !== null) {
       const caret = pendingCaret.current;
       pendingCaret.current = null;
-      field.current.focus();
       field.current.setSelectionRange(caret, caret);
     }
   }, [prompt]);
