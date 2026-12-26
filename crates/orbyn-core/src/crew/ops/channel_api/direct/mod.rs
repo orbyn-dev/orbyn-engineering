@@ -162,7 +162,7 @@ impl Core {
         // concurrent DELETE already settled.
         let _settle = settle_guard();
         // 3. One durable message id per client id and target. An already queued/later record replays.
-        let (message, replayed) = self.store.begin_direct_bot_message_with_attachments(
+        let (message, replayed) = self.store.begin_direct_bot_message_at_target(
             NewDirectBotMessage {
                 thread_id,
                 project_id: &request.project_id,
@@ -171,6 +171,7 @@ impl Core {
                 action: request.action,
             },
             &attachment_snapshot,
+            bot_id,
         )?;
         if replayed {
             let bots = self.crew_thread_bots(thread_id)?.bots;

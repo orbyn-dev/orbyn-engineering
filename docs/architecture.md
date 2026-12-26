@@ -4914,7 +4914,9 @@ edited, removed, declined and delivered rows. Task-specific replies are declined
 the command accepts no permission, model or lease override.
 `GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
 launches nothing. Capability checks and submission both resolve an exact bot ID across
-the project and default rosters before accepting a display name.
+the project and default rosters before accepting a display name. For a snapshot,
+the admission transaction requires the exact requested ID of an enabled project
+bot in a Ready profile. A display name or global fallback cannot receive it.
 
 **Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
 names ready attachments of the parent thread (upload and photo conversion stay the existing

@@ -179,6 +179,18 @@ impl Store {
         input: NewDirectBotMessage<'_>,
         attachments: &[DirectBotAttachment],
     ) -> Result<(DirectBotMessage, bool)> {
+        let requested = input.bot_id;
+        self.begin_direct_bot_message_at_target(input, attachments, requested)
+    }
+
+    /// Snapshots require the actual requested project bot, even if roster lookup
+    /// found a display-name alias or global fallback during capability checks.
+    pub fn begin_direct_bot_message_at_target(
+        &self,
+        input: NewDirectBotMessage<'_>,
+        attachments: &[DirectBotAttachment],
+        requested: &str,
+    ) -> Result<(DirectBotMessage, bool)> {
         let attachments_raw = serde_json::to_string(attachments)?;
         self.commit(|tx, _| {
             let existing =
@@ -188,8 +200,41 @@ impl Store {
             {
                 return Ok((message.clone(), true));
             }
+            let mut snapshot = false;
             for file in attachments {
                 crate::pulls::queue::require_attachment(tx, input.thread_id, &file.id)?;
+                snapshot |= tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM attachment_sources WHERE attachment_id = ?1)",
+                    [&file.id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            }
+            if snapshot {
+                let raw: Option<String> = tx
+                    .query_row(
+                        "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                        params![input.project_id, super::crew_profile::PROJECT_PROFILE_KEY],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let profile = raw
+                    .as_deref()
+                    .map(|text| super::crew_profile::parse_project_profile(input.project_id, text))
+                    .transpose()?;
+                if input.bot_id != requested
+                    || !profile.is_some_and(|profile| {
+                        profile.state == orbyn_contracts::ProjectCrewProfileState::Ready
+                            && profile
+                                .roster
+                                .iter()
+                                .any(|bot| bot.enabled && bot.id == requested)
+                    })
+                {
+                    return Err(CoreError::Stale(
+                        "Review the snapshot recipient. The selected project bot is unavailable."
+                            .into(),
+                    ));
+                }
             }
             if let Some(existing) = existing {
                 let stamp = now();

@@ -164,6 +164,48 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
             .is_empty(),
         "a refused attachment creates no durable message"
     );
+
+    // The selected ID disappears. The surviving image-capable bot still has that name.
+    let mut changed = profile;
+    changed.roster.retain(|bot| bot.id != "builder");
+    w.core
+        .store
+        .save_project_crew_profile(&changed, "test")
+        .unwrap();
+    w.core
+        .set_attachment_source(
+            &image.id,
+            orbyn_contracts::AttachmentSource::SnapShot {
+                captured_at: "2026-11-22T10:00:00Z".into(),
+                app_name: "Browser".into(),
+                window_title: "Example".into(),
+                app_id: None,
+                accessible_text: None,
+            },
+        )
+        .unwrap();
+    let result = w
+        .core
+        .crew_send_direct_bot_message(
+            &w.lead,
+            "builder",
+            &request(
+                &project,
+                "removed-id",
+                "Look at this.",
+                DirectBotAction::Send,
+                vec![image.id],
+            ),
+        )
+        .await;
+    assert!(matches!(result, Err(crate::error::CoreError::Stale(_))));
+    assert!(
+        w.core
+            .store
+            .direct_bot_messages(&w.lead, "designer", 100)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
