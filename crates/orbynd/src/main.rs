@@ -129,7 +129,11 @@ mod macos {
             // SAFETY: the global dispatch queue lives for the process and the
             // callback takes no borrowed data.
             unsafe {
-                dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), finished_on_main);
+                dispatch_async_f(
+                    &raw const _dispatch_main_q,
+                    std::ptr::null_mut(),
+                    finished_on_main,
+                );
             }
         }
     }
