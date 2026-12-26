@@ -39,6 +39,8 @@ const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "OS"]);
 /** The physical key, so Shift+9 records 9 rather than its shifted glyph. */
 const chordKey = (event: ReactKeyboardEvent<HTMLElement>): string => {
   const code = event.code;
+  // WebKit can report Option+Space as a nonbreaking space.
+  if (code === "Space" || event.key === "\u00a0") return " ";
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
