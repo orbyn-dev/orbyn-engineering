@@ -359,54 +359,88 @@ fn kernel_restarts_ignore_workstation_selectors_and_honor_explicit_overrides() {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct PilotResponse {
+    headers: reqwest::header::HeaderMap,
+    body: serde_json::Value,
+}
+
+#[derive(Debug, PartialEq)]
+struct PilotReads {
+    briefing: PilotResponse,
+    denied: PilotResponse,
+    plan: PilotResponse,
+    missing: PilotResponse,
+}
+
+async fn pilot_read(service: &support::Service, path: &str, status: u16) -> PilotResponse {
+    let response = service.get(path).send().await.unwrap();
+    assert_eq!(response.status(), status, "{path}");
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/json",
+        "{path}"
+    );
+    // Compare representation and cache policy, excluding per-request and transport metadata.
+    let mut headers = reqwest::header::HeaderMap::new();
+    for name in [
+        "content-type",
+        "cache-control",
+        "vary",
+        "x-content-type-options",
+    ] {
+        for value in response.headers().get_all(name) {
+            headers.append(name, value.clone());
+        }
+    }
+    let body: serde_json::Value = response.json().await.unwrap();
+    if status >= 400 {
+        assert!(
+            body["code"].is_string() && body["message"].is_string(),
+            "{path}"
+        );
+    }
+    PilotResponse { headers, body }
+}
+
 async fn snapshot_pilot_reads(
     service: &support::Service,
     trusted_project: &str,
     untrusted_project: &str,
     thread: &str,
-) -> (serde_json::Value, serde_json::Value) {
-    let denied = service
-        .get(&format!("/api/crew/projects/{untrusted_project}/briefing"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(denied.status(), 403);
-
-    let briefing_resp = service
-        .get(&format!("/api/crew/projects/{trusted_project}/briefing"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(briefing_resp.status(), 200);
-    let mut briefing: serde_json::Value = briefing_resp.json().await.unwrap();
+) -> PilotReads {
+    let denied = pilot_read(
+        service,
+        &format!("/api/crew/projects/{untrusted_project}/briefing"),
+        403,
+    )
+    .await;
+    let mut briefing = pilot_read(
+        service,
+        &format!("/api/crew/projects/{trusted_project}/briefing"),
+        200,
+    )
+    .await;
     assert!(
-        briefing["generatedAt"]
+        briefing.body["generatedAt"]
             .as_str()
             .is_some_and(|at| at.ends_with('Z')),
-        "expected UTC generatedAt: {briefing}"
+        "expected UTC generatedAt: {:?}",
+        briefing.body
     );
-    briefing["generatedAt"] = json!("<normalized>");
+    briefing.body["generatedAt"] = json!("<normalized>");
 
-    let plan_resp = service
-        .get(&format!("/api/threads/{thread}/session-plan"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(plan_resp.status(), 200);
-    let plan: serde_json::Value = plan_resp.json().await.unwrap();
-
-    let missing = service
-        .get("/api/threads/missing/session-plan")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), 404);
-
-    (briefing, plan)
+    let plan = pilot_read(service, &format!("/api/threads/{thread}/session-plan"), 200).await;
+    let missing = pilot_read(service, "/api/threads/missing/session-plan", 404).await;
+    PilotReads {
+        briefing,
+        denied,
+        plan,
+        missing,
+    }
 }
 
-/// 4-step end-to-end Kernel rollback rehearsal against real `orbynd` HTTP routes sharing one
-/// SQLite data dir across restarts: legacy -> default -> single-key isolation -> legacy -> default.
+/// Rehearse the pilot routes on one SQLite database across selector changes and rollback.
 #[tokio::test]
 async fn kernel_rollback_rehearsal_matches_across_restarts_on_shared_sqlite() {
     let dir = TempDir::new();
@@ -453,13 +487,20 @@ async fn kernel_rollback_rehearsal_matches_across_restarts_on_shared_sqlite() {
     assert_eq!(routine_status, 201, "{routine}");
 
     let legacy_snap = snapshot_pilot_reads(&service, &trusted, &untrusted, &thread).await;
-    assert_eq!(legacy_snap.0["routines"].as_array().unwrap().len(), 1);
-    assert_eq!(legacy_snap.1, saved_plan);
+    assert_eq!(
+        legacy_snap.briefing.body["routines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(legacy_snap.plan.body, saved_plan);
     service.stop().await;
 
-    // Step 2 (compiled default), Step 3 (single-key isolation), Step 4 (rollback & return).
+    // Check both full selections and each key alone before rolling back and returning.
     for (label, selector) in [
         ("default", None),
+        ("registered", Some("registered")),
         ("briefing-only", Some("crew.briefing.read.v1")),
         ("plan-only", Some("thread.plan.read.v1")),
         ("rollback-legacy", Some("legacy")),
