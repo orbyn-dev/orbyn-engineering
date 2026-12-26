@@ -390,6 +390,11 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     fireEvent.click(threadToggle);
     expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("hidden");
+    const typing = new KeyboardEvent("keydown", { key: "{", code: "KeyB", ctrlKey: true, altKey: true, cancelable: true });
+    vi.spyOn(typing, "getModifierState").mockImplementation(name => name === "AltGraph");
+    fireEvent(window, typing);
+    expect(typing.defaultPrevented).toBe(false);
+    expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(window, { key: "b", ctrlKey: true, altKey: true });
     expect(threadToggle).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector(".ide-thread-pane")).not.toHaveAttribute("hidden");

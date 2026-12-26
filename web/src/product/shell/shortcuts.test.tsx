@@ -16,6 +16,18 @@ function Owner({ available = true }: { available?: boolean }) {
   return null;
 }
 
+it("leaves AltGr text input to the terminal even when a Ctrl+Alt rule matches", () => {
+  render(<Owner />);
+  setTerminalRules([rule("ctrl+alt+b")], () => ({ terminalFocus: true, editableFocus: true }));
+  const typing = key("b", { code: "KeyB", ctrlKey: true, altKey: true });
+  expect(isTerminalShortcut(typing)).toBe(true);
+  vi.spyOn(typing, "getModifierState").mockImplementation(name => name === "AltGraph");
+  expect(isTerminalShortcut(typing)).toBe(false);
+  expect(matchesKey("ctrl+alt+b", typing)).toBe(false);
+  expect(shortcutForEvent(typing)).toBeNull();
+  expect(shortcutForEvent(key("AltGraph"))).toBeNull();
+});
+
 it("leaves bare action keys to the terminal's editable input", () => {
   render(<Owner />);
   setTerminalRules([rule("k")], () => ({ terminalFocus: true, editableFocus: true }));

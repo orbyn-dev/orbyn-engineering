@@ -36,7 +36,7 @@ import { chatDrop, useChatDropOffer } from "../../features/ide/tools/chatDrop";
 import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
-import { isMacClient } from "../../lib/platform";
+import { isAltGraphInput, isMacClient } from "../../lib/platform";
 import { PaneSplitter } from "../../ui/native";
 import {
   FloatingVoicePill,
@@ -350,7 +350,7 @@ export function Shell() {
   useEffect(() => {
     if (!integratedIde || settingsVisible) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.shiftKey) return;
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || isAltGraphInput(event)) return;
       const mac = isMacClient();
       const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       // macOS Option+B produces "∫" in event.key, so match event.code === "KeyB" too.

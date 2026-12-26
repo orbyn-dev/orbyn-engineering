@@ -268,6 +268,13 @@ describe("Workbench platform-aware shortcuts and capture hygiene", () => {
     expect(metaSave.defaultPrevented).toBe(false);
     expect(mocks.save).not.toHaveBeenCalled();
 
+    // Polish AltGr+S types ś even though Windows also reports Ctrl+Alt.
+    const typing = new KeyboardEvent("keydown", { key: "ś", code: "KeyS", ctrlKey: true, altKey: true, cancelable: true });
+    vi.spyOn(typing, "getModifierState").mockImplementation(name => name === "AltGraph");
+    fireEvent(window, typing);
+    expect(typing.defaultPrevented).toBe(false);
+    expect(mocks.save).not.toHaveBeenCalled();
+
     // Ctrl+Alt+S saves all dirty tabs on Windows.
     fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true, altKey: true });
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
