@@ -2,6 +2,8 @@ import { api } from "../../../api/client";
 import type { VoiceRefineOutcome } from "../../../generated/VoiceRefineOutcome";
 import type { SmartPrefs, resolveSmartModel } from "./smartDictationPrefs";
 
+export const SMART_DICTATION_TIMEOUT_MS = 3000;
+
 type Model = ReturnType<typeof resolveSmartModel>;
 type Result = { outcome: VoiceRefineOutcome; text: string };
 
@@ -11,6 +13,7 @@ export async function refineSpeech(
   model: Model,
   signal: AbortSignal,
 ): Promise<Result> {
+  const expiresAt = performance.now() + SMART_DICTATION_TIMEOUT_MS;
   const fallback: Result = { outcome: "unavailable", text };
   if (!prefs.enabled || signal.aborted || !text.trim() || !model ||
     (prefs.model && (prefs.model.profileId !== model.profileId || prefs.model.modelId !== model.modelId)) ||
@@ -20,7 +23,7 @@ export async function refineSpeech(
   let timedOut = false;
   const cancel = () => controller.abort();
   signal.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => { timedOut = true; cancel(); }, 3000);
+  const timer = setTimeout(() => { timedOut = true; cancel(); }, Math.ceil(expiresAt - performance.now()));
   try {
     const cancelled = new Promise<null>(resolve => {
       controller.signal.addEventListener("abort", () => resolve(null), { once: true });
@@ -29,8 +32,9 @@ export async function refineSpeech(
       text, level: prefs.level, profile_id: model.profileId, profile_revision: model.revision,
       model_id: model.modelId, allow_remote: !model.local, glossary: prefs.glossary,
     }, controller.signal)]);
-    if (timedOut) return { outcome: "timeout", text };
-    if (signal.aborted || !result) return fallback;
+    if (signal.aborted) return fallback;
+    if (timedOut || performance.now() >= expiresAt) return { outcome: "timeout", text };
+    if (!result) return fallback;
     if (result.outcome === "refined" && typeof result.text === "string" && result.text.trim()) {
       return { outcome: "refined", text: result.text };
     }

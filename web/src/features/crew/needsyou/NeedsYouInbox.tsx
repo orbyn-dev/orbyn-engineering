@@ -104,19 +104,21 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       else main.removeAttribute("data-inbox-scroll-restored");
     }
 
-    const applySaved = () => {
-      if (!saved || requestId || root.closest("[hidden]")) return;
-      if (main) main.scrollTop = saved.main;
-      if (scroller) scroller.scrollTop = saved.scroller;
-    };
-
     let raf = 0;
     if (!hidden && state.status === "ready" && restoredForScope.current !== scopeKey) {
       restoredForScope.current = scopeKey;
       if (!requestId) {
         if (saved) {
-          applySaved();
-          raf = requestAnimationFrame(applySaved);
+          if (main) main.scrollTop = saved.main;
+          if (scroller) scroller.scrollTop = saved.scroller;
+          // Retry after layout only where the initial scroll hasn't been superseded.
+          const initialMain = main?.scrollTop;
+          const initialScroller = scroller?.scrollTop;
+          raf = requestAnimationFrame(() => {
+            if (root.closest("[hidden]")) return;
+            if (main && main.scrollTop === initialMain) main.scrollTop = saved.main;
+            if (scroller && scroller.scrollTop === initialScroller) scroller.scrollTop = saved.scroller;
+          });
         } else if (scroller) {
           scroller.scrollTop = 0;
         }

@@ -6,7 +6,7 @@ use super::{LAUNCHER_WINDOW, MENUBAR_WINDOW, QuickLauncher};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// A hidden overlay WebView is destroyed after this long without being shown.
 pub(super) const OVERLAY_IDLE_TIMEOUT: Duration = Duration::from_secs(12 * 60);
@@ -239,6 +239,17 @@ impl OverlayIdle {
     }
 }
 
+/// Only a confirmed hidden window may be destroyed. Both failures need another sweep.
+pub(super) fn evict_if_hidden<E>(
+    visible: Result<bool, E>,
+    destroy: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    if !visible? {
+        destroy()?;
+    }
+    Ok(())
+}
+
 fn evict_due(app: &AppHandle) {
     let launcher = app.state::<QuickLauncher>();
     let due = launcher.idle.take_due(Instant::now());
@@ -246,22 +257,26 @@ fn evict_due(app: &AppHandle) {
         let Some(window) = app.get_webview_window(overlay.label()) else {
             continue;
         };
-        // A show that raced this sweep wins: never destroy a window the person can see.
-        if window.is_visible().unwrap_or(true) {
-            continue;
-        }
-        if window.destroy().is_err() {
-            // Keep the hidden window tracked so a failed destroy is tried again.
+        if evict_if_hidden(window.is_visible(), || window.destroy()).is_err() {
             launcher.idle.mark_hidden(app, overlay, Instant::now());
         }
     }
     launcher.idle.sweep_finished();
 }
 
-pub(super) fn note_active(app: &AppHandle, label: &str) {
-    if let Some(overlay) = Overlay::from_label(label) {
-        app.state::<QuickLauncher>().idle.mark_active(overlay);
+pub(super) fn show_window(app: &AppHandle, window: &WebviewWindow) -> bool {
+    let Some(overlay) = Overlay::from_label(window.label()) else {
+        return false;
+    };
+    let launcher = app.state::<QuickLauncher>();
+    if window.show().is_err() {
+        // New windows start hidden. A failed reopen must keep the original deadline.
+        launcher.idle.mark_hidden(app, overlay, Instant::now());
+        return false;
     }
+    launcher.idle.mark_active(overlay);
+    let _ = window.set_focus();
+    true
 }
 
 pub(crate) fn hide_window(app: &AppHandle, label: &str) {

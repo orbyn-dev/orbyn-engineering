@@ -12,7 +12,7 @@ use orbyn_harness::{
 use regex::Regex;
 use serde::Deserialize;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::credentials::resolve_for_dispatch;
@@ -26,7 +26,7 @@ const MAX_BYTES: usize = 16_384;
 impl Core {
     pub async fn refine_dictation(self: &Arc<Self>, req: Request) -> VoiceRefineResponse {
         let start = Instant::now();
-        let result = within_budget(async {
+        let work = async {
             if !valid_request(&req) {
                 return Err(Outcome::Unsafe);
             }
@@ -68,8 +68,8 @@ impl Core {
                 RoutedTransport::from_plan(&plan, pinned, vec![], &plan.normalized_route)
                     .map_err(|_| Outcome::Unavailable)?;
             suggest(&transport, &req, start + BUDGET).await
-        })
-        .await;
+        };
+        let (result, elapsed) = within_budget(start, work).await;
         let (text, outcome) = match result {
             Ok(text) if text != req.text => (text, Outcome::Refined),
             Ok(_) => (req.text, Outcome::Unchanged),
@@ -78,15 +78,22 @@ impl Core {
         VoiceRefineResponse {
             text,
             outcome,
-            elapsed_ms: start.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            elapsed_ms: elapsed.as_millis().min(u32::MAX as u128) as u32,
         }
     }
 }
 
 async fn within_budget(
+    start: Instant,
     work: impl Future<Output = Result<String, Outcome>>,
-) -> Result<String, Outcome> {
-    timeout(BUDGET, work).await.unwrap_or(Err(Outcome::Timeout))
+) -> (Result<String, Outcome>, Duration) {
+    // A ready future can win the poll even when the timer is overdue.
+    let result = timeout_at(start + BUDGET, work).await;
+    let elapsed = start.elapsed();
+    match result {
+        Ok(result) if elapsed < BUDGET => (result, elapsed),
+        _ => (Err(Outcome::Timeout), elapsed),
+    }
 }
 
 fn route_allowed(route: &str, consent: bool) -> bool {
@@ -246,6 +253,20 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
             .map(|m| m.as_str().trim_end_matches(['.', ',', ':', ';', '!', '?']))
             .collect()
     }
+    // Compare relative order as well as the exact per-kind sequences below.
+    // Find all offsets on the original text: lowercasing and replacing curly
+    // apostrophes can change byte lengths before a literal or command.
+    fn marker_order(text: &str) -> Vec<usize> {
+        static RAW_INTENT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(&format!("(?i){}", INTENT.as_str())).expect("case-insensitive intent")
+        });
+        let mut markers = Vec::new();
+        for (kind, pattern) in [&PROTECTED, &COMMAND, &RAW_INTENT].into_iter().enumerate() {
+            markers.extend(pattern.find_iter(text).map(|m| (m.start(), kind)));
+        }
+        markers.sort_unstable();
+        markers.into_iter().map(|(_, kind)| kind).collect()
+    }
     !candidate.is_empty()
         && candidate.len() <= original.len() * 2 + 12
         && !candidate
@@ -258,6 +279,7 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
         && matches(&PROTECTED, original) == matches(&PROTECTED, candidate)
         && matches(&INTENT, &original.to_lowercase().replace('’', "'"))
             == matches(&INTENT, &candidate.to_lowercase().replace('’', "'"))
+        && marker_order(original) == marker_order(candidate)
 }
 
 #[cfg(test)]
@@ -355,6 +377,29 @@ mod tests {
     }
 
     #[test]
+    fn keeps_constraints_in_order_with_literals_and_commands() {
+        for (original, moved) in [
+            (
+                "Do not edit auth.ts. Review login.ts.",
+                "Review auth.ts. Do not edit login.ts.",
+            ),
+            (
+                "Đừng sửa auth.ts. Xem login.ts.",
+                "Xem auth.ts. Đừng sửa login.ts.",
+            ),
+            ("Maybe #32, then #42", "#32, then maybe #42"),
+            ("Never git status; inspect", "git status; never inspect"),
+            ("Don't use `a` or `b`", "Use `a` or don’t use `b`"),
+        ] {
+            assert!(!safe_edit(original, moved), "{original} -> {moved}");
+        }
+        assert!(safe_edit(
+            "um, İ don’t edit auth.ts, maybe #32",
+            "İ don't edit auth.ts. Maybe #32."
+        ));
+    }
+
+    #[test]
     fn preserves_mixed_language_intent_and_literal_apostrophes() {
         let original = "ừm kiểm tra OAuth trong auth.ts đừng push nhé";
         let edit = "Kiểm tra OAuth trong auth.ts. Đừng push nhé.";
@@ -365,6 +410,25 @@ mod tests {
         }
         assert!(!safe_edit("git commit -m ’hi’", "git commit -m 'hi'"));
         assert!(!safe_edit("use `don’t`", "use `don't`"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn checks_elapsed_time_even_when_the_result_is_ready() {
+        for ms in [2999, 3000, 3013] {
+            let start = Instant::now();
+            let elapsed = Duration::from_millis(ms);
+            tokio::time::advance(elapsed).await;
+            let ready = Ok("edited".to_owned());
+            let expected = if elapsed < BUDGET {
+                ready.clone()
+            } else {
+                Err(Outcome::Timeout)
+            };
+            assert_eq!(
+                within_budget(start, std::future::ready(ready)).await,
+                (expected, elapsed)
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -403,7 +467,9 @@ mod tests {
         );
         let slow = ScriptedModel::new(vec![Delay(Duration::from_secs(4)), Chunk(Complete)]);
         assert_eq!(
-            within_budget(suggest(&slow, &req, deadline)).await,
+            within_budget(Instant::now(), suggest(&slow, &req, deadline))
+                .await
+                .0,
             Err(Outcome::Timeout)
         );
     }

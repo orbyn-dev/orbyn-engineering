@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
+import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../../api/types";
 import { applyEvents, emptyLog } from "../projection";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
@@ -11,6 +11,25 @@ const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
 });
 
 describe("applyEvents sign-in and failed-engine attribution", () => {
+  it.each(["deepseek", "deepseek:work"])("keeps %s external when sign-in uses connection settings", (engine) => {
+    const payloads: JsonValue[] = [{ command: null, engine, bundled: false }, { command: null, engine }];
+    for (const value of payloads) {
+      const events: WireThreadEvent[] = [
+        ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+        ev(2, { type: "CUSTOM", name: "engine.sign_in_required", value }),
+        ev(3, { type: "RUN_ERROR", message: "401 Unauthorized", code: "engine_failed" }),
+      ];
+      const pending = applyEvents("t", emptyLog, events.slice(0, 2));
+      for (const log of [applyEvents("t", emptyLog, events), applyEvents("t", pending, events.slice(2))]) {
+        expect(log.items[0]).toMatchObject({
+          kind: "notice",
+          runEngine: engine,
+          signIn: { command: null, engine, bundled: false },
+        });
+      }
+    }
+  });
+
   it("attaches engine.sign_in_required metadata and runEngine onto the failed run's NoticeItem across single and incremental batches", () => {
     const events: WireThreadEvent[] = [
       ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
