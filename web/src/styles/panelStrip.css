@@ -434,7 +434,7 @@
 /* Compact single-toolbar chrome inside PanelHost for Terminal and Browser (Redesign #4). */
 .context .term-head[data-panel-host="true"] {
   min-height: 30px;
-  height: 30px;
+  height: auto;
   padding: 0 8px;
   gap: 4px;
 }
