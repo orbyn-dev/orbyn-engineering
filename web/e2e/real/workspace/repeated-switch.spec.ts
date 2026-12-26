@@ -1,7 +1,8 @@
 import { expect, test, type CDPSession } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openExplorer, send, settled, startProject } from "../service";
+import { desktopPerson } from "../desktop-person";
+import { send, settled, startProject } from "../service";
 
 /** Compare like-for-like Chat mounts after warm-up. CDP observes the page without adding app listeners. */
 async function sample(cdp: CDPSession, cycle: number) {
@@ -28,8 +29,9 @@ async function sample(cdp: CDPSession, cycle: number) {
 
 test("50 Chat and Code round trips retain one running turn, draft, caret and checkout terminal", async ({ page }, info) => {
   test.setTimeout(150_000);
-  const { service, projectId } = await startProject({ builtUi: true, fakeEngines: true });
+  const { service, projectId } = await startProject({ builtUi: true, fakeEngines: true, parentStdin: true });
   try {
+    await desktopPerson(page, service.personKey ?? "");
     const file = join(service.repo, "switch.ts");
     const original = "const saved = 1;\n";
     const edited = "const unsaved = 42;";
@@ -42,10 +44,12 @@ test("50 Chat and Code round trips retain one running turn, draft, caret and che
       "GET", `/api/threads/${id}`,
     )).active_run;
     const cdp = await page.context().newCDPSession(page);
+    const terminalPaths = new Set<string>();
     let openSockets = 0;
     let starts = 0;
     page.on("websocket", socket => {
       if (!/\/worktrees\/[^/]+\/terminals\/[^/]+$/.test(new URL(socket.url()).pathname)) return;
+      terminalPaths.add(new URL(socket.url()).pathname);
       openSockets++;
       socket.on("close", () => { openSockets--; });
     });
@@ -62,9 +66,15 @@ test("50 Chat and Code round trips retain one running turn, draft, caret and che
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     const editor = workspace.getByRole("textbox", { name: "switch.ts" });
     const caret = workspace.getByRole("button", { name: `Ln 1, Col ${edited.length - 1}`, exact: true });
-    const terminal = workspace.getByLabel("Active terminal");
+    const terminals = workspace.getByRole("tablist", { name: "Open terminals" });
+    const terminal = terminals.getByRole("tab", { selected: true });
     await expect(message).toBeVisible();
-    const explorer = await openExplorer(page, service.repo);
+    await code.click();
+    // The dock retains the thread while hidden and inert in Code.
+    await page.getByRole("button", { name: "Hide Chat pane" }).click();
+    await expect(page.locator(".code-checkout-pill")).toHaveAttribute("title", service.repo);
+    const explorer = workspace.getByRole("complementary", { name: "Explorer", exact: true });
+    await expect(explorer).toBeVisible();
     await explorer.locator('.code-row[title="switch.ts"]').click();
     await editor.focus();
     await page.keyboard.press("ControlOrMeta+a");
@@ -72,10 +82,9 @@ test("50 Chat and Code round trips retain one running turn, draft, caret and che
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     await expect(caret).toBeVisible();
-    await workspace.getByRole("button", { name: "Terminal", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle Terminal", exact: true }).click();
     await workspace.getByRole("button", { name: "Start terminal" }).click();
-    const terminalId = await terminal.inputValue();
-    expect(terminalId).not.toBe("");
+    await expect(terminal).toBeVisible();
     await expect.poll(() => openSockets).toBe(1);
     await chat.click();
     await send(page, "[hang]");
@@ -89,10 +98,12 @@ test("50 Chat and Code round trips retain one running turn, draft, caret and che
       await code.click();
       await expect(editor).toContainText(edited);
       await expect(caret).toBeVisible();
-      await expect(terminal).toHaveValue(terminalId);
+      await expect(terminal).toBeVisible();
       await expect(workspace.locator(".xterm-helper-textarea")).toHaveCount(1);
       await expect(workspace.locator(".xterm-helper-textarea")).not.toBeFocused();
-      await expect(page.locator("form.composer, .transcript")).toHaveCount(0);
+      const dock = page.locator(".ide-thread-pane[hidden][inert]");
+      await expect(dock.locator("form.composer")).toHaveCount(1);
+      await expect(dock.locator(".transcript")).toHaveCount(1);
       await chat.click();
       await expect(message).toHaveValue(draft);
       await expect(stop).toBeVisible();
@@ -117,10 +128,12 @@ test("50 Chat and Code round trips retain one running turn, draft, caret and che
     await expect(message).toHaveValue(draft);
     await code.click();
     await expect(caret).toBeVisible();
-    await expect(terminal).toHaveValue(terminalId);
-    await expect(terminal.locator("option")).toHaveCount(1);
-    await expect(terminal.locator("option")).not.toContainText("Exited");
+    await expect(terminal).toBeVisible();
+    await expect(terminals.getByRole("tab")).toHaveCount(1);
+    await expect(terminal).not.toContainText("Exited");
     await expect.poll(() => openSockets).toBe(1);
+    // Reattaching to another terminal would change the socket path even if its title matched.
+    expect(terminalPaths.size).toBe(1);
     await cdp.detach();
   } finally {
     await service.stop();
