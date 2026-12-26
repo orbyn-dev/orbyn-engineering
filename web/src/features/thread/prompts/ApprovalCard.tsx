@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { Approval, JsonValue } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
+import { beginStopRun, useRunStopStatus } from "../../../product/runs/stopRunRegistry";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
@@ -40,6 +41,8 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const pending = useApprovalQueue();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const stopStatus = useRunStopStatus(approval.state === "pending" ? approval.run_id : null);
+  const [stopFailure, setStopFailure] = useState<{ runId: string; message: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const timestampFormat = useUi((state) => state.timestampFormat);
   const putReceipt = useWorkspace((state) => state.putReceipt);
@@ -60,6 +63,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const decide = async (allow: boolean, remember: boolean) => {
     if (connection || busy || approval.state !== "pending") return;
     setBusy(true);
+    setStopFailure(null);
     setError(null);
     try {
       putReceipt(await api.decideApproval(approval.id, allow, remember));
@@ -84,11 +88,23 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
     }
   };
 
-  const cancelRun = () => {
-    void api.cancelRun(approval.run_id).catch((failure: unknown) => setError(toFailure(failure).message));
+  const cancelRun = async () => {
+    const runId = approval.run_id;
+    const ticket = beginStopRun(runId);
+    if (!ticket) return;
+    setStopFailure(null);
+    try {
+      await api.cancelRun(runId);
+      ticket.complete();
+    } catch (failure) {
+      if (ticket.fail()) setStopFailure({ runId, message: toFailure(failure).message });
+    }
   };
 
   const decided = approval.state === "pending" ? null : outcome[approval.state];
+  const stopError = !decided && stopStatus === "idle" && stopFailure?.runId === approval.run_id
+    ? stopFailure.message
+    : null;
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
   const securityWarning = securityWarningOf(approval.detail);
@@ -181,8 +197,8 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
             type="button"
             className="approval-cancel"
             title="Stop the entire run"
-            disabled={busy || !!connection}
-            onClick={cancelRun}
+            disabled={busy || !!connection || stopStatus !== "idle"}
+            onClick={() => void cancelRun()}
           >
             Stop run
           </button>
@@ -220,6 +236,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <p>Applies in every project.</p>
         </ConfirmDialog>
       ) : null}
+      {stopError ? <p className="field-error" role="alert">{stopError}</p> : null}
       {error ? (
         <p className="field-error" role="alert">
           {error}
