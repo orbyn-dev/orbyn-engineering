@@ -259,7 +259,7 @@ impl LiveTalkerController {
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
         let _lifecycle_guard = self.lifecycle.lock().await;
-        let _ = self.stop_unlocked(&tts).await;
+        let _ = self.stop_unlocked(&tts, None).await;
 
         if let Some(ref source) = mic_input {
             config.hardware_aec = source.has_hardware_aec();
@@ -349,16 +349,34 @@ impl LiveTalkerController {
 
     /// Cleanly stops the active Live Talker session, mic capture, 24 kHz playback, and TTS.
     pub async fn stop(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
-        let _lifecycle_guard = self.lifecycle.lock().await;
-        self.stop_unlocked(tts).await
+        self.stop_matching(tts, None).await
     }
 
-    async fn stop_unlocked(&self, tts: &Arc<dyn TtsEngine>) -> LiveTalkerStopResponse {
+    pub(super) async fn stop_matching(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+    ) -> LiveTalkerStopResponse {
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        self.stop_unlocked(tts, expected).await
+    }
+
+    async fn stop_unlocked(
+        &self,
+        tts: &Arc<dyn TtsEngine>,
+        expected: Option<&str>,
+    ) -> LiveTalkerStopResponse {
         let (stopped, session_id, backend, output_sink, capture, driver_task) = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if expected.is_some() && guard.session_id.as_deref() != expected {
+                return LiveTalkerStopResponse {
+                    stopped: false,
+                    session_id: None,
+                };
+            }
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
             guard.transcripts = Default::default();

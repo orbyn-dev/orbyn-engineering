@@ -338,6 +338,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/voice/live/mute"),
     ("POST", "/api/voice/live/start"),
     ("POST", "/api/voice/live/stop"),
+    ("POST", "/api/voice/live/stop-session"),
     ("POST", "/api/voice/live/transcript"),
     ("POST", "/api/voice/live/tts-pause"),
     ("POST", "/api/voice/live/tts-resume"),

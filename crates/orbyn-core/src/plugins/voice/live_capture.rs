@@ -534,6 +534,15 @@ impl Core {
         self.voice.inner.live.stop(&self.voice.inner.tts).await
     }
 
+    /// Compare and stop under the same lifecycle lock used for session replacement.
+    pub async fn stop_live_talker_session(&self, expected: &str) -> LiveTalkerStopResponse {
+        self.voice
+            .inner
+            .live
+            .stop_matching(&self.voice.inner.tts, Some(expected))
+            .await
+    }
+
     /// Subscribes to structured [`LiveTalkerEvent`] updates for the active Live Talker session.
     pub fn subscribe_live_talker(&self) -> broadcast::Receiver<LiveTalkerEvent> {
         self.voice.subscribe_live()

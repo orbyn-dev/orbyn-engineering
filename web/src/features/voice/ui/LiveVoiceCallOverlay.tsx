@@ -57,6 +57,7 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const active = useLiveVoiceCallStore((s) => s.active);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
   const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
+  const unresolved = useLiveVoiceCallStore(s => s.chiefChat && s.sessionId && !s.threadId ? s.error : null);
   const resume = useLiveVoiceCallStore(s => s.resumeChief);
   const missing = useLiveVoiceCallStore(s => s.missingChief);
   const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
@@ -83,6 +84,10 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
     };
   }, [visible, crew]);
 
+  if (unresolved) return <section className="lvo-overlay" aria-label="Call status unknown">
+    <p role="alert" className="lvo-caption lvo-caption-error">{unresolved}</p>
+    <button type="button" className="lvo-btn" onClick={() => void useLiveVoiceCallStore.getState().stopCall()}>End call</button>
+  </section>;
   if (resume && threadId) return (
     <section className="lvo-overlay" role="region" aria-label="Call paused">
       <strong>Call paused</strong>
@@ -139,6 +144,7 @@ function LiveVoiceCallOverlayBody({
   const status = useLiveVoiceCallStore((s) => s.status);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
   const chiefChat = useLiveVoiceCallStore(s => s.chiefChat);
+  const chiefTools = useLiveVoiceCallStore(s => s.chiefTools);
   const chiefModel = useLiveVoiceCallStore(s => s.chiefModel);
   const provider = useLiveVoiceCallStore((s) => s.provider);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
@@ -271,7 +277,7 @@ function LiveVoiceCallOverlayBody({
             </span>
           </div>
           {chiefChat && <div className="lvo-title-row">
-            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat</span>}
+            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat{!chiefTools && " · Conversation only"}</span>}
             <button type="button" className="lvo-btn" onClick={() => {
               runHandlers("modelPicker.toggle");
             }}>Change model in chat</button>

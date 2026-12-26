@@ -432,6 +432,10 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const interrupted = await api.voiceLiveInterrupt();
     expect(interrupted).toEqual({ ok: true });
 
+    expect(await api.voiceLiveStopSession("wrong")).toEqual({ stopped: false, session_id: null });
+    expect((await api.voiceLiveStatus()).active).toBe(true);
+    expect((await api.voiceLiveStopSession(started.session_id!)).stopped).toBe(true);
+    await api.voiceLiveStart();
     const stopped = await api.voiceLiveStop();
     expect(stopped.stopped).toBe(true);
   });

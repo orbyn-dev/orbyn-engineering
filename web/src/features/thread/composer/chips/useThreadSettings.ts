@@ -28,7 +28,7 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
   };
   const pickModel = async (next: { engine: string; model: string | null }) => {
     setError(null);
-    let release: ((model: string | null) => Promise<void>) | undefined;
+    let release: ((saved: boolean) => Promise<void>) | undefined;
     let finish: ((saved: boolean) => void) | undefined;
     try {
       finish = beginModelWrite(thread.id);
@@ -40,11 +40,11 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
           : await api.switchEngine(thread.id, next.engine, next.model);
       putThread(updated);
       finish(true);
-      await release(updated.engine === "orbyn-harness" ? updated.model : null);
+      await release(updated.engine === "orbyn-harness");
       if (thread.lifecycle?.relation !== "side_chat") setPrefs({ lastModel: { ...next, effort: updated.effort ?? null } });
     } catch (failure) {
       finish?.(false);
-      await release?.(null);
+      await release?.(false);
       setError(`Couldn't change the model. ${toFailure(failure).message}`);
     }
   };

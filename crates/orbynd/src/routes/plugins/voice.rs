@@ -161,6 +161,17 @@ pub(super) async fn voice_live_stop(State(state): State<AppState>) -> ApiResult<
     Ok(Json(state.core.stop_live_talker().await))
 }
 
+pub(super) async fn voice_live_stop_session(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> ApiResult<impl IntoResponse> {
+    let expected = body["expected_session_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| CoreError::Invalid("Expected a live session ID.".into()))?;
+    Ok(Json(state.core.stop_live_talker_session(expected).await))
+}
+
 pub(super) async fn voice_catalog(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.voice_catalog()))
 }
@@ -418,7 +429,24 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     assert_eq!(started_json["provider"], "local_hybrid");
     assert_eq!(started_json["screen_frames_enabled"], false);
 
-    let stopped = voice_live_stop(State(state)).await.into_response();
+    let missing = voice_live_stop_session(State(state.clone()), Json(serde_json::json!({})))
+        .await
+        .into_response();
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    let stale = voice_live_stop_session(
+        State(state.clone()),
+        Json(serde_json::json!({"expected_session_id": "old"})),
+    )
+    .await
+    .into_response();
+    assert_eq!(stale.status(), StatusCode::OK);
+    assert!(core.live_talker_status().unwrap().active);
+    let stopped = voice_live_stop_session(
+        State(state),
+        Json(serde_json::json!({"expected_session_id": started_json["session_id"]})),
+    )
+    .await
+    .into_response();
     assert_eq!(stopped.status(), StatusCode::OK);
     let stopped_json: Value = serde_json::from_slice(
         &axum::body::to_bytes(stopped.into_body(), 4096)

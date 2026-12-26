@@ -458,6 +458,10 @@ export const voiceEndpoints = {
   voiceStopTts: (body?: { muted?: boolean }) =>
     request<{ stopped: boolean; muted?: boolean }>("POST", "/api/voice/tts/stop", body ?? {}),
 
+  /** Resolve the managed model before opening the microphone. */
+  voiceChiefModel: (threadId: string) =>
+    request<unknown>("GET", "/api/voice/live/chief-model?thread_id=" + encodeURIComponent(threadId)),
+
   /** Reads full-duplex Live Talker status (never returns API keys). */
   voiceLiveStatus: (signal?: AbortSignal) =>
     request<LiveTalkerStatus>("GET", "/api/voice/live/status", undefined, signal),
@@ -469,6 +473,10 @@ export const voiceEndpoints = {
   /** Stops an active full-duplex Live Talker session. */
   voiceLiveStop: () =>
     request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop", {}),
+
+  /** Separate path so an older service cannot silently ignore the session fence. */
+  voiceLiveStopSession: (expected_session_id: string) =>
+    request<LiveTalkerStopResponse>("POST", "/api/voice/live/stop-session", { expected_session_id }, AbortSignal.timeout(5000)),
 
   /** Atomically mutes or unmutes microphone capture for an active Live Talker session. */
   voiceLiveMute: (body: LiveTalkerMuteRequest) =>
