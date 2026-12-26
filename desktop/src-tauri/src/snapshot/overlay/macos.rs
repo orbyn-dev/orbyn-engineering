@@ -4,6 +4,8 @@
 
 #![cfg(target_os = "macos")]
 
+mod precision;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -205,16 +207,12 @@ define_class!(
             self.update_hover(end);
             let chosen = shared.hovered.borrow().clone();
             if let Some(w) = chosen {
-                finish_session(
-                    shared,
-                    SelectionOutcome::Window {
-                        window_id: w.window_id,
-                        app_id: w.app_id,
-                        app_name: w.app_name,
-                        title: w.title,
-                        rect: w.bounds,
-                    },
-                );
+                let frame = self.ivars().screen_frame;
+                let cursor = appkit_point_to_cg(Point::new(frame.x + end.x, frame.y + end.y), shared.primary_height);
+                let live = precision::inventory(shared);
+                let still_selected = pick_hovered_window(cursor, &live, shared.self_pid, &shared.excluded_apps)
+                    .is_some_and(|now| now.layer == w.layer && w.matches_live(now.window_id, now.owner_pid, &now.app_id, now.bounds));
+                finish_session(shared, if still_selected { SelectionOutcome::Window(w) } else { SelectionOutcome::Cancelled });
             } else {
                 self.setNeedsDisplay(true);
             }
@@ -359,7 +357,10 @@ fn finish_session(shared: &Rc<SessionShared>, outcome: SelectionOutcome) {
     let Some(tx) = shared.sender.borrow_mut().take() else {
         return;
     };
-    let restore_prev = matches!(outcome, SelectionOutcome::Cancelled);
+    let restore_prev = matches!(
+        outcome,
+        SelectionOutcome::Cancelled | SelectionOutcome::Excluded { .. }
+    );
     // Keep `_entry` alive on stack until after `finish_session` returns so calling views stay valid.
     let _entry = LIVE_OVERLAYS.with(|m| m.borrow_mut().remove(&shared.session_id));
     if let Some(ref entry) = _entry {

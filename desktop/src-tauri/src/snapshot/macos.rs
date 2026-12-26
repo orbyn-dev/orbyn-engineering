@@ -209,22 +209,11 @@ impl MacCapturer {
             return Err(Failure::Cancelled);
         }
         match outcome {
+            SelectionOutcome::Excluded { app_name } => Err(Failure::Excluded { app_name }),
             SelectionOutcome::Cancelled => Err(Failure::Cancelled),
-            SelectionOutcome::Window {
-                window_id,
-                app_id,
-                app_name,
-                title,
-                rect,
-            } => self.capture_selected_window(
-                window_id,
-                own_pid,
-                app_id,
-                app_name,
-                title,
-                rect,
-                is_excluded,
-            ),
+            SelectionOutcome::Window(window) => {
+                self.capture_selected_window(window, own_pid, is_excluded)
+            }
             SelectionOutcome::Region {
                 display_x,
                 display_y,
@@ -240,17 +229,13 @@ impl MacCapturer {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn capture_selected_window(
         &self,
-        window_id: u32,
+        selected: overlay::WindowCandidate,
         own_pid: i32,
-        fallback_app_id: String,
-        fallback_app_name: String,
-        fallback_title: String,
-        selected_rect: Rect,
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
+        let window_id = selected.window_id;
         let content = SCShareableContent::get()
             .map_err(|e| fail_sc("SCShareableContent::get", &e.to_string()))?;
         let Some(live) = content
@@ -262,24 +247,27 @@ impl MacCapturer {
             return Err(Failure::NoWindow);
         };
 
-        let application = live.owning_application();
-        let app_id = application
-            .as_ref()
-            .map(|a| a.bundle_identifier())
-            .filter(|id| !id.is_empty())
-            .unwrap_or(fallback_app_id);
-        let app_name = application
-            .as_ref()
-            .map(|a| a.application_name())
-            .filter(|n| !n.is_empty())
-            .or_else(|| (!fallback_app_name.is_empty()).then_some(fallback_app_name))
-            .unwrap_or_else(|| "Window".to_owned());
-        let window_title = live.title().unwrap_or(fallback_title);
-        if application
-            .as_ref()
-            .is_some_and(|a| a.process_id() == own_pid)
-            || is_excluded(&app_id, &app_name)
+        let application = live.owning_application().ok_or(Failure::NoWindow)?;
+        let app_id = application.bundle_identifier();
+        let frame = live.frame();
+        let bounds = Rect::new(
+            frame.origin.x,
+            frame.origin.y,
+            frame.size.width,
+            frame.size.height,
+        );
+        if !live.is_on_screen()
+            || live.window_layer() != selected.layer
+            || !selected.matches_live(window_id, application.process_id(), &app_id, bounds)
         {
+            return Err(Failure::NoWindow);
+        }
+        let mut app_name = application.application_name();
+        if app_name.is_empty() {
+            app_name = selected.app_name;
+        }
+        let window_title = live.title().unwrap_or(selected.title);
+        if application.process_id() == own_pid || is_excluded(&app_id, &app_name) {
             return Err(Failure::Excluded { app_name });
         }
 
@@ -287,18 +275,7 @@ impl MacCapturer {
             .with_window(&live)
             .build()
             .map_err(|e| fail_sc("SCContentFilter::with_window", &e.to_string()))?;
-        let frame = live.frame();
-        let fw = if frame.size.width >= 1.0 {
-            frame.size.width
-        } else {
-            selected_rect.width
-        };
-        let fh = if frame.size.height >= 1.0 {
-            frame.size.height
-        } else {
-            selected_rect.height
-        };
-        let (width, height) = resolve_filter_backing_size(&filter, fw, fh, 1.0).ok_or_else(|| {
+        let (width, height) = resolve_filter_backing_size(&filter, bounds.width, bounds.height, 1.0).ok_or_else(|| {
             tracing::warn!(target: "snapshot::macos", window_id, "Selected window has empty bounds");
             Failure::NoWindow
         })?;
@@ -312,13 +289,11 @@ impl MacCapturer {
         let (png, actual_w, actual_h) = encode_cgimage_png(&image)?;
 
         let accessible_text = if self.include_accessibility && !self.stop.load(Ordering::SeqCst) {
-            application.as_ref().and_then(|app| {
-                let id = super::accessible::WindowIdentity {
-                    number: Some(i64::from(window_id)),
-                    title: window_title.clone(),
-                };
-                super::ax::read_window_text(app.process_id(), &id, &self.stop)
-            })
+            let id = super::accessible::WindowIdentity {
+                number: Some(i64::from(window_id)),
+                title: window_title.clone(),
+            };
+            super::ax::read_window_text(application.process_id(), &id, &self.stop)
         } else {
             None
         };
