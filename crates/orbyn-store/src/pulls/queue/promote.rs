@@ -36,8 +36,8 @@ impl Store {
             if message.held {
                 return Ok(None);
             }
-            if let Some(mode) = expected {
-                runtime.check(tx, thread_id, serde_json::from_str(&mode)?)?;
+            if let Some(mode) = expected.as_deref() {
+                runtime.check(tx, thread_id, serde_json::from_str(mode)?)?;
             }
             let run = admit_in(
                 tx,
@@ -53,6 +53,9 @@ impl Store {
                 enqueue::LINK_RUN,
                 params![run.id, message.id, crew_note],
             )?;
+            if let Some(mode) = expected {
+                tx.execute("UPDATE runs SET expected_mode = ?2 WHERE id = ?1", [&run.id, &mode])?;
+            }
             tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
             apply_selection(
                 tx,

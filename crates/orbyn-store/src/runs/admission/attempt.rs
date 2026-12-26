@@ -21,6 +21,23 @@ pub struct ChannelMode {
     pub live: Option<CrewThreadMode>,
 }
 
+impl Store {
+    /// The writer that admits or promotes the message fixes its audience for the entire turn.
+    pub fn active_run_mode(&self, thread: &str) -> Result<Option<CrewThreadMode>> {
+        let raw: Option<String> = self
+            .reader()
+            .query_row(
+                "SELECT expected_mode FROM runs WHERE thread_id = ?1
+             AND state IN ('admitted','starting','running','awaiting_approval')",
+                [thread],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
+    }
+}
+
 impl ChannelMode {
     pub(crate) fn check(
         &self,
@@ -166,7 +183,16 @@ mod tests {
         ));
         assert_eq!(f.store.list_queue(&f.thread).unwrap(), [message]);
         set(CrewThreadMode::Solo);
-        assert!(f.store.admit_next(&f.thread, "user").unwrap().is_some());
+        let (run, _) = f.store.admit_next(&f.thread, "user").unwrap().unwrap();
+        set(CrewThreadMode::Team);
+        assert_eq!(
+            f.store.active_run_mode(&f.thread).unwrap(),
+            Some(CrewThreadMode::Solo)
+        );
+        f.store
+            .finish_run(&run.id, orbyn_contracts::RunState::Failed, Some("done"))
+            .unwrap();
+        assert_eq!(f.store.active_run_mode(&f.thread).unwrap(), None);
     }
 
     #[test]

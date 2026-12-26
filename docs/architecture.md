@@ -139,7 +139,9 @@ admitted -> starting -> running <-> awaiting_approval
   Admission checks the recorded thread mode against this choice, including when
   a queued message starts. A mismatch returns `409` or leaves the message queued.
   With Crew disabled, Solo can proceed without a recorded mode. A recorded Team
-  choice still blocks it.
+  choice still blocks it. The admission transaction records the reviewed mode on
+  the active run. Its coordinator context and Crew tools use that mode until the
+  run ends, even when the channel changes for the next message.
 - `interrupted` is assigned only by startup recovery, for runs a dead process
   owned. Recovery also moves pending approvals to `expired`.
 - A stop is saved before anything is signalled. Stop acceptance and terminal commit
