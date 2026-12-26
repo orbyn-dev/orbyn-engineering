@@ -274,11 +274,11 @@ async fn the_listed_key_finds_the_history() {
 #[tokio::test]
 async fn earning_full_promotes_on_tenth_clean_merge_and_demotes_on_escape_revert_or_comment() {
     let mut r = rig().await;
-    // 0 merges: no row yet, shown as Earning with 0 clean merges if stored, or once merges start.
+    let now = crate::util::unix_now(); // crew_escape_mark uses the real clock.
     for n in 1..=9 {
-        let task = r.merge_recorded(&["src/earn"], NOW - (20 - n) * DAY).await;
+        let task = r.merge_recorded(&["src/earn"], now - (20 - n) * DAY).await;
         assert!(r.mode("src/earn").is_none(), "merge {n} keeps Earning");
-        let row = r.row("src/earn", NOW);
+        let row = r.row("src/earn", now);
         assert_eq!(row.state, wire::AutopilotAreaState::Earning);
         assert_eq!(row.now, wire::AutopilotMode::On);
         assert_eq!(
@@ -293,12 +293,12 @@ async fn earning_full_promotes_on_tenth_clean_merge_and_demotes_on_escape_revert
         assert!(events(&r.w, &task, "area_promoted").is_empty());
     }
     // 10th clean merge auto-promotes On -> Full.
-    let tenth = r.merge_recorded(&["src/earn"], NOW - 10 * DAY).await;
+    let tenth = r.merge_recorded(&["src/earn"], now - 10 * DAY).await;
     let mode = r.mode("src/earn").expect("promoted at 10th clean merge");
     assert_eq!(mode.state, "follows");
     assert_eq!(r.kinds("src/earn"), ["promoted"]);
     assert_eq!(events(&r.w, &tenth, "area_promoted").len(), 1);
-    let row = r.row("src/earn", NOW);
+    let row = r.row("src/earn", now);
     assert_eq!(row.state, wire::AutopilotAreaState::Follows);
     assert_eq!(row.now, wire::AutopilotMode::Full);
     assert_eq!(row.promotion, None);
@@ -327,24 +327,24 @@ async fn earning_full_promotes_on_tenth_clean_merge_and_demotes_on_escape_revert
     );
     assert_eq!(hist.events[0].record.escapes, Some(1));
 
-    // Re-earning Full after demotion takes 10 clean merges after recovery_since.
+    // The confirming escape must age out of the inclusive 30-day window.
+    let recovery = mode.recovery_since.unwrap() + 30 * DAY;
     for d in 1..=9 {
-        r.merge_recorded(&["src/earn"], NOW + d * DAY).await;
+        r.merge_recorded(&["src/earn"], recovery + d * DAY).await;
         assert_eq!(r.mode("src/earn").unwrap().state, "demoted");
     }
-    r.merge_recorded(&["src/earn"], NOW + 10 * DAY).await;
+    r.merge_recorded(&["src/earn"], recovery + 10 * DAY).await;
     assert_eq!(r.mode("src/earn").unwrap().state, "follows");
     assert_eq!(r.kinds("src/earn"), ["promoted", "demoted", "restored"]);
 
-    // Requested change ("commented") also demotes Full -> On via area_breaker_after_comment.
-    let commented = r.merge_recorded(&["src/earn"], NOW + 11 * DAY).await;
+    let commented = r.merge_recorded(&["src/earn"], recovery + 11 * DAY).await;
     r.w.core
         .store
         .set_merge_review(&commented, "commented", Some("please fix"))
         .unwrap();
     let rec = r.w.core.store.crew_merge(&commented).unwrap().unwrap();
     r.w.core
-        .area_breaker_after_comment(&rec, NOW + 11 * DAY)
+        .area_breaker_after_comment(&rec, recovery + 11 * DAY)
         .unwrap();
     assert_eq!(r.mode("src/earn").unwrap().state, "demoted");
     let hist =

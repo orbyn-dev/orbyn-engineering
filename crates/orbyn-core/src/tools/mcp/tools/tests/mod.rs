@@ -190,9 +190,8 @@ pub(in crate::tools::mcp::tools) trait McpTestWorld {
     /// envelope, the token's binding and the budget timer around the dispatch entry.
     async fn rpc(&self, method: &str, params: Value) -> Value {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        self.core()
-            .mcp
-            .handle(self.token(), &message)
+        // Keep the transport future off the test thread's stack across nested device calls.
+        Box::pin(self.core().mcp.handle(self.token(), &message))
             .await
             .unwrap()
             .unwrap()
