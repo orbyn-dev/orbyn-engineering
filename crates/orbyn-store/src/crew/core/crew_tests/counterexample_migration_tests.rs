@@ -137,6 +137,7 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
 fn rewind_to_131(conn: &rusqlite::Connection) {
     conn.execute_batch(
         "ALTER TABLE attachments DROP COLUMN admitted;
+         DROP TABLE send_attempts;
          DELETE FROM schema_migrations WHERE version >= 132;",
     )
     .unwrap();
