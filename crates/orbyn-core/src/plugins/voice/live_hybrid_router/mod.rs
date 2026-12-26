@@ -5,6 +5,8 @@
 mod arbitration_tests;
 mod chunker;
 #[cfg(test)]
+mod playback_tests;
+#[cfg(test)]
 mod tests;
 mod tts_drain;
 
@@ -87,6 +89,8 @@ struct CancelState {
 pub(super) struct LocalHybridCancel {
     generation: AtomicU64,
     state: Mutex<CancelState>,
+    // Serialize speech submission and stop across all routers sharing this controller.
+    playback: Mutex<()>,
 }
 
 impl LocalHybridCancel {
@@ -98,20 +102,29 @@ impl LocalHybridCancel {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub(super) fn playback_guard(&self) -> MutexGuard<'_, ()> {
+        self.playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn is_stale(&self, gen_id: u64, tok: &CancellationToken) -> bool {
         tok.is_cancelled() || self.generation.load(Ordering::Acquire) != gen_id
     }
 
     fn swap_active(&self, next: Option<CancellationToken>) -> (u64, bool) {
-        let g = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let clear_prior = next.is_none();
-        let prev = {
+        let (g, prev) = {
             let mut st = self.lock();
+            let g = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
             st.routing_thread = None;
             if clear_prior {
                 st.last_voice_turn = None;
             }
-            std::mem::replace(&mut st.active, next.map(|t| (t, None)))
+            (
+                g,
+                std::mem::replace(&mut st.active, next.map(|t| (t, None))),
+            )
         };
         let had = prev.is_some_and(|(t, a)| {
             t.cancel();
@@ -247,6 +260,7 @@ impl LocalHybridRouter {
     }
 
     pub(super) fn cancel_active_turn(&self) {
+        let _playback = self.cancel.playback_guard();
         if self.cancel.cancel_active_turn() || self.tts.is_speaking() {
             let _ = self.tts.stop();
         }
@@ -264,10 +278,12 @@ impl LocalHybridRouter {
             return;
         }
         let tok = CancellationToken::new();
+        let playback = self.cancel.playback_guard();
         let (gen_id, had_prev) = self.cancel.swap_active(Some(tok.clone()));
         if had_prev || self.tts.is_speaking() {
             let _ = self.tts.stop();
         }
+        drop(playback);
         let (router, spoken) = (self.clone(), trimmed.to_owned());
         let handle = tokio::spawn(async move {
             router
@@ -483,8 +499,7 @@ impl LocalHybridRouter {
             return;
         }
 
-        let (tts_tx, tts_rx) = mpsc::channel::<String>(TTS_QUEUE_CAPACITY);
-        tokio::spawn(self.clone().drain_tts(tts_rx, opts, gen_id, tok.clone()));
+        let tts_tx = self.spawn_tts_drain(opts, gen_id, tok.clone());
 
         let drain_ctx = TurnDrainCtx {
             core: &core,
