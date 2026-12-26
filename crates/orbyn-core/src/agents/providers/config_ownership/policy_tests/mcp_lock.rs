@@ -14,7 +14,7 @@ model = "gpt-6-astra"
 approval_policy = "on-request"
 
 [mcp_servers.filesystem]
-command = "npx"
+command = "mcp-fixture-cli"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
 env = { API_KEY = "secret-mcp-env" }
 
@@ -198,11 +198,11 @@ model = "gpt-6-astra"
 broken = "secret-mcp-arg"
 
 [mcp_servers.both]
-command = "npx"
+command = "mcp-fixture-cli"
 url = "https://secret-url.example/mcp"
 
 [mcp_servers.ok]
-command = "npx"
+command = "mcp-fixture-cli"
 "#;
     std::fs::write(&path, mixed).unwrap();
     let plan = codex_plan(&dir, false, false, false);
