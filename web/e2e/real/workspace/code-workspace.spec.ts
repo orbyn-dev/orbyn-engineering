@@ -111,7 +111,7 @@ test("Code edits, searches, shows Git changes in DiffPatch and runs a PTY withou
     await expect(diffPane.locator(".d2 .l.add")).toContainText("const orbit = 42;");
     await code.getByRole("button", { name: "Close diff" }).click();
 
-    await code.getByRole("button", { name: "Terminal", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle Terminal", exact: true }).click();
     await code.getByRole("button", { name: "Start terminal" }).click();
     const terminal = code.locator(".xterm-helper-textarea");
     await expect(terminal).toHaveCount(1);
@@ -236,7 +236,7 @@ test("Plain browser without desktop shell shows honest read-only Code workspace 
         "Viewing in browser — editing, Git staging, and terminals require the Orbyn desktop app.",
       ),
     ).toBeVisible();
-    await expect(code.locator(".code-status").getByRole("button", { name: "Terminal" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Toggle Terminal", exact: true })).toBeDisabled();
 
     await readmeRow.click();
     const editor = code.getByRole("textbox", { name: "README.md" });

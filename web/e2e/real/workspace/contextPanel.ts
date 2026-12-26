@@ -48,11 +48,18 @@ export async function openExplorer(page: Page, projectPath: string) {
   const modes = page.getByRole("group", { name: "Workspace mode" });
   const code = page.getByRole("region", { name: "Code workspace" });
   if (!(await code.isVisible())) await modes.getByRole("button", { name: "Code", exact: true }).click();
-  const current = code.locator(".code-title button[title]").first();
+  const current = page.locator('.code-checkout-pill[aria-haspopup="dialog"]');
   const recent = page.getByRole("button").filter({ has: page.getByText(projectPath, { exact: true }) });
   await expect(current.or(recent).first()).toBeVisible({ timeout: 30_000 });
-  if (await current.isVisible() && await current.getAttribute("title") !== projectPath) await current.click();
-  if (!(await current.isVisible()) || await current.getAttribute("title") !== projectPath) await recent.click();
+  if (await current.isVisible()) {
+    if (await current.getAttribute("title") !== projectPath) {
+      await current.click();
+      await page.getByRole("dialog", { name: "Switch folder or checkout" }).getByRole("button", { name: /Switch folder/ }).click();
+      await recent.click();
+    }
+  } else {
+    await recent.click();
+  }
   await expect(current).toHaveAttribute("title", projectPath);
   const toggle = code.getByRole("button", { name: "Explorer", exact: true });
   await expect(toggle).toBeVisible();

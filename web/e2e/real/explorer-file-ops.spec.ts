@@ -45,7 +45,8 @@ async function sendMutate(page: Page, action: unknown, trigger: () => Promise<vo
 
 async function beginPathAction(page: Page, item: "New file" | "New folder" | "Rename or move"): Promise<Locator> {
   await treeOf(page).getByRole("button", { name: item, exact: true }).click();
-  const field = page.getByRole("dialog", { name: item, exact: true }).getByRole("textbox", { name: "Path from checkout root" });
+  const name = item === "Rename or move" ? /^Rename / : `${item} name`;
+  const field = treeOf(page).getByRole("textbox", { name, exact: true });
   await expect(field).toBeVisible();
   return field;
 }
@@ -157,8 +158,7 @@ test.describe("in the thread's own checkout", () => {
 
     expect(refused.status()).toBe(400);
     expect(await refused.json()).toMatchObject({ code: "invalid_input", message: "The destination already exists." });
-    const fieldBox = page.getByRole("dialog", { name: "Rename or move" });
-    await expect(fieldBox.getByRole("alert")).toHaveText("The destination already exists.");
+    await expect(tree.getByRole("alert")).toHaveText("The destination already exists.");
     await expect(occupied).toBeVisible();
     await expect(occupied).toHaveAttribute("aria-invalid", "true");
     expect(existsSync(projectPath("guide.md"))).toBe(true);
@@ -385,11 +385,11 @@ test.describe("on a multi-repository thread", () => {
     return sendMutate(page, action, trigger, repoId ? secondRoot : firstRoot, multiKey);
   }
 
-  async function selectCheckout(page: Page, root: Checkout) {
-    await page.getByRole("button", { name: "Checkout", exact: true }).click();
-    const option = page.getByRole("listbox", { name: "Checkout" }).getByRole("option")
-      .filter({ has: page.getByText(root.branch ?? root.path, { exact: true }) });
-    await option.click();
+  async function selectCheckout(page: Page, repository: string, root: Checkout) {
+    await page.locator(".code-checkout-pill").click();
+    const picker = page.getByRole("dialog", { name: "Switch folder or checkout" });
+    await expect(picker.getByRole("button", { name: repository, exact: true })).toHaveAttribute("data-selected", "true");
+    await picker.getByRole("button").filter({ has: page.getByText(root.branch ?? root.path, { exact: true }) }).click();
     await expect(page.locator(".code-status")).toContainText(root.branch!);
   }
 
@@ -398,9 +398,7 @@ test.describe("on a multi-repository thread", () => {
     await desktopPerson(page, multiKey);
     await page.goto(`${multi.page}#/threads/${threadOf}`);
     const tree = await openExplorer(page, multi.repo);
-    const repoChip = page.getByRole("button", { name: "Repository", exact: true });
-    await expect(repoChip).toHaveText(primaryName);
-    await selectCheckout(page, firstRoot);
+    await selectCheckout(page, primaryName, firstRoot);
     await expect(entry(tree, "notes.txt")).toBeVisible();
 
     // Primary repository: create, rename, and delete send repo-relative paths with no repo_id.
@@ -442,10 +440,9 @@ test.describe("on a multi-repository thread", () => {
     expect(existsSync(join(primaryWorktree, "primary-created.txt"))).toBe(false);
 
     // Switch to the secondary repository: create, rename, and delete send ?repo_id=secondRepoId and repo-relative paths.
-    await repoChip.click();
-    await page.getByRole("listbox", { name: "Repository" }).getByRole("option", { name: secondName, exact: true }).click();
-    await expect(repoChip).toHaveText(secondName);
-    await selectCheckout(page, secondRoot);
+    await page.locator(".code-checkout-pill").click();
+    await page.getByRole("dialog", { name: "Switch folder or checkout" }).getByRole("button", { name: secondName, exact: true }).click();
+    await selectCheckout(page, secondName, secondRoot);
     await expect(entry(tree, "notes.txt")).toBeVisible();
 
     const secondField = await beginPathAction(page, "New file");
