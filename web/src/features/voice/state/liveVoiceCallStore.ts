@@ -1,3 +1,4 @@
+import { acceptsHandoff, handoffPlayback } from "./chiefHandoff";
 import { expectsChiefChat, requireChiefChat, MissingChiefChat, readChiefBinding } from "./chiefChat";
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
@@ -122,6 +123,7 @@ export interface LiveVoiceCallState extends VoicePickerState {
   userCaption: string;
   assistantCaption: string;
   turnNotice: LiveCallTurnNotice | null;
+  handoff: Extract<LiveTalkerStreamEvent, { type: "chief_handoff" }> | null;
   error: string | null;
   pickerOpen: boolean;
   refreshLiveStatus(expectedProvider?: LiveTalkerProvider): Promise<LiveTalkerStatus | null>;
@@ -139,7 +141,7 @@ export interface LiveVoiceCallState extends VoicePickerState {
 }
 
 const baseState = (stored: StoredLiveVoicePrefs) => ({
-  chiefChat: false, changingModel: false, missingChief: false, chiefModel: null as string | null, resumeChief: false,
+  handoff: null, chiefChat: false, changingModel: false, missingChief: false, chiefModel: null as string | null, resumeChief: false,
   active: false, status: "idle" as LiveCallStatus, sessionId: null as string | null, threadId: null as string | null,
   provider: "local_hybrid" as LiveTalkerProvider, providerExplicit: false, keyConfigured: false,
   liveStatusLoaded: false, liveStatusError: null as string | null, micMuted: false, startedAt: null as number | null,
@@ -156,7 +158,7 @@ function resetEndedCall(
   void stopDesktopCaptureSafe();
   useLiveVoiceUiStore.getState().clearSession();
   clearLegacyVoiceArtifacts();
-  set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
+  set({ handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
 }
 
 function applyLiveStreamEvent(
@@ -164,7 +166,9 @@ function applyLiveStreamEvent(
   set: (partial: Partial<LiveVoiceCallState> | ((s: LiveVoiceCallState) => Partial<LiveVoiceCallState> | LiveVoiceCallState)) => void,
   get: () => LiveVoiceCallState,
 ): void {
-  if (event.type === "status") {
+  if (event.type === "chief_handoff") {
+    if (acceptsHandoff(get(), event)) set({ handoff: event });
+  } else if (event.type === "status") {
     const live = event.status;
     const cur = get();
     if (cur.chiefChat && live.active && (live.session_id !== cur.sessionId ||
@@ -183,7 +187,7 @@ function applyLiveStreamEvent(
       assistantCaption: !s.assistantCaption && live.last_announcement ? live.last_announcement : s.assistantCaption,
       status: live.error ? "error" : live.active && s.status === "connecting" ? "listening" : s.status,
       error: live.error ?? s.error,
-      ...(live.error ? { turnNotice: null } : {}),
+      ...(live.error ? { handoff: null, turnNotice: null } : {}),
     }));
   } else if (event.type === "speaking") {
     set((s) => (s.active && s.status !== "error" ? { status: "speaking", turnNotice: null } : s));
@@ -212,12 +216,13 @@ function applyLiveStreamEvent(
       return { turnNotice: notice, error: null, status: s.status === "error" ? "listening" : s.status };
     });
   } else if (event.type === "barged_in" || event.type === "stopped_by_voice") {
+    handoffPlayback.dispatchEvent(new Event("interrupt"));
     assistantCaptionFinal = true;
     set((s) => (s.active && s.status !== "error" ? { status: "listening", turnNotice: null } : s));
   } else if (event.type === "muted") {
     set((s) => (s.active ? { micMuted: event.muted, status: !event.muted && s.status === "idle" ? "listening" : s.status } : s));
   } else if (event.type === "error") {
-    set((s) => (s.active ? { status: "error", error: event.message.trim() || "Live voice session error.", turnNotice: null } : s));
+    set((s) => (s.active ? { status: "error", handoff: null, error: event.message.trim() || "Live voice session error.", turnNotice: null } : s));
   } else if (event.type === "closed") {
     if (get().status === "error") { teardownLiveStream(); void stopDesktopCaptureSafe(); set({ sessionId: null }); }
     else resetEndedCall(set);
@@ -239,7 +244,7 @@ function attachLiveStream(
       onError: (failure) => { if (seq === callSeq && !controller.signal.aborted) set((s) => (s.active ? { status: "error", error: errorText(failure), turnNotice: null } : s)); },
       onClose: () => {
         if (seq !== callSeq || controller.signal.aborted) return;
-        if (liveStreamAbort === controller) { liveStreamAbort = null; stopLiveStreamFn = null; }
+        if (liveStreamAbort === controller) { set({ handoff: null }); liveStreamAbort = null; stopLiveStreamFn = null; }
         void get().refreshLiveStatus().then((live) => {
           if (seq !== callSeq) return;
           const cur = get();
@@ -321,7 +326,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     let explicitProvider: LiveTalkerProvider | undefined = chiefChat ? "local_hybrid" : opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
-    set({ chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
+    set({ handoff: null, chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
@@ -452,7 +457,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
     clearLegacyVoiceArtifacts();
     const release = stopDesktopCaptureSafe(true);
-    set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
+    set({ handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
     await Promise.all([closeLegacy, release]);
   },
 

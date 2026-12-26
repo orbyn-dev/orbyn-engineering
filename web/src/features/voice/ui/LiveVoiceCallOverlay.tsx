@@ -1,3 +1,5 @@
+import { useChiefAnnouncements } from "./useChiefAnnouncements";
+import { ChiefHandoff } from "./ChiefHandoff";
 import { ChevronDown, Hand, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
 import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
@@ -152,6 +154,7 @@ function LiveVoiceCallOverlayBody({
   const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const toggleMute = useLiveVoiceCallStore((s) => s.toggleMute);
   const interrupt = useLiveVoiceCallStore((s) => s.interrupt);
+  const { speaking, stop: silence, enabled, available, toggle } = useChiefAnnouncements();
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const setPickerOpen = useLiveVoiceCallStore((s) => s.setPickerOpen);
 
@@ -188,6 +191,7 @@ function LiveVoiceCallOverlayBody({
         const now = Date.now();
         const withinDoubleEsc =
           lastInterruptEscAtRef.current !== null && now - lastInterruptEscAtRef.current <= DOUBLE_ESC_WINDOW_MS;
+        if (silence()) { lastInterruptEscAtRef.current = now; return; }
         if (canInterruptStatus(state.status, state.micMuted) && !withinDoubleEsc) {
           lastInterruptEscAtRef.current = now;
           void state.interrupt();
@@ -207,12 +211,12 @@ function LiveVoiceCallOverlayBody({
       lastInterruptEscAtRef.current = null;
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, []);
+  }, [silence]);
 
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
   const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
   const badge = statusCopy(status, micMuted);
-  const canInterrupt = canInterruptStatus(status, micMuted);
+  const canInterrupt = speaking || canInterruptStatus(status, micMuted);
   const waveActive = !micMuted && (status === "listening" || status === "waiting_for_more" || status === "speaking");
   const liveUserText = userCaption.trim() || streamPartial.trim() || streamFinal.trim();
   const liveAssistantText =
@@ -271,6 +275,10 @@ function LiveVoiceCallOverlayBody({
             <button type="button" className="lvo-btn" onClick={() => {
               runHandlers("modelPicker.toggle");
             }}>Change model in chat</button>
+            {available && <button type="button" className="lvo-btn" aria-pressed={enabled}
+              title="Announce blockers and completion on this device for this call" onClick={toggle}>
+              Spoken updates {enabled ? "on" : "off"}
+            </button>}
           </div>}
           <div className="lvo-captions" aria-live="polite">
             {error ? (
@@ -299,6 +307,7 @@ function LiveVoiceCallOverlayBody({
         </div>
       </div>
 
+      {chiefChat && status !== "error" && <ChiefHandoff />}
       <div className="lvo-controls">
         <button type="button" className="lvo-btn" aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={() => void toggleMute()}>
           {micMuted ? <MicOff size={14} aria-hidden /> : <Mic size={14} aria-hidden />}
@@ -307,7 +316,7 @@ function LiveVoiceCallOverlayBody({
         </button>
 
         {canInterrupt ? (
-          <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => void interrupt()}>
+          <button type="button" className="lvo-btn" aria-label="Interrupt assistant" onClick={() => { if (!silence()) void interrupt(); }}>
             <Hand size={14} aria-hidden />
             <span>Interrupt</span>
             <kbd className="lvo-kbd">Esc</kbd>

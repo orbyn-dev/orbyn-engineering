@@ -1,0 +1,77 @@
+import { handoffPlayback } from "../state/chiefHandoff";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLiveVoiceCallStore, type LiveVoiceCallState } from "../state/liveVoiceCallStore";
+import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
+
+type State = NonNullable<LiveVoiceCallState["handoff"]>["state"];
+const announcements: Partial<Record<State, string>> = {
+  awaiting_approval: "Chief of Staff needs your approval.",
+  completed: "Chief of Staff finished the task.",
+  failed: "The task failed. Check the run for details.",
+  held: "The request is on hold.",
+  interrupted: "The task was interrupted.",
+};
+
+function localVoice() {
+  return window.speechSynthesis?.getVoices?.().find(v => v.localService && /^en(?:-|$)/i.test(v.lang));
+}
+
+export function useChiefAnnouncements() {
+  const receipt = useLiveVoiceCallStore(s => s.handoff);
+  const session = useLiveVoiceCallStore(s => s.chiefChat && s.active ? s.sessionId : null);
+  const busy = useLiveVoiceCallStore(s => s.micMuted || s.changingModel || s.pickerOpen ||
+    s.status === "error" || s.status === "speaking" || s.status === "thinking");
+  const speakerMuted = useLiveVoiceUiStore(s => s.speakerMuted);
+  const [enabledFor, enable] = useState<string | null>(null);
+  const [available, setAvailable] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const active = useRef<SpeechSynthesisUtterance | null>(null);
+  const previous = useRef<string | null>(null);
+  const enabled = !!session && session === enabledFor;
+  const stop = useCallback(() => {
+    if (!active.current) return false;
+    active.current = null;
+    setSpeaking(false);
+    window.speechSynthesis.cancel();
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (!session || typeof SpeechSynthesisUtterance === "undefined") return;
+    const update = () => setAvailable(!!localVoice());
+    update();
+    handoffPlayback.addEventListener("interrupt", stop);
+    window.speechSynthesis?.addEventListener?.("voiceschanged", update);
+    return () => {
+      handoffPlayback.removeEventListener("interrupt", stop);
+      window.speechSynthesis?.removeEventListener?.("voiceschanged", update);
+    };
+  }, [session, stop]);
+
+  useEffect(() => {
+    if (!session) enable(null);
+    const key = receipt && JSON.stringify([receipt.session_id, receipt.request_id, receipt.state]);
+    const changed = previous.current !== key;
+    previous.current = key;
+    if (!changed || !receipt || !enabled || busy || speakerMuted || !available ||
+        receipt.session_id !== session || window.speechSynthesis.speaking) return;
+    const message = announcements[receipt.state];
+    const voice = localVoice();
+    if (!message || !voice) return;
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.onend = utterance.onerror = () => {
+      if (active.current === utterance) {
+        active.current = null;
+        setSpeaking(false);
+      }
+    };
+    active.current = utterance;
+    setSpeaking(true);
+    try { window.speechSynthesis.speak(utterance); } catch { stop(); }
+    return () => { stop(); };
+  }, [receipt, enabled, busy, speakerMuted, available, session, stop]);
+
+  return { speaking, stop, enabled, available, toggle: () => enable(enabled ? null : session) };
+}
