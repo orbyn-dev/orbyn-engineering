@@ -52,7 +52,7 @@ let inFlightStartToken = 0;
 let inFlightStopPromise: Promise<boolean> | null = null;
 let inFlightStopToken = 0;
 let stopAwaitingStart = false;
-let pausing = false;
+let stopIntent: "pause" | "discard" | null = null;
 let pendingOrphanStop = false;
 
 function clearStreamReconnectTimer(): void {
@@ -211,7 +211,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async startListening(threadId, opts) {
       const current = get();
-      if (!current.voiceEnabled || pausing) return false;
+      if (!current.voiceEnabled || stopIntent === "pause") return false;
       if (!canSendPersonKey()) {
         set({
           phase: "idle",
@@ -307,7 +307,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async stopListening(opts) {
       if (opts?.send && !get().autoDeliver) return false;
-      if (inFlightStopPromise) return inFlightStopPromise;
+      if (inFlightStopPromise) {
+        // Join the same backend stop, but let cancellation veto pending delivery.
+        if (opts?.cancel) stopIntent ??= opts.pause ? "pause" : "discard";
+        return inFlightStopPromise;
+      }
 
       const rSeq = resetSeq;
       const myStartSeq = ++startSeq;
@@ -317,7 +321,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const draft = !before.autoDeliver && !shouldSend && !opts?.cancel ? opts?.onDraftFinal : undefined;
       const shouldCancel = !draft && (opts?.cancel === true || !shouldSend);
 
-      pausing = opts?.pause === true;
+      stopIntent = opts?.pause ? "pause" : opts?.cancel ? "discard" : null;
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
         try {
@@ -339,11 +343,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           }
 
           const stopped = needsDaemonStop
-            ? await stopVoiceSession({ cancel: shouldCancel })
+            ? await stopVoiceSession({ cancel: shouldCancel || stopIntent !== null })
             : { stopped: false, session_id: null, last_transcript: null };
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
 
-          if (pausing) {
+          if (stopIntent === "pause") {
             set({
               phase: "idle", paused: true, vadActive: false, error: null,
               activeSessionId: null, sessionContinuous: false,
@@ -355,8 +359,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           const transcript = extractStopTranscript(stopped, latest, before);
           const sessionId = stopped.session_id ?? latest.activeSessionId ?? before.activeSessionId;
 
-          if (!shouldSend || !transcript) {
-            draft?.(draftFinal(stopped, latest, before));
+          if (stopIntent || !shouldSend || !transcript) {
+            if (!stopIntent) draft?.(draftFinal(stopped, latest, before));
             set({
               phase: "idle", paused: false, vadActive: false,
               activeSessionId: null, sessionContinuous: false, autoDeliver: true,
@@ -380,8 +384,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             return true;
           }
 
-          utteranceTracker.markDispatched(sessionId, stopped.utterance_seq);
-
           set({
             phase: "thinking",
             paused: false,
@@ -392,6 +394,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             error: null,
           });
 
+          // Synchronous store subscribers can cancel on the transition to thinking.
+          if (stopIntent) {
+            set({ phase: "idle", paused: stopIntent === "pause", finalText: "" });
+            return true;
+          }
+          utteranceTracker.markDispatched(sessionId, stopped.utterance_seq);
           try {
             await deliverVoiceTranscript(transcript, {
               threadId: latest.activeThreadId ?? before.activeThreadId,
@@ -440,7 +448,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         return await stopTask;
       } finally {
         if (inFlightStopToken === stopToken) {
-          pausing = false;
+          stopIntent = null;
           inFlightStopPromise = null;
         }
       }
@@ -521,7 +529,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     handleTranscriptEvent(event) {
       // Pause cancels the turn. A late final must neither deliver it nor unlock Resume.
-      if (pausing) return;
+      if (stopIntent) return;
       const prev = get();
       // Until Start acknowledges ownership, a native final may belong to the previous draft.
       if (earlyFinals && !prev.activeSessionId) {
@@ -571,7 +579,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       inFlightStartToken += 1;
       inFlightStopPromise = null;
       inFlightStopToken += 1;
-      pausing = false;
+      stopIntent = null;
       stopAwaitingStart = false;
       pendingOrphanStop = false;
       resetVoiceBridgeState();

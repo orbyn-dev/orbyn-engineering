@@ -238,6 +238,42 @@ describe("useVoiceStore disable lifecycle", () => {
     expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null });
   });
 
+  it.each(["pause", "closePill", "dismissTray"] as const)(
+    "%s cancels pending Stop and send without a second backend stop",
+    async (action) => {
+      const result = { stopped: true, session_id: "vs-send", last_transcript: "Do not send" };
+      let release!: () => void;
+      const stop = vi.spyOn(api, "voiceStop").mockImplementationOnce(() => new Promise((resolve) => {
+        release = () => resolve(result);
+      })).mockResolvedValue({ ...result, session_id: "vs-next", last_transcript: "Next turn" });
+      const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+      const final = vi.fn();
+      useVoiceStore.setState({
+        voiceEnabled: true, modelReady: true, phase: "listening", pillOpen: true,
+        activeSessionId: "vs-send", activeThreadId: "t-send", onTranscriptFinal: final,
+      });
+      const sending = useVoiceStore.getState().stopListening({ send: true });
+      const cancelling = useVoiceStore.getState()[action]();
+      expect(stop).toHaveBeenCalledWith({ cancel: false });
+      release();
+      await Promise.all([sending, cancelling]);
+      expect(run).not.toHaveBeenCalled();
+      expect(final).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(useVoiceStore.getState()).toMatchObject({
+        phase: "idle", paused: action === "pause", pillOpen: action !== "closePill", activeSessionId: null,
+      });
+
+      vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+      vi.spyOn(api, "voiceStart").mockResolvedValue({
+        session_id: "vs-next", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+      });
+      expect(await useVoiceStore.getState().startListening("t-next")).toBe(true);
+      await useVoiceStore.getState().stopListening({ send: true });
+      expect(run).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("keeps Pause retryable until cancellation succeeds, including a concurrent close", async () => {
     let rejectStop!: (error: Error) => void;
     const stop = vi.spyOn(api, "voiceStop")
