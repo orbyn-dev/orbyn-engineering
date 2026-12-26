@@ -1,16 +1,18 @@
 //! Platform-neutral state machine, docking math, and controller for the macOS Drag-to-Grant TCC Companion.
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+mod helper_bundle;
+pub use helper_bundle::{is_helper_bundle_str, resolve_helper_bundle_path};
+use helper_bundle::{packaged_mac, probe_then_resolve};
+
 pub use super::commands::bundle_pill_label;
 use super::commands::{
-    apply_helper_probe_result, helper_bundle_candidates, probe_daemon_helper_permissions,
-    resolve_tcc_grants,
+    apply_helper_probe_result, probe_daemon_helper_permissions, resolve_tcc_grants,
 };
 #[cfg(target_os = "macos")]
 use super::permissions_guide::{EVENT_PERMISSIONS_UPDATED, PermissionsGuide};
@@ -25,8 +27,6 @@ pub const HELPER_APP_NAME: &str = "Orbyn Computer Use.app";
 pub const DOCK_CLEARANCE_MARGIN: f64 = 16.0;
 pub const SETTINGS_CLOSED_DISMISS_TICKS: u32 = 5;
 pub const SETTINGS_MISSING_DISMISS_TICKS: u32 = 15;
-const HELPER_INFO_PLIST_REL_PATH: &str = "Contents/Info.plist";
-const HELPER_BINARY_REL_PATH: &str = "Contents/MacOS/orbyn-computer-use";
 #[cfg(target_os = "macos")]
 const TCC_CHECK_TICKS: u32 = 5;
 const MARGIN: f64 = 8.0;
@@ -182,92 +182,6 @@ pub const fn update_settings_presence(
     (true, next, next >= limit)
 }
 
-fn is_regular_file(p: &Path) -> bool {
-    std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
-}
-
-fn is_intact_app_bundle(p: &Path, require_helper_bin: bool) -> bool {
-    p.is_absolute()
-        && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
-        && !p
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-        && std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
-        && is_regular_file(&p.join(HELPER_INFO_PLIST_REL_PATH))
-        && (!require_helper_bin || is_regular_file(&p.join(HELPER_BINARY_REL_PATH)))
-}
-
-pub fn is_helper_bundle_str(raw: &str) -> bool {
-    Path::new(raw.trim())
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case(HELPER_APP_NAME))
-}
-
-fn same_bundle_path(a: &Path, b: &Path) -> bool {
-    a == b
-        || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
-}
-
-fn resolve_helper_bundle_path_from(
-    explicit: Option<&str>,
-    env_app: Option<&str>,
-    env_stage: Option<&str>,
-    home: Option<&Path>,
-    exe: Option<&Path>,
-) -> Option<String> {
-    let mut trusted: Vec<(PathBuf, bool)> = env_app
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| (PathBuf::from(s), true))
-        .into_iter()
-        .collect();
-    if let Some(stage) = env_stage
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        trusted.push((stage.join(HELPER_APP_NAME), true));
-    }
-    trusted.extend(helper_bundle_candidates(home, exe));
-    let intact = |p: &Path, h: bool| {
-        (!h || is_helper_bundle_str(&p.to_string_lossy())) && is_intact_app_bundle(p, h)
-    };
-    if let Some(raw) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
-        let p = PathBuf::from(raw);
-        let any_helper = trusted.iter().any(|(c, h)| *h && intact(c, true));
-        return trusted
-            .iter()
-            .any(|(c, h)| {
-                (*h || !any_helper) && intact(c, *h) && intact(&p, *h) && same_bundle_path(&p, c)
-            })
-            .then(|| p.to_string_lossy().into_owned());
-    }
-    trusted
-        .into_iter()
-        .find(|(p, h)| intact(p, *h))
-        .map(|(p, _)| p.to_string_lossy().into_owned())
-}
-
-pub fn resolve_helper_bundle_path(explicit: Option<&str>) -> Option<String> {
-    let env_app = std::env::var("ORBYN_COMPUTER_HELPER_APP").ok();
-    let env_stage = std::env::var("ORBYN_COMPUTER_HELPER_STAGE_DIR").ok();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let exe = std::env::current_exe().ok();
-    let res = resolve_helper_bundle_path_from(
-        explicit,
-        env_app.as_deref(),
-        env_stage.as_deref(),
-        home.as_deref(),
-        exe.as_deref(),
-    );
-    if explicit.is_some_and(|s| !s.trim().is_empty()) {
-        res
-    } else {
-        res.or_else(platform::default_bundle_path)
-    }
-}
-
 struct Active {
     sig: Arc<(Mutex<bool>, Condvar)>,
     dismissed: Arc<AtomicBool>,
@@ -330,6 +244,14 @@ impl DragCompanionController {
         checker: &dyn PermissionChecker,
         probe: F,
     ) -> TccCompanionStatus {
+        if packaged_mac() {
+            let (path, (ax, sr)) = probe_then_resolve(probe, || resolve_helper_bundle_path(None));
+            let open = self.active.lock().is_ok_and(|g| {
+                g.as_ref()
+                    .is_some_and(|e| !e.dismissed.load(Ordering::SeqCst) && e.path == path)
+            });
+            return build_status(ax, sr, open, path);
+        }
         let (open, path) = self.active_state();
         let (ax, sr) = resolve_tcc_grants(path.as_deref(), checker, probe);
         build_status(ax, sr, open, path)
@@ -359,12 +281,17 @@ impl DragCompanionController {
 
     #[cfg(target_os = "macos")]
     pub fn open(&self, app: AppHandle, path: Option<String>) -> Result<TccCompanionStatus, String> {
-        let bundle = resolve_helper_bundle_path(path.as_deref())
-            .ok_or("Missing or untrusted Orbyn Computer Use.app path")?;
+        let resolve = || resolve_helper_bundle_path(path.as_deref());
+        let probe = |_: &str| probe_daemon_helper_permissions(&app);
+        let (bundle, (ax, sr)) = if packaged_mac() {
+            probe_then_resolve(probe, resolve)
+        } else {
+            let bundle = resolve();
+            let grants = resolve_tcc_grants(bundle.as_deref(), &PlatformPermissionChecker, probe);
+            (bundle, grants)
+        };
+        let bundle = bundle.ok_or("Missing or untrusted Orbyn Computer Use.app path")?;
         let helper_mode = is_helper_bundle_str(&bundle);
-        let (ax, sr) = resolve_tcc_grants(Some(&bundle), &PlatformPermissionChecker, |_| {
-            probe_daemon_helper_permissions(&app)
-        });
         let cur = build_status(ax, sr, false, Some(bundle.clone()));
         if let Some(prev) = self.active.lock().ok().and_then(|mut g| g.take()) {
             prev.cancel();
