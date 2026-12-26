@@ -22,11 +22,6 @@ export function useSignedInAccount(): { view: AccountView; reload(): void } | nu
   return view?.available && view.session ? { view, reload: account.reload } : null;
 }
 
-/** Whether the Settings list shows the Account category: only when the gate is on and a backend answers. */
-export function useAccountAvailable(): boolean {
-  return useAccount().data?.available === true;
-}
-
 /**
  * The Settings list's Account category, with its third answer kept apart: `on` is false until the account read answers, and
  * `known` says whether that false is the service's own "off" or only the read's start value. A page-local note waits on

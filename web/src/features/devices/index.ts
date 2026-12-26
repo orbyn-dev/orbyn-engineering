@@ -4,7 +4,7 @@ import { lazy } from "react";
 export { DevicesPanel } from "./DevicesPanel";
 export { useAgentWaiting } from "./agent/AgentRequests";
 export { DevicesFloat } from "./FloatingDevice";
-export { devicesApi, setDevicesApi, useDevices, useDevicesEntry, useDevicesOffered, useApiVersion, type DevicesEntry } from "./api";
+export { devicesApi, setDevicesApi, useDevices, useDevicesEntry, useApiVersion, type DevicesEntry } from "./api";
 export { devicesLivePlannedApi, devicesPlannedApi, setDevicesPlannedApi, usePlannedApiVersion, usePlannedSupport } from "./planned";
 export type { Device, DeviceAction, DeviceDetail, DeviceList, DevicesApi, PlatformStatus } from "./contract";
 export type { DeviceAgentState, DeviceLiveFrame, DevicePointerInput, DevicePoint, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, ToolSnapshot, ToolVersions } from "./planned";
