@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 use crate::support;
+use support::local_forge::{remote_has, serve_origin};
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,10 @@ graphql_variables() {
   IFS=$gql_old_ifs
 }
 case "$1 $2" in
+  "auth token")
+    [ "$*" = "auth token --hostname github.com --user octo" ] || exit 1
+    echo "fixture-only"
+    exit 0 ;;
   "pr create") [ -f "$GH_FAIL" ] && { echo "no permission" >&2; exit 1; }
     echo "https://github.com/o/r/pull/12" ;;
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
@@ -267,19 +272,10 @@ fn phases(result: &Value) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn remote_has(checkout: &Path, branch: &str) -> bool {
-    std::process::Command::new("git")
-        .args(["ls-remote", "--exit-code", "--heads", "origin", branch])
-        .current_dir(checkout)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
-
 #[tokio::test]
 async fn commit_push_and_pull_request_run_in_phases_and_link_the_thread() {
     let f = fixture().await;
+    serve_origin(&f.checkout, &f._dir.path().join("remote.git"));
     let (code, _) = f
         .service
         .send(
@@ -333,6 +329,7 @@ async fn commit_push_and_pull_request_run_in_phases_and_link_the_thread() {
 #[tokio::test]
 async fn a_failed_phase_stops_the_rest() {
     let f = fixture().await;
+    serve_origin(&f.checkout, &f._dir.path().join("remote.git"));
     let (code, result) = act(
         &f,
         json!({
@@ -457,6 +454,7 @@ async fn linking_a_pull_request_that_does_not_exist_answers_404() {
 #[tokio::test]
 async fn pull_details_keep_checks_when_gh_exits_nonzero_and_merge_settles_by_rule() {
     let f = fixture().await;
+    f.hosted();
     let pulls = format!("/api/threads/{}/pulls", f.thread);
     let (code, linked) = f.service.send(&pulls, json!({ "number": 12 })).await;
     assert_eq!(code, 201, "{linked}");
@@ -504,6 +502,7 @@ async fn a_thread_that_opted_out_stays_active_after_a_merge() {
 #[tokio::test]
 async fn review_list_and_publish_use_the_users_own_cli() {
     let f = fixture().await;
+    f.hosted();
     let pulls = format!("/api/threads/{}/pulls", f.thread);
     f.service.send(&pulls, json!({ "number": 12 })).await;
     let (code, _) = f
