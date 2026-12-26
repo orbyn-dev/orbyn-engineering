@@ -3,27 +3,22 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import ProgressReporter from "./e2e-progress.mjs";
 
 const web = resolve(import.meta.dirname, "..");
-const temporary = [];
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "orbyn-shard-"));
-  temporary.push(dir);
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
 
 it("keeps interrupted attempts without titles, local paths, output or errors", () => {
   const rootDir = scratch();
   const prefix = join(rootDir, "timing", "shard-1");
   const reporter = new ProgressReporter({ prefix });
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
   const test = { id: "private-id", title: "private-title", location: { file: join(rootDir, "real", "app.spec.ts"), line: 14 } };
   const result = { retry: 0, status: "timedOut", duration: 250, error: "private-error", stdout: ["private-log"] };
   reporter.onBegin({ rootDir }, { allTests: () => [test] });
