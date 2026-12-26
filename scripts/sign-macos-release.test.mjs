@@ -104,12 +104,19 @@ test("a path that is not a directory is a usage error", { skip: !macos }, () => 
   }
 });
 
-test("without the engine host the rest is still signed and the release check passes", { skip: !macos }, () => {
+test("a release app containing arm64 requires the engine host", { skip: !macos }, () => {
   const built = app({ host: false });
   try {
     const signed = sign(built.path);
-    assert.equal(signed.status, 0, signed.stderr);
-    assert.match(signed.stdout, /Entitlements ok: 4 binaries checked\./);
+    const arch = spawnSync("lipo", ["-archs", "/usr/bin/true"], { encoding: "utf8" });
+    assert.equal(arch.status, 0, arch.stderr);
+    if (arch.stdout.trim() === "x86_64") {
+      assert.equal(signed.status, 0, signed.stderr);
+      assert.match(signed.stdout, /Entitlements ok: 4 binaries checked\./);
+    } else {
+      assert.equal(signed.status, 1);
+      assert.match(signed.stderr, /orbyn-engine-host/);
+    }
   } finally {
     rmSync(built.directory, { recursive: true, force: true });
   }
