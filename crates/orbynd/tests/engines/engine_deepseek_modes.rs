@@ -31,6 +31,13 @@ fn base_env(
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(dsh_home).unwrap();
+    // Workspace validation needs Git even when the fixture has no dsh.
+    #[cfg(unix)]
+    {
+        let path = std::env::var_os("PATH").expect("Git must be on PATH");
+        let git = orbyn_core::host::process::resolve_in("git", &path).expect("Git must be on PATH");
+        std::os::unix::fs::symlink(git.path, bin.join("git")).unwrap();
+    }
     let mut env = vec![
         // No workstation PATH, including npm shims, and no login-shell discovery.
         (
@@ -52,12 +59,11 @@ fn base_env(
         ),
         ("FAKE_VERSION".into(), "0.3.0-rc.4".into()),
     ];
-    // child_env::widened also searches install roots outside PATH.
+    // Isolate user installs, retaining ProgramFiles for Git for Windows.
     for key in [
         "USERPROFILE",
         "APPDATA",
         "LOCALAPPDATA",
-        "ProgramFiles",
         "NVM_SYMLINK",
         "N_PREFIX",
         "NPM_CONFIG_PREFIX",
@@ -331,6 +337,29 @@ async fn deepseek_runs_external_dsh_with_modes_named_env_and_no_privacy_patch() 
 #[tokio::test]
 async fn missing_dsh_offers_install_guidance_and_locate_executable_saves_an_override() {
     let dir = TempDir::new();
+    // Refuse to probe a workstation dsh in the system directories added outside PATH.
+    use orbyn_core::host::child_env::{Install, tool_dirs};
+    let system = Install {
+        program_files: std::env::var_os("ProgramFiles").map(PathBuf::from),
+        system_root: std::env::var_os("SystemRoot").map(PathBuf::from),
+        ..Install::default()
+    };
+    let roots = tool_dirs(&system, cfg!(windows));
+    #[cfg(unix)]
+    assert!(
+        orbyn_core::host::process::resolve_in("dsh", &std::env::join_paths(roots).unwrap())
+            .is_none(),
+        "system dsh would invalidate the missing-CLI fixture"
+    );
+    #[cfg(windows)]
+    for root in roots {
+        for name in ["dsh.exe", "dsh.ps1"] {
+            assert!(
+                !root.join(name).is_file(),
+                "system dsh would invalidate the missing-CLI fixture"
+            );
+        }
+    }
     let empty = dir.path().join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
     let dsh_home = dir.path().join("dsh-home");
