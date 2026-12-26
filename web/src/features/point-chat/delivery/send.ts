@@ -4,7 +4,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { getProjectCrewProfile, postThreadChannel } from "../../crew";
-import { withSnapshotUploads } from "../../snapshot";
+import { removeSnapshotUploads, snapshotRefused, withSnapshotUploads } from "../../snapshot";
 import { getDirectAttachmentCapabilities, postDirectBotMessage, rememberInitialThreadMode } from "../../thread";
 import { imageCheck, inaccessible, type Destination } from "./destinations";
 
@@ -56,12 +56,21 @@ async function resolveThread(target: Destination, shots: readonly Shot[], curren
   if (existing) return existing;
   const created = await api.createThread({ project_id: projectId, engine, model, title: null, worktree: null, skill_profile: null });
   if (created.project_id !== projectId || created.engine !== engine || (model && created.model !== model)) blocked();
+  // Only a new thread needs an initial mode. Set it before publishing the
+  // thread to the workspace, without posting the user's prompt to the router.
+  if (!current() || created.active_run) blocked();
+  if (useConnection.getState().crewPreview) {
+    const decision = await postThreadChannel(created.id, {
+      project_id: projectId, text: "", mode: "solo", run_solo_once: false, requires_new_test: false,
+    });
+    if (decision.thread_id !== created.id || decision.target.kind !== "cos_direct") blocked();
+  }
   useWorkspace.getState().putThread(created);
   rememberInitialThreadMode(created.id, "solo");
   return created;
 }
 
-async function route(thread: Thread, target: Destination, prompt: string, current: () => boolean) {
+async function route(thread: Thread, target: Destination, current: () => boolean) {
   const [latest, approvals, queue] = await Promise.all([api.thread(thread.id), api.pendingApprovals(), api.queue(thread.id)]);
   if (!current() || inaccessible(latest) || latest.id !== thread.id || latest.project_id !== target.projectId ||
     latest.model !== thread.model || latest.engine !== thread.engine) blocked();
@@ -69,13 +78,14 @@ async function route(thread: Thread, target: Destination, prompt: string, curren
     blocked("Review the pending request in the conversation first.");
   }
   if (queue.some((item) => item.held)) blocked("Resume the paused queue in the conversation first.");
-  const mode = target.kind === "channel" ? "team" : "solo";
-  if (useConnection.getState().crewPreview) {
-    const decision = await postThreadChannel(thread.id, {
-      project_id: target.projectId, text: prompt, mode, run_solo_once: false, requires_new_test: false,
-    });
-    if (decision.thread_id !== thread.id || decision.target.kind !== "cos_direct") blocked();
-  } else if (mode === "team") blocked();
+  // Existing conversations keep their persisted mode. Admission and promotion
+  // compare it to the reviewed audience without modifying the running agent.
+  if (target.kind === "channel") {
+    if (!useConnection.getState().crewPreview) blocked();
+    const profile = await getProjectCrewProfile(target.projectId);
+    if (profile.project_id !== target.projectId || profile.state !== "ready") blocked();
+  }
+  if (target.kind === "new" && (latest.active_run || queue.length)) blocked();
   return Boolean(latest.active_run || queue.length);
 }
 
@@ -86,7 +96,7 @@ export function createDelivery(
   const batch = shots.map(({ file, source }) => ({ file, source: structuredClone(source) }));
   const key = crypto.randomUUID();
   const current = () => stillCurrent() && (!includeText || useUi.getState().snapshotIncludeAccessibility);
-  let replay: (() => Promise<Receipt>) | undefined;
+  let replay: { ids: string[]; submit: () => Promise<Receipt> } | undefined;
   let pending: Promise<Receipt> | undefined;
   let finished = false;
 
@@ -96,7 +106,15 @@ export function createDelivery(
     if (replay) {
       if (target.kind === "bot") await resolveThread(target, batch, current);
       if (!current()) blocked();
-      return replay();
+      try {
+        return await replay.submit();
+      } catch (error) {
+        if (snapshotRefused(error)) {
+          finished = true;
+          await removeSnapshotUploads(replay.ids);
+        }
+        throw error;
+      }
     }
     const thread = await resolveThread(target, batch, current);
     const threadId = thread.id;
@@ -105,7 +123,8 @@ export function createDelivery(
       let queued = false;
       // Failures before admission still own the uploads and must trigger cleanup.
       try {
-        if (!botId) queued = await route(thread, target, prompt, current);
+        if (botId) await resolveThread(target, batch, current);
+        else queued = await route(thread, target, current);
         if (!current()) blocked();
       } catch (error) {
         blocked(error instanceof ApiFailure ? error.message : "Couldn’t check the destination.");
@@ -127,8 +146,12 @@ export function createDelivery(
         const run = await api.startRun(threadId, prompt, ids, {}, admission);
         return { threadId, queued, runId: run.id };
       };
-      replay = submit;
-      return submit();
+      try {
+        return await submit();
+      } catch (error) {
+        if (!snapshotRefused(error)) replay = { ids, submit };
+        throw error;
+      }
     }, current, includeText);
   }
 
@@ -140,7 +163,7 @@ export function createDelivery(
         void useWorkspace.getState().refreshThread(receipt.threadId);
         return receipt;
       }).catch((error: unknown) => {
-        if (!replay || (error instanceof ApiFailure && error.status >= 400 && error.status < 500 && error.status !== 408)) finished = true;
+        if (!replay) finished = true;
         throw error;
       }).finally(() => { pending = undefined; });
       return pending;

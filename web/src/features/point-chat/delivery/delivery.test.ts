@@ -13,27 +13,28 @@ const shots = ["one", "two"].map((name) => ({
 }));
 const attempt = (destination = target) => createDelivery(destination, "Question", shots, false, () => true);
 
-function service({ busy = false, trusted = true, image = true, lost = false, held = false } = {}) {
+function service({ busy = false, trusted = true, image = true, lost = false, held = false, retryStatus = 0, removeBot = false, empty = false } = {}) {
   const thread = { id: "t", project_id: "p", engine: "codex", model: "vision", active_run: busy ? { id: "other" } : null };
   const calls: { path: string; headers: Headers; body: string }[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     const route = path.split("?")[0]!;
     if (init.method !== "GET") calls.push({ path: route, headers: new Headers(init.headers), body: String(init.body) });
-    if (route === "/api/threads" && init.method === "GET") return Response.json([thread]);
+    if (route === "/api/threads" && init.method === "GET") return Response.json(empty ? [] : [thread]);
     if (route.endsWith("/profile")) return Response.json({ state: "ready", project_id: "p", default_thread_mode: "team",
-      roster: [{ id: "bot", enabled: true, name: "Builder", provider: "codex", model: "vision" }] });
+      roster: removeBot && calls.some((c) => c.path.endsWith("/source")) ? [] : [{ id: "bot", enabled: true, name: "Builder", provider: "codex", model: "vision" }] });
     if (route.endsWith("/bots/bot/attachments")) return Response.json({ supported: true, kinds: ["image"],
       max_count: 5, max_image_bytes: 50, max_total_bytes: 100 });
     if (route.endsWith("/bots/bot/messages")) return Response.json({ message: { status: "queued" } });
     if (route.endsWith("/channel/post")) return Response.json({ thread_id: "t", target: { kind: "cos_direct" } });
     if (route === "/api/projects") return Response.json([{ id: "p", name: "Project", trusted }]);
-    if (route === "/api/engines") return Response.json([{ id: "codex", installed: true }]);
+    if (route === "/api/engines") return Response.json(empty ? [] : [{ id: "codex", installed: true }]);
     if (route.endsWith("/models")) return Response.json({ models: [{ id: "vision", input_modalities: image ? ["image"] : ["text"] }] });
     if (route.endsWith("/attachments")) return Response.json({ id: path.split("=")[1] });
     if (route.endsWith("/source") || init.method === "DELETE") return new Response(null, { status: 204 });
     if (route.endsWith("/approvals") || (route.endsWith("/queue") && init.method === "GET")) return Response.json(held ? [{ held }] : []);
     if (route.endsWith("/runs") || route.endsWith("/queue")) {
       if (lost) { lost = false; throw new TypeError("lost"); }
+      if (retryStatus) return Response.json({ code: "refused" }, { status: retryStatus });
       return Response.json({ id: "receipt" });
     }
     if (route === "/api/threads/t" || route === "/api/threads") return Response.json(thread);
@@ -93,17 +94,20 @@ it("keeps Crew explicit and sends to one chosen audience only", async () => {
   expect(calls.at(-1)!.path).toBe("/api/crew/threads/t/bots/bot/messages");
   expect(calls.some((c) => c.path.endsWith("/runs"))).toBe(false);
   await attempt(rows[1]).send();
-  expect(calls.at(-2)!.path).toBe("/api/crew/threads/t/channel/post");
+  expect(calls.some((c) => c.path.endsWith("/channel/post"))).toBe(false);
   expect(calls.at(-1)!.headers.get("X-Orbyn-Expected-Mode")).toBe("team");
 });
 
 it("creates a Solo thread only on send and never makes Crew the default", async () => {
+  useConnection.setState({ crewPreview: true });
   const calls = service();
   const [row] = await listDestinations();
   expect(row).toMatchObject({ kind: "new", preferred: false });
   expect(calls).toEqual([]);
   await attempt(row).send();
   expect(calls[0]!.path).toBe("/api/threads");
+  expect(JSON.parse(calls.find((c) => c.path.endsWith("/channel/post"))!.body)).toMatchObject({ mode: "solo", text: "" });
+  expect(calls.at(-1)!.headers.get("X-Orbyn-Expected-Mode")).toBe("solo");
 });
 
 it("shows only the matching answer and never borrows one for a queue entry", async () => {
@@ -113,4 +117,41 @@ it("shows only the matching answer and never borrows one for a queue entry", asy
   const signal = new AbortController().signal;
   await expect(watchDelivery({ threadId: "t", runId: "ours", queued: false }, signal)).resolves.toMatchObject({ message: "ours" });
   await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ message: expect.stringMatching(/Queued/) });
+});
+
+it.each([409, 422, 408, 503])("cleans only a definite refusal on replay (%i)", async (retryStatus) => {
+  const calls = service({ lost: true, retryStatus });
+  const delivery = attempt();
+  await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
+  await expect(delivery.send()).rejects.toMatchObject({ status: retryStatus });
+  const uncertain = retryStatus === 408 || retryStatus >= 500;
+  expect(delivery.uncertain).toBe(uncertain);
+  expect(calls.filter((c) => c.path.startsWith("/api/attachments/") && !c.path.endsWith("/source"))
+    .map((c) => c.path)).toEqual(uncertain ? [] : ["/api/attachments/one", "/api/attachments/two"]);
+});
+
+it("rejects a bot removed during upload without posting a direct message", async () => {
+  useConnection.setState({ crewPreview: true });
+  const calls = service({ removeBot: true });
+  const rows = await listDestinations();
+  await expect(attempt(rows[2]).send()).rejects.toMatchObject({ status: 409 });
+  expect(calls.some((c) => c.path.endsWith("/messages"))).toBe(false);
+  expect(calls.slice(-2).map((c) => c.path)).toEqual(["/api/attachments/one", "/api/attachments/two"]);
+});
+
+it("explains why a project with no provider cannot receive an image", async () => {
+  const calls = service({ empty: true });
+  const [row] = await listDestinations();
+  expect(row).toMatchObject({ kind: "new", reason: "Connect this engine before sending." });
+  await expect(attempt(row).send()).rejects.toMatchObject({ status: 409 });
+  expect(calls).toEqual([]);
+});
+
+it("queues on a busy Crew conversation without changing its mode", async () => {
+  useConnection.setState({ crewPreview: true });
+  const calls = service({ busy: true });
+  const rows = await listDestinations();
+  await expect(attempt(rows[1]).send()).resolves.toMatchObject({ queued: true });
+  expect(calls.some((c) => c.path.endsWith("/channel/post"))).toBe(false);
+  expect(calls.at(-1)!.headers.get("X-Orbyn-Expected-Mode")).toBe("team");
 });
