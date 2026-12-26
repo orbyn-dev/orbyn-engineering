@@ -123,6 +123,15 @@ export function PanelHost({
   const reading = useUi((state) => state.workspaceLayout === "reading");
   const readingDrawer = reading && mode === "docked";
 
+  const sheetTitle = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    // The phone sheet hides its opener. Keep focus in the same thread and leave other controls alone.
+    if (mode !== "sheet" || closing) return;
+    const title = sheetTitle.current;
+    const opener = title?.closest(".thread-layout")?.querySelector("[data-panel-toggle]");
+    if (opener && document.activeElement === opener) title?.focus({ preventScroll: true });
+  }, [mode, closing]);
+
   const list = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLElement>(null);
   const kind = useConnectionKind();
@@ -383,7 +392,7 @@ export function PanelHost({
       >
       {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
       {maximized || mode === "sheet" ? (
-        <h1 className="sr-only">{tab ? `${thread.title} — ${tabMeta(tab).label}` : thread.title}</h1>
+        <h1 ref={sheetTitle} tabIndex={mode === "sheet" ? -1 : undefined} className="sr-only">{tab ? `${thread.title} — ${tabMeta(tab).label}` : thread.title}</h1>
       ) : null}
       <PanelTabBar
         stripRef={strip}
