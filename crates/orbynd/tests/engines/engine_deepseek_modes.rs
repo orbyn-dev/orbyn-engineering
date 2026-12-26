@@ -9,48 +9,21 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use support::*;
 
-fn dsh_binary(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let dsh = bin.join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(FAKE, &dsh).unwrap();
+fn fake_binary(dir: &Path, name: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(FAKE, &binary).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dsh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    dsh
-}
-
-fn path_with(prefix: &Path) -> String {
-    let mut entries = vec![prefix.to_path_buf()];
-    entries.extend(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    ));
-    std::env::join_paths(entries)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn path_without_dsh(empty: &Path) -> String {
-    std::fs::create_dir_all(empty).unwrap();
-    let mut entries = vec![empty.to_path_buf()];
-    entries.extend(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|entry| {
-            let bin = entry.join(format!("dsh{}", std::env::consts::EXE_SUFFIX));
-            !entry.join("dsh").exists() && !bin.exists()
-        }),
-    );
-    std::env::join_paths(entries)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
+    binary
 }
 
 fn base_env(
     dir: &TempDir,
-    path: String,
+    bin: &Path,
     dsh_home: &Path,
     launch: &Path,
     extra: Vec<(String, String)>,
@@ -58,8 +31,25 @@ fn base_env(
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(dsh_home).unwrap();
+    // Workspace validation needs Git even when the fixture has no dsh.
+    #[cfg(unix)]
+    {
+        let path = std::env::var_os("PATH").expect("Git must be on PATH");
+        let git = orbyn_core::host::process::resolve_in("git", &path).expect("Git must be on PATH");
+        std::os::unix::fs::symlink(git.path, bin.join("git")).unwrap();
+    }
     let mut env = vec![
-        ("PATH".into(), path),
+        // No workstation PATH, including npm shims, and no login-shell discovery.
+        (
+            "PATH".into(),
+            std::env::join_paths([bin])
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        ("ORBYN_NO_LOGIN_SHELL".into(), "1".into()),
+        #[cfg(windows)]
+        ("PATHEXT".into(), ".EXE".into()),
         ("HOME".into(), home.to_string_lossy().into_owned()),
         ("DSH_HOME".into(), dsh_home.to_string_lossy().into_owned()),
         ("DEEPSEEK_API_KEY".into(), String::new()),
@@ -69,6 +59,17 @@ fn base_env(
         ),
         ("FAKE_VERSION".into(), "0.3.0-rc.4".into()),
     ];
+    // Isolate user installs, retaining ProgramFiles for Git for Windows.
+    for key in [
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "NVM_SYMLINK",
+        "N_PREFIX",
+        "NPM_CONFIG_PREFIX",
+    ] {
+        env.push((key.into(), home.to_string_lossy().into_owned()));
+    }
     env.extend(extra);
     env
 }
@@ -116,10 +117,10 @@ fn is_dsh_launch(launch: &Value) -> bool {
 async fn external_dsh_is_discovered_and_passive_auth_reads_dsh_home_and_ambient_key() {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
-    let dsh = dsh_binary(dir.path());
+    let dsh = fake_binary(&bin, "dsh");
     let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let env = base_env(&dir, path_with(&bin), &dsh_home, &launch, Vec::new());
+    let env = base_env(&dir, &bin, &dsh_home, &launch, Vec::new());
     let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
 
@@ -182,10 +183,10 @@ async fn external_dsh_is_discovered_and_passive_auth_reads_dsh_home_and_ambient_
     let second_bin = second.path().join("bin");
     let second_launch = second.path().join("launches");
     let second_home = second.path().join("dsh-home");
-    dsh_binary(second.path());
+    fake_binary(&second_bin, "dsh");
     let env = base_env(
         &second,
-        path_with(&second_bin),
+        &second_bin,
         &second_home,
         &second_launch,
         vec![("DEEPSEEK_API_KEY".into(), "sk-live-ambient".into())],
@@ -204,10 +205,10 @@ async fn external_dsh_is_discovered_and_passive_auth_reads_dsh_home_and_ambient_
 async fn deepseek_runs_external_dsh_with_modes_named_env_and_no_privacy_patch() {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
-    dsh_binary(dir.path());
+    let dsh = fake_binary(&bin, "dsh");
     let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let env = base_env(&dir, path_with(&bin), &dsh_home, &launch, Vec::new());
+    let env = base_env(&dir, &bin, &dsh_home, &launch, Vec::new());
     let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
     let project = service.json("/api/projects").await[0]["id"]
@@ -285,7 +286,10 @@ async fn deepseek_runs_external_dsh_with_modes_named_env_and_no_privacy_patch() 
     assert_eq!(instance["instance_of"], "deepseek");
     assert_eq!(instance["installed"], true, "{instance}");
     assert_eq!(instance["auth"], "logged_in", "{instance}");
-    assert_eq!(instance["path"], deepseek_path(&bin));
+    assert_eq!(
+        std::fs::canonicalize(instance["path"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&dsh).unwrap()
+    );
 
     let work = service.thread(&project, "ds-work").await;
     let (code, saved) = service
@@ -330,26 +334,37 @@ async fn deepseek_runs_external_dsh_with_modes_named_env_and_no_privacy_patch() 
     service.stop().await;
 }
 
-fn deepseek_path(bin: &Path) -> String {
-    std::fs::canonicalize(bin.join(format!("dsh{}", std::env::consts::EXE_SUFFIX)))
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
-
 #[tokio::test]
 async fn missing_dsh_offers_install_guidance_and_locate_executable_saves_an_override() {
     let dir = TempDir::new();
+    // Refuse to probe a workstation dsh in the system directories added outside PATH.
+    use orbyn_core::host::child_env::{Install, tool_dirs};
+    let system = Install {
+        program_files: std::env::var_os("ProgramFiles").map(PathBuf::from),
+        system_root: std::env::var_os("SystemRoot").map(PathBuf::from),
+        ..Install::default()
+    };
+    let roots = tool_dirs(&system, cfg!(windows));
+    #[cfg(unix)]
+    assert!(
+        orbyn_core::host::process::resolve_in("dsh", &std::env::join_paths(roots).unwrap())
+            .is_none(),
+        "system dsh would invalidate the missing-CLI fixture"
+    );
+    #[cfg(windows)]
+    for root in roots {
+        for name in ["dsh.exe", "dsh.ps1"] {
+            assert!(
+                !root.join(name).is_file(),
+                "system dsh would invalidate the missing-CLI fixture"
+            );
+        }
+    }
     let empty = dir.path().join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
     let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
-    let env = base_env(
-        &dir,
-        path_without_dsh(&empty),
-        &dsh_home,
-        &launch,
-        Vec::new(),
-    );
+    let env = base_env(&dir, &empty, &dsh_home, &launch, Vec::new());
     let (service, _) = setup(&dir, options(env), "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
 
@@ -381,13 +396,7 @@ async fn missing_dsh_offers_install_guidance_and_locate_executable_saves_an_over
     );
 
     // Locate executable saves an absolute path for DeepSeek like any external provider.
-    let custom = dir.path().join("custom-dsh");
-    std::fs::copy(FAKE, &custom).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&custom, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let custom = fake_binary(dir.path(), "custom-dsh");
     let response = service
         .client
         .put(format!("{}/api/engines/deepseek/executable", service.url))
@@ -420,7 +429,7 @@ async fn missing_dsh_offers_install_guidance_and_locate_executable_saves_an_over
 async fn old_deepseek_session_id_uses_session_lost_handoff_and_keeps_history_readable() {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
-    dsh_binary(dir.path());
+    fake_binary(&bin, "dsh");
     let dsh_home = dir.path().join("dsh-home");
     let launch = dir.path().join("launches");
     let sessions = dir.path().join("native-sessions");
@@ -428,7 +437,7 @@ async fn old_deepseek_session_id_uses_session_lost_handoff_and_keeps_history_rea
     std::fs::write(sessions.join("sessions.json"), "[]\n").unwrap();
     let env = base_env(
         &dir,
-        path_with(&bin),
+        &bin,
         &dsh_home,
         &launch,
         vec![(
