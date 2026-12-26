@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { SnapShotDraft } from "../../snapshot";
-import type { PointChatView } from "../model";
+import { receiptStatus, type PointChatView } from "../model";
 import { createSession, type Ports } from "./session";
 
 const solo = { id: "s", kind: "solo" as const, label: "Solo", notice: "Local", preferred: true, threadId: "a" };
@@ -26,6 +26,7 @@ async function fixture(routes = [{ ...crew }, { ...solo }], first: SnapShotDraft
     pick: vi.fn<TestPorts["pick"]>().mockResolvedValue(first),
     panel: vi.fn<TestPorts["panel"]>(async (op) => { if (op.kind === "update") view = op.view; }),
     prepare: vi.fn<TestPorts["prepare"]>(() => attempt),
+    receiptStatus: (id: string) => receiptStatus({ queued: id === "queued", unconfirmed: id === "uncertain" }),
     watch: vi.fn<TestPorts["watch"]>().mockResolvedValue({ phase: "reply", message: "Done" }),
     open: vi.fn<TestPorts["open"]>(), draft: vi.fn<TestPorts["draft"]>(),
     reveal: vi.fn(), setup: vi.fn(), ended: vi.fn(), deliveryInterrupted: vi.fn(), unavailable: vi.fn<TestPorts["unavailable"]>(), textAllowed: () => true, appearance: () => ({}),
@@ -278,7 +279,7 @@ it("does not redisplay late response text after lock while keeping the thread li
   complete({ phase: "reply", message: "Private reply" });
   await sending;
   expect(view()).toMatchObject({ phase: "reply", prompt: "", picks: [] });
-  expect(view().message).not.toContain("Private reply");
+  expect(view().message).toBeUndefined();
   await act({ kind: "open_thread" });
   expect(ports.open).toHaveBeenCalledWith("receipt");
 });
@@ -530,4 +531,40 @@ it.each(["pending", "lost", "confirmed"])("never suggests a retake after a %s de
   expect(ports.ended).toHaveBeenCalledOnce();
   expect(revoke).toHaveBeenCalledOnce();
   expect(deliver).toHaveBeenCalledOnce();
+});
+
+it.each(["Failed", "Stopped", "Queued", "Completed", "Unconfirmed"] as const)("retains only the %s status on lock", async (status) => {
+  const { act, ports, expire, view } = await fixture();
+  ports.watch.mockResolvedValueOnce({ phase: "reply", status, message: "Private details" });
+  await act(send);
+  expire();
+  expect(view()).toMatchObject({ phase: "reply", status, prompt: "", picks: [] });
+  expect(view().message).toBeUndefined();
+  await act({ kind: "open_thread" });
+  expect(ports.open).toHaveBeenCalledWith("receipt");
+});
+
+it.each([
+  ["queued", "Queued"], ["uncertain", "Unconfirmed"], ["accepted", "Sent"],
+] as const)("keeps %s receipts accurate after expiry and detached replay", async (id, status) => {
+  for (const detached of [false, true]) {
+    const { act, ports, deliver, attempt, replay, view, expire, finish } = await fixture();
+    if (detached) {
+      attempt.uncertain = true;
+      deliver.mockRejectedValueOnce(new Error("lost"));
+      await act(send);
+      expire();
+      replay.send.mockResolvedValueOnce(id);
+      await act({ kind: "retry" });
+    } else {
+      deliver.mockResolvedValueOnce(id);
+      const pending = act(send);
+      expire();
+      await pending;
+    }
+    expect(view()).toMatchObject({ phase: "reply", status, prompt: "", picks: [] });
+    expect(view().message).toBeUndefined();
+    expect(ports.watch).not.toHaveBeenCalled();
+    await finish();
+  }
 });

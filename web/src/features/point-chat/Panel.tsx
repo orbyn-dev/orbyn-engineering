@@ -149,7 +149,8 @@ function Result({ view, act }: Props) {
   const audience = view.destinations[view.selected]?.label;
   const retry = view.phase === "retry";
   const approval = view.phase === "approval";
-  const status = approval ? "Needs approval" : view.phase === "reply" ? "Reply" : "Working";
+  const terminal = view.status ?? "Reply";
+  const status = approval ? "Needs approval" : view.phase === "reply" ? terminal : "Working";
   if (view.collapsed && !retry) return <button onClick={() => act({ kind: "expand" })}>
     {audience} · {status}
   </button>;

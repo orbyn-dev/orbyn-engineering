@@ -121,3 +121,14 @@ it("retains the question across retry and exposes the current run without a seco
   rerender(<Panel view={{ ...result, phase: "reply", message: "Four columns" }} act={send} />);
   expect(screen.getByRole("status")).toHaveTextContent("Four columns");
 });
+
+it.each(["Failed", "Stopped", "Queued", "Completed", "Sent", "Unconfirmed"] as const)("labels a terminal run %s without offering another send", (status) => {
+  const result = { ...view, phase: "reply" as const, picks: [], status, message: "Open the conversation for details." };
+  const { rerender } = render(<Panel view={result} act={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(status);
+  expect(screen.queryByText("Reply")).toBeNull();
+  expect(screen.queryByText("Try again")).toBeNull();
+  expect(screen.getByText("Open thread")).toBeVisible();
+  rerender(<Panel view={{ ...result, collapsed: true }} act={vi.fn()} />);
+  expect(screen.getByRole("button")).toHaveTextContent(status);
+});
