@@ -4,8 +4,8 @@ import { useConnection } from "../../../product/state/connection";
 import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { getProjectCrewProfile, useCrewProfiles } from "../../crew";
-import { getDirectAttachmentCapabilities, getRememberedThreadMode } from "../../thread";
+import { getProjectCrewProfile } from "../../crew";
+import { getDirectAttachmentCapabilities } from "../../thread";
 
 export interface Destination {
   id: string;
@@ -42,9 +42,29 @@ export async function imageCheck(engine: EngineStatus | undefined) {
   };
 }
 
+// A different window can change the mode. Only a saved value identifies a
+// Crew conversation. An absent response is different from an explicit null.
+async function savedModes(project: Project, threads: Thread[]) {
+  const modes = new Map<string, "solo" | "team" | null>();
+  if (!project.trusted) return modes;
+  for (let offset = 0; offset < threads.length; offset += 64) {
+    const ids = threads.slice(offset, offset + 64).map((thread) => thread.id);
+    const batch = await api.projectThreadModes(project.id, ids).catch(() => null);
+    if (!batch) continue;
+    for (const id of ids) {
+      const mode = batch[id];
+      if (mode === "team" || mode === "solo" || mode === null) modes.set(id, mode);
+    }
+  }
+  return modes;
+}
+
 async function projectDestinations(project: Project, threads: Thread[], engines: EngineStatus[], selected?: string) {
-  const profile = project.trusted && threads.length && useConnection.getState().crewPreview
-    ? await getProjectCrewProfile(project.id).catch(() => null) : null;
+  const preview = useConnection.getState().crewPreview;
+  const [modes, profile] = await Promise.all([
+    savedModes(project, threads),
+    project.trusted && threads.length && preview ? getProjectCrewProfile(project.id).catch(() => null) : null,
+  ]);
   const last = useUi.getState().lastModel;
   const current = threads.find((t) => t.id === selected);
   const choice = last ?? current ?? threads[0] ?? engines.find((e) => e.installed && e.auth !== "logged_out");
@@ -65,16 +85,19 @@ async function projectDestinations(project: Project, threads: Thread[], engines:
       : caps?.reason ?? "Couldn’t confirm image support for this bot." };
   })) : [];
   for (const thread of threads) {
-    const team = (getRememberedThreadMode(thread.id) ?? (profile?.state === "ready"
-      ? profile.default_thread_mode ?? useCrewProfiles.getState().global.defaultThreadMode : "solo")) === "team";
+    const mode = modes.get(thread.id);
+    const team = mode === "team";
+    const unresolved = mode === undefined ? "Couldn’t verify the conversation mode. Reopen the picker."
+      : mode === null && preview ? "Send a message in the conversation to set its mode first." : undefined;
     const kind = team ? "channel" : "solo";
     const label = `${project.name} › ${thread.title || "Untitled"}`;
     const base = { ...common, threadId: thread.id, engine: thread.engine, model: thread.model };
     rows.push({
-      ...base, kind, id: JSON.stringify([kind, project.id, thread.id]), preferred: !team && selected === thread.id,
-      label: `${label} · ${team ? "Crew" : "Solo"}`,
-      notice: thread.active_run ? "Queues behind the current run." : team ? "Shared with Crew." : "Only this conversation.",
-      reason: untrusted ?? (team && profile?.state !== "ready" ? "Check Crew setup before sending." : undefined)
+      ...base, kind, id: JSON.stringify([unresolved ? "unavailable" : kind, project.id, thread.id]),
+      preferred: !unresolved && !team && selected === thread.id,
+      label: unresolved ? label : `${label} · ${team ? "Crew" : "Solo"}`,
+      notice: unresolved ?? (thread.active_run ? "Queues behind the current run." : team ? "Shared with Crew." : "Only this conversation."),
+      reason: untrusted ?? unresolved ?? (team && profile?.state !== "ready" ? "Check Crew setup before sending." : undefined)
         ?? (thread.active_run?.state === "awaiting_approval" ? "Review the pending request first." : undefined),
     });
     if (thread.lifecycle?.relation) continue;
