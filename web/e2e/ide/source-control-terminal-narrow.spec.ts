@@ -117,16 +117,44 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     health.assertNoPageErrors();
   });
 
+  test("Source Control windows 12,000 additions and reaches the last line", async ({ page }) => {
+    const health = attachPageHealth(page);
+    const body = Array.from({ length: 12_000 }, (_, i) => `+const line_${i} = "${"x".repeat(45)}";`).join("\n");
+    const patch = `diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,12000 @@\n-previous\n${body}\n`;
+    await page.route("**/worktrees/*/diff?*", async (route) => {
+      const response = await route.fetch();
+      const entries = (await response.json()) as Array<{ path: string }>;
+      const json = entries.map((entry) => entry.path === "README.md" ? { ...entry, patch, additions: 12_000, deletions: 1 } : entry);
+      await route.fulfill({ response, json });
+    });
+    await bootMockApp(page, { to: "/?mock=1#/threads/t-done" });
+    await enterAppCodeWorkspace(page);
+    const code = codeRegion(page);
+    await code.getByRole("button", { name: "Source Control", exact: true }).click();
+    await code.locator('button.ide-scm-file-row[title="README.md"]').click();
+    const pane = code.locator(".ide-diff-pane");
+    await pane.getByRole("button", { name: "Load full diff" }).click();
+    const scroller = pane.locator(".ide-diff-scroll");
+    await expect(scroller.locator('[data-spacer="bottom"]')).toHaveCount(1);
+    expect(await scroller.locator(".l").count()).toBeLessThan(150);
+    await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(scroller.getByText("line_11999", { exact: false })).toBeInViewport();
+    expect(await scroller.locator(".l").count()).toBeLessThan(150);
+    health.assertNoPageErrors();
+  });
+
   test("Terminal drawer has crisp 36px tab strip, zero <select>, Dark/Light theming, and clean resize/maximize", async ({
     page,
   }) => {
     const health = attachPageHealth(page);
+    const themes = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/environment/events");
     await bootMockApp(page, { to: "/?mock=1#/threads/t-done", theme: "dark" });
+    expect((await themes).headers()["content-type"]).toContain("text/event-stream");
     await enterAppCodeWorkspace(page);
 
     const code = codeRegion(page);
     const consoleErrorsBeforeTerminal = health.consoleErrors.length;
-    await code.getByRole("button", { name: "Terminal", exact: true }).click();
+    await codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true }).click();
 
     const pty = code.locator("section.code-pty");
     await expect(pty).toBeVisible();
@@ -138,10 +166,10 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     expect(headBox).not.toBeNull();
     expect(Math.round(headBox!.height)).toBe(36);
 
-    // Dark theme raised surface background (#18181b).
+    // Dark theme background (#0a0a0a).
     await expect
       .poll(() => pty.evaluate((el) => getComputedStyle(el).backgroundColor))
-      .toBe("rgb(24, 24, 27)");
+      .toBe("rgb(10, 10, 10)");
 
     // Start a mock checkout terminal tab (verify tab strip + zero <select>).
     await pty.getByRole("button", { name: "Start terminal", exact: true }).click();
@@ -175,12 +203,12 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     const maxBtn = pty.getByRole("button", { name: "Maximize terminal", exact: true });
     await maxBtn.click();
     await expect(pty).toHaveAttribute("data-expanded", "true");
-    await expect.poll(terminalHeight).toBeGreaterThan(heightAfterResize);
+    await expect.poll(async () => (await pty.boundingBox())?.height ?? 0).toBeGreaterThan(heightAfterResize);
 
     await pty.getByRole("button", { name: "Restore terminal", exact: true }).click();
     await expect(pty).not.toHaveAttribute("data-expanded");
 
-    // Switch live to Light theme (#ffffff raised surface) without errors.
+    // Switch live to Light theme (#ffffff background) without errors.
     await switchThemeLive(page, "light");
     await expect
       .poll(() => pty.evaluate((el) => getComputedStyle(el).backgroundColor))
@@ -225,16 +253,11 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     ).toBeVisible();
     await expect(code.locator(".code-status")).toContainText("Read only");
 
-    // Terminal buttons in both topbar and status bar are disabled with honest tooltip.
-    const statusTermBtn = code.locator(".code-status").getByRole("button", { name: "Terminal" });
-    await expect(statusTermBtn).toBeDisabled();
-    await expect(statusTermBtn).toHaveAttribute(
-      "title",
-      "Terminals require the Orbyn desktop app.",
-    );
-    await expect(
-      codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true }),
-    ).toBeDisabled();
+    // The hosted workspace exposes the terminal toggle only in the top bar.
+    await expect(code.locator(".code-status").getByRole("button", { name: "Terminal" })).toHaveCount(0);
+    const terminal = codeTopBar(page).getByRole("button", { name: "Toggle Terminal", exact: true });
+    await expect(terminal).toBeDisabled();
+    await expect(terminal).toHaveAttribute("title", "Terminals require the Orbyn desktop app.");
 
     // Explorer file mutation controls are disabled, while reading files still works cleanly.
     const explorer = await ensureExplorerOpen(page);

@@ -12,7 +12,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Workbench } from "../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../session/codeSession";
 import { computeConflictDiff, CONFLICT_PREVIEW_BYTES } from "../tools/sourceControl/conflictDiff";
-import { LARGE_DIFF_BYTES, parseDiffLinesSafe } from "../tools/sourceControl/DiffViewerPane";
+import { LARGE_DIFF_BYTES, LARGE_DIFF_LINES, parseDiffLinesSafe } from "../tools/sourceControl/DiffViewerPane";
 import { sourceControlApi } from "../tools/sourceControl/sourceControlApi";
 
 const apiMocks = vi.hoisted(() => ({
@@ -247,11 +247,15 @@ describe("IDE-P10: DiffViewerPane (shared DiffPatch, line jump, stage-in-place, 
 
   it("guards diffs over 512 KiB, disables hunk actions while truncated, and re-enables them after Load full diff", async () => {
     const session = sessionFor({ projectId: `scm-${++seq}`, worktreeId: "wt-main", revision: "rev" });
-    const hugeBody = Array.from({ length: 12000 }, (_, i) => `+const line_${i} = "${"x".repeat(45)}";`).join("\n");
-    const hugePatch = `diff --git a/big.ts b/big.ts\n--- a/big.ts\n+++ b/big.ts\n@@ -1,1 +1,12001 @@\n-const prev = 0;\n${hugeBody}\n`;
-    expect(hugePatch.length).toBeGreaterThan(LARGE_DIFF_BYTES);
+    // Only the UTF-8 byte limit should trigger the preview.
+    const additions = 512;
+    const hugeBody = Array.from({ length: additions }, (_, i) => `+const line_${i} = "${"😀".repeat(256)}";`).join("\n");
+    const hugePatch = `diff --git a/big.ts b/big.ts\n--- a/big.ts\n+++ b/big.ts\n@@ -1,1 +1,${additions} @@\n-const prev = 0;\n${hugeBody}\n`;
+    expect(hugePatch.split("\n").length).toBeLessThan(LARGE_DIFF_LINES);
+    expect(hugePatch.length).toBeLessThan(LARGE_DIFF_BYTES);
+    expect(new TextEncoder().encode(hugePatch).byteLength).toBeGreaterThan(LARGE_DIFF_BYTES);
 
-    const bigDiff = makeDiff({ path: "big.ts", status: "modified", additions: 12000, deletions: 1, patch: hugePatch });
+    const bigDiff = makeDiff({ path: "big.ts", status: "modified", additions, deletions: 1, patch: hugePatch });
     apiMocks.diff.mockImplementation(async (scope: string) => (scope === "staged" ? [bigDiff] : [bigDiff]));
     session.store.setState({ tool: "Source Control" });
 
