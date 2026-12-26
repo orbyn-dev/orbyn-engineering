@@ -167,26 +167,33 @@ async fn hung_update_is_stopped_at_its_timeout_with_its_children() {
 #[cfg(unix)]
 #[tokio::test]
 async fn admission_is_refused_while_an_update_runs() {
-    let f = fixture_opts(
-        finished(),
-        FixtureOpts {
-            update: "sleep 1".into(),
-            ..Default::default()
-        },
-    )
-    .await;
+    let f = fixture(finished()).await;
+    // begin_update sets the admission marker and notifies subscribers before
+    // waiting for this lock. Keep the marker live until both assertions finish.
+    let installer = f.core.engines.installer_lock("script");
+    let guard = installer.lock().await;
+    let mut changes = f.core.engines.subscribe_changes();
     let engines = f.core.engines.clone();
     let updating = tokio::spawn(async move { engines.update("script", "t").await });
-    crate::testing::poll_until_async(Duration::from_secs(4), || async {
-        let statuses = f.core.engines.statuses(false).await.unwrap();
-        statuses.iter().any(|status| status.updating).then_some(())
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            changes.changed().await.unwrap();
+            if matches!(
+                f.core.engines.admit_with("script", || Ok(())),
+                Err(CoreError::EngineBusy(_))
+            ) {
+                break;
+            }
+        }
     })
-    .await;
+    .await
+    .expect("the updater did not acquire the admission marker");
     assert!(matches!(
         f.core.runs.admit(&f.thread, "go", "t"),
         Err(CoreError::EngineBusy(_))
     ));
     assert_eq!(f.core.store.latest_seq(&f.thread).unwrap(), 0);
+    drop(guard);
     assert!(updating.await.unwrap().is_ok());
     assert!(f.core.runs.admit(&f.thread, "go", "t").is_ok());
     f.core.runs.shutdown().await;
