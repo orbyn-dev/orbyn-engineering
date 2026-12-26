@@ -4,7 +4,8 @@ export type RunStopStatus = "idle" | "stopping" | "stopped";
 
 export type StopRunTicket = {
   complete(): void;
-  fail(): void;
+  /** False when another window already confirmed the stop or ownership changed. */
+  fail(): boolean;
 };
 
 export const STOP_RUNS_CHANNEL = "orbyn:stop-runs";
@@ -17,11 +18,10 @@ type StopRunMessage =
 
 const MAX_STOPPED_RUNS = 128;
 
-const localInFlight = new Set<string>();
+const localInFlight = new Map<string, symbol>();
 const remoteInFlight = new Map<string, ReturnType<typeof setTimeout>>();
 const stopped = new Set<string>();
 const listeners = new Set<() => void>();
-let generation = 0;
 let channel: BroadcastChannel | null = null;
 let pagehideBound = false;
 
@@ -60,7 +60,7 @@ function clearRemoteInFlight(runId: string): boolean {
 }
 
 function handlePagehide() {
-  for (const runId of localInFlight) {
+  for (const runId of localInFlight.keys()) {
     broadcastRunStop({ type: "fail", runId });
   }
 }
@@ -83,6 +83,8 @@ function ensureChannel(): BroadcastChannel | null {
       if (data.type === "begin") {
         setRemoteInFlight(data.runId);
       } else if (data.type === "complete") {
+        // A sibling confirmed cancellation. Release this request even if it never settles.
+        localInFlight.delete(data.runId);
         const hadRemote = clearRemoteInFlight(data.runId);
         const alreadyStopped = stopped.has(data.runId);
         rememberStopped(data.runId);
@@ -139,16 +141,13 @@ export function getRunStopStatus(runId: string | null): RunStopStatus {
 export function beginStopRun(runId: string): StopRunTicket | null {
   ensureChannel();
   if (localInFlight.has(runId) || remoteInFlight.has(runId) || stopped.has(runId)) return null;
-  const token = generation;
-  let settled = false;
-  localInFlight.add(runId);
+  const token = Symbol();
+  localInFlight.set(runId, token);
   broadcastRunStop({ type: "begin", runId });
   emit();
   return {
     complete() {
-      if (settled) return;
-      settled = true;
-      if (token !== generation) return;
+      if (localInFlight.get(runId) !== token) return;
       localInFlight.delete(runId);
       clearRemoteInFlight(runId);
       rememberStopped(runId);
@@ -156,12 +155,11 @@ export function beginStopRun(runId: string): StopRunTicket | null {
       emit();
     },
     fail() {
-      if (settled) return;
-      settled = true;
-      if (token !== generation) return;
+      if (localInFlight.get(runId) !== token) return false;
       localInFlight.delete(runId);
       broadcastRunStop({ type: "fail", runId });
       emit();
+      return true;
     },
   };
 }
@@ -177,7 +175,6 @@ export function useRunStopStatus(runId: string | null): RunStopStatus {
 
 /** Clears shared stop-run tracking between tests. */
 export function resetStopRunRegistry(): void {
-  generation += 1;
   if (channel) {
     try { channel.close(); } catch { /* ignore */ }
     channel = null;

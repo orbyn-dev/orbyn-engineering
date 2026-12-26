@@ -144,6 +144,22 @@ fn legacy_selection_keeps_the_original_path() {
 }
 
 #[test]
+fn selecting_only_the_thread_plan_keeps_briefing_on_the_original_path() {
+    let (core, dir) = open_with(&["thread.plan.read.v1"]);
+    let project_id = trusted_project_with_record(&core, &dir);
+    let expected = core.crew_return_briefing_original(&project_id).unwrap();
+    let actual = core.crew_return_briefing(&project_id).unwrap();
+
+    assert_eq!(normalized(actual), normalized(expected));
+    assert!(core.kernel.observations().is_empty());
+    // Partial rollback leaves the registry installed but the briefing plugin inactive.
+    assert_eq!(
+        core.kernel.read_availability::<BriefingQuery>().state,
+        AvailabilityState::Eligible
+    );
+}
+
+#[test]
 fn wildcard_selection_routes_the_registered_read() {
     let (core, dir) = open_with(&["*"]);
     let project_id = trusted_project_with_record(&core, &dir);

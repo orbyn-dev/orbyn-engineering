@@ -109,6 +109,12 @@ it("cleans old browser recents in storage even after the preferences migration r
 });
 
 describe("Point & Chat / Quick Launcher shortcut-split upgrade migration", () => {
+  it("repairs a saved WebKit nonbreaking space without changing the Point and Chat modifiers", () => {
+    const shortcut = { ...defaults.snapshotShortcut, key: "\u00a0", shift: true };
+    putPrefs({ snapshotShortcut: shortcut });
+    expect(savedPrefs().snapshotShortcut).toEqual({ ...shortcut, key: " " });
+  });
+
   it("migrates legacy defaults (Alt+Space QL, Cmd+Shift+9 Snap Shot, snapshotEnabled:false) once", () => {
     putPrefs({
       quickLauncherShortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },

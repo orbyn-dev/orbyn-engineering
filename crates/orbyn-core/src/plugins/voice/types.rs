@@ -129,6 +129,8 @@ pub struct LiveTalkerTranscriptRequest {
 /// Request payload for `POST /api/voice/live/audio`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerAudioRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub pcm16_base64: String,
     pub sample_rate_hz: u32,
 }

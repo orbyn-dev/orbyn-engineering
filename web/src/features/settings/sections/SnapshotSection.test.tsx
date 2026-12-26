@@ -162,6 +162,18 @@ describe("the shortcut recorder", () => {
     expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
   });
 
+  it("restores Option+Space when WebKit produces a nonbreaking space", async () => {
+    mock.setState(macState({ supported: true }));
+    useUi.getState().setPrefs({ snapshotShortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false } });
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), { key: "\u00a0", code: "Space", altKey: true });
+    expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
+    expect(screen.getByText("Space")).toBeVisible();
+    await waitFor(() => expect(mock.configured.at(-1)?.snapshot_shortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut));
+  });
+
   it("cancels with Escape and changes nothing", async () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();

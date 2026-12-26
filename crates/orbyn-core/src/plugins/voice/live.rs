@@ -1,5 +1,6 @@
 //! Full-duplex Live Talker controller, lifecycle, and [`VoiceService`]/[`Core`] integration.
 
+mod idle;
 mod progress;
 mod start;
 #[cfg(test)]
@@ -32,6 +33,7 @@ const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
     starts: tokio_util::sync::CancellationToken,
+    idle: Option<idle::Deadline>,
     progress: Option<progress::Tracked>,
     transcripts: super::transcript_ingress::TranscriptIngress,
     chief_chat: bool,
@@ -55,6 +57,7 @@ impl Default for LiveRuntimeState {
     fn default() -> Self {
         Self {
             starts: Default::default(),
+            idle: None,
             progress: None,
             transcripts: Default::default(),
             chief_chat: false,
@@ -111,6 +114,7 @@ impl Drop for LiveTalkerController {
             }
             guard.active = false;
             guard.progress = None;
+            guard.idle = None;
             guard.transcripts = Default::default();
             guard.session_id = None;
             (
@@ -191,9 +195,13 @@ impl LiveTalkerController {
         if !state.active || state.session_id.as_deref() != Some(snapshot.session_id.as_str()) {
             return Err(CoreError::Invalid("The voice session ended.".into()));
         }
-        state
+        let accepted = state
             .transcripts
-            .claim(req, &snapshot.session_id, snapshot.chief_chat)
+            .claim(req, &snapshot.session_id, snapshot.chief_chat)?;
+        if accepted && req.is_final && !self.muted.load(Ordering::Acquire) {
+            state.person_spoke();
+        }
+        Ok(accepted)
     }
 
     pub(super) fn set_muted_if_active(&self, muted: bool) -> bool {
@@ -236,7 +244,7 @@ impl LiveTalkerController {
             .claim_start(&permit, call_id.as_deref())
             .await
             .inspect_err(|_| start::stop_unpublished_io(&mut mic_input, output_sink.as_ref()))?;
-        let _ = self.stop_unlocked(&tts, None).await;
+        let _ = self.stop_unlocked(&tts, None, false).await;
 
         if let Some(ref source) = mic_input {
             config.hardware_aec = source.has_hardware_aec();
@@ -311,6 +319,7 @@ impl LiveTalkerController {
             guard.active = true;
             guard.chief_chat = chief_chat;
             guard.session_id = Some(session_id.clone());
+            guard.idle = Some(idle::Deadline::start(self, session_id.clone()));
             guard.provider = provider;
             guard.thread_id = thread_id.clone();
             guard.locale = locale.clone();
@@ -349,13 +358,14 @@ impl LiveTalkerController {
         if let Some(id) = expected {
             ids.cancel(id);
         }
-        self.stop_unlocked(tts, expected).await
+        self.stop_unlocked(tts, expected, true).await
     }
 
     async fn stop_unlocked(
         &self,
         tts: &Arc<dyn TtsEngine>,
         expected: Option<&str>,
+        notify: bool,
     ) -> LiveTalkerStopResponse {
         let (stopped, session_id, backend, output_sink, capture, driver_task) = {
             let mut guard = self
@@ -371,6 +381,7 @@ impl LiveTalkerController {
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
             guard.progress = None;
+            guard.idle = None;
             guard.transcripts = Default::default();
             guard.tts = None;
             guard.screen_frames_enabled = false;
@@ -384,6 +395,13 @@ impl LiveTalkerController {
                 guard.driver_task.take(),
             )
         };
+        // Only the owner that took this session may announce its end. Replacement is silent.
+        if let Some(task) = driver_task {
+            task.abort();
+        }
+        if stopped && notify {
+            let _ = self.events_tx.send(LiveTalkerEvent::Closed);
+        }
         {
             let _playback = self.hybrid_cancel.playback_guard();
             self.hybrid_cancel.cancel_active_turn();
@@ -398,9 +416,6 @@ impl LiveTalkerController {
         if let Some(backend) = backend {
             let mut locked = backend.lock().await;
             let _ = locked.close_after_tts_stop().await;
-        }
-        if let Some(task) = driver_task {
-            task.abort();
         }
         LiveTalkerStopResponse {
             stopped,
@@ -419,6 +434,7 @@ impl LiveTalkerController {
             std::mem::take(&mut guard.starts).cancel();
             guard.active = false;
             guard.progress = None;
+            guard.idle = None;
             guard.transcripts = Default::default();
             guard.session_id = None;
             guard.tts = None;

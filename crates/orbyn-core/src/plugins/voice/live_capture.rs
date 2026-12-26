@@ -220,14 +220,22 @@ pub(super) async fn drive_live_events(
             // Only core can issue a receipt. Ignore backend-supplied lookalikes.
             Ok(LiveTalkerEvent::ChiefHandoff(_)) => continue,
             Ok(event) => {
-                // Never flood control/caption SSE subscribers with raw 24 kHz PCM frames;
-                // every other live event (including both UserTranscript and AssistantText) is
-                // delivered to `events_tx`.
-                if !matches!(event, LiveTalkerEvent::AssistantAudioPcm24k(_)) {
+                // Keep PCM off SSE. Only the controller retiring this session publishes Closed.
+                if !matches!(
+                    event,
+                    LiveTalkerEvent::AssistantAudioPcm24k(_) | LiveTalkerEvent::Closed
+                ) {
                     let _ = events_tx.send(event.clone());
                 }
                 match event {
                     LiveTalkerEvent::UserTranscript { text, is_final } => {
+                        if provider != ContractLiveProvider::LocalHybrid
+                            && is_final
+                            && !text.trim().is_empty()
+                            && let Some(controller) = controller_weak.upgrade()
+                        {
+                            controller.cloud_person_spoke(&session_id);
+                        }
                         let _ = voice_events_tx.send(VoiceStreamEvent {
                             session_id: session_id.clone(),
                             text: text.clone(),

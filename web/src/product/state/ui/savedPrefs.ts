@@ -476,7 +476,8 @@ function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
     : [];
   return {
     snapshotEnabled: saved.snapshotEnabled !== false,
-    snapshotShortcut: shortcut,
+    // Older macOS recordings stored Option+Space as a nonbreaking space.
+    snapshotShortcut: shortcut.key === "\u00a0" ? { ...shortcut, key: " " } : shortcut,
     snapshotIncludeAccessibility: saved.snapshotIncludeAccessibility === true,
     snapshotPlaySound: saved.snapshotPlaySound !== false,
     snapshotSound: saved.snapshotSound === "camera-shutter" ? "camera-shutter" : "soft-pop",

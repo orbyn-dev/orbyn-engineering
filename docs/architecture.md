@@ -5844,7 +5844,7 @@ There are no default core/plugin command permissions. `desktop/src-tauri/src/mai
 - **Built-in Voice (6, bundled product document):** `voice_status`, `voice_start`, `voice_stop`, `voice_cancel`, `voice_configure_hotkey`, `voice_list_models`.
 - **Floating Live Pill (7, `main` & `live-pill` capabilities):** `live_pill_show`, `live_pill_hide`, `live_pill_toggle`, `live_pill_set_bounds`, `live_pill_state`, `live_pill_sync`, `live_pill_action` (`main` holds 6: `show`, `hide`, `toggle`, `set_bounds`, `state`, `sync`; `live-pill` holds 4: `action`, `hide`, `set_bounds`, `state`).
 
-**Overlay idle eviction (`#3440`).** The `menubar` and `quick-launcher` overlay windows stay hidden in memory after first open only until their idle timeout: a hidden overlay is destroyed 12 minutes after it was hidden (`OVERLAY_IDLE_TIMEOUT` in `desktop/src-tauri/src/quick_launcher/overlays.rs`, between the 10 and 15 minute bounds). A single worker thread waits on that deadline and hands the sweep to the main thread; the sweep takes only overlays whose hidden interval has elapsed, skips any window that is visible (or whose visibility cannot be read), and destroys the rest so their WebView renderer process can be released. Showing an overlay clears its hidden clock, repeated hide events keep the first hidden instant, and a failed destroy stays tracked for the next idle period. Opening either overlay after eviction builds a fresh window through the normal missing-window path, with the same service origin and fresh page state as a first open. Service restart destroys both overlays and clears their clocks. The shell's hide paths and overlay window event handlers record the hidden instant.
+**Overlay idle eviction (`#3440`).** The `menubar` and `quick-launcher` overlay windows stay hidden in memory after first open only until their idle timeout: a hidden overlay is destroyed 12 minutes after it was hidden (`OVERLAY_IDLE_TIMEOUT` in `desktop/src-tauri/src/quick_launcher/overlays.rs`, between the 10 and 15 minute bounds). A single worker thread waits on that deadline and hands the sweep to the main thread; the sweep takes only overlays whose hidden interval has elapsed, skips any window that is visible (or whose visibility cannot be read), and destroys the rest so their WebView renderer process can be released. A successful show clears the hidden clock. A failed show starts the clock for a new hidden window or keeps its original deadline, as do repeated hides. A failed visibility check or destroy schedules another sweep after one idle period. Opening either overlay after eviction builds a fresh window through the normal missing-window path, with the same service origin and fresh page state as a first open. Service restart destroys both overlays and clears their clocks. The shell's hide paths and overlay window event handlers record the hidden instant.
 
 The explicit macOS (`main-macos.json`) and Windows (`main-windows.json`) title-bar capabilities grant only dragging and window controls (`start-dragging`, `internal-toggle-maximize`, and on Windows `minimize`, `toggle-maximize`, `close`, `is-maximized`). The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
@@ -7423,6 +7423,19 @@ Optional desktop and agent capabilities live under one Plugins Hub (`crates/orby
 **Core vs Plugins ownership boundary:** Core (`crates/orbyn-core`) owns run lifecycle, policy, audit, provider drivers, worktrees, and settings persistence. Plugins own opt-in capabilities (such as Built-in Voice, Computer Use `(Beta)`, Snap Shot, and MCP-backed plugins) whose toggles and per-plugin configuration live in `plugin_states` rather than widening core run defaults.
 
 ### Built-in Rust Streaming Voice
+
+Live calls end after five minutes without an accepted final user transcript. Muting, partial speech,
+status reads and assistant activity do not renew that deadline. Playback already in progress gets
+up to 15 more seconds. Core retires the matching call and sends one `Closed` event even when the
+backend never replies. A late stop or status read cannot end or revive a replacement call.
+For externally captured PCM, Core checks a supplied `session_id` against the active call before
+forwarding audio. Older clients can omit the field.
+
+The desktop sends the call ID with cloud audio. If input ends, fails or produces no samples for
+five seconds, it releases the microphone, discards unfinished speech and stops only that call.
+Quiet audio still contains samples. Even while muted, the desktop checks the local service every
+ten seconds. An inactive or replaced session releases only its own capture. Two consecutive
+failed checks also trigger a stop request for the original call ID.
 
 On macOS, `orbynd` services the main run loop for Apple speech callbacks while a joined worker owns the Tokio runtime. Local Hybrid serializes speech submission and cancellation. It checks completion against the active utterance and bounds the wait by text length and speed, excluding intentional pauses. On uncertain completion it stops the queue without retrying the sentence. Captions continue independently. Local Hybrid emits `speaking` on observed playback and `listening` when speech completes. The client treats local assistant text as captions only.
 

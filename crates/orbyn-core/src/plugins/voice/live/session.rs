@@ -62,11 +62,13 @@ impl LiveTalkerController {
             }
             state.active = false;
             state.progress = None;
+            state.idle = None;
             state.transcripts = Default::default();
             state.session_id = None;
             state.screen_frames_enabled = false;
             state.backend = None;
             state.driver_task = None;
+            let _ = self.events_tx.send(super::LiveTalkerEvent::Closed);
             self.muted.store(false, Ordering::Release);
             (
                 state.capture.take(),

@@ -334,6 +334,31 @@ fn rollback_options(kernel_reads: Option<&str>) -> Options {
     }
 }
 
+#[test]
+fn kernel_restarts_ignore_workstation_selectors_and_honor_explicit_overrides() {
+    use std::ffi::OsStr;
+    use std::process::Command;
+
+    for selector in [None, Some("legacy"), Some("registered")] {
+        let options = rollback_options(selector);
+        let mut command = Command::new("orbynd");
+        support::daemon_env::configure(&mut command, &[], &options.env);
+        for (key, expected) in [
+            ("ORBYN_KERNEL_READS", selector),
+            ("ORBYN_KERNEL_CONTEXT", None),
+            ("ORBYN_KERNEL_DRIVERS", None),
+            ("ORBYN_KERNEL_PROVIDERS", None),
+        ] {
+            // An absent entry would inherit the parent value. None explicitly removes it.
+            assert_eq!(
+                command.get_envs().find(|(name, _)| *name == key),
+                Some((OsStr::new(key), expected.map(OsStr::new))),
+                "{key} with selector {selector:?}"
+            );
+        }
+    }
+}
+
 async fn snapshot_pilot_reads(
     service: &support::Service,
     trusted_project: &str,
