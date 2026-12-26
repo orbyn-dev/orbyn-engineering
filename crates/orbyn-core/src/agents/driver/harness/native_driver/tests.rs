@@ -340,6 +340,40 @@ fn routing_session_binding_and_revocation_fail_closed() {
     let decoded = decode_session_binding(&encoded).expect("decoded");
     assert_eq!((decoded.profile_id.as_str(), decoded.revision), ("p1", 1));
 
+    // A resumed chat keeps its saved account ahead of project settings.
+    mgr.upsert_profile(local_profile_spec(
+        "p2",
+        "http://127.0.0.1:18083",
+        "m-project",
+    ))
+    .unwrap();
+    mgr.set_scope_selection(
+        EffectiveScope::Project {
+            project_id: "project".into(),
+        },
+        Some("p2".into()),
+        None,
+    )
+    .unwrap();
+    let voice = |model: Option<&str>, session: Option<&str>| {
+        super::routing::resolve_chat_profile(&mgr, "project", model, session)
+            .map(|(profile, model)| (profile.profile_id, model))
+    };
+    assert_eq!(voice(None, None), Some(("p2".into(), "m-project".into())));
+    assert_eq!(
+        voice(None, Some(&encoded)),
+        Some(("p1".into(), "m-global".into()))
+    );
+    assert_eq!(
+        voice(Some("p2:m-project"), Some(&encoded)),
+        Some(("p2".into(), "m-project".into()))
+    );
+    assert_eq!(voice(Some("m-project"), None), voice(None, None));
+    for invalid in ["p2:", ":m-project", "missing:m-project", "not-allowed"] {
+        assert_eq!(voice(Some(invalid), None), None);
+    }
+    assert_eq!(voice(None, Some("orbyn-harness:v99:corrupt")), None);
+
     // Editing endpoint bumps revision to 2 -> existing session MUST fail closed!
     let edited = mgr
         .upsert_profile(local_profile_spec(
@@ -349,6 +383,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
         ))
         .expect("edit p1");
     assert_eq!(edited.revision, 2);
+    assert_eq!(voice(None, Some(&encoded)), None);
+    assert_eq!(voice(Some("p1:m-global"), Some(&encoded)), None);
     let err = resolve_admitted_route(
         &test_run_spec("t-missing", Some(encoded), None),
         &store,
@@ -365,6 +401,7 @@ fn routing_session_binding_and_revocation_fail_closed() {
 
     // Revoking profile and malformed harness bindings MUST fail closed.
     mgr.revoke_profile_credential("p1").expect("revoke");
+    assert_eq!(voice(Some("p1:m-global"), None), None);
     let rev_err = resolve_admitted_route(
         &spec,
         &store,

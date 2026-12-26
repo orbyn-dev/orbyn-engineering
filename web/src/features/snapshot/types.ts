@@ -92,6 +92,10 @@ export interface SnapShotTake {
 }
 
 export interface SnapShotDraft {
+  /** Local handoff only. Never included in attachment source or native panel data. */
+  recipient?: Readonly<{
+    projectId: string; threadId: string; engine: string; model: string | null; mode: "solo" | "team";
+  }>;
   selection?: SnapShotSelection;
   captureId: string;
   /** In memory only; never written to storage or a log. */

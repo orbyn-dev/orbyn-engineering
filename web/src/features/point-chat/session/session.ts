@@ -25,7 +25,8 @@ export interface Ports<D extends Audience, R> {
   pick(): Promise<SnapShotDraft | null>;
   panel(op: Operation): Promise<void>;
   prepare(d: D, question: string, shots: SnapShotDraft[], includeText: boolean, current: () => boolean): Attempt<R>;
-  watch(receipt: R, signal: AbortSignal): Promise<{ phase: "reply" | "approval"; message: string }>;
+  receiptStatus(receipt: R): "Sent" | "Queued" | "Unconfirmed";
+  watch(receipt: R, signal: AbortSignal): Promise<{ phase: "reply" | "approval"; message: string; status?: View["status"] }>;
   open(receipt: R): Promise<void>;
   draft(d: D, shots: SnapShotDraft[], question: string, current: () => boolean): Promise<void>;
   reveal(): void;
@@ -154,8 +155,8 @@ export function createSession<D extends Audience, R>(ports: Ports<D, R>) {
     });
     view.confirm = false;
   }
-  const sent = { phase: "reply", message: "Sent. Open the conversation for the latest update." } as const;
-  const unknown = { phase: "reply", message: "Delivery unconfirmed. Check the conversation before sending again." } as const;
+  const acknowledged = (result: R) => ({ phase: "reply", status: ports.receiptStatus(result), message: undefined } as const);
+  const unknown = { phase: "reply", status: "Unconfirmed", message: "Delivery unconfirmed. Check the conversation before sending again." } as const;
   function forgetTextReplay() {
     releaseAll();
     update({ ...unknown, error: undefined, prompt: "" });
@@ -175,7 +176,8 @@ export function createSession<D extends Audience, R>(ports: Ports<D, R>) {
     watching?.abort();
     view = { ...view, prompt: "", error: undefined, message: undefined, confirm: false };
     if (previous) unconfirmed(previous, true, wasDetached);
-    else if (receipt !== undefined) update(sent);
+    else if (receipt !== undefined && view.phase === "reply") update({ status: view.status ?? "Completed" });
+    else if (receipt !== undefined) update(acknowledged(receipt));
     else if (view.phase === "reply") update(unknown);
     else update({ phase: "expired" });
   }
@@ -308,11 +310,11 @@ export function createSession<D extends Audience, R>(ports: Ports<D, R>) {
       receipt = result;
       const expired = !unchanged() || wasDetached;
       releaseAll();
-      if (expired) return update(sent);
+      if (expired) return update(acknowledged(result));
       busy = false;
       update({ phase: "working", error: undefined });
       watching = new AbortController();
-      const progress = await ports.watch(result, watching.signal).catch(() => sent);
+      const progress = await ports.watch(result, watching.signal).catch(() => acknowledged(result));
       if (current() && !watching.signal.aborted) update(progress);
     } catch {
       if (!current()) return;

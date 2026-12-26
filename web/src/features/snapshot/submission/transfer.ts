@@ -1,5 +1,20 @@
+import { api, ApiFailure } from "../../../api/client";
+import { useConnection } from "../../../product/state/connection";
 import { useSnapshot } from "../runtime";
 import type { SnapShotDraft, SnapShotTarget } from "../types";
+
+/** The regular channel post writes the mode, which would erase a concurrent change. */
+export async function verifySnapshotMode(projectId: string, threadId: string, mode: "solo" | "team", pinned = true) {
+  const saved = (await api.projectThreadModes(projectId, [threadId]))[threadId];
+  const preview = useConnection.getState().crewPreview;
+  if (mode === "solo" ? saved === "solo" || (!preview && saved === null) : preview && saved === "team") return;
+  if (!pinned && saved === null && preview) {
+    const label = mode === "team" ? "Team" : "Solo";
+    throw new ApiFailure("destination_unset",
+      `No mode is saved. When the conversation is idle, remove the capture, send a text-only message in ${label}, then retake the capture.`, 409);
+  }
+  throw new ApiFailure("destination_changed", "Check the conversation mode before sending this capture.", 409);
+}
 
 // Navigation may mount a different composer before the destination is ready.
 function waitForTarget(scope: string): Promise<SnapShotTarget> {

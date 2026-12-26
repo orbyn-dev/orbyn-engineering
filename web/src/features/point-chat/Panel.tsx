@@ -24,6 +24,7 @@ export function Panel({ view, act }: Props) {
 
   useEffect(() => {
     setPending(false);
+    if (view.prompt === "") setQuestion("");
     if (view.confirm) setSheet("discard");
     else if (!editing || view.phase === "expired") setSheet(null);
   }, [view, editing]);
@@ -38,7 +39,7 @@ export function Panel({ view, act }: Props) {
   function dismiss() {
     if (sheet !== null) return setSheet(null);
     if (editing && (question || picks.length)) return setSheet("discard");
-    act({ kind: "cancel" });
+    act({ kind: editing ? "discard" : "cancel" });
   }
 
   function pickAction(kind: "replace" | "remove" | "choose", index: number) {
@@ -62,6 +63,17 @@ export function Panel({ view, act }: Props) {
         <button className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Retake</button></footer>
     </>;
     if (phase !== "edit") return <Result view={{ ...view, busy, prompt: view.prompt ?? question }} act={submit} />;
+    if (!picks.length && view.error) return <>
+      <h3>{destinations.length ? "Selection unavailable" : "Choose a project"}</h3>
+      <p role="alert">{view.error}</p>
+      <footer>
+        <button onClick={() => act({ kind: "discard" })}>Cancel</button>
+        {destinations.length ? <>
+          <button onClick={() => act({ kind: "open_settings" })}>Set up Point and Chat</button>
+          <button className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Try again</button>
+        </> : <button className="pc-primary" onClick={() => act({ kind: "open_thread" })}>Open in Orbyn</button>}
+      </footer>
+    </>;
     if (sheet === "choose") return <>
       <h3>Choose a conversation</h3>
       <div className="pc-list">{destinations.map(({ label, reason }, index) =>
@@ -137,7 +149,8 @@ function Result({ view, act }: Props) {
   const audience = view.destinations[view.selected]?.label;
   const retry = view.phase === "retry";
   const approval = view.phase === "approval";
-  const status = approval ? "Needs approval" : view.phase === "reply" ? "Reply" : "Working";
+  const terminal = view.status ?? "Reply";
+  const status = approval ? "Needs approval" : view.phase === "reply" ? terminal : "Working";
   if (view.collapsed && !retry) return <button onClick={() => act({ kind: "expand" })}>
     {audience} · {status}
   </button>;

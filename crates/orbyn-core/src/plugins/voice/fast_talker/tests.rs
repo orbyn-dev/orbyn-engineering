@@ -154,6 +154,7 @@ impl LiveHarness {
         let req = LiveTalkerTranscriptRequest {
             text: text.into(),
             is_final: true,
+            ..Default::default()
         };
         self.core.ingest_live_transcript(req).await.unwrap();
     }

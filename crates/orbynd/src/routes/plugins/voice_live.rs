@@ -167,6 +167,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transcript_retries_cannot_double_deliver_or_cross_sessions() {
+        let folder = crate::routes::fixture::TempDir::new("voice-final-retry");
+        let cfg =
+            orbyn_core::CoreConfig::new(folder.path().join("data"), "http://127.0.0.1:1".into());
+        let core = Arc::new(Core::open(cfg).unwrap());
+        let state = AppState::new(
+            core.clone(),
+            Arc::new(crate::Access::new("token", vec![], None)),
+            false,
+            None,
+        );
+        core.set_voice_config(VoiceConfig {
+            enabled: true,
+            live_provider: LiveTalkerProvider::OpenAiRealtime,
+            ..Default::default()
+        })
+        .unwrap();
+        let start = || {
+            let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::OpenAiRealtime);
+            (
+                core.start_live_talker_with_backend(
+                    LiveTalkerStartRequest::default(),
+                    Box::new(backend),
+                ),
+                handle,
+            )
+        };
+        let (initial, _handle) = start();
+        let session = initial.await.unwrap().session_id.unwrap();
+        let post = |key: &str, text: &str| {
+            let body =
+                json!({"text": text, "is_final": true, "session_id": session, "request_id": key})
+                    .to_string();
+            voice_live_transcript(State(state.clone()), Bytes::from(body))
+        };
+        let mut events = core.subscribe_live_talker();
+        let (first, second) = tokio::join!(post("one", "Check login"), post("one", "Check login"));
+        let (_, a) = json_of(first.into_response()).await;
+        let (_, b) = json_of(second.into_response()).await;
+        assert_ne!(a["accepted"], b["accepted"]);
+        assert!(
+            !post("one", "Deploy")
+                .await
+                .into_response()
+                .status()
+                .is_success()
+        );
+        let (_, c) = json_of(post("two", "Check login").await.into_response()).await;
+        assert_eq!(c["accepted"], true);
+        let mut finals = 0;
+        while let Ok(event) = events.try_recv() {
+            if matches!(
+                event,
+                LiveTalkerEvent::UserTranscript { is_final: true, .. }
+            ) {
+                finals += 1;
+            }
+        }
+        assert_eq!(finals, 2);
+        core.stop_live_talker().await;
+        let (next, _next_handle) = start();
+        assert_ne!(
+            next.await.unwrap().session_id.as_deref(),
+            Some(session.as_str())
+        );
+        assert_eq!(
+            post("three", "Check login").await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+        core.stop_live_talker().await;
+    }
+
+    #[tokio::test]
     async fn voice_live_stream_controls_and_ingress_round_trip() {
         let folder = crate::routes::fixture::TempDir::new("voice-live-stream");
         let cfg =

@@ -4,8 +4,8 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
-import { clearInitialThreadModes, rememberInitialThreadMode } from "../../thread";
-import { createDelivery, listDestinations, watchDelivery, type Destination } from "./index";
+import { clearInitialThreadModes, getRememberedThreadMode, rememberInitialThreadMode } from "../../thread";
+import { createDelivery, listDestinations, openDestination, watchDelivery, type Destination } from "./index";
 
 const target: Destination = { id: "test", kind: "solo", projectId: "p", threadId: "t", preferred: true,
   label: "Project › Thread", notice: "", engine: "codex", model: "vision" };
@@ -60,6 +60,12 @@ it.each([true, false])("replays only the same reviewed admission after a lost re
   const delivery = attempt();
   await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
   expect(delivery.uncertain).toBe(true);
+  const writesBeforeRetry = calls.length;
+  const live = await api.thread("t");
+  vi.spyOn(api, "thread").mockResolvedValueOnce({ ...live, model: "other" });
+  await expect(delivery.send()).rejects.toMatchObject({ code: "destination_changed" });
+  expect(delivery.uncertain).toBe(true);
+  expect(calls).toHaveLength(writesBeforeRetry);
   const receipt = await delivery.send();
   expect(receipt).toEqual(busy ? { threadId: "t", queued: true } : { threadId: "t", queued: false, runId: "receipt" });
   expect(calls.filter((c) => c.path.endsWith("/attachments"))).toHaveLength(2);
@@ -121,7 +127,7 @@ it("shows only the matching answer and never borrows one for a queue entry", asy
   useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { ours: { startedAt: "then", endedAt: "now", outcome: "success" } } } } });
   const signal = new AbortController().signal;
   await expect(watchDelivery({ threadId: "t", runId: "ours", queued: false }, signal)).resolves.toMatchObject({ message: "ours" });
-  await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ message: expect.stringMatching(/Queued/) });
+  await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ status: "Queued" });
 });
 
 it.each([401, 403, 409, 422, 408, 503])("does not interpret a replay error as refusal of the first attempt (%i)", async (retryStatus) => {
@@ -245,3 +251,62 @@ it("limits each lookup to 64 IDs and keeps later pages available when one fails"
   expect(rows[1]!.reason).toMatch(/verify/);
   expect(rows.at(-1)).toMatchObject({ threadId: "64", kind: "solo", reason: undefined });
 });
+
+it.each(["solo", "channel"] as const)("opens a %s draft with the reviewed mode, regardless of the local default", async (kind) => {
+  const calls = service();
+  useConnection.setState({ crewPreview: true });
+  const mode = kind === "solo" ? "solo" : "team";
+  rememberInitialThreadMode("t", mode === "team" ? "solo" : "team");
+  vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t: mode });
+  const recipient = await openDestination({ ...target, kind }, () => true);
+  expect(recipient).toEqual({ projectId: "p", threadId: "t", mode, engine: "codex", model: "vision" });
+  expect(getRememberedThreadMode("t")).toBe(mode);
+  expect(calls).toEqual([]);
+});
+
+it("refuses offline, changed and cancelled handoffs and never opens a bot or new chat as a thread draft", async () => {
+  service();
+  useConnection.setState({ crewPreview: true });
+  await expect(openDestination(target, () => true)).rejects.toThrow(/mode/);
+  const modes = vi.spyOn(api, "projectThreadModes").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ t: "solo" });
+  await expect(openDestination(target, () => true)).rejects.toThrow("offline");
+  await expect(openDestination(target, () => false)).rejects.toThrow();
+  await expect(openDestination({ ...target, kind: "bot", botId: "bot" }, () => true)).rejects.toThrow();
+  await expect(openDestination({ ...target, kind: "new" }, () => true)).rejects.toThrow();
+  expect(modes).toHaveBeenCalledTimes(2);
+  expect(getRememberedThreadMode("t")).toBeNull();
+});
+
+it.each([
+  ["failed", "context_length_exceeded", "Failed", true],
+  ["failed", "context_overflow", "Failed", true],
+  ["failed", null, "Failed", false],
+  ["cancelled", "context_length_exceeded", "Stopped", false],
+] as const)("reports %s with code %s without exposing provider text", async (outcome, code, error, overflow) => {
+  const items = ["ours", "other"].map((runId) => ({ kind: "notice" as const, tone: "error" as const,
+    runId, text: "private context overflow", code: runId === "ours" ? code : "context_length_exceeded", key: runId, ts: "now", seq: 1 }));
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { ours: { startedAt: "then", endedAt: "now", outcome } } } } });
+  const result = await watchDelivery({ threadId: "t", runId: "ours", queued: false }, new AbortController().signal);
+  expect(result).toMatchObject({ phase: "reply", status: error });
+  expect(result.message.includes("larger context window")).toBe(overflow);
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
+it("distinguishes a queued bot message and a completed run with no answer", async () => {
+  const signal = new AbortController().signal;
+  expect(await watchDelivery({ threadId: "t", botId: "b", queued: true }, signal)).toMatchObject({ status: "Queued" });
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, runs: { r: { startedAt: "then", endedAt: "now", outcome: "success" } } } } });
+  expect(await watchDelivery({ threadId: "t", runId: "r", queued: false }, signal)).toMatchObject({ status: "Completed" });
+});
+
+const overflowText = "Message and attachments (~8219 tokens) exceed this model's context window (8192 tokens). Shorten the message or choose a larger-context model.";
+it.each([overflowText, overflowText.replace("'", "’"), "private " + overflowText, overflowText + " private"])(
+  "only recognizes a complete Core context rejection (%#)", async (text) => {
+    const items = [{ kind: "notice" as const, tone: "error" as const, runId: "r", code: "engine_failed", text, key: "n", ts: "now", seq: 1 }];
+    useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { r: { startedAt: "then", endedAt: "now", outcome: "failed" } } } } });
+    const result = await watchDelivery({ threadId: "t", runId: "r", queued: false }, new AbortController().signal);
+    expect(result.status).toBe("Failed");
+    expect(result.message.includes("larger context window")).toBe(!text.includes("private"));
+    expect(result.message).not.toMatch(/8219|private/);
+  },
+);

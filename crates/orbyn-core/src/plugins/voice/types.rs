@@ -13,6 +13,16 @@ use crate::error::Result;
 
 const MAX_SPOKEN_SUMMARY_CHARS: usize = 180;
 
+/// Public selection only. Credentials, routes and request headers stay in core.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct ChiefChatModel {
+    pub thread_id: String,
+    pub profile_id: String,
+    pub model_id: String,
+    /// Verified model capability, not approval to execute a task.
+    pub tools_available: bool,
+}
+
 /// Optional request payload for `POST /api/voice/live/start`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LiveTalkerStartRequest {
@@ -102,8 +112,12 @@ pub struct LiveTalkerTtsResumeResponse {
 }
 
 /// Request payload for `POST /api/voice/live/transcript`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerTranscriptRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     pub text: String,
     #[serde(default)]
     pub is_final: bool,
