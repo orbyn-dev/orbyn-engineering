@@ -55,6 +55,7 @@ export function PanelHost({
   maximized,
   botTabMeta,
   renderBotTab,
+  renderSideChat,
   renderSessionPanel,
   activitySections,
   onToggleMaximize,
@@ -68,6 +69,7 @@ export function PanelHost({
   maximized: boolean;
   botTabMeta?: (botId: string) => { label: string; icon: ReactNode } | null;
   renderBotTab?: (botId: string) => ReactNode;
+  renderSideChat?: () => ReactNode;
   renderSessionPanel?: () => ReactNode;
   activitySections?: ActivitySections;
   onToggleMaximize(): void;
@@ -461,6 +463,7 @@ export function PanelHost({
               thread={thread}
               renderBotTab={renderBotTab}
               renderSessionPanel={renderSessionPanel}
+              renderSideChat={renderSideChat}
               activitySections={activitySections}
               repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined}
               onCloseTab={closeWithFocus}

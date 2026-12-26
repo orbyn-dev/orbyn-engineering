@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DRAFT_LAYOUT, RIGHT_TAB_IDS, botTabId, cleanTabs, fileTabId, isBotTab, parseBotTab, parseFileTab, useUi, type BuiltinTab } from "./ui";
 
 const ui = () => useUi.getState();
-const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "review", "crew", "tools", "devices"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "review", "crew", "tools", "side-chat", "devices"];
 
 beforeEach(() => {
   ui().setLayoutKey(DRAFT_LAYOUT);
@@ -161,14 +161,14 @@ describe("saved preferences", () => {
 });
 
 describe("panel tab row", () => {
-  it("exposes the 8 built-in right sidebar tabs and cleanTabs drops legacy removed tab IDs", () => {
-    expect(RIGHT_TAB_IDS).toEqual(["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"]);
+  it("exposes the 9 built-in right sidebar tabs and cleanTabs drops legacy removed tab IDs", () => {
+    expect(RIGHT_TAB_IDS).toEqual(["diff", "terminal", "browser", "review", "activity", "tools", "side-chat", "crew", "devices"]);
     const cleaned = cleanTabs(
       ["diff", "memory", "details", "side", "browser", "linked", "library", "gate", "activity"],
       ["memory", "details", "side", "linked", "library", "gate", "tools"],
     );
-    expect(cleaned.order).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(cleaned.closed).toEqual(["tools", "terminal", "review", "crew", "devices"]);
+    expect(cleaned.order).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(cleaned.closed).toEqual(["tools", "terminal", "review", "side-chat", "crew", "devices"]);
     for (const removed of ["memory", "details", "side", "linked", "library", "gate"]) {
       expect(cleaned.order).not.toContain(removed);
       expect(cleaned.closed).not.toContain(removed);
@@ -202,8 +202,8 @@ describe("panel tab row", () => {
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
     expect(fresh.panelTab).toBeNull();
-    expect(fresh.panelTabOrder).toEqual(["tools", "diff", "terminal", "browser", "review", "activity", "crew", "devices"]);
-    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
+    expect(fresh.panelTabOrder).toEqual(["tools", "diff", "terminal", "browser", "review", "activity", "side-chat", "crew", "devices"]);
+    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "side-chat", "crew", "devices"]);
   });
 
   it("starts every thread's side panel with no tab open, and the order and closed set are per thread", () => {
@@ -343,9 +343,9 @@ describe("panel tab row", () => {
     );
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
-    expect(fresh.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
+    expect(fresh.panelTabsClosed).toEqual(["terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["terminal", "review", "tools", "side-chat", "crew", "devices"]);
   });
 
   it("keeps a saved row's order while dropping removed tabs, appending missing tabs closed, and migrating legacy terminalOpen: true", async () => {
@@ -366,13 +366,13 @@ describe("panel tab row", () => {
     expect(fresh.panelOpen).toBe(true);
     expect(fresh.panelTab).toBe("terminal");
     expect(fresh.terminalOpen).toBe(false);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "crew", "tools", "review", "devices", "terminal"]);
-    expect(fresh.panelTabsClosed).toEqual(["tools"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "crew", "tools", "review", "devices", "terminal", "side-chat"]);
+    expect(fresh.panelTabsClosed).toEqual(["tools", "side-chat"]);
     expect(fresh.layouts["a"]?.panelTab).toBe("terminal");
     expect(fresh.layouts["a"]?.terminalOpen).toBe(false);
-    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["review", "tools", "crew", "devices"]);
-    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["review", "tools", "side-chat", "crew", "devices"]);
+    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "side-chat", "crew", "devices"]);
   });
 
   it("skips a saved layout that is not an object instead of failing to load", async () => {
