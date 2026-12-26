@@ -18,6 +18,8 @@ export const SCRATCH = "scratch";
 
 /** What waits for a thread that doesn't exist yet, or for a composer that isn't open. */
 interface DraftStore extends DraftRecovery {
+  /** Keep Solo across a trip to Team setup without changing the project's default. */
+  soloSetupProject: string | null;
   /** A one-use selection from the draft picker. Never persisted or inferred from a route. */
   pendingTrust: { projectId: string; apply(): void } | null;
   /** Files for the next new thread, so a project switch or the trust step keeps them. */
@@ -41,6 +43,7 @@ interface DraftStore extends DraftRecovery {
 export const useDraftStore = create<DraftStore>((set, get) => ({
   ...readDraftRecovery(useUi.getState().draftProject),
   pendingTrust: null,
+  soloSetupProject: null,
   files: [],
   setFiles: (files) => set({ files }),
   snapShots: [],

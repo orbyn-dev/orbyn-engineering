@@ -199,6 +199,42 @@ describe("useComposerCrew thread mode", () => {
     expect(server.channelPosts[0]).toMatchObject({ body: { mode: "solo" } });
   });
 
+  it.each(["unconfigured", "proposed", "probing", "stale"] as const)("keeps one setup route in Solo for %s and requires explicit Team after setup", async (status) => {
+    const user = userEvent.setup();
+    const server = new FakeCrewServer();
+    const thread = makeThread({ id: "t-recover", project_id: "p-recover" });
+    setProjectStatus(thread.project_id, status, "team");
+    function Harness({ busy = false }) {
+      const crew = useComposerCrew(thread, false, busy, noop);
+      return <>{crew.modeToggle}{crew.setupBanner}</>;
+    }
+    const view = render(<Harness />);
+    const solo = screen.getByRole("tab", { name: "Solo" });
+    await user.click(solo);
+    expect(screen.getByRole("tab", { name: "Team" })).toBeDisabled();
+    expect(screen.queryByRole("status", { name: "Chief of Staff settings" })).toBeNull();
+    const setup = screen.getByRole("link", { name: "Team setup" });
+    expect(setup).toHaveAttribute("href", "#/crew/setup?project=p-recover");
+    await user.tab();
+    expect(setup).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(server.channelPosts).toHaveLength(0);
+    view.rerender(<Harness busy />);
+    expect(screen.queryByRole("link", { name: "Team setup" })).toBeNull();
+    act(() => setProjectStatus(thread.project_id, "ready", "team"));
+    view.rerender(<Harness />);
+    expect(solo).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("link", { name: "Team setup" })).toBeNull();
+    solo.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(getRememberedThreadMode(thread.id)).toBe("team");
+    const current = renderHook(() => useComposerCrew(thread, false, false, noop));
+    server.queueChannelPost({ thread_id: thread.id, state: "dispatched", target: { kind: "cos_direct" },
+      llm_routing_calls: 0, stale_reasons: [], delegated_bots: [] });
+    await current.result.current.routeChannelPost("Use Team");
+    expect(server.channelPosts[0]?.body.mode).toBe("team");
+  });
+
   it("disables both tabs while busy, disables Team when unconfigured/stale, and hides SetupTeamBanner in Solo", async () => {
     const user = userEvent.setup();
     new FakeCrewServer();

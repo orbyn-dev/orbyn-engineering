@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
+import { routeHref } from "../../../product/state/route";
 import {
   CounterexamplesAction,
   FuturesAction,
@@ -210,10 +211,13 @@ export function useComposerCrew(
       }));
   }, [crewEnabled, mode, roles]);
 
-  const setupBanner = crewEnabled && gated && mode === "team" ? (
-    <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
-  ) : null;
   const crewControls = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at;
+  const setupBanner = crewControls && gated && mode === "team" ? (
+    <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
+  ) : crewControls && storedProfile && !busy && !teamReady ? (
+    <a className="btn btn-quiet btn-small" href={routeHref({ name: "crew", tab: "setup", repo: thread.project_id })}
+      onClick={() => setMode("solo")}>Team setup</a>
+  ) : null;
   const modeToggle = crewControls ? (
     <ThreadModeToggle
       mode={mode}
