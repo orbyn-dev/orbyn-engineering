@@ -152,6 +152,7 @@ describe("pluginsStore and plugins mock API", () => {
     const status = await usePluginsStore.getState().loadVoiceStatus();
     expect(status).toEqual({
       ready: false,
+      capabilities: [],
       engine: "builtin_sherpa",
       model_installed: false,
       model_name: "sherpa-onnx-streaming-zipformer-en",
