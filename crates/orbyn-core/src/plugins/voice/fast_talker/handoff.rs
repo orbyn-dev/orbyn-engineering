@@ -197,7 +197,8 @@ mod tests {
         use crate::plugins::voice::turn_arbitration::tests::{
             ArbitrationDriver, RunStep, wait_for, wait_idle,
         };
-        use orbyn_contracts::CrewThreadMode;
+        use orbyn_contracts::{CrewThreadMode, RunState, VoiceRoutingMode};
+        use orbyn_voice::{FakeLiveTalkerBackend, LiveTalkerProvider};
         let (first, release) = RunStep::gated("Done.");
         let (driver, prompts, _) =
             ArbitrationDriver::new(vec![first, RunStep::tail("Done again.")]);
@@ -211,6 +212,10 @@ mod tests {
         core.store
             .set_crew_thread_mode(&tid, CrewThreadMode::Team)
             .unwrap();
+        let (backend, _) = FakeLiveTalkerBackend::new(LiveTalkerProvider::LocalHybrid);
+        core.start_live_talker_with_backend(Default::default(), Box::new(backend))
+            .await
+            .unwrap();
         let started = send("voice-1", prompt).unwrap();
         assert!(started.run_id.is_some());
         assert_eq!(send("voice-1", prompt).unwrap().run_id, started.run_id);
@@ -223,12 +228,33 @@ mod tests {
             next.queued_message_id
         );
         assert_eq!(core.store.list_queue(&tid).unwrap().len(), 1);
+        let first_id = started.run_id.as_deref().unwrap();
+        wait_for("first task running", || {
+            core.store.run(first_id).unwrap().state == RunState::Running
+        })
+        .await;
+        let mut settings = core.voice_config().unwrap();
+        settings.routing_mode = Some(VoiceRoutingMode::DirectThread);
+        core.set_voice_config(settings.clone()).unwrap();
+        assert!(!core.voice.is_live_active());
+        settings.enabled = false;
+        core.set_voice_config(settings).unwrap();
+        assert!(!core.store.publication_stop_requested(first_id).unwrap());
+        assert_eq!(core.store.run(first_id).unwrap().state, RunState::Running);
+        assert_eq!(
+            core.store.queued(&next.queued_message_id).unwrap().prompt,
+            prompt
+        );
         release.notify_one();
         wait_for("second task", || prompts.lock().unwrap().len() == 2).await;
         wait_idle(&core).await;
         let promoted = send("voice-2", prompt).unwrap();
         assert_eq!(promoted.queued_message_id, next.queued_message_id);
-        assert!(promoted.run_id.is_some());
+        let second_id = promoted.run_id.as_deref().unwrap();
+        for id in [first_id, second_id] {
+            assert_eq!(core.store.run(id).unwrap().state, RunState::Completed);
+        }
+        assert_eq!(prompts.lock().unwrap().len(), 2);
         assert_eq!(core.store.run_count(&tid).unwrap(), 2);
         assert!(core.store.list_queue(&tid).unwrap().is_empty());
     }

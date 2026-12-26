@@ -97,6 +97,7 @@ pub(super) struct VoiceServiceInner {
     pub(super) live: Arc<LiveTalkerController>,
     pub(super) events_tx: broadcast::Sender<VoiceStreamEvent>,
     pub(super) state: Mutex<VoiceRuntimeState>,
+    settings: Mutex<()>,
     spoken_chief_messages: Mutex<types::SpokenChiefTracker>,
 }
 
@@ -108,6 +109,13 @@ pub struct VoiceService {
 }
 
 impl VoiceService {
+    fn settings_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inner
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Creates a new [`VoiceService`] rooted at `data_dir/models/voice`, automatically upgrading
     /// local TTS when an optional `kokoro-tts-int8` pack is installed and falling back to [`OsNativeTts`].
     pub fn new(data_dir: &Path) -> Self {
@@ -147,6 +155,7 @@ impl VoiceService {
                 tts: guarded_tts,
                 tts_muted,
                 tts_generation,
+                settings: Mutex::new(()),
                 live: Arc::new(LiveTalkerController::new()),
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),

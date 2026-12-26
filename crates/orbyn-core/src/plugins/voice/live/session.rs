@@ -45,6 +45,50 @@ impl CallIds {
 }
 
 impl LiveTalkerController {
+    pub(in crate::plugins::voice) fn finish_session(
+        &self,
+        session_id: &str,
+    ) -> Option<super::CaptureHandles> {
+        // A backend close can arrive after synchronous disable and redial. Check
+        // ownership under the playback lock before touching shared speech.
+        let _playback = self.hybrid_cancel.playback_guard();
+        let (capture, sink, tts, provider) = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.session_id.as_deref() != Some(session_id) {
+                return None;
+            }
+            state.active = false;
+            state.progress = None;
+            state.idle = None;
+            state.transcripts = Default::default();
+            state.session_id = None;
+            state.screen_frames_enabled = false;
+            state.backend = None;
+            state.driver_task = None;
+            let _ = self.events_tx.send(super::LiveTalkerEvent::Closed);
+            self.muted.store(false, Ordering::Release);
+            (
+                state.capture.take(),
+                state.output_sink.take(),
+                state.tts.take(),
+                state.provider,
+            )
+        };
+        if provider == super::ContractLiveProvider::LocalHybrid
+            && let Some(tts) = tts
+            && (self.hybrid_cancel.cancel_active_turn() || tts.is_speaking())
+        {
+            let _ = tts.stop();
+        }
+        if let Some(sink) = sink {
+            sink.stop();
+        }
+        capture
+    }
+
     /// Returns a snapshot of live talker status (never contains API keys).
     pub fn status(
         &self,

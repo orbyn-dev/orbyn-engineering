@@ -441,7 +441,7 @@ async fn reset_app_data_stops_live_voice_capture_and_resets_computer_overlay_mod
     use orbyn_voice::vad::EnergyVad;
 
     let dir = TempDir::new();
-    let core = cleanup_core(&dir);
+    let core = std::sync::Arc::new(cleanup_core(&dir));
     core.workspace.provision().await.unwrap();
 
     let (lines, mut sent) = tokio::sync::mpsc::unbounded_channel();
@@ -478,8 +478,15 @@ async fn reset_app_data_stops_live_voice_capture_and_resets_computer_overlay_mod
     assert!(started.listening);
     assert!(core.voice_status().unwrap().listening);
 
+    let (backend, _) =
+        orbyn_voice::FakeLiveTalkerBackend::new(orbyn_voice::LiveTalkerProvider::LocalHybrid);
+    core.start_live_talker_with_backend(Default::default(), Box::new(backend))
+        .await
+        .unwrap();
+    assert!(core.voice.is_live_active());
     let result = core.reset_app_data().await.unwrap();
     assert!(result.reset);
+    assert!(!core.voice.is_live_active());
 
     assert!(
         !core.voice_status().unwrap().listening,
