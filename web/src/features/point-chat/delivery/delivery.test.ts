@@ -4,8 +4,8 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
-import { clearInitialThreadModes, rememberInitialThreadMode } from "../../thread";
-import { createDelivery, listDestinations, watchDelivery, type Destination } from "./index";
+import { clearInitialThreadModes, getRememberedThreadMode, rememberInitialThreadMode } from "../../thread";
+import { createDelivery, listDestinations, openDestination, watchDelivery, type Destination } from "./index";
 
 const target: Destination = { id: "test", kind: "solo", projectId: "p", threadId: "t", preferred: true,
   label: "Project › Thread", notice: "", engine: "codex", model: "vision" };
@@ -60,6 +60,12 @@ it.each([true, false])("replays only the same reviewed admission after a lost re
   const delivery = attempt();
   await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
   expect(delivery.uncertain).toBe(true);
+  const writesBeforeRetry = calls.length;
+  const live = await api.thread("t");
+  vi.spyOn(api, "thread").mockResolvedValueOnce({ ...live, model: "other" });
+  await expect(delivery.send()).rejects.toMatchObject({ code: "destination_changed" });
+  expect(delivery.uncertain).toBe(true);
+  expect(calls).toHaveLength(writesBeforeRetry);
   const receipt = await delivery.send();
   expect(receipt).toEqual(busy ? { threadId: "t", queued: true } : { threadId: "t", queued: false, runId: "receipt" });
   expect(calls.filter((c) => c.path.endsWith("/attachments"))).toHaveLength(2);
@@ -244,4 +250,29 @@ it("limits each lookup to 64 IDs and keeps later pages available when one fails"
   expect(modes.mock.calls.map(([, ids]) => ids.length)).toEqual([64, 1]);
   expect(rows[1]!.reason).toMatch(/verify/);
   expect(rows.at(-1)).toMatchObject({ threadId: "64", kind: "solo", reason: undefined });
+});
+
+it.each(["solo", "channel"] as const)("opens a %s draft with the reviewed mode, regardless of the local default", async (kind) => {
+  const calls = service();
+  useConnection.setState({ crewPreview: true });
+  const mode = kind === "solo" ? "solo" : "team";
+  rememberInitialThreadMode("t", mode === "team" ? "solo" : "team");
+  vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t: mode });
+  const recipient = await openDestination({ ...target, kind }, () => true);
+  expect(recipient).toEqual({ projectId: "p", threadId: "t", mode, engine: "codex", model: "vision" });
+  expect(getRememberedThreadMode("t")).toBe(mode);
+  expect(calls).toEqual([]);
+});
+
+it("refuses offline, changed and cancelled handoffs and never opens a bot or new chat as a thread draft", async () => {
+  service();
+  useConnection.setState({ crewPreview: true });
+  await expect(openDestination(target, () => true)).rejects.toThrow(/mode/);
+  const modes = vi.spyOn(api, "projectThreadModes").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ t: "solo" });
+  await expect(openDestination(target, () => true)).rejects.toThrow("offline");
+  await expect(openDestination(target, () => false)).rejects.toThrow();
+  await expect(openDestination({ ...target, kind: "bot", botId: "bot" }, () => true)).rejects.toThrow();
+  await expect(openDestination({ ...target, kind: "new" }, () => true)).rejects.toThrow();
+  expect(modes).toHaveBeenCalledTimes(2);
+  expect(getRememberedThreadMode("t")).toBeNull();
 });
