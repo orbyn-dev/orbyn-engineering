@@ -61,7 +61,7 @@ fn desktop_voice_state_separates_graceful_stop_and_cancel() {
 #[test]
 fn embedded_manifest_lists_expected_model_packs() {
     let packs = list_model_packs(None).expect("list embedded model packs");
-    assert_eq!(packs.len(), 3);
+    assert_eq!(packs.len(), 4);
 
     let vad = packs
         .iter()
@@ -84,6 +84,13 @@ fn embedded_manifest_lists_expected_model_packs() {
         .expect("sherpa-zipformer-bilingual-zh-en-int8 pack");
     assert!(!bilingual.required);
     assert!(bilingual.approx_bytes > 0);
+
+    let smart_turn = packs
+        .iter()
+        .find(|pack| pack.id == "smart-turn-v3-int8")
+        .expect("smart-turn-v3-int8 pack");
+    assert!(!smart_turn.required);
+    assert!(smart_turn.approx_bytes > 0);
 }
 
 #[test]
