@@ -167,7 +167,20 @@ jobs:
             sudo apt-get install -y --no-install-recommends "${packages[@]}"
           fi
           # Match orbyn-host's bwrap_worker probe as the unprivileged test user.
-          bwrap --bind / / --dev /dev --proc /proc /bin/true
+          probe_worker() { bwrap --bind / / --dev /dev --proc /proc /bin/true; }
+          if ! probe_worker; then
+            # Noble ships this optional bwrap policy with a restricted child profile.
+            # Load only that file into this VM, without replacing any existing policy.
+            if (( ${#packages[@]} == 0 )); then sudo apt-get update -qq; fi
+            policy_dir=$(mktemp -d "$RUNNER_TEMP/bwrap-policy.XXXXXXXX")
+            cd "$policy_dir"
+            apt-get download apparmor-profiles
+            dpkg-deb -x ./apparmor-profiles_*.deb ./pkg
+            profile="$policy_dir/pkg/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+            test -f "$profile"
+            sudo apparmor_parser --add --skip-cache "$profile"
+            probe_worker
+          fi
       - name: Enable lld linker
         if: runner.os == 'Linux'
         shell: bash
