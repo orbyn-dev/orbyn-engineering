@@ -213,6 +213,29 @@ async fn wait_for_sent_text(handle: &FakeLiveTalkerHandle, needle: &str) {
 }
 
 #[tokio::test]
+async fn live_start_rejects_changed_chief_route_before_capture() {
+    let (_tx, release_rx) = watch::channel(false);
+    let driver = Arc::new(BlockingDriver {
+        prompts: Arc::default(),
+        release_rx,
+        reply: None,
+        fail_error: None,
+    });
+    let (_dir, core, _tts, thread_id) = live_test_core(driver).await;
+    let result = core
+        .start_live_talker(LiveTalkerStartRequest {
+            expected_routing_mode: Some(orbyn_contracts::VoiceRoutingMode::ChiefChat),
+            thread_id: Some(thread_id),
+            ..Default::default()
+        })
+        .await;
+    assert!(
+        matches!(result, Err(crate::CoreError::Invalid(message)) if message.contains("Voice routing changed"))
+    );
+    assert!(!core.live_talker_status().unwrap().active);
+}
+
+#[tokio::test]
 async fn live_talker_delegates_queries_status_stops_and_handles_barge_in_and_stop_phrase() {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let (_release_tx, release_rx) = watch::channel(false);

@@ -381,8 +381,16 @@ impl Core {
         req: &LiveTalkerStartRequest,
         provider: ContractLiveProvider,
     ) -> Result<bool> {
-        let chief_chat =
-            voice_cfg.effective_routing_mode() == orbyn_contracts::VoiceRoutingMode::ChiefChat;
+        let route = voice_cfg.effective_routing_mode();
+        if req
+            .expected_routing_mode
+            .is_some_and(|expected| expected != route)
+        {
+            return Err(CoreError::Invalid(
+                "Voice routing changed. Check Streaming Voice settings before calling.".into(),
+            ));
+        }
+        let chief_chat = route == orbyn_contracts::VoiceRoutingMode::ChiefChat;
         if chief_chat
             && (provider != ContractLiveProvider::LocalHybrid
                 || req.provider.unwrap_or(voice_cfg.live_provider)

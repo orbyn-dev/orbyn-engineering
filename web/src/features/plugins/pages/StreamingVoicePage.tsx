@@ -10,7 +10,7 @@ import type {
   VoiceRoutingMode,
 } from "../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../lib/platform";
-import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
+import { requireChiefChat, VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "../../voice";
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
@@ -61,6 +61,11 @@ const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; descript
 ];
 
 const ROUTING_MODE_OPTIONS: readonly { value: VoiceRoutingMode; label: string; description: string }[] = [
+  {
+    value: "chief_chat",
+    label: "Voice Agent",
+    description: "Use the model selected in your Chief of Staff chat with Local Hybrid audio.",
+  },
   {
     value: "fast_companion",
     label: "Fast Voice Companion (Recommended)",
@@ -192,6 +197,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
     hydrateLiveProvider(provider);
     void refreshLiveStatus(provider);
   }, [overviewLoaded, voice.live_provider, hydrateLiveProvider, refreshLiveStatus]);
+
+  const changeRouting = async (next: VoiceRoutingMode) => {
+    if (next === "chief_chat") requireChiefChat(true);
+    const call = useLiveVoiceCallStore.getState();
+    if (call.active) await call.stopCall();
+    const saved = await saveVoiceConfig({
+      ...voice, routing_mode: next, ...(next === "chief_chat" ? { live_provider: "local_hybrid" as const } : {}),
+    });
+    if (saved?.routing_mode === next) requireChiefChat(next === "chief_chat");
+  };
 
   const updateField = (patch: Partial<VoiceConfig>) => {
     void saveVoiceConfig({ ...voice, ...patch });
@@ -414,6 +429,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <StatusPill tone={liveBadge.tone} label={liveBadge.label} />
         </div>
 
+        {voice.routing_mode !== "chief_chat" && <>
         <div className="plugins-form-row">
           <div className="plugins-field">
             <label htmlFor="voice-live-provider-select">Live provider</label>
@@ -441,6 +457,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </a>
         </div>
 
+        </>}
         <div className="plugins-form-row">
           <div className="plugins-field">
             <label htmlFor="voice-routing-mode-select">Voice routing mode</label>
@@ -450,11 +467,14 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
               value={voice.routing_mode ?? "fast_companion"}
               disabled={controlsDisabled}
               options={ROUTING_MODE_OPTIONS}
-              onChange={(next) => updateField({ routing_mode: next as VoiceRoutingMode })}
+              onChange={(next) => void changeRouting(next as VoiceRoutingMode)}
             />
           </div>
         </div>
 
+        {voice.routing_mode === "chief_chat" ? (
+          <p className="field-hint">Voice Agent uses the model selected in your Chief of Staff chat.</p>
+        ) : <>
         <form className="plugins-form-row" onSubmit={handleFastModelSubmit}>
           <div className="plugins-field">
             <label htmlFor={fastModelInputId}>Fast companion model</label>
@@ -487,6 +507,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </p>
         ) : null}
 
+        </>}
         <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>
 

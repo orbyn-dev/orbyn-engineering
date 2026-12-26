@@ -2,7 +2,10 @@ import { ChevronDown, Hand, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal 
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
 import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
+import { runHandlers } from "../../../product/shell/shortcuts";
+import { useDictationStore } from "../state/dictationStore";
 import { useVoiceStore } from "../state/voiceStore";
+import { ChiefChatChooser } from "./ChiefChatChooser";
 import { VoicePickerPopover } from "./VoicePickerPopover";
 import "./voiceDuplex.css";
 
@@ -52,6 +55,8 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
   const active = useLiveVoiceCallStore((s) => s.active);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
   const registerOverlayMount = useLiveVoiceCallStore((s) => s.registerOverlayMount);
+  const resume = useLiveVoiceCallStore(s => s.resumeChief);
+  const missing = useLiveVoiceCallStore(s => s.missingChief);
   const visible = active && (!threadId || !activeThreadId || activeThreadId === threadId);
   const [crew, setCrew] = useState<CrewOverlayApi | null>(null);
 
@@ -76,7 +81,19 @@ export function LiveVoiceCallOverlay({ threadId, projectId }: LiveVoiceCallOverl
     };
   }, [visible, crew]);
 
+  if (resume && threadId) return (
+    <section className="lvo-overlay" role="region" aria-label="Call paused">
+      <strong>Call paused</strong>
+      <p className="lvo-caption">Resume to start a new conversation here.</p>
+      <div className="lvo-controls">
+        <button className="lvo-btn" type="button" onClick={() => useLiveVoiceCallStore.setState({ resumeChief: false })}>End call</button>
+        <button className="lvo-btn lvo-btn-primary" type="button"
+          onClick={() => void useLiveVoiceCallStore.getState().startCall({ threadId })}>Resume in this chat</button>
+      </div>
+    </section>
+  );
   if (!visible) return null;
+  if (missing && threadId && projectId) return <ChiefChatChooser threadId={threadId} projectId={projectId} />;
   return <LiveVoiceCallOverlayBody threadId={threadId} projectId={projectId} crew={crew} />;
 }
 
@@ -119,6 +136,8 @@ function LiveVoiceCallOverlayBody({
   const [accentHex, setAccentHex] = useState("#8b7cf6");
   const status = useLiveVoiceCallStore((s) => s.status);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
+  const chiefChat = useLiveVoiceCallStore(s => s.chiefChat);
+  const chiefModel = useLiveVoiceCallStore(s => s.chiefModel);
   const provider = useLiveVoiceCallStore((s) => s.provider);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
   const startedAt = useLiveVoiceCallStore((s) => s.startedAt);
@@ -247,6 +266,12 @@ function LiveVoiceCallOverlayBody({
               {WAVE_BARS.map((idx) => <i key={idx} />)}
             </span>
           </div>
+          {chiefChat && <div className="lvo-title-row">
+            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat</span>}
+            <button type="button" className="lvo-btn" onClick={() => {
+              runHandlers("modelPicker.toggle");
+            }}>Change model in chat</button>
+          </div>}
           <div className="lvo-captions" aria-live="polite">
             {error ? (
               <p className="lvo-caption lvo-caption-error" role="alert" data-testid="live-call-error">
@@ -296,6 +321,12 @@ function LiveVoiceCallOverlayBody({
           <VoicePickerPopover open={pickerOpen} trigger={() => switcherRef.current} onClose={() => setPickerOpen(false)} />
         </div>
 
+        {status === "error" && chiefChat && threadId && (
+          <button type="button" className="lvo-btn" onClick={() => {
+            void stopCall();
+            useDictationStore.getState().startDictation(threadId);
+          }}>Use dictation</button>
+        )}
         {status === "error" ? (
           <button
             type="button"

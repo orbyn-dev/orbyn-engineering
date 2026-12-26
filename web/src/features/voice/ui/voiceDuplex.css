@@ -274,3 +274,6 @@
   .dictate-mic-btn, .dictate-tooltip, :is(.composer-pill, .composer-bar) .voice-start-btn, .lvo-btn, .vp-card, .vp-preview-btn, .dictate-levels i, .lvo-wave i { transition: none; }
   .dictate-levels i, .lvo-wave[data-active="true"] i { height: 9px; }
 }
+
+.lvo-chief-choices { overflow-y: auto; max-height: min(32vh, 240px); }
+.lvo-chief-choices .lvo-btn { flex: none; height: auto; white-space: normal; overflow-wrap: anywhere; }

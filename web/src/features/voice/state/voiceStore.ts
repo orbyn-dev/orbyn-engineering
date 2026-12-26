@@ -1,3 +1,4 @@
+import { requireChiefChat } from "./chiefChat";
 import type { VoiceTranscriptEvent } from "../../../api/types";
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -163,6 +164,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const snapshot = await loadVoiceBootstrapSnapshot();
       if (rSeq !== resetSeq || bSeq !== bootstrapSeq || !snapshot.loaded) return;
 
+      if (snapshot.chiefChat) requireChiefChat(true);
       const disabledByConfig = snapshot.voiceConfigLoaded && !snapshot.voiceEnabled;
       const enabledByConfig = snapshot.voiceConfigLoaded && snapshot.voiceEnabled;
       if (disabledByConfig) {
