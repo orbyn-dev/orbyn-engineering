@@ -9,10 +9,6 @@ export function readProviderDraft<T>(slot: string): T | undefined {
   return drafts.has(slot) ? (drafts.get(slot) as T) : undefined;
 }
 
-export function writeProviderDraft<T>(slot: string, value: T): void {
-  drafts.set(slot, value);
-}
-
 export function clearProviderDraft(slot: string): void {
   drafts.delete(slot);
 }
