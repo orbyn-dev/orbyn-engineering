@@ -86,6 +86,8 @@ pub enum VoiceRoutingMode {
     #[default]
     FastCompanion,
     DirectThread,
+    /// Inherit the bound Team Chief chat model. No direct thread fallback.
+    ChiefChat,
 }
 }
 
@@ -518,6 +520,7 @@ mod tests {
             );
         }
         for (mode, expected) in [
+            (VoiceRoutingMode::ChiefChat, r#""chief_chat""#),
             (VoiceRoutingMode::FastCompanion, r#""fast_companion""#),
             (VoiceRoutingMode::DirectThread, r#""direct_thread""#),
         ] {

@@ -25,6 +25,7 @@ fn fixture() -> (
         broadcast::channel(16).0,
         tts.clone(),
         TtsSpeakOptions::default(),
+        false,
     );
     (router, tts, gen_id, tok)
 }
@@ -125,6 +126,7 @@ async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() 
         controller.start_with_io(
             Box::new(LocalHybridBackend::new(tts.clone())),
             LiveTalkerConfig::default(),
+            false,
             None,
             None,
             broadcast::channel(16).0,
@@ -222,6 +224,7 @@ async fn pause_and_resume_update_playback_without_releasing_the_next_sentence() 
         .start_with_io(
             Box::new(LocalHybridBackend::new(tts.clone())),
             LiveTalkerConfig::default(),
+            false,
             None,
             None,
             broadcast::channel(16).0,

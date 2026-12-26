@@ -338,10 +338,8 @@ fn admit_profile(
     })
 }
 
-fn resolve_managed_selection(
+fn explicit_profile(
     mgr: &HarnessConnectionsManager,
-    spec: &RunSpec,
-    project_id: Option<&str>,
     thread_model: Option<&str>,
     prior_binding: Option<&HarnessSessionBinding>,
 ) -> Result<Option<(ManagedProviderProfile, String)>> {
@@ -367,6 +365,45 @@ fn resolve_managed_selection(
             };
             return Ok(Some((profile, selected)));
         }
+    }
+
+    Ok(None)
+}
+
+/// Conversational calls must use an explicit picker entry. Never try a different
+/// account, project default or a locally configured fallback on an unknown ID.
+pub(crate) fn resolve_chat_profile(
+    mgr: &HarnessConnectionsManager,
+    model: &str,
+    resume: Option<&str>,
+) -> Option<(ProviderProfile, String)> {
+    let prior = match resume {
+        Some(raw) => Some(decode_session_binding(raw)?),
+        None => None,
+    };
+    let (_, model_id) = model.split_once(':')?;
+    if model_id.trim().is_empty() {
+        return None;
+    }
+    let (managed, selected) = explicit_profile(mgr, Some(model), prior.as_ref()).ok()??;
+    if !managed.is_usable()
+        || !(managed.allowed_models.contains(&selected)
+            || (managed.allowed_models.is_empty() && managed.model_id == selected))
+    {
+        return None;
+    }
+    Some((managed_to_provider_profile(&managed), selected))
+}
+
+fn resolve_managed_selection(
+    mgr: &HarnessConnectionsManager,
+    spec: &RunSpec,
+    project_id: Option<&str>,
+    thread_model: Option<&str>,
+    prior_binding: Option<&HarnessSessionBinding>,
+) -> Result<Option<(ManagedProviderProfile, String)>> {
+    if let Some(selection) = explicit_profile(mgr, thread_model, prior_binding)? {
+        return Ok(Some(selection));
     }
 
     if let Some(b) = prior_binding {

@@ -260,6 +260,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     live.start_with_io(
         Box::new(backend),
         orbyn_voice::live::LiveTalkerConfig::default(),
+        false,
         None,
         None,
         events_tx,

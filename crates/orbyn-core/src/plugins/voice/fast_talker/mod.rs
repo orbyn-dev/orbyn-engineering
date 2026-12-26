@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use self::prompt::{build_fast_talker_context, build_fast_talker_system_prompt};
-pub(crate) use self::resolve::resolve_fast_talker_client;
+pub(crate) use self::resolve::{resolve_chief_chat_client, resolve_fast_talker_client};
 
 use super::live_hybrid_router::{LocalHybridRouter, SentenceChunker, TtsSpeakOptions};
 use super::live_tools::{collapse_whitespace, execute_talker_tool, truncate_chars};
@@ -49,6 +49,7 @@ pub struct VoiceTurn {
 pub struct VoiceMemory {
     turns: VecDeque<VoiceTurn>,
     total_chars: usize,
+    account: Option<(String, u64)>,
 }
 
 impl VoiceMemory {
@@ -72,8 +73,8 @@ impl VoiceMemory {
     pub fn snapshot(&self) -> Vec<VoiceTurn> {
         self.turns.iter().cloned().collect()
     }
-    #[cfg(test)]
     pub fn clear(&mut self) {
+        self.account = None;
         self.turns.clear();
         self.total_chars = 0;
     }
@@ -100,6 +101,9 @@ pub(super) enum FastTalkerOutcome {
 #[async_trait]
 pub trait FastTalkerModelClient: Send + Sync {
     fn model_id(&self) -> &str;
+    fn account(&self) -> Option<(String, u64)> {
+        None
+    }
     async fn stream_turn(
         &self,
         request: &FastTalkerRequest,
@@ -219,17 +223,32 @@ impl FastTalkerBrain {
         }
         router.emit_notice(gen_id, tok, VoiceTurnNoticeKind::Thinking, "Thinking…");
         let turn_id = format!("voice-fast-{}", new_id());
-        let system_prompt = build_fast_talker_system_prompt(&build_fast_talker_context(
-            core,
-            tid,
-            opts.locale.as_deref(),
-        ));
+        let system_prompt = if tools.is_empty() {
+            "You are Orbyn’s voice companion. Give short conversational answers. You cannot inspect a repository, run tasks or control the computer. Direct action requests to the Chief chat.".to_owned()
+        } else {
+            build_fast_talker_system_prompt(&build_fast_talker_context(
+                core,
+                tid,
+                opts.locale.as_deref(),
+            ))
+        };
         let lock_mem = || {
             memory
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let history = lock_mem().snapshot();
+        let account = client.account();
+        let history = {
+            let mut mem = lock_mem();
+            if router.is_stale(gen_id, tok) {
+                return FastTalkerOutcome::Handled;
+            }
+            if mem.account != account {
+                mem.clear();
+                mem.account = account.clone();
+            }
+            mem.snapshot()
+        };
         let mut sink = TurnSink {
             router,
             gen_id,
@@ -250,6 +269,11 @@ impl FastTalkerBrain {
         let (calls, err, cancelled) = sink.stream_round(&client, req.clone()).await;
         if cancelled || sink.is_stale() {
             return FastTalkerOutcome::Handled;
+        }
+        if req.tools.is_empty()
+            && (err.is_some() || !calls.is_empty() || sink.full.trim().is_empty())
+        {
+            return FastTalkerOutcome::FallbackToDirectThread;
         }
         let mut save_to_memory = true;
         if let Some(err) = err {
@@ -328,12 +352,15 @@ impl FastTalkerBrain {
         }
         let done = sink.full.trim().to_owned();
         if !done.is_empty() && !sink.is_stale() {
-            router.emit_assistant_text(done.clone(), true);
             if save_to_memory {
                 let mut mem = lock_mem();
+                if mem.account != account || sink.is_stale() {
+                    return FastTalkerOutcome::Handled;
+                }
                 mem.push(VoiceTurnRole::User, &user_text);
                 mem.push(VoiceTurnRole::Assistant, &done);
             }
+            router.emit_assistant_text(done, true);
         }
         FastTalkerOutcome::Handled
     }

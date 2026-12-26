@@ -12,6 +12,7 @@ mod crew_worker;
 mod crew_worker_host;
 mod routing;
 pub(crate) use routing::RoutedTransport;
+pub(crate) use routing::resolve_chat_profile;
 
 pub use coding::{edit_file_tool_definition, run_verification_tool_definition};
 pub use crew::{

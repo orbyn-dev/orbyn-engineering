@@ -91,22 +91,33 @@ impl LocalHybridRouter {
             VoiceRoutingMode::FastCompanion,
             VoiceConfig::effective_routing_mode,
         );
-        if mode != VoiceRoutingMode::FastCompanion {
-            return false;
-        }
-        let computer_use_enabled = core
-            .computer_use_config()
-            .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
-        let tools = build_talker_tools(computer_use_enabled);
+        let (tools, client) = if self.chief_chat {
+            if mode != VoiceRoutingMode::ChiefChat || !voice_cfg.is_some_and(|cfg| cfg.enabled) {
+                return false;
+            }
+            (
+                vec![],
+                super::super::fast_talker::resolve_chief_chat_client(core, tid),
+            )
+        } else {
+            if mode != VoiceRoutingMode::FastCompanion {
+                return false;
+            }
+            let computer_use_enabled = core
+                .computer_use_config()
+                .is_ok_and(|cfg| cfg.enabled && cfg.mode != ComputerMode::Off);
+            let tools = build_talker_tools(computer_use_enabled);
 
-        #[cfg(test)]
-        let client = self
-            .cancel
-            .fast_talker_override()
-            .or_else(|| resolve_fast_talker_client(core, tid, voice_cfg, &tools));
-        #[cfg(not(test))]
-        let client = resolve_fast_talker_client(core, tid, voice_cfg, &tools);
+            #[cfg(test)]
+            let client = self
+                .cancel
+                .fast_talker_override()
+                .or_else(|| resolve_fast_talker_client(core, tid, voice_cfg, &tools));
+            #[cfg(not(test))]
+            let client = resolve_fast_talker_client(core, tid, voice_cfg, &tools);
 
+            (tools, client)
+        };
         let Some(client) = client else {
             return false;
         };
