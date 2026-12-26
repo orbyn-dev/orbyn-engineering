@@ -170,7 +170,7 @@ export function IdeWorkspace({ hosted = false }: { hosted?: boolean } = {}) {
     const isExternalFileDrag = (event: DragEvent) =>
       Array.from(event.dataTransfer?.types ?? []).includes("Files");
     const onDragOver = (event: DragEvent) => {
-      if (!isExternalFileDrag(event)) return;
+      if (event.defaultPrevented || !isExternalFileDrag(event)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
     };
