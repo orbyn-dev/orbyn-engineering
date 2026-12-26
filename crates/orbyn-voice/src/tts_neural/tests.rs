@@ -169,14 +169,14 @@ async fn fallback_tts_presubscribed_completion_lazy_discover_and_pack_paths() {
     let b = *rx.borrow();
     c.speak_with_options("Recover", Some("en-US"), Some(1.1), Some("alloy"))
         .unwrap();
-    assert!(!c.is_using_neural_primary() && c.is_speaking());
+    assert!(!c.is_using_neural_primary() && c.is_speaking() && c.playback_started());
     assert_eq!(
         (fb.spoken_texts(), *rx.borrow()),
         (vec!["Recover".into()], b)
     );
     fb.finish_speaking();
     rx.changed().await.expect("fallback completion propagates");
-    assert!(!c.is_speaking() && *rx.borrow() == b + 1);
+    assert!(!c.is_speaking() && !c.playback_started() && *rx.borrow() == b + 1);
 
     let abs = FallbackTtsEngine::new(None, Arc::new(FakeTtsEngine::new()));
     assert!(!abs.has_neural_primary() && abs.is_available());

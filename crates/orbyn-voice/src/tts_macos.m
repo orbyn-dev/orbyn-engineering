@@ -13,6 +13,7 @@ typedef void (*OrbynMacosTtsCompletionCallback)(uint64_t generation, bool cancel
 @property (nonatomic, strong) AVSpeechSynthesizer *synthesizer;
 @property (nonatomic, strong, nullable) AVSpeechUtterance *currentUtterance;
 @property (nonatomic, assign) BOOL speakingActive;
+@property (nonatomic, assign) BOOL playbackStarted;
 @property (nonatomic, assign) BOOL pausedActive;
 @property (nonatomic, assign) uint64_t utteranceGeneration;
 @property (nonatomic, assign) BOOL detached;
@@ -63,6 +64,15 @@ typedef void (*OrbynMacosTtsCompletionCallback)(uint64_t generation, bool cancel
     }
     [self.cond unlock];
     [self invokeCallback:cb generation:gen cancelled:cancelled ctx:ctx];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didStartSpeechUtterance:(AVSpeechUtterance *)utterance {
+    (void)synthesizer;
+    [self.cond lock];
+    if (!self.detached && self.currentUtterance == utterance && self.speakingActive) {
+        self.playbackStarted = YES;
+    }
+    [self.cond unlock];
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
@@ -145,6 +155,7 @@ bool orbyn_macos_tts_speak(
         holder.utteranceGeneration += 1;
         holder.currentUtterance = utterance;
         holder.speakingActive = YES;
+        holder.playbackStarted = NO;
         holder.pausedActive = NO;
         [holder.cond unlock];
 
@@ -217,7 +228,7 @@ bool orbyn_macos_tts_resume(void *handle) {
         if (synth == nil) return false;
         BOOL ok = [synth continueSpeaking];
         [h.cond lock];
-        h.pausedActive = NO;
+        if (ok) h.pausedActive = NO;
         [h.cond unlock];
         return ok ? true : false;
     }
@@ -232,6 +243,17 @@ bool orbyn_macos_tts_is_paused(void *handle) {
         AVSpeechSynthesizer *synth = h.synthesizer;
         [h.cond unlock];
         return (paused || (synth != nil && synth.isPaused)) ? true : false;
+    }
+}
+
+bool orbyn_macos_tts_playback_started(void *handle) {
+    if (handle == NULL) return false;
+    @autoreleasepool {
+        OrbynMacosTtsSynthesizer *holder = (__bridge OrbynMacosTtsSynthesizer *)handle;
+        [holder.cond lock];
+        BOOL active = holder.speakingActive && holder.playbackStarted && !holder.pausedActive;
+        [holder.cond unlock];
+        return active ? true : false;
     }
 }
 

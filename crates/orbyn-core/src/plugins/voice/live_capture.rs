@@ -331,6 +331,7 @@ pub(super) async fn drive_live_events(
                     }
                     LiveTalkerEvent::Closed => break,
                     LiveTalkerEvent::Listening
+                    | LiveTalkerEvent::Speaking
                     | LiveTalkerEvent::Muted { .. }
                     | LiveTalkerEvent::TurnNotice { .. } => {}
                 }

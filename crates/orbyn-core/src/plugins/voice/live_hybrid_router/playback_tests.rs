@@ -46,6 +46,7 @@ async fn missing_completion_fails_once_without_replaying_or_advancing() {
     assert_eq!(tts.spoken_texts(), ["First."]);
     assert_eq!(tts.stop_count(), 1);
     assert!(!tts.is_speaking());
+    assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Speaking);
     assert!(
         matches!(events.try_recv(), Ok(LiveTalkerEvent::Error { message }) if message.contains("timed out"))
     );
@@ -157,4 +158,110 @@ async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() 
     assert!(tts.is_speaking());
     drop(controller);
     assert!(!tts.is_speaking());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_confirmed_output_announces_speaking_and_idle_restores_listening() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Pending {
+        engine: Arc<FakeTtsEngine>,
+        started: AtomicBool,
+    }
+    impl TtsEngine for Pending {
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn speak(&self, text: &str, locale: Option<&str>) -> orbyn_voice::VoiceResult<()> {
+            self.engine.speak(text, locale)
+        }
+        fn is_speaking(&self) -> bool {
+            self.engine.is_speaking()
+        }
+        fn playback_started(&self) -> bool {
+            self.started.load(Ordering::Acquire)
+        }
+        fn stop(&self) -> orbyn_voice::VoiceResult<()> {
+            self.engine.stop()
+        }
+    }
+
+    let (mut router, tts, gen_id, tok) = fixture();
+    let pending = Arc::new(Pending {
+        engine: tts.clone(),
+        started: AtomicBool::new(false),
+    });
+    router.tts = pending.clone();
+    let mut events = router.events_tx.subscribe();
+    let budget = Duration::from_secs(10);
+    for confirmed in [false, true] {
+        pending.speak("Example.", None).unwrap();
+        let wait = router.wait_for_speech(tts.subscribe_completion(), budget, gen_id, &tok);
+        tokio::pin!(wait);
+        assert!(timeout(Duration::from_secs(1), &mut wait).await.is_err());
+        assert!(events.try_recv().is_err());
+        if confirmed {
+            pending.started.store(true, Ordering::Release);
+            assert!(timeout(Duration::from_secs(1), &mut wait).await.is_err());
+            assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Speaking);
+        }
+        tts.finish_speaking();
+        wait.await.unwrap();
+        assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+        assert!(events.try_recv().is_err());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pause_and_resume_update_playback_without_releasing_the_next_sentence() {
+    use orbyn_voice::live::{LiveTalkerConfig, LocalHybridBackend};
+
+    let controller = Arc::new(super::LiveTalkerController::new());
+    let tts: Arc<dyn TtsEngine> = Arc::new(FakeTtsEngine::new());
+    controller
+        .start_with_io(
+            Box::new(LocalHybridBackend::new(tts.clone())),
+            LiveTalkerConfig::default(),
+            None,
+            None,
+            broadcast::channel(16).0,
+            tts.clone(),
+            false,
+            None,
+            Arc::new(orbyn_voice::NoopAudioOutputSink),
+        )
+        .await
+        .unwrap();
+    let (mut router, _, _, tok) = fixture();
+    router.cancel = controller.hybrid_cancel.clone();
+    router.tts = tts.clone();
+    let (gen_id, _) = router.cancel.swap_active(Some(tok.clone()));
+    let mut events = router.events_tx.subscribe();
+    tts.speak("First.", None).unwrap();
+    let wait = router.wait_for_speech(
+        tts.subscribe_completion(),
+        Duration::from_secs(5),
+        gen_id,
+        &tok,
+    );
+    tokio::pin!(wait);
+    let tick = Duration::from_millis(5);
+    assert!(timeout(tick, &mut wait).await.is_err());
+    assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Speaking);
+    assert!(controller.pause_tts(&tts).unwrap().paused);
+    assert!(timeout(tick, &mut wait).await.is_err());
+    assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+    assert!(timeout(Duration::from_secs(15), &mut wait).await.is_err());
+    assert!(events.try_recv().is_err());
+    assert!(controller.resume_tts(&tts).unwrap().resumed);
+    assert!(timeout(tick, &mut wait).await.is_err());
+    assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Speaking);
+    router.cancel_active_turn();
+    tts.speak("Replacement.", None).unwrap();
+    wait.await.unwrap();
+    assert!(tts.is_speaking());
+    assert!(
+        events.try_recv().is_err(),
+        "stale waiter must not reset the replacement"
+    );
 }

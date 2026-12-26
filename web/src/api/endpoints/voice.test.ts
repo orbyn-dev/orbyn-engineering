@@ -441,6 +441,7 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       sseResponse([
         'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":[],"screen_frames_enabled":false,"key_configured":true,"muted":false}\n\n',
+        'event: speaking\ndata: {"type":"speaking"}\n\n',
         'event: listening\ndata: {"type":"listening"}\n\n',
         'event: user_transcript\ndata: {"type":"user_transcript","text":"Check ',
         'CI","is_final":true}\n\n',
@@ -463,9 +464,10 @@ describe("mock plugins voice & computer-consent scenario", () => {
       controller.signal,
     );
 
-    await waitFor(() => expect(events).toHaveLength(9));
+    await waitFor(() => expect(events).toHaveLength(10));
     expect(events).toEqual([
       "status",
+      "speaking",
       "listening",
       "user_transcript",
       "assistant_text",

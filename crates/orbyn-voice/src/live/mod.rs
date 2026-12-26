@@ -219,6 +219,8 @@ pub enum VoiceTurnNoticeKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiveTalkerEvent {
     Listening,
+    /// Local playback has actually started. Captions are independent.
+    Speaking,
     UserTranscript {
         text: String,
         is_final: bool,

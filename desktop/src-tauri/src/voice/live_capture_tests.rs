@@ -25,7 +25,11 @@ use crate::desktop_coord::{AudioArbiter, AudioOwner};
 type ScriptedTurn = Result<(Vec<&'static str>, &'static str), &'static str>;
 
 #[derive(Default)]
-struct FakeTransport(Mutex<Vec<(String, Value)>>, Mutex<VecDeque<PostOutcome>>);
+struct FakeTransport(
+    Mutex<Vec<(String, Value)>>,
+    Mutex<VecDeque<PostOutcome>>,
+    Option<Arc<AtomicBool>>,
+);
 
 impl FakeTransport {
     fn at(&self, path: &str) -> Vec<Value> {
@@ -39,6 +43,12 @@ impl FakeTransport {
 
 impl LiveDaemonTransport for FakeTransport {
     fn post_json(&self, path: &str, body: &str) -> PostOutcome {
+        if path == "/api/voice/live/tts-pause"
+            && let Some(speaking) = &self.2
+        {
+            // Simulate Listening arriving over SSE before the next microphone frame.
+            speaking.store(false, Ordering::Release);
+        }
         let v = serde_json::from_str(body).unwrap();
         self.0.lock().unwrap().push((path.into(), v));
         let mut q = self.1.lock().unwrap();

@@ -210,6 +210,8 @@ function applyLiveStreamEvent(
       error: live.error ?? s.error,
       ...(live.error ? { turnNotice: null } : {}),
     }));
+  } else if (event.type === "speaking") {
+    set((s) => (s.active && s.status !== "error" ? { status: "speaking", turnNotice: null } : s));
   } else if (event.type === "listening") {
     set((s) => (s.active ? { status: "listening", error: null, turnNotice: null } : s));
   } else if (event.type === "user_transcript") {
@@ -219,7 +221,10 @@ function applyLiveStreamEvent(
       if (!s.active) return s;
       const next = event.is_final ? event.text : assistantCaptionFinal ? event.text : `${s.assistantCaption}${event.text}`;
       assistantCaptionFinal = event.is_final;
-      return { assistantCaption: next, status: s.status !== "error" ? "speaking" : s.status, ...(event.is_final ? { turnNotice: null } : {}) };
+      // Cloud transports keep their existing signal. Local captions can arrive
+      // before synthesis or without an available audio output.
+      const status = s.provider === "local_hybrid" || s.status === "error" ? s.status : "speaking";
+      return { assistantCaption: next, status, ...(event.is_final ? { turnNotice: null } : {}) };
     });
   } else if (event.type === "turn_notice") {
     set((s) => {
@@ -448,7 +453,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       const res = await api.voiceLiveMute({ muted: nextMuted });
       if (seq !== callSeq || mSeq !== muteSeq) return false;
       if (desktopCapture && res.muted !== nextMuted) void setDesktopLiveCaptureMuted(res.muted).catch(() => undefined);
-      set((cur) => ({ micMuted: res.muted, status: !res.muted && cur.active && cur.status !== "error" ? "listening" : cur.status }));
+      set({ micMuted: res.muted });
       return true;
     } catch (failure: unknown) {
       if (seq !== callSeq || mSeq !== muteSeq) return false;

@@ -29,6 +29,10 @@ pub trait AudioOutputSink: Send + Sync {
     fn is_paused(&self) -> bool {
         false
     }
+    /// True after the output callback has consumed audio, not just on enqueue.
+    fn playback_started(&self) -> bool {
+        false
+    }
     fn is_playing(&self) -> bool;
     fn buffered_samples(&self) -> usize;
     fn stop(&self) {
@@ -269,11 +273,17 @@ mod cpal_sink {
     // SAFETY: Exclusively owned behind `Mutex<Option<SendStream>>`, dropped on `stop`/`Drop`.
     unsafe impl Send for SendStream {}
 
+    #[derive(Default)]
+    struct Playback {
+        queued_or_playing: AtomicBool,
+        rendered: AtomicBool,
+    }
+
     /// Live 24 kHz mono PCM playback sink backed by `cpal` (CoreAudio / WASAPI / ALSA).
     pub struct CpalAudioOutputSink {
         stream: Mutex<Option<SendStream>>,
         ring: Arc<Mutex<VecDeque<f32>>>,
-        playing: Arc<AtomicBool>,
+        playing: Arc<Playback>,
         paused: Arc<AtomicBool>,
         drain_waker: Arc<DrainWakerSlot>,
         device_rate_hz: u32,
@@ -296,7 +306,7 @@ mod cpal_sink {
             let ring = Arc::new(Mutex::new(VecDeque::with_capacity(
                 (device_rate_hz as usize) * 2,
             )));
-            let playing = Arc::new(AtomicBool::new(false));
+            let playing = Arc::new(Playback::default());
             let paused = Arc::new(AtomicBool::new(false));
             let drain_waker = Arc::new(DrainWakerSlot::default());
             let (r, p, ps, dw) = (
@@ -354,7 +364,7 @@ mod cpal_sink {
 
     fn fill_output<T: Copy>(
         ring: &Arc<Mutex<VecDeque<f32>>>,
-        playing: &Arc<AtomicBool>,
+        playing: &Arc<Playback>,
         paused: &Arc<AtomicBool>,
         drain_waker: &Arc<DrainWakerSlot>,
         channels: usize,
@@ -366,7 +376,7 @@ mod cpal_sink {
             out.fill(zero);
             return;
         }
-        let now_playing = {
+        let drained = {
             let Ok(mut buf) = ring.try_lock() else {
                 out.fill(zero);
                 return;
@@ -380,10 +390,11 @@ mod cpal_sink {
                     frame.fill(zero);
                 }
             }
-            produced || !buf.is_empty()
+            playing.rendered.store(produced, Ordering::Release);
+            let active = produced || !buf.is_empty();
+            playing.queued_or_playing.swap(active, Ordering::AcqRel) && !active
         };
-        let was_playing = playing.swap(now_playing, Ordering::AcqRel);
-        if was_playing && !now_playing {
+        if drained {
             paused.store(false, Ordering::Release);
             drain_waker.fire(true);
         }
@@ -410,40 +421,51 @@ mod cpal_sink {
                     }
                     buf.push_back(s);
                 }
-                self.playing.store(!buf.is_empty(), Ordering::Release);
+                self.playing
+                    .queued_or_playing
+                    .store(!buf.is_empty(), Ordering::Release);
             }
             Ok(())
         }
         fn clear(&self) {
             if let Ok(mut buf) = self.ring.lock() {
                 buf.clear();
+                self.playing.rendered.store(false, Ordering::Release);
+                self.playing
+                    .queued_or_playing
+                    .store(false, Ordering::Release);
             }
             self.paused.store(false, Ordering::Release);
-            self.playing.store(false, Ordering::Release);
             self.drain_waker.fire(false);
         }
         fn pause(&self) -> bool {
-            if !self.playing.load(Ordering::Acquire) || self.paused.swap(true, Ordering::AcqRel) {
+            if !self.playing.queued_or_playing.load(Ordering::Acquire)
+                || self.paused.swap(true, Ordering::AcqRel)
+            {
                 return false;
             }
-            if !self.playing.load(Ordering::Acquire) {
+            if !self.playing.queued_or_playing.load(Ordering::Acquire) {
                 self.paused.store(false, Ordering::Release);
                 return false;
             }
             true
         }
         fn resume(&self) -> bool {
-            if !self.playing.load(Ordering::Acquire) {
+            if !self.playing.queued_or_playing.load(Ordering::Acquire) {
                 self.paused.store(false, Ordering::Release);
                 return false;
             }
             self.paused.swap(false, Ordering::AcqRel)
         }
         fn is_paused(&self) -> bool {
-            self.playing.load(Ordering::Acquire) && self.paused.load(Ordering::Acquire)
+            self.playing.queued_or_playing.load(Ordering::Acquire)
+                && self.paused.load(Ordering::Acquire)
+        }
+        fn playback_started(&self) -> bool {
+            self.playing.rendered.load(Ordering::Acquire) && !self.is_paused()
         }
         fn is_playing(&self) -> bool {
-            self.playing.load(Ordering::Acquire)
+            self.playing.queued_or_playing.load(Ordering::Acquire)
         }
         fn buffered_samples(&self) -> usize {
             self.ring.lock().map(|b| b.len()).unwrap_or(0)
@@ -457,6 +479,23 @@ mod cpal_sink {
         fn register_drain_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
             self.drain_waker.set(waker);
         }
+    }
+
+    #[test]
+    fn enqueued_samples_need_an_output_callback_before_playback_is_confirmed() {
+        let ring = Arc::new(Mutex::new(VecDeque::from([0.25_f32])));
+        let playing = Arc::new(Playback::default());
+        let paused = Arc::new(AtomicBool::new(true));
+        let waker = Arc::new(DrainWakerSlot::default());
+        let render = || fill_output(&ring, &playing, &paused, &waker, 1, &mut [0.0], |s| s);
+        playing.queued_or_playing.store(true, Ordering::Release);
+        render();
+        assert!(!playing.rendered.load(Ordering::Acquire));
+        paused.store(false, Ordering::Release);
+        render();
+        assert!(playing.rendered.load(Ordering::Acquire));
+        render();
+        assert!(!playing.rendered.load(Ordering::Acquire));
     }
 
     impl Drop for CpalAudioOutputSink {
