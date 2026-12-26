@@ -88,6 +88,8 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
   await expect(page).toHaveURL(/#\/crew\/activity(?:\?|$)/, { timeout: PAGE_READY });
   await expect(page.getByRole("heading", { name: "Project activity" })).toBeVisible();
   await expect(page.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open the Main build watch" })).toBeVisible({ timeout: PAGE_READY });
+  await page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: "All" }).click();
   await expect(page.getByText("No delegated runs yet")).toBeVisible({ timeout: PAGE_READY });
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({ timeout: PAGE_READY });
