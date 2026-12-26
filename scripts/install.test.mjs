@@ -18,9 +18,7 @@ import { packCli } from "./pack-cli.mjs";
 const scripts = dirname(fileURLToPath(import.meta.url));
 const windows = process.platform === "win32";
 const arm = machine() === "arm64" || machine() === "aarch64";
-const target = windows
-  ? `${arm ? "aarch64" : "x86_64"}-pc-windows-msvc`
-  : `${arm ? "aarch64" : "x86_64"}-apple-darwin`;
+const target = `${arm ? "aarch64" : "x86_64"}-${windows ? "pc-windows-msvc" : "apple-darwin"}`;
 const skip = !["darwin", "win32"].includes(process.platform) && "the installers target macOS and Windows";
 
 let root;
@@ -80,20 +78,31 @@ after(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-function install(env = {}) {
-  const home = mkdtempSync(join(root, "home-"));
+function installEnv(home, overrides = {}) {
   const settings = { ...process.env };
+  if (windows) {
+    // Let Windows PowerShell discover its own modules when Node runs under PowerShell 7.
+    for (const key of Object.keys(settings)) {
+      const name = key.toLowerCase();
+      if (name === "psmodulepath" || name === "psmoduleanalysiscachepath") delete settings[key];
+    }
+    settings.PSModuleAnalysisCachePath = join(home, "ModuleAnalysisCache");
+  }
   delete settings.ORBYN_VERSION;
   delete settings.ORBYN_CHANNEL;
-  Object.assign(settings, {
+  return Object.assign(settings, {
     HOME: home,
     USERPROFILE: home,
     ORBYN_INSTALL_BASE: base,
     ORBYN_INSTALL_DIR: join(home, "bin"),
     ORBYN_HOME: join(home, "share"),
-    ...env,
+    ...overrides,
   });
-  return runIn(home, settings);
+}
+
+function install(env) {
+  const home = mkdtempSync(join(root, "home-"));
+  return runIn(home, installEnv(home, env));
 }
 
 function runIn(home, env, windowsScript = join(scripts, "install.ps1")) {
@@ -404,26 +413,16 @@ test("a failed activation restores a non-directory cli file or symlink without l
   ];
   for (const { name, setup, verify } of cases) {
     const home = mkdtempSync(join(root, "nondir-"));
-    const share = join(home, "share");
-    const cli = join(share, "cli");
-    mkdirSync(share, { recursive: true });
+    const env = installEnv(home);
+    const cli = join(env.ORBYN_HOME, "cli");
+    mkdirSync(env.ORBYN_HOME, { recursive: true });
     setup(home, cli);
-    const env = { ...process.env };
-    delete env.ORBYN_VERSION;
-    delete env.ORBYN_CHANNEL;
-    Object.assign(env, {
-      HOME: home,
-      USERPROFILE: home,
-      ORBYN_INSTALL_BASE: base,
-      ORBYN_INSTALL_DIR: join(home, "bin"),
-      ORBYN_HOME: share,
-    });
     const failed = await failActivation({ home, env }, "launcher");
     assert.notEqual(failed.status, 0, name);
     assert.match(failed.stderr, /injected move error/, name);
     verify(home, cli);
-    assert.deepEqual(readdirSync(share), ["cli"], `${name} left behind backup or stage files`);
-    assert.deepEqual(readdirSync(join(home, "bin")), [], `${name} left behind launcher files`);
+    assert.deepEqual(readdirSync(env.ORBYN_HOME), ["cli"], `${name} left behind backup or stage files`);
+    assert.deepEqual(readdirSync(env.ORBYN_INSTALL_DIR), [], `${name} left behind launcher files`);
   }
 });
 
