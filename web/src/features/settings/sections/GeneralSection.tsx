@@ -1,4 +1,4 @@
-import { SettingsJumps } from "../SettingsJumps";
+import { SettingsJumps } from "../nav/SettingsJumps";
 import { settingsLabel } from "../settingsSearch";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";

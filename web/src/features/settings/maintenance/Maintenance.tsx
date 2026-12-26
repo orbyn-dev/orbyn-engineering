@@ -1,4 +1,4 @@
-import { SettingsJumps } from "../SettingsJumps";
+import { SettingsJumps } from "../nav/SettingsJumps";
 import { StorageHygieneCard } from "./storage/StorageHygieneCard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";

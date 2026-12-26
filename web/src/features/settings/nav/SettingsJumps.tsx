@@ -1,5 +1,5 @@
-import { routeHref, useRoute } from "../../product/state/route";
-import { settingsLink } from "./settingsLink";
+import { routeHref, useRoute } from "../../../product/state/route";
+import { settingsLink } from "../settingsLink";
 
 const destinations = {
   general: [

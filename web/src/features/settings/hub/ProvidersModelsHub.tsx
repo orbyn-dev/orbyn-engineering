@@ -1,4 +1,4 @@
-import { SettingsJumps } from "../SettingsJumps";
+import { SettingsJumps } from "../nav/SettingsJumps";
 import { useState } from "react";
 import { useRoute } from "../../../product/state/route";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
