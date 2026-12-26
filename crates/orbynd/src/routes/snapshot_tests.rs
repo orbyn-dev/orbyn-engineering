@@ -260,3 +260,60 @@ async fn a_service_token_alone_gets_403_and_the_attachment_keeps_no_source() {
     let (status, _) = served.put(&image.id, source("Notes")).await;
     assert_eq!(status, 200);
 }
+
+#[tokio::test]
+async fn a_lost_queue_response_replays_only_the_original_mode_and_input() {
+    let served = serve("queue-replay").await;
+    let image = served.image();
+    let body = json!({"prompt": "explain", "attachment_ids": [image.id]});
+    let parsed: orbyn_contracts::EnqueueMessage = serde_json::from_value(body.clone()).unwrap();
+    let key = orbyn_core::SendAttempt::new("send-1", "queue", &parsed)
+        .unwrap()
+        .expecting(
+            orbyn_contracts::CrewThreadMode::Solo,
+            served.core.runs.channel_mode(&served.thread),
+        )
+        .unwrap();
+    served
+        .core
+        .store
+        .set_crew_thread_mode(&served.thread, orbyn_contracts::CrewThreadMode::Solo)
+        .unwrap();
+    let (message, _) = served
+        .core
+        .store
+        .enqueue_once(
+            &served.thread,
+            "explain",
+            &parsed.attachment_ids,
+            &Default::default(),
+            &key,
+        )
+        .unwrap();
+    served.core.store.remove_queued(&message.id).unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/api/threads/{}/queue",
+        served.port, served.thread
+    );
+    let retry = |mode: &str| {
+        reqwest::Client::new()
+            .post(&url)
+            .bearer_auth(TOKEN)
+            .header("Idempotency-Key", "send-1")
+            .header("X-Orbyn-Expected-Mode", mode)
+            .json(&body)
+            .send()
+    };
+    let replay = retry("solo").await.unwrap();
+    assert_eq!(replay.status().as_u16(), 201);
+    assert_eq!(replay.json::<Value>().await.unwrap()["id"], message.id);
+    assert_eq!(retry("team").await.unwrap().status().as_u16(), 409);
+    assert!(
+        served
+            .core
+            .store
+            .list_queue(&served.thread)
+            .unwrap()
+            .is_empty()
+    );
+}

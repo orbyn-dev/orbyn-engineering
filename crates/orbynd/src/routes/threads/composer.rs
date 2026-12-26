@@ -94,7 +94,7 @@ async fn enqueue(
     headers: HeaderMap,
     ApiJson(body): ApiJson<EnqueueMessage>,
 ) -> ApiResult<impl IntoResponse> {
-    let attempt = super::runs::send_attempt(&headers, "queue", &body)?;
+    let attempt = super::runs::send_attempt(&state, &id, &headers, "queue", &body)?;
     if let Some(key) = &attempt
         && let Some(message) = state.core.runs.replay_queue(&id, key, &body.prompt)?
     {

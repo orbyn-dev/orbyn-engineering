@@ -22,8 +22,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (17, VISITS_AND_RESUMES),
     (18, PROJECT_SETUP),
     (19, PREPARATION_RETRY),
-    // Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
-    // protected worktree. Preserve all existing values; schema 19 rejects this before opening.
+    // Fence older cleanup writers that ignore project Off/Custom and could remove a protected worktree.
     (20, "SELECT 1;"),
     (21, PROJECT_ICONS),
     (22, PROJECT_IMAGE_HISTORY),
@@ -192,6 +191,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (164, sql!("fts_search.sql")),
     (165, sql!("threads/composer/attachment_admission.sql")),
     (166, sql!("threads/composer/send_attempts.sql")),
+    (167, sql!("threads/composer/expected_mode.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"

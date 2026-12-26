@@ -4,16 +4,60 @@ use crate::{
     error::{CoreError, Result},
     util::sha256_hex,
 };
-use orbyn_contracts::{QueuedMessage, Run};
+use orbyn_contracts::{CrewThreadMode, QueuedMessage, Run};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub struct SendAttempt {
     key: String,
     digest: String,
+    pub(crate) expected: Option<CrewThreadMode>,
+    runtime: ChannelMode,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct ChannelMode {
+    pub enabled: bool,
+    pub live: Option<CrewThreadMode>,
+}
+
+impl ChannelMode {
+    pub(crate) fn check(
+        &self,
+        tx: &Transaction<'_>,
+        thread: &str,
+        expected: CrewThreadMode,
+    ) -> Result<()> {
+        let saved = Store::crew_thread_mode_in(tx, thread)?;
+        let matches = if self.enabled {
+            saved == Some(expected) && self.live.is_none_or(|mode| mode == expected)
+        } else {
+            expected == CrewThreadMode::Solo && saved != Some(CrewThreadMode::Team)
+        };
+        if !matches {
+            return Err(CoreError::Stale(
+                "The conversation mode changed. Review the destination.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl SendAttempt {
+    pub fn expecting(mut self, expected: CrewThreadMode, runtime: ChannelMode) -> Result<Self> {
+        self.digest = sha256_hex(&serde_json::to_vec(&(&self.digest, expected))?);
+        self.expected = Some(expected);
+        self.runtime = runtime;
+        Ok(self)
+    }
+
+    pub(crate) fn check_mode(&self, tx: &Transaction<'_>, thread: &str) -> Result<()> {
+        if let Some(expected) = self.expected {
+            self.runtime.check(tx, thread, expected)?;
+        }
+        Ok(())
+    }
+
     pub fn new(key: &str, operation: &str, body: &impl Serialize) -> Result<Self> {
         if key.is_empty()
             || key.len() > 128
@@ -25,6 +69,8 @@ impl SendAttempt {
         }
         Ok(Self {
             key: key.to_owned(),
+            expected: None,
+            runtime: ChannelMode::default(),
             digest: sha256_hex(&serde_json::to_vec(&(operation, body))?),
         })
     }
@@ -96,6 +142,32 @@ mod tests {
         Admission,
         tests::{fixture, seed_attachment},
     };
+
+    #[test]
+    fn expected_mode_is_checked_at_both_queue_admission_and_promotion() {
+        let f = fixture();
+        let key = SendAttempt::new("send", "queue", &"ask")
+            .unwrap()
+            .expecting(CrewThreadMode::Solo, ChannelMode::default())
+            .unwrap();
+        let set = |mode| f.store.set_crew_thread_mode(&f.thread, mode).unwrap();
+        let send = || {
+            f.store
+                .enqueue_once(&f.thread, "ask", &[], &Default::default(), &key)
+        };
+        set(CrewThreadMode::Team);
+        assert!(matches!(send(), Err(CoreError::Stale(_))));
+        set(CrewThreadMode::Solo);
+        let (message, _) = send().unwrap();
+        set(CrewThreadMode::Team);
+        assert!(matches!(
+            f.store.admit_next(&f.thread, "user"),
+            Err(CoreError::Stale(_))
+        ));
+        assert_eq!(f.store.list_queue(&f.thread).unwrap(), [message]);
+        set(CrewThreadMode::Solo);
+        assert!(f.store.admit_next(&f.thread, "user").unwrap().is_some());
+    }
 
     #[test]
     fn keyed_run_replays_after_restart_and_distinct_sends_stay_distinct() {

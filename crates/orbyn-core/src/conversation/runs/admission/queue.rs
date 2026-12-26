@@ -29,8 +29,10 @@ impl RunManager {
         let root = self.workspace.root()?;
         let next = self.workspace.admit_with(|| {
             self.check_console(thread_id)?;
-            self.engines
-                .admit_with(&thread.engine, || self.store.admit_next(thread_id, "user"))
+            self.engines.admit_with(&thread.engine, || {
+                self.store
+                    .admit_next_in_mode(thread_id, "user", self.channel_mode(thread_id))
+            })
         })?;
         if let Some((run, message)) = next {
             // The message's own selection reached the thread with its admission.

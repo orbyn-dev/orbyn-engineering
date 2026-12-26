@@ -41,10 +41,24 @@ pub fn routes(state: AppState) -> Router<AppState> {
 }
 
 pub(super) fn send_attempt(
+    state: &AppState,
+    thread: &str,
     headers: &HeaderMap,
     operation: &str,
     body: &impl serde::Serialize,
 ) -> ApiResult<Option<orbyn_core::SendAttempt>> {
+    let mut modes = headers.get_all("x-orbyn-expected-mode").iter();
+    let mode = match modes.next().map(|value| value.as_bytes()) {
+        None => None,
+        Some(b"solo") => Some(orbyn_contracts::CrewThreadMode::Solo),
+        Some(b"team") => Some(orbyn_contracts::CrewThreadMode::Team),
+        _ => return Err(CoreError::Invalid("Invalid X-Orbyn-Expected-Mode.".into()).into()),
+    };
+    if modes.next().is_some() || (mode.is_some() && !headers.contains_key("idempotency-key")) {
+        return Err(
+            CoreError::Invalid("Expected one conversation mode and one send key.".into()).into(),
+        );
+    }
     let mut keys = headers.get_all("idempotency-key").iter();
     let Some(value) = keys.next() else {
         return Ok(None);
@@ -55,7 +69,11 @@ pub(super) fn send_attempt(
     let key = value
         .to_str()
         .map_err(|_| CoreError::Invalid("Invalid Idempotency-Key.".into()))?;
-    Ok(Some(orbyn_core::SendAttempt::new(key, operation, body)?))
+    let mut attempt = orbyn_core::SendAttempt::new(key, operation, body)?;
+    if let Some(expected) = mode {
+        attempt = attempt.expecting(expected, state.core.runs.channel_mode(thread))?;
+    }
+    Ok(Some(attempt))
 }
 
 async fn start_run(
@@ -92,7 +110,7 @@ async fn start_run(
             });
         needs_key(wanted, current)?;
     }
-    let attempt = send_attempt(&headers, "runs", &body)?;
+    let attempt = send_attempt(&state, &id, &headers, "runs", &body)?;
     if let Some(key) = &attempt
         && let Some(run) = state.core.runs.replay_run(&id, key)?
     {
