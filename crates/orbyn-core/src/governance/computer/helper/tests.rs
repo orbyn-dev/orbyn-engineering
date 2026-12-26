@@ -555,3 +555,32 @@ async fn unavailable_permissions_eperm_liveness_and_orphan_termination() {
 }
 
 mod staging;
+
+#[tokio::test]
+async fn cold_controlled_safety_restores_once_and_skips_permission_probes() {
+    let h = spawn_helper();
+    let backend = Arc::new(LocalBackend::with_helper_driver(
+        ComputerConfig::default(),
+        h.driver.clone(),
+    ));
+    let mut cfg = CoreConfig::new(h._dir.path().join("core-data"), "http://127.0.0.1:1".into());
+    cfg.engines.lookup_latest = false;
+    let core = Core::open_with(cfg, backend).unwrap();
+    core.store
+        .save_computer_use_config(&ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::Controlled,
+            pointer_pause: true,
+            double_esc_abort: true,
+        })
+        .unwrap();
+
+    let _ = core.computer_permissions().await;
+    assert!(!h.safety.status().active);
+    core.computer.restore_safety_for_input().await;
+    assert!(h.safety.status().active);
+    h.driver.safety_stop().await.unwrap();
+    core.computer.restore_safety_for_input().await;
+    assert!(!h.safety.status().active);
+    h.server.shutdown().await;
+}
