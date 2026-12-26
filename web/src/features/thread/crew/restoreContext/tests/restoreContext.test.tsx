@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockApi } from "../../../../../../mock/api.ts";
@@ -296,6 +296,50 @@ describe("K9-a Restore context dialog", () => {
     await waitFor(() => expect(document.activeElement?.className).toContain("crew-restore-episode-line"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("dialog", { name: "Restore recorded context" }).contains(document.activeElement)).toBe(true);
+  });
+
+  it("announces delivery while the dialog is open and retires the focused cancel action", () => {
+    api.reset("crew-restore-context-pending");
+    const pending = restoreSummaryOf(targetWorker())!;
+    api.reset("crew-restore-context-applied");
+    const applied = { ...restoreSummaryOf(targetWorker())!, selectionId: pending.selectionId };
+    const props = { threadId: "t-done", workerThreadId: "w-trace-replay-1", onClose: () => {} };
+    const { rerender } = render(<RestoreContextDialog {...props} restore={pending} />);
+    const cancel = screen.getByRole("button", { name: "Cancel selection" });
+    cancel.focus();
+
+    rerender(<RestoreContextDialog {...props} restore={{ ...applied, episode: "compaction:41" }} />);
+    rerender(<RestoreContextDialog {...props} restore={{ ...applied, selectionId: "other" }} />);
+    expect(cancel).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Pending");
+
+    rerender(<RestoreContextDialog {...props} restore={applied} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    expect(screen.getByRole("heading", { name: "Applied" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Cancel selection" })).toBeNull();
+    rerender(<RestoreContextDialog {...props} restore={pending} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+  });
+
+  it("keeps the applied announcement when a pending cancellation fails late", async () => {
+    const user = userEvent.setup();
+    api.reset("crew-restore-context-pending");
+    const pending = restoreSummaryOf(targetWorker())!;
+    const props = { threadId: "t-done", workerThreadId: "w-trace-replay-1", onClose: () => {} };
+    const { rerender } = render(<RestoreContextDialog {...props} restore={pending} />);
+    let rejectCancel!: (error: Error) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((_, reject) => { rejectCancel = reject; }));
+    await user.click(screen.getByRole("button", { name: "Cancel selection" }));
+    expect(screen.getByRole("button", { name: "Cancel selection" })).toBeDisabled();
+
+    api.reset("crew-restore-context-applied");
+    const applied = { ...restoreSummaryOf(targetWorker())!, selectionId: pending.selectionId };
+    rerender(<RestoreContextDialog {...props} restore={applied} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    await act(async () => { rejectCancel(new Error("offline")); });
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Close" })[0]).toBeEnabled();
   });
 
   it("shows pre-seeded pending and applied states with metadata only and no raw body", async () => {
