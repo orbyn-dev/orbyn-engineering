@@ -2635,6 +2635,11 @@ five supporting records loads on expansion. Closing a record or changing project
 cancels its read. The [Activity frame](https://github.com/orbyn-dev/orbyn-designs/blob/05e41efa/artifacts/engineer-designs.html#crew-activity)
 tracks Continuity, Workspace access, Always-On, Compare evidence and Feature health.
 
+Crew lesson and skill proposal reads use pooled readers. Deleting a lesson hides it
+immediately. Only Undo can still retrieve it during the next ten seconds. Lesson
+and proposal writes and periodic lifecycle ticks purge expired deletions, recording each
+`crew.lesson.purge` audit entry and remembered fingerprint in the same transaction.
+
 A new open CI failure, design drift or dependency observation challenges matching
 features and evaluates the connected routine roots. Current challenged decision
 evidence also feeds matching routines. Live drift producers feed the same selective

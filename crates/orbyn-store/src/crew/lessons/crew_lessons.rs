@@ -19,9 +19,8 @@
 //!
 //! Slice 3 adds a person's writes on top of the store: `rev` refuses a write made from a screen that changed, `deleted_at`
 //! is the 10 s Undo, and `crew_lessons_forgotten` keeps a purged lesson's fingerprint so it is never written again. A
-//! soft-deleted row is hidden from every public read except the undo's own (which filters expired Undo rows out);
-//! every lesson write path and `purge_expired_crew_lessons` purge rows whose undo window ended, each with its own
-//! `crew.lesson.purge` audit row in the same transaction.
+//! soft-deleted row is hidden from every public read except the undo's own. Each lesson write or lifecycle tick
+//! purges the rows whose undo window ended, each with its own `crew.lesson.purge` audit row in the same transaction.
 //!
 //! KC9 adds the two grouping columns: `check_kind` is a fingerprint lesson's sorted, deduped failing kinds joined with
 //! `+`, and `path_class` is the path area of a fingerprint failure or an escape; both are set once at write time and a
@@ -181,12 +180,14 @@ fn purge_before() -> String {
 }
 
 fn read_lesson(conn: &Connection, id: &str, including_deleted: bool) -> Result<Option<CrewLesson>> {
-    let sql = if including_deleted {
-        "SELECT * FROM crew_lessons WHERE id = ?1"
-    } else {
-        "SELECT * FROM crew_lessons WHERE id = ?1 AND deleted_at IS NULL"
-    };
-    Ok(conn.query_row(sql, [id], lesson_row).optional()?)
+    Ok(conn
+        .query_row(
+            "SELECT * FROM crew_lessons WHERE id = ?1
+         AND (deleted_at IS NULL OR julianday(deleted_at) > julianday(?2))",
+            params![id, including_deleted.then(purge_before)],
+            lesson_row,
+        )
+        .optional()?)
 }
 
 fn require_live(tx: &Transaction<'_>, id: &str) -> Result<CrewLesson> {
@@ -243,7 +244,7 @@ fn visible_count(tx: &Transaction<'_>, scope: &str, project: Option<&str>) -> Re
 
 impl Store {
     /// Every lesson of one scope, newest first, hidden ones included. A repository lesson takes its project id;
-    /// a global one takes none. Soft-deleted lessons stay hidden.
+    /// a global one takes none. Soft-deleted lessons are hidden even before physical purge.
     pub fn crew_lessons(&self, scope: &str, project: Option<&str>) -> Result<Vec<CrewLesson>> {
         let conn = self.reader();
         let mut statement = conn.prepare_cached(
@@ -279,23 +280,12 @@ impl Store {
 
     /// One live lesson by id, whatever its scope.
     pub fn crew_lesson(&self, id: &str) -> Result<Option<CrewLesson>> {
-        let conn = self.reader();
-        read_lesson(&conn, id, false)
+        read_lesson(&self.reader(), id, false)
     }
 
     /// One lesson by id even while its 10 s Undo is open. Only the undo reads this; every other read hides it.
-    /// Filters expired Undo rows in SQL (`julianday`) so they stay unrestorable before `purge_deleted` runs.
     pub fn crew_lesson_including_deleted(&self, id: &str) -> Result<Option<CrewLesson>> {
-        let conn = self.reader();
-        let cutoff = purge_before();
-        Ok(conn
-            .query_row(
-                "SELECT * FROM crew_lessons
-                 WHERE id = ?1 AND (deleted_at IS NULL OR julianday(deleted_at) > julianday(?2))",
-                params![id, cutoff],
-                lesson_row,
-            )
-            .optional()?)
+        read_lesson(&self.reader(), id, true)
     }
 
     /// The list's figures for one repository: its own lessons plus global ones, soft-deleted rows left out.
@@ -571,6 +561,12 @@ impl Store {
             }
             require_live(tx, id)
         })
+    }
+
+    /// Use the periodic lifecycle transaction to clean up even if nobody writes another lesson.
+    pub(crate) fn purge_expired_lessons(tx: &Transaction<'_>, now: i64) -> Result<()> {
+        purge_deleted(tx, &format_unix(now - UNDO_SECS))?;
+        Ok(())
     }
 
     /// Purges deleted lessons whose 10 s Undo ended, each with its audit row and remembered fingerprint
