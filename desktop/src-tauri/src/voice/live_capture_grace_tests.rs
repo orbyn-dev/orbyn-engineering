@@ -366,3 +366,29 @@ fn listening_during_a_tentative_pause_still_resumes_after_brief_noise() {
         "discard the noise and reopen ASR"
     );
 }
+
+#[test]
+fn natural_pause_after_find_submits_one_request_and_keeps_explicit_interrupts() {
+    let mut speech = burst(192, 1_344);
+    speech.extend(burst(256, 2_304));
+    let full = "Can you find performance issues";
+    let (tr, streams, _) = run_hybrid(
+        speech,
+        &[("Can you find", full), ("", "Unexpected second submission")],
+        false,
+        None,
+    );
+    let finals: Vec<_> = tr
+        .at("/api/voice/live/transcript")
+        .into_iter()
+        .filter(|body| body["is_final"] == true)
+        .collect();
+    assert_eq!(finals.len(), 1);
+    assert_eq!(finals[0]["text"], full);
+    assert_eq!(streams, 2, "one initial stream and one reopen");
+    assert!(tr.at("/api/voice/live/interrupt").is_empty());
+
+    let (stop, _, speaking) = run_hybrid(burst(96, 0), &[("Stop", "Stop")], true, None);
+    assert_eq!(stop.at("/api/voice/live/interrupt").len(), 1);
+    assert!(!speaking);
+}
