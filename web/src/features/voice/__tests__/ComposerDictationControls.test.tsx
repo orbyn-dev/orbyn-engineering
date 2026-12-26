@@ -41,7 +41,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     return { promise, resolve, reject };
   }
 
-  function pendingDesktopMic() {
+  function pendingDesktopMic(keyboard = false) {
     const start = deferredReply();
     const cancel = deferredReply();
     const invoke = vi.fn((command: string, _args?: { options?: { startup_id?: number } }): unknown => {
@@ -54,10 +54,49 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
     const insert = vi.fn();
-    render(<ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />);
-    act(() => useDictationStore.getState().startDictation(THREAD_ID));
+    render(<form>
+      <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />
+      {keyboard && <><ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={insert} /><textarea /></>}
+    </form>);
+    if (!keyboard) act(() => useDictationStore.getState().startDictation(THREAD_ID));
     return { start, cancel, invoke, insert };
   }
+
+  it.each(["ready", "denied", "editing"])("waits for desktop microphone readiness before moving focus (%s)", async outcome => {
+    const user = userEvent.setup();
+    const { start } = pendingDesktopMic(true);
+    const mic = screen.getByTestId("composer-dictate-btn");
+    mic.focus();
+    await user.keyboard("{Enter}");
+    expect(mic).toHaveFocus();
+    if (outcome === "ready") {
+      await act(async () => start.resolve({ session_id: "first", listening: true }));
+      expect(screen.getByRole("button", { name: "Pause dictation" })).toHaveFocus();
+      return;
+    }
+    const editor = screen.getByRole("textbox");
+    if (outcome === "editing") editor.focus();
+    await act(async () => start.reject("Microphone access denied."));
+    expect(outcome === "editing" ? editor : screen.getByRole("button", { name: "Cancel dictation" })).toHaveFocus();
+  });
+
+  it("consumes keyboard intent on synchronous recognition failure", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("SpeechRecognition", undefined);
+    vi.stubGlobal("webkitSpeechRecognition", undefined);
+    render(<form>
+      <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={vi.fn()} />
+      <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={vi.fn()} />
+    </form>);
+    const mic = screen.getByTestId("composer-dictate-btn");
+    mic.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Cancel dictation" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    installFakeSpeechRec();
+    act(() => useDictationStore.getState().startDictation(THREAD_ID));
+    expect(mic).toHaveFocus();
+  });
 
   it("only announces listening after desktop capture is ready", async () => {
     const { start } = pendingDesktopMic();
@@ -172,6 +211,28 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("moves keyboard focus to dictation actions and returns it on Cancel", async () => {
+    const user = userEvent.setup();
+    installFakeSpeechRec();
+    const onInsert = vi.fn();
+    render(<form>
+      <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={onInsert} />
+      <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={onInsert} />
+    </form>);
+    const mic = screen.getByTestId("composer-dictate-btn");
+    mic.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Pause dictation" })).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel dictation" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mic).toHaveFocus();
+    expect(onInsert).not.toHaveBeenCalled();
+    await user.click(mic);
+    expect(mic).toHaveFocus();
   });
 
   it("shows live transcript with Pause, Done, and Cancel, gates browser vadActive, and pauses/resumes without losing text", async () => {

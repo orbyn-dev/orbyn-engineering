@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ComposerStartVoiceButton } from "../ui/composer/ComposerDictationControls";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { api } from "../../../api/client";
@@ -390,4 +392,40 @@ it("preserves an unresolved stop across repeated hangups and a concurrent dial",
   await stopping;
   expect(live.getState()).toMatchObject({ active: true, sessionId: callId, threadId: null, status: "error" });
   expect(api.voiceLiveStop).not.toHaveBeenCalled();
+});
+
+it("keeps the keyboard on call actions through failure, retry and hangup", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.voiceChiefModel).mockRejectedValueOnce(new Error("Unavailable"));
+  render(<form>
+    <LiveVoiceCallOverlay threadId="t" projectId="p" />
+    <ComposerStartVoiceButton threadId="t" />
+  </form>);
+  const trigger = screen.getByRole("button", { name: "Start voice chat" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("button", { name: "Retry live voice call" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Mute microphone" })).toHaveFocus();
+  screen.getByRole("button", { name: "End call" }).focus();
+  await user.keyboard("{Enter}");
+  expect(trigger).toHaveFocus();
+});
+
+it("does not move focus back into the call after the user starts editing", async () => {
+  const user = userEvent.setup();
+  let reject!: (error: Error) => void;
+  vi.mocked(api.voiceChiefModel).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  render(<form>
+    <LiveVoiceCallOverlay threadId="t" projectId="p" />
+    <ComposerStartVoiceButton threadId="t" />
+    <textarea aria-label="Draft" />
+  </form>);
+  screen.getByRole("button", { name: "Start voice chat" }).focus();
+  await user.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Draft" });
+  editor.focus();
+  await act(async () => reject(new Error("Unavailable")));
+  expect(await screen.findByRole("button", { name: "Retry live voice call" })).toBeVisible();
+  expect(editor).toHaveFocus();
 });

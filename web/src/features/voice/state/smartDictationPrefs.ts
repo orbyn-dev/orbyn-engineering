@@ -28,11 +28,42 @@ function defaults(): SmartPrefs {
   return { enabled: false, level: "balanced", model: null, glossary: [], consent: null };
 }
 
+function storedPrefs(projectId: string) {
+  if (!projectId || denied.has(projectId)) return null;
+  try {
+    return localStorage.getItem(key(projectId));
+  } catch {
+    denied.add(projectId);
+    return null;
+  }
+}
+
+const saved = new EventTarget();
+
+// Storage events can arrive after the response. Check the exact saved revision
+// at each async boundary, including when settings have been switched off and back.
+export function watchSmartPrefs(projectId: string, invalidate: () => void) {
+  const initial = storedPrefs(projectId);
+  const current = () => initial !== null && storedPrefs(projectId) === initial;
+  const check = () => { if (!current()) invalidate(); };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === key(projectId)) check();
+  };
+  saved.addEventListener(key(projectId), check);
+  window.addEventListener("storage", onStorage);
+  return {
+    current,
+    dispose() {
+      saved.removeEventListener(key(projectId), check);
+      window.removeEventListener("storage", onStorage);
+    },
+  };
+}
+
 export function readSmartPrefs(projectId: string): SmartPrefs {
-  if (!projectId || denied.has(projectId)) return defaults();
   let value: unknown;
   try {
-    value = JSON.parse(localStorage.getItem(key(projectId)) ?? "null");
+    value = JSON.parse(storedPrefs(projectId) ?? "null");
   } catch {
     denied.add(projectId);
     return defaults();
@@ -53,15 +84,17 @@ export function readSmartPrefs(projectId: string): SmartPrefs {
 export function saveSmartPrefs(projectId: string, prefs: SmartPrefs) {
   if (!projectId) return false;
   const { enabled, level, model, glossary, consent } = prefs;
-  const encoded = JSON.stringify({
-    enabled, level, glossary, consent: enabled ? consent : null,
-    model: model && { profileId: model.profileId, modelId: model.modelId },
-  });
   const storageKey = key(projectId);
   try {
+    const encoded = JSON.stringify({
+      revision: Array.from(crypto.getRandomValues(new Uint32Array(4))),
+      enabled, level, glossary, consent: enabled ? consent : null,
+      model: model && { profileId: model.profileId, modelId: model.modelId },
+    });
     localStorage.setItem(storageKey, encoded);
     if (localStorage.getItem(storageKey) === encoded) {
       denied.delete(projectId);
+      saved.dispatchEvent(new Event(storageKey));
       return true;
     }
   } catch {
@@ -69,6 +102,7 @@ export function saveSmartPrefs(projectId: string, prefs: SmartPrefs) {
   }
   denied.add(projectId);
   try { localStorage.removeItem(storageKey); } catch { /* Session denial still applies. */ }
+  saved.dispatchEvent(new Event(storageKey));
   return false;
 }
 

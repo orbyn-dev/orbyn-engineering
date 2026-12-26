@@ -11,6 +11,13 @@ import { ChiefChatChooser } from "./ChiefChatChooser";
 import { VoicePickerPopover } from "./VoicePickerPopover";
 import "./voiceDuplex.css";
 
+function returnToVoiceButton(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement) || document.activeElement !== target || !target.closest(".lvo-overlay")) return;
+  const form = target.closest("form");
+  (form?.querySelector<HTMLButtonElement>('[data-composer-action="voice"]:not(:disabled)') ??
+    form?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)"))?.focus();
+}
+
 function formatElapsedTimer(totalSeconds: number): string {
   const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? Math.floor(totalSeconds) : 0;
   const minutes = Math.floor(safe / 60);
@@ -203,6 +210,7 @@ function LiveVoiceCallOverlayBody({
           void state.interrupt();
         } else {
           lastInterruptEscAtRef.current = null;
+          returnToVoiceButton(event.target);
           void state.stopCall();
         }
         return;
@@ -346,15 +354,24 @@ function LiveVoiceCallOverlayBody({
           <button
             type="button"
             className="lvo-btn lvo-btn-primary"
+            data-voice-retry
             aria-label="Retry live voice call"
-            onClick={() => void startCall({ ...(retryThreadId ? { threadId: retryThreadId } : {}), provider })}
+            onClick={event => {
+              if (event.detail === 0 && document.activeElement === event.currentTarget) {
+                event.currentTarget.closest(".lvo-overlay")?.querySelector<HTMLButtonElement>(".lvo-controls button:not(:disabled)")?.focus();
+              }
+              void startCall({ ...(retryThreadId ? { threadId: retryThreadId } : {}), provider });
+            }}
           >
             <RotateCcw size={14} aria-hidden />
             <span>Retry</span>
           </button>
         ) : null}
 
-        <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={() => void stopCall()}>
+        <button type="button" className="lvo-btn lvo-btn-danger" aria-label="End call" onClick={event => {
+          if (event.detail === 0) returnToVoiceButton(event.currentTarget);
+          void stopCall();
+        }}>
           <PhoneOff size={14} aria-hidden /><span>End call</span><kbd className="lvo-kbd lvo-kbd-danger">{canInterrupt ? "Esc×2" : "Esc"}</kbd>
         </button>
       </div>

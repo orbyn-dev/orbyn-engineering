@@ -1,8 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ManagedProviderProfile } from "../../../api/endpoints/harness";
-import { readSmartPrefs } from "../../voice";
+import { readSmartPrefs, saveSmartPrefs } from "../../voice";
 import { api } from "../api";
 import { SmartDictationSettings } from "./SmartDictationSettings";
 
@@ -80,4 +80,50 @@ it("binds inherited permission to the project revision and reports a failed revo
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t save Smart Dictation settings");
   expect(readSmartPrefs("atlas").consent).toBeNull();
   expect(screen.queryByRole("button", { name: "Preview correction" })).toBeNull();
+});
+
+function enableRemote() {
+  vi.spyOn(api, "projects").mockResolvedValue([{
+    id: "atlas", name: "Atlas", path: "/atlas", trusted: true, is_git: true,
+    managed: false, scratch: false, created_at: "2026-01-01",
+  }]);
+  vi.spyOn(api, "listHarnessProfiles").mockResolvedValue({ profiles: [remote] });
+  saveSmartPrefs("atlas", {
+    enabled: true, level: "balanced", model: { profileId: "editor", modelId: "mini" }, glossary: [],
+    consent: JSON.stringify(["editor", 2, "mini", remote.normalized_route]),
+  });
+}
+
+it("syncs two open panels and never restores revoked consent through a glossary edit", async () => {
+  enableRemote();
+  const refine = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(() => {}));
+  const a = within(render(<SmartDictationSettings />).container);
+  const b = within(render(<SmartDictationSettings />).container);
+  const consent = await a.findByRole("checkbox");
+  const revoke = await b.findByRole("checkbox");
+  expect(consent).toBeChecked();
+  fireEvent.click(a.getByRole("button", { name: "Preview correction" }));
+  expect(refine).toHaveBeenCalledOnce();
+  fireEvent.click(revoke);
+  expect(refine.mock.calls[0]![1].aborted).toBe(true);
+  expect(consent).not.toBeChecked();
+  fireEvent.change(a.getByLabelText("Project glossary"), { target: { value: "Orbyn" } });
+  expect(readSmartPrefs("atlas")).toMatchObject({ glossary: ["Orbyn"], consent: null });
+  expect(b.getByLabelText("Project glossary")).toHaveValue("Orbyn");
+  expect(a.getByRole("button", { name: "Preview correction" })).toBeDisabled();
+});
+
+it.each(["preview", "edit", "storage"])("checks another tab's saved change before %s", async action => {
+  enableRemote();
+  const refine = vi.spyOn(api, "voiceRefine");
+  render(<SmartDictationSettings />);
+  expect(await screen.findByRole("checkbox")).toBeChecked();
+  const key = "orbyn.voice.smart.v1.atlas";
+  localStorage.setItem(key, JSON.stringify({ ...readSmartPrefs("atlas"), enabled: false, consent: null }));
+  if (action === "preview") fireEvent.click(screen.getByRole("button", { name: "Preview correction" }));
+  if (action === "edit") fireEvent.change(screen.getByLabelText("Project glossary"), { target: { value: "stale" } });
+  if (action === "storage") act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(readSmartPrefs("atlas")).toMatchObject({ enabled: false, consent: null, glossary: [] });
+  expect(refine).not.toHaveBeenCalled();
 });

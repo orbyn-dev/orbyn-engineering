@@ -6,7 +6,7 @@ import { supportsVoiceFeature } from "../../state/voiceCapabilities";
 import { useVoiceStore } from "../../state/voiceStore";
 import { useDictationStore } from "../../state/dictationStore";
 import { insertSpeech, refineSpeech, replaceSpeech } from "../../state/smartDictation";
-import { readSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "../../state/smartDictationPrefs";
+import { readSmartPrefs, resolveSmartChat, resolveSmartModel, watchSmartPrefs, type SmartPrefs } from "../../state/smartDictationPrefs";
 import { SpeechReview, type ReviewPhase } from "./SpeechReview";
 
 interface Owner {
@@ -91,28 +91,40 @@ export function useSmartDictation(owner: Owner) {
 
   const run = async (span: Review["span"], prefs: SmartPrefs) => {
     inflight.current?.abort();
+    if (!project || !prefs.enabled) return;
     const job = new AbortController();
     inflight.current = job;
+    const invalidate = () => {
+      if (job.signal.aborted) return;
+      job.abort();
+      setReview(null);
+    };
+    const watch = watchSmartPrefs(project, invalidate);
+    job.signal.addEventListener("abort", watch.dispose, { once: true });
+    const stale = () => {
+      if (job.signal.aborted) return true;
+      if (!watch.current() || !useVoiceStore.getState().voiceEnabled) invalidate();
+      return job.signal.aborted;
+    };
     let supported = false;
     const deadline = setTimeout(() => {
-      if (job.signal.aborted) return;
+      if (stale()) return;
       job.abort();
       setReview(!supported || changed.current ? null : { span, phase: "timeout" });
     }, 3000);
     try {
       const status = await api.voiceStatus(job.signal);
-      if (job.signal.aborted || !useVoiceStore.getState().voiceEnabled ||
-          !supportsVoiceFeature(status, "smart_dictation")) return;
+      if (stale() || !supportsVoiceFeature(status, "smart_dictation")) return;
       supported = true;
       setReview({ span, phase: "pending" });
       const resolved = await resolveModel(owner, prefs, job.signal);
-      if (job.signal.aborted || !project) return;
+      if (stale()) return;
       if (JSON.stringify(readSmartPrefs(project)) !== JSON.stringify(prefs)) {
         setReview(null);
         return;
       }
       const result = await refineSpeech(span.original, prefs, resolved, job.signal);
-      if (job.signal.aborted) return;
+      if (stale()) return;
       if (result.outcome !== "refined") {
         setReview(changed.current ? null : { span, phase: result.outcome === "timeout" ? "timeout" :
           result.outcome === "unchanged" ? "original" : "unavailable" });
@@ -126,8 +138,10 @@ export function useSmartDictation(owner: Owner) {
       write(corrected);
       setReview({ span: corrected, phase: "review" });
     } catch {
-      if (!job.signal.aborted) setReview(!supported || changed.current ? null : { span, phase: "unavailable" });
+      if (!stale()) setReview(!supported || changed.current ? null : { span, phase: "unavailable" });
     } finally {
+      job.signal.removeEventListener("abort", watch.dispose);
+      watch.dispose();
       clearTimeout(deadline);
     }
   };
