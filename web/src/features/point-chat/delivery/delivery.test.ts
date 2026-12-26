@@ -169,11 +169,11 @@ it("can confirm an expired delivery without original files or a live picker", as
   const detached = delivery.detachReplay()!;
   expect(delivery.detachReplay()).toBeUndefined();
   expect(detached.uncertain).toBe(true);
-  const [one, two] = await Promise.all([detached.send(), detached.send()]);
+  const [one, two] = await Promise.all([detached.send(() => true), detached.send(() => true)]);
   expect(one).toEqual(two);
   expect(one.runId).toBe("receipt");
   expect(detached.uncertain).toBe(false);
-  await expect(detached.send()).rejects.toThrow("Already delivered");
+  await expect(detached.send(() => true)).rejects.toThrow("Already delivered");
   expect(calls.filter((c) => c.path.endsWith("/attachments"))).toHaveLength(2);
   const writes = calls.filter((c) => c.path.endsWith("/runs"));
   expect(writes).toHaveLength(2);
@@ -187,9 +187,21 @@ it("checks the reviewed model again before replay even after expiry", async () =
   await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
   const detached = delivery.detachReplay()!;
   const changed = service({ image: false });
-  await expect(detached.send()).rejects.toMatchObject({ status: 409 });
+  await expect(detached.send(() => true)).rejects.toMatchObject({ status: 409 });
   expect(detached.uncertain).toBe(true);
   expect(changed).toEqual([]);
+});
+
+it("cancels detached retry before the request if a destination check outlives the session", async () => {
+  const calls = service({ lost: true });
+  const delivery = attempt();
+  await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
+  const detached = delivery.detachReplay()!;
+  let current = true;
+  const sending = detached.send(() => current);
+  current = false;
+  await expect(sending).rejects.toMatchObject({ status: 409 });
+  expect(calls.filter((call) => call.path.endsWith("/runs"))).toHaveLength(1);
 });
 
 it("reads the saved mode again across windows and ignores a conflicting local choice or project default", async () => {

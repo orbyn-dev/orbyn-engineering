@@ -130,9 +130,10 @@ function detachedAttempt(request: Admission) {
   let finished = false;
   return {
     get uncertain() { return !finished && !pending; },
-    send() {
+    send(isCurrent: () => boolean) {
       if (finished) return Promise.reject(new Error("Already delivered."));
-      pending ??= replayAdmission(request, () => !request.includeText || useUi.getState().snapshotIncludeAccessibility)
+      pending ??= replayAdmission(request, () => isCurrent() &&
+        (!request.includeText || useUi.getState().snapshotIncludeAccessibility))
         .then((receipt) => {
           finished = true;
           void useWorkspace.getState().refreshThread(receipt.threadId);
