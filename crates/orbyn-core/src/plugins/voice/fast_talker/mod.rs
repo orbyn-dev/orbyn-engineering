@@ -203,6 +203,10 @@ impl<'a> TurnSink<'a> {
     }
 }
 
+fn chief_turn_id(session: &str, generation: u64) -> String {
+    format!("voice-{session}-{generation}")
+}
+
 pub(super) struct FastTalkerBrain;
 
 impl FastTalkerBrain {
@@ -236,7 +240,7 @@ impl FastTalkerBrain {
         };
         let turn_id = session_id.as_ref().map_or_else(
             || format!("voice-fast-{}", new_id()),
-            |session| format!("voice-{session}-{gen_id}"),
+            |session| chief_turn_id(session, gen_id),
         );
         let system_prompt = if tools.is_empty() {
             "You are Orbyn’s voice companion. Give short conversational answers. You cannot inspect a repository, run tasks or control the computer. Direct action requests to the Chief chat.".to_owned()
@@ -267,6 +271,10 @@ impl FastTalkerBrain {
                 mem.clear();
                 mem.account = account.clone();
             }
+            // Disarm the old target before a new request can fail or be interrupted.
+            if router.chief_chat && handoff::task(&user_text).is_some() {
+                mem.handoff = None;
+            }
             (mem.snapshot(), mem.handoff.clone())
         };
         let mut sink = TurnSink {
@@ -287,7 +295,7 @@ impl FastTalkerBrain {
         };
         tracing::debug!(model = %client.model_id(), tools = req.tools.len(), history = req.history.len(), "fast voice companion turn");
         let (calls, err, cancelled) = if let Some(session) = session_id.as_deref()
-            && let Some(action) = controls::parse(&user_text)
+            && let Some(action) = controls::parse(&user_text, previous.as_ref(), gen_id)
         {
             if sink.is_stale() {
                 return FastTalkerOutcome::Handled;
