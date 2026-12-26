@@ -136,12 +136,6 @@ export function weekdayStamp(iso: string): string {
   return Number.isNaN(at.getTime()) ? iso : `${DAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]} ${clock24(at)}`;
 }
 
-/** "next Mon 9 Nov": a day named in a sentence. */
-export function weekdayDate(iso: string): string {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "" : `${DAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]}`;
-}
-
 /** "45 s", "6 min", "2 h 10 min": how long a finished piece of work took. */
 export function tookWords(ms: number): string {
   const minutes = Math.round(ms / 60_000);
