@@ -86,8 +86,8 @@ it("shows the question card in place of the bar while the worker waits, with the
   expect(within(card).getByText("The agent asks")).toBeVisible();
   expect(await line("Which target wins when both next and returnTo are set?")).toBeVisible();
   expect([...card.querySelectorAll("button[data-option]")].map((button) => button.textContent)).toEqual([
-    "1nextThe query parameter login already reads",
-    "2returnToThe one the new deep links set",
+    "AnextThe query parameter login already reads",
+    "BreturnToThe one the new deep links set",
   ]);
   expect(within(card).getByRole("textbox")).toHaveAttribute("placeholder", "Other answer");
   expect(within(card).getByText("Attach a file")).toBeVisible();

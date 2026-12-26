@@ -31,7 +31,7 @@ describe("Settings › Crew: retired legacy Advanced doors and Crew Preview gati
     mock.reset("crew-escapes");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, budgets/ }));
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /review capacity/i }));
     expect(screen.queryByRole("region", { name: /Review capacity|Escapes|Independent oracle|Reviewer backtest/ })).toBeNull();
     expect(reads("/api/crew/escapes")).toHaveLength(0);
     expect(reads("/api/crew/oracle")).toHaveLength(0);
@@ -39,12 +39,13 @@ describe("Settings › Crew: retired legacy Advanced doors and Crew Preview gati
     expect(writes()).toEqual([]);
   });
 
-  it("with Crew Preview off, none of the pages is there and nothing is read", async () => {
+  it("with Crew Preview off, Crew & Bots stays selected but the escape log is not loaded", async () => {
     mock.reset("crew-escapes");
     useConnection.setState({ crewPreview: false });
     open("#/settings/crew/escapes");
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Crew & Bots", current: "page" })).toHaveAttribute("href", "#/settings/crew");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
+    expect(screen.queryByText(/Old returnTo links stopped redirecting/)).toBeNull();
     expect(reads("/api/crew/escapes")).toHaveLength(0);
   });
 });

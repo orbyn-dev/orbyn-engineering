@@ -191,6 +191,9 @@ export const KEY_LABELS: Record<string, string> = {
   arrowright: "→",
 };
 
+/** Shared modifier keycaps for macOS shortcut labels and compact badges. */
+export const macModifier = { command: "⌘", control: "⌃", option: "⌥", shift: "⇧" } as const;
+
 /** A rule's key as people write it: mod+o is ⌘O on macOS and Ctrl+O elsewhere. */
 export function formatShortcut(rule: string, platform = clientPlatform()): string {
   const parts = rule.toLowerCase().split(/\+(?=.)/);
@@ -201,11 +204,11 @@ export function formatShortcut(rule: string, platform = clientPlatform()): strin
   const add = (label: string) => {
     if (!modifiers.includes(label)) modifiers.push(label);
   };
-  if (has("mod")) add(onMac ? "⌘" : "Ctrl");
-  if (has("ctrl")) add(onMac ? "⌃" : "Ctrl");
-  if (has("meta") || has("cmd")) add(onMac ? "⌘" : "Meta");
-  if (has("alt")) add(onMac ? "⌥" : "Alt");
-  if (has("shift")) add(onMac ? "⇧" : "Shift");
+  if (has("mod")) add(onMac ? macModifier.command : "Ctrl");
+  if (has("ctrl")) add(onMac ? macModifier.control : "Ctrl");
+  if (has("meta") || has("cmd")) add(onMac ? macModifier.command : "Meta");
+  if (has("alt")) add(onMac ? macModifier.option : "Alt");
+  if (has("shift")) add(onMac ? macModifier.shift : "Shift");
   const label = KEY_LABELS[key] ?? (key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1));
   return onMac ? `${modifiers.join("")}${label}` : [...modifiers, label].join("+");
 }

@@ -8,6 +8,8 @@ import { useExplorer } from "../../workspace";
 import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { api } from "../../../api/client";
 import { installMockFetch, setViewportWidth } from "../../../test-support";
+// Load the thread screen before the Exit Focus test starts timing composer readiness.
+import "../../thread";
 import { App } from "../../../app/App";
 import { WithFilePanel } from "../FilePanel";
 import { PanelHost } from "../PanelHost";

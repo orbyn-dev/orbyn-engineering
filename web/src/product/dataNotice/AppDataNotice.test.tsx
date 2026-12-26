@@ -38,7 +38,7 @@ describe("the app data-handling notice", () => {
   });
 
   it("omits internal owner TODOs and raw source file:line tables from the user-facing notice", () => {
-    expect(APP_DATA_NOTICE).toContain("It is not a legal\nprivacy policy");
+    expect(APP_DATA_NOTICE).toMatch(/It is not a legal\r?\nprivacy policy/);
     expect(APP_DATA_NOTICE).toContain("Background checks");
     expect(APP_DATA_NOTICE).not.toContain("Check for updates automatically");
     expect(APP_DATA_NOTICE).not.toContain("see section 8");

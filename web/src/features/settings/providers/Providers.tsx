@@ -282,11 +282,11 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
     />
   ) : null;
 
-  if (updatingAll) return <div ref={viewRoot} className="providers-view"><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
+  if (updatingAll) return <div ref={viewRoot} className="providers-view" data-keep-route-focus><UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} /></div>;
   if (view.page === "add-provider" || view.page === "registry") {
     const keepAddMounted = view.page === "add-provider" || view.returnTo === "add-provider";
     return (
-      <div ref={viewRoot} className="providers-view">
+      <div ref={viewRoot} className="providers-view" data-keep-route-focus>
         {keepAddMounted ? (
           <div hidden={view.page === "registry"}>
             <AddProviderView
@@ -320,7 +320,7 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
   }
 
   return (
-    <div ref={viewRoot} className="providers-view">
+    <div ref={viewRoot} className="providers-view" data-keep-route-focus>
       <div className="section-bar">
         {updatable.length > 1 && !updating ? (
           <NativeButton size="sm" disabled={offline} onClick={() => setConfirmingAll(true)}>
