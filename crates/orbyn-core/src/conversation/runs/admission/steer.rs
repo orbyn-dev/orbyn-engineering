@@ -155,11 +155,18 @@ impl RunManager {
             message_id: steer.message_id.clone(),
             prompt: self.mask_for_engine(&project_id, &steer.prompt)?,
         };
+        if role == "user" {
+            self.store.start_user_steer(run_id, &steer.message_id)?;
+        } else {
+            self.store.append_run_event(
+                run_id,
+                &AgUiEvent::TextMessageStart {
+                    message_id: steer.message_id.clone(),
+                    role: role.into(),
+                },
+            )?;
+        }
         for event in [
-            AgUiEvent::TextMessageStart {
-                message_id: steer.message_id.clone(),
-                role: role.into(),
-            },
             AgUiEvent::TextMessageContent {
                 message_id: steer.message_id.clone(),
                 delta: steer.prompt.clone(),

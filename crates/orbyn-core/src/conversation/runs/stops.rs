@@ -170,6 +170,28 @@ impl RunManager {
             return Err(CoreError::RunClosed);
         }
         self.store.request_stop(run_id)?;
+        self.signal_stop(&run)
+    }
+
+    pub(crate) fn cancel_if_original_prompt(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        prompt: &str,
+    ) -> Result<bool> {
+        let run = self.store.run(run_id)?;
+        if !self
+            .store
+            .request_stop_if_original_prompt(thread_id, run_id, prompt)?
+        {
+            return Ok(false);
+        }
+        self.signal_stop(&run)?;
+        Ok(true)
+    }
+
+    fn signal_stop(&self, run: &Run) -> Result<()> {
+        let run_id = run.id.as_str();
         let cancellation = self
             .lock()
             .get(run_id)
