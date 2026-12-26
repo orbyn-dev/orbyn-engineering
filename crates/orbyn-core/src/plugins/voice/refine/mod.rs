@@ -246,6 +246,20 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
             .map(|m| m.as_str().trim_end_matches(['.', ',', ':', ';', '!', '?']))
             .collect()
     }
+    // Compare relative order as well as the exact per-kind sequences below.
+    // Find all offsets on the original text: lowercasing and replacing curly
+    // apostrophes can change byte lengths before a literal or command.
+    fn marker_order(text: &str) -> Vec<usize> {
+        static RAW_INTENT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(&format!("(?i){}", INTENT.as_str())).expect("case-insensitive intent")
+        });
+        let mut markers = Vec::new();
+        for (kind, pattern) in [&PROTECTED, &COMMAND, &RAW_INTENT].into_iter().enumerate() {
+            markers.extend(pattern.find_iter(text).map(|m| (m.start(), kind)));
+        }
+        markers.sort_unstable();
+        markers.into_iter().map(|(_, kind)| kind).collect()
+    }
     !candidate.is_empty()
         && candidate.len() <= original.len() * 2 + 12
         && !candidate
@@ -258,6 +272,7 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
         && matches(&PROTECTED, original) == matches(&PROTECTED, candidate)
         && matches(&INTENT, &original.to_lowercase().replace('’', "'"))
             == matches(&INTENT, &candidate.to_lowercase().replace('’', "'"))
+        && marker_order(original) == marker_order(candidate)
 }
 
 #[cfg(test)]
@@ -352,6 +367,29 @@ mod tests {
         ] {
             assert_eq!(transcript(reply, &req), Err(Outcome::Unsafe), "{reply}");
         }
+    }
+
+    #[test]
+    fn keeps_constraints_in_order_with_literals_and_commands() {
+        for (original, moved) in [
+            (
+                "Do not edit auth.ts. Review login.ts.",
+                "Review auth.ts. Do not edit login.ts.",
+            ),
+            (
+                "Đừng sửa auth.ts. Xem login.ts.",
+                "Xem auth.ts. Đừng sửa login.ts.",
+            ),
+            ("Maybe #32, then #42", "#32, then maybe #42"),
+            ("Never git status; inspect", "git status; never inspect"),
+            ("Don't use `a` or `b`", "Use `a` or don’t use `b`"),
+        ] {
+            assert!(!safe_edit(original, moved), "{original} -> {moved}");
+        }
+        assert!(safe_edit(
+            "um, İ don’t edit auth.ts, maybe #32",
+            "İ don't edit auth.ts. Maybe #32."
+        ));
     }
 
     #[test]
