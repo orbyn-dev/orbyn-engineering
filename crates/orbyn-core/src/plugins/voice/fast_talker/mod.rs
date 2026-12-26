@@ -2,6 +2,7 @@
 //! asynchronous Chief of Staff delegation via `delegate_task`, `steer_task`, `task_status`,
 //! and `stop_task`.
 
+mod controls;
 mod handoff;
 mod prompt;
 mod resolve;
@@ -51,6 +52,7 @@ pub struct VoiceMemory {
     turns: VecDeque<VoiceTurn>,
     total_chars: usize,
     account: Option<(String, u64)>,
+    handoff: Option<orbyn_voice::live::ChiefHandoffReceipt>,
 }
 
 impl VoiceMemory {
@@ -76,6 +78,7 @@ impl VoiceMemory {
     }
     pub fn clear(&mut self) {
         self.account = None;
+        self.handoff = None;
         self.turns.clear();
         self.total_chars = 0;
     }
@@ -252,7 +255,7 @@ impl FastTalkerBrain {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
         let account = client.account();
-        let history = {
+        let (history, mut previous) = {
             let mut mem = lock_mem();
             if router.is_stale(gen_id, tok) {
                 return FastTalkerOutcome::Handled;
@@ -261,7 +264,7 @@ impl FastTalkerBrain {
                 mem.clear();
                 mem.account = account.clone();
             }
-            mem.snapshot()
+            (mem.snapshot(), mem.handoff.clone())
         };
         let mut sink = TurnSink {
             router,
@@ -280,7 +283,33 @@ impl FastTalkerBrain {
             tool_results: Vec::new(),
         };
         tracing::debug!(model = %client.model_id(), tools = req.tools.len(), history = req.history.len(), "fast voice companion turn");
-        let (calls, err, cancelled) = sink.stream_round(&client, req.clone()).await;
+        let (calls, err, cancelled) = if let Some(session) = session_id.as_deref()
+            && let Some(action) = controls::parse(&user_text)
+        {
+            if sink.is_stale() {
+                return FastTalkerOutcome::Handled;
+            }
+            let summary = controls::apply(
+                core,
+                tid,
+                session,
+                client.as_ref(),
+                previous.as_mut(),
+                action,
+            );
+            if let Some(receipt) = previous {
+                let mut mem = lock_mem();
+                if mem.account == account && !sink.is_stale() {
+                    mem.handoff = Some(receipt);
+                }
+            }
+            if !sink.emit_delta(summary).await {
+                return FastTalkerOutcome::Handled;
+            }
+            (vec![], None, false)
+        } else {
+            sink.stream_round(&client, req.clone()).await
+        };
         if cancelled || sink.is_stale() {
             return FastTalkerOutcome::Handled;
         }
@@ -294,6 +323,14 @@ impl FastTalkerBrain {
                 return FastTalkerOutcome::FallbackToDirectThread;
             }
             if !calls.is_empty() {
+                // A failed or ambiguous newer handoff must not retarget the previous run.
+                {
+                    let mut mem = lock_mem();
+                    if mem.account != account || sink.is_stale() {
+                        return FastTalkerOutcome::Handled;
+                    }
+                    mem.handoff = None;
+                }
                 let valid = matches!(calls.as_slice(), [call] if call.name == "delegate_task" && call.arguments.as_object().is_some_and(|args| args.is_empty()));
                 let summary =
                     if !valid || !sink.full.is_empty() || handoff::task(&user_text).is_none() {
@@ -301,6 +338,12 @@ impl FastTalkerBrain {
                     } else if let Ok(receipt) =
                         handoff::dispatch(core, tid, &session_id, &req, client.as_ref())
                     {
+                        {
+                            let mut mem = lock_mem();
+                            if mem.account == account && !sink.is_stale() {
+                                mem.handoff = Some(receipt.clone());
+                            }
+                        }
                         let status = match receipt.state.as_str() {
                             "held" => "The task is on hold in the Chief chat.",
                             "queued" => "The task is queued in the Chief chat.",
