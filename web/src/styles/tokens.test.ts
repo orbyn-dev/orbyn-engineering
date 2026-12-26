@@ -39,6 +39,35 @@ const GLYPH_SIZES: Record<string, string> = {
   ".ac-avs": "account initial in the sidebar footer, 22 px circle",
 };
 
+// orbyn-designs #1148, Pass 644, kit/engineering/point_chat.css at 712e8a32 (app #5430).
+const POINT_CHAT = "features/point-chat/pointChat.css";
+const pointChatSizes = [
+  [".pc-card", "border-radius", "18px"],
+  [".pc-card textarea", "font-size", "17px"],
+] as const;
+
+// Keep every other declaration in the usual scale checks, including compound selectors.
+function checkPointChatSizes(text: string, name: string): string {
+  if (name !== POINT_CHAT) return text;
+  const bare = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const seen: string[] = [];
+  const remaining = bare.replace(/([^{}]+)\{([^{}]*)\}/g, (rule: string, selector: string, body: string) => {
+    const size = pointChatSizes.find(([target]) => selector.trim() === target);
+    if (!size) return rule;
+    const [target, property, value] = size;
+    const declarations = body.split(";").filter((part) => {
+      const [key, actual] = part.split(":").map((token) => token.trim());
+      if (key !== property) return true;
+      expect(actual, target + " " + property).toBe(value);
+      seen.push(target);
+      return false;
+    });
+    return selector + "{" + declarations.join(";") + "}";
+  });
+  expect(seen.sort()).toEqual(pointChatSizes.map(([selector]) => selector));
+  return remaining;
+}
+
 /** The font-size declarations the scale applies to: those outside the allow-listed glyph selectors. */
 function textFontSizes(text: string): string {
   const bare = text.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -115,7 +144,7 @@ describe("design tokens", () => {
 
   it("keeps font sizes on the type scale", () => {
     for (const [name, text] of Object.entries(allCss)) {
-      expect(violations(textFontSizes(text), /font-size:\s*([\d.]+)px/g, SCALE, name)).toEqual([]);
+      expect(violations(textFontSizes(checkPointChatSizes(text, name)), /font-size:\s*([\d.]+)px/g, SCALE, name)).toEqual([]);
       expect(violations(text, /--(?:text-[a-z]+|control-fs(?:-sm)?|button-fs):\s*([\d.]+)px/g, SCALE, name)).toEqual([]);
     }
   });
@@ -135,7 +164,17 @@ describe("design tokens", () => {
 
   it("keeps corners on the radius set", () => {
     for (const [name, text] of Object.entries(allCss)) {
-      expect(radiusViolations(text, name)).toEqual([]);
+      expect(radiusViolations(checkPointChatSizes(text, name), name)).toEqual([]);
+    }
+  });
+
+  it("keeps Point Chat sizes exclusive to their designed selectors and file", () => {
+    const rules = ".pc-card { border-radius: 18px; } .pc-card textarea { font-size: 17px; }";
+    const extra = ".pc-card, .other { border-radius: 18px; font-size: 17px; }";
+    for (const [name, css] of [[POINT_CHAT, rules + extra], ["other.css", rules]] as const) {
+      const checked = checkPointChatSizes(css, name);
+      expect(radiusViolations(checked, name)).toEqual([name + ": 18px"]);
+      expect(violations(textFontSizes(checked), /font-size:\s*([\d.]+)px/g, SCALE, name)).toEqual([name + ": font-size: 17px"]);
     }
   });
 

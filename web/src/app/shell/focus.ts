@@ -128,7 +128,10 @@ export function useRouteFocus(
     // A row the page itself revealed and focused (a settings search result, an address that names a row) keeps the focus:
     // a lazily loaded screen turns ready after it, and taking the title then would drop the person off the row.
     const kept = document.activeElement;
-    if (kept instanceof HTMLElement && kept !== root && root.contains(kept) && kept.hasAttribute("data-focus-kept")) {
+    // Provider sub-views also move focus to their search field, heading or restored trigger before
+    // the URL settles. Only honor focus inside the visible scope, never a hidden keep-alive screen.
+    if (kept instanceof HTMLElement && kept !== root && root.contains(kept) &&
+      (kept.hasAttribute("data-focus-kept") || (kept.closest("[data-keep-route-focus]") && !kept.closest("[hidden]")))) {
       previous.current = { key: routeKey, name: routeName };
       first.current = false;
       owed.current = false;

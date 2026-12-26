@@ -410,10 +410,17 @@ describe("opening a saved run page from another device (frame `runpage-other-dev
   });
 });
 
+// A stalled fetch still aborts on unmount, releasing its shared Crew request slot for the next test.
+const stalledRead = (_url: string, { signal }: RequestInit) => new Promise<Response>((_, reject) => {
+  const abort = () => reject(new DOMException("Aborted", "AbortError"));
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+});
+
 describe("the Run tab while it reads (frame `runpage-loading`)", () => {
   it("draws no page for the first 400 ms, then the shape with the proof being checked", () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    vi.stubGlobal("fetch", vi.fn(stalledRead));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     // The label is read at once; the page itself is not drawn before the wait, so a quick read does not flash.
     expect(screen.getByRole("status")).toHaveTextContent("Reading the run");
@@ -431,7 +438,7 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
   it("keeps its shape while a quick task read waits on a slow run read", async () => {
     vi.useFakeTimers();
     // The task read answers at once; the run read never does. The page is built from both, so the shape stands in for it.
-    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : Promise.resolve(answer(taskDetail()))));
+    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => String(url).endsWith("/run") ? stalledRead(url, init) : Promise.resolve(answer(taskDetail()))));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     act(() => { vi.advanceTimersByTime(MOTION.wait); });
@@ -447,7 +454,7 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     let answerTask: (value: Response) => void = () => {};
     const taskRead = new Promise<Response>((resolve) => { answerTask = resolve; });
     // The task read answers by hand; the run read never does, so the page asks for the shape again for its own read.
-    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : taskRead));
+    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => String(url).endsWith("/run") ? stalledRead(url, init) : taskRead));
     const { container } = render(<RunTab task="task-redirect" pull={142} />);
     act(() => { vi.advanceTimersByTime(MOTION.wait + 200); });
     expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);

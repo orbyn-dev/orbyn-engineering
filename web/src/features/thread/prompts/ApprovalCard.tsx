@@ -189,7 +189,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <div className="approval-always-group">
             <button
               type="button"
-              className="approval-always"
               disabled={busy || !!connection || identityBlocked}
               title={foreverText}
               aria-description={foreverText}

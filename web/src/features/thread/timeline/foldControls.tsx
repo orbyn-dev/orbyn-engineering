@@ -30,7 +30,7 @@ export function useExpandReveal(hostRef: RefObject<HTMLElement | null>, hiddenCo
 export function ShowAllControl({ hiddenCount, onReveal }: { hiddenCount: number; onReveal: (event: MouseEvent<HTMLButtonElement>) => void }) {
   if (hiddenCount <= 0) return null;
   return (
-    <Button small tone="quiet" className="fold-show-all" data-find-expand="true" onClick={onReveal}>
+    <Button small tone="quiet" data-find-expand="true" onClick={onReveal}>
       Show all ({hiddenCount} earlier)
     </Button>
   );

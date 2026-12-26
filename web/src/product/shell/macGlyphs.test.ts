@@ -19,7 +19,9 @@ const TESTS_PLATFORM = /navigator\.platform|clientPlatform\(|isMac(?:Client|Plat
  * A line that picks its text by platform cannot show a Mac glyph to Windows, but only when the glyph sits in the Mac branch:
  * after the test's `?` and before the branch's ` : `. A glyph in the other branch, or on a line that only mentions the platform, is shown to Windows.
  */
-function picksPlatform(line: string): boolean {
+function picksPlatform(line: string, localMac: boolean): boolean {
+  // IDE controls cache isMacClient() once. Only recognize its positive ternary, never !mac.
+  if (localMac) line = line.replace(/([=( :])mac\s*\?/, "$1isMacClient() ?");
   const test = TESTS_PLATFORM.exec(line);
   if (!test) return false;
   const question = line.indexOf("?", test.index);
@@ -52,11 +54,12 @@ interface SourceFile {
 function unguardedMacGlyphs(files: readonly SourceFile[]): string[] {
   return files
     .filter((file) => !/\.test\.tsx?$/.test(file.path) && !LITERAL_ALLOWED.has(file.path))
-    .flatMap((file) =>
-      file.text.split("\n").flatMap((line, at) =>
-        MAC_MODIFIER.test(line) && !COMMENT.test(line) && !picksPlatform(line) ? [`${file.path}:${at + 1}: ${line.trim()}`] : [],
-      ),
-    );
+    .flatMap((file) => {
+      const localMac = /\bconst mac = isMacClient\(\);/.test(file.text);
+      return file.text.split("\n").flatMap((line, at) =>
+        MAC_MODIFIER.test(line) && !COMMENT.test(line) && !picksPlatform(line, localMac) ? [`${file.path}:${at + 1}: ${line.trim()}`] : [],
+      );
+    });
 }
 
 const SOURCE_ROOT = join(import.meta.dirname, "..", "..");
@@ -79,6 +82,8 @@ describe("macOS-only labels", () => {
   it("fails a Mac modifier glyph that nothing chooses by platform", () => {
     const files: SourceFile[] = [
       { path: "features/x/Window.tsx", text: '<button title="Save ⌘S">Save</button>' },
+      { path: "features/x/Local.tsx", text: 'const mac = isMacClient(); const label = mac ? "⌘P" : "Ctrl+P";' },
+      { path: "features/x/Unknown.tsx", text: 'const label = mac ? "⌘P" : "Ctrl+P";' },
       { path: "features/x/Platform.tsx", text: '<button title={isMacClient() ? "Save ⌘S" : "Save Ctrl+S"}>Save</button>' },
       { path: "features/x/Reversed.tsx", text: '<button title={isMacClient() ? "Save Ctrl+S" : "Save ⌘S"}>Save</button>' },
       { path: "features/x/Note.tsx", text: "// A ⌘S in a comment is never drawn." },
@@ -86,6 +91,7 @@ describe("macOS-only labels", () => {
     ];
     expect(unguardedMacGlyphs(files)).toEqual([
       'features/x/Window.tsx:1: <button title="Save ⌘S">Save</button>',
+      'features/x/Unknown.tsx:1: const label = mac ? "⌘P" : "Ctrl+P";',
       'features/x/Reversed.tsx:1: <button title={isMacClient() ? "Save Ctrl+S" : "Save ⌘S"}>Save</button>',
     ]);
   });
