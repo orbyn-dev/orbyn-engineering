@@ -152,6 +152,7 @@ pub(crate) fn select_fast_model(
 }
 
 struct HarnessFastTalkerClient {
+    account: (String, u64),
     model_id: String,
     thread_id: String,
     transport: Arc<RoutedTransport>,
@@ -175,6 +176,7 @@ fn build_client(
         .collect();
     let tr = RoutedTransport::from_plan(&plan, creds, defs, &plan.normalized_route).ok()?;
     Some(Arc::new(HarnessFastTalkerClient {
+        account: (profile.profile_id.clone(), profile.revision),
         model_id: plan.requested_model,
         thread_id: tid.into(),
         transport: Arc::new(tr),
@@ -185,6 +187,9 @@ fn build_client(
 impl FastTalkerModelClient for HarnessFastTalkerClient {
     fn model_id(&self) -> &str {
         &self.model_id
+    }
+    fn account(&self) -> Option<(String, u64)> {
+        Some(self.account.clone())
     }
     async fn stream_turn(
         &self,
@@ -324,6 +329,37 @@ fn resolve_from_keys(
             };
             build_client(&profile, &model, resolver, tools, tid)
         })
+}
+
+/// Resolve again for every turn. The composer persists its picker change on
+/// selection, independently of sending a message.
+pub(crate) fn resolve_chief_chat_client(
+    core: &Core,
+    tid: &str,
+) -> Option<Arc<dyn FastTalkerModelClient>> {
+    use crate::agents::driver::harness::native_driver::{
+        ORBYN_HARNESS_ENGINE_ID, resolve_chat_profile,
+    };
+    let thread = core.store.thread(tid).ok()?;
+    if thread.engine != ORBYN_HARNESS_ENGINE_ID
+        || !core.is_team_chief_thread(&thread)
+        || !core.store.project(&thread.project_id).ok()?.trusted
+    {
+        return None;
+    }
+    let resume = core.store.engine_session(tid).ok()?;
+    let (profile, model) = resolve_chat_profile(
+        &core.harness_connections,
+        thread.model.as_deref()?,
+        resume.as_deref(),
+    )?;
+    build_client(
+        &profile,
+        &model,
+        core.harness_connections.credentials(),
+        &[],
+        tid,
+    )
 }
 
 /// Resolves the fastest available direct streaming LLM client for `FastCompanion` mode.

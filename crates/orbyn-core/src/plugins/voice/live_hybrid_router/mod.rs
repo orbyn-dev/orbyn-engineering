@@ -240,6 +240,7 @@ pub(super) struct LocalHybridRouter {
     tts: Arc<dyn TtsEngine>,
     tts_options: TtsSpeakOptions,
     memory: Arc<Mutex<VoiceMemory>>,
+    chief_chat: bool,
 }
 
 impl LocalHybridRouter {
@@ -249,6 +250,7 @@ impl LocalHybridRouter {
         events_tx: broadcast::Sender<LiveTalkerEvent>,
         tts: Arc<dyn TtsEngine>,
         tts_options: TtsSpeakOptions,
+        chief_chat: bool,
     ) -> Self {
         Self {
             controller,
@@ -257,6 +259,7 @@ impl LocalHybridRouter {
             tts,
             tts_options,
             memory: Arc::new(Mutex::new(VoiceMemory::default())),
+            chief_chat,
         }
     }
 
@@ -468,6 +471,29 @@ impl LocalHybridRouter {
             .await
         {
             return;
+        }
+
+        // Never interpret a failed Chief conversation as permission to start work.
+        if self.chief_chat
+            || voice_cfg.as_ref().is_some_and(|cfg| {
+                cfg.effective_routing_mode() == orbyn_contracts::VoiceRoutingMode::ChiefChat
+            })
+        {
+            {
+                let mut memory = self
+                    .memory
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !self.is_stale(gen_id, &tok) {
+                    memory.clear();
+                }
+            }
+            return self.emit_error(
+                &session_id,
+                gen_id,
+                &tok,
+                "Chief chat model unavailable. Check the model in chat and retry.".into(),
+            );
         }
 
         let mut cursor = match core.thread_latest_seq(&tid) {

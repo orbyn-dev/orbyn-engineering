@@ -169,3 +169,6 @@ mod runtime_tests;
 mod tests;
 #[cfg(test)]
 mod tool_tests;
+
+#[cfg(test)]
+mod voice_model_tests;
