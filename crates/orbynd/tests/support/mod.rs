@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+pub mod daemon_env;
 mod family;
 pub mod local_forge;
 use std::collections::BTreeMap;
@@ -219,28 +220,7 @@ impl Spawned {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Tests opt into a browser, agent settings or Git identity through explicit overrides below.
-        for name in [
-            "BROWSER",
-            "CLAUDECODE",
-            "ORBYN_CLAUDE_TASK_TOOLS",
-            "CLAUDE_CODE_ENABLE_TODO_TOOLS",
-            "GIT_AUTHOR_NAME",
-            "GIT_AUTHOR_EMAIL",
-            "GIT_COMMITTER_NAME",
-            "GIT_COMMITTER_EMAIL",
-        ] {
-            command.env_remove(name);
-        }
-        if !env.iter().any(|(key, _)| key == "ORBYN_TEST_FAST_SQLITE") {
-            command.env("ORBYN_TEST_FAST_SQLITE", "1");
-        }
-        for (key, value) in defaults {
-            command.env(key, value);
-        }
-        for (key, value) in &env {
-            command.env(key, value);
-        }
+        daemon_env::configure(&mut command, defaults, &env);
         let mut child = command.spawn().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Self {
