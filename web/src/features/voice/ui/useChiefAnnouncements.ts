@@ -6,7 +6,7 @@ import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 type State = NonNullable<LiveVoiceCallState["handoff"]>["state"];
 const announcements: Partial<Record<State, string>> = {
   awaiting_approval: "Chief of Staff needs your approval.",
-  completed: "Chief of Staff finished the task.",
+  completed: "Chief turn completed. Check chat for any delegated work.",
   failed: "The task failed. Check the run for details.",
   held: "The request is on hold.",
   interrupted: "The task was interrupted.",
@@ -19,19 +19,19 @@ function localVoice() {
 export function useChiefAnnouncements() {
   const receipt = useLiveVoiceCallStore(s => s.handoff);
   const session = useLiveVoiceCallStore(s => s.chiefChat && s.active ? s.sessionId : null);
-  const busy = useLiveVoiceCallStore(s => s.micMuted || s.changingModel || s.pickerOpen ||
+  const busy = useLiveVoiceCallStore(s => s.partialSpeech || s.status === "waiting_for_more" || s.micMuted || s.changingModel || s.pickerOpen ||
     s.status === "error" || s.status === "speaking" || s.status === "thinking");
   const speakerMuted = useLiveVoiceUiStore(s => s.speakerMuted);
   const [enabledFor, enable] = useState<string | null>(null);
   const [available, setAvailable] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
+  const speaking = useLiveVoiceCallStore(s => s.announcing);
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const previous = useRef<string | null>(null);
   const enabled = !!session && session === enabledFor;
   const stop = useCallback(() => {
     if (!active.current) return false;
     active.current = null;
-    setSpeaking(false);
+    useLiveVoiceCallStore.setState({ announcing: false });
     window.speechSynthesis.cancel();
     return true;
   }, []);
@@ -52,7 +52,7 @@ export function useChiefAnnouncements() {
     if (!session) enable(null);
     const key = receipt && JSON.stringify([receipt.session_id, receipt.request_id, receipt.state]);
     const changed = previous.current !== key;
-    previous.current = key;
+    if (key || !session) previous.current = key;
     if (!changed || !receipt || !enabled || busy || speakerMuted || !available ||
         receipt.session_id !== session || window.speechSynthesis.speaking) return;
     const message = announcements[receipt.state];
@@ -64,11 +64,11 @@ export function useChiefAnnouncements() {
     utterance.onend = utterance.onerror = () => {
       if (active.current === utterance) {
         active.current = null;
-        setSpeaking(false);
+        useLiveVoiceCallStore.setState({ announcing: false });
       }
     };
     active.current = utterance;
-    setSpeaking(true);
+    useLiveVoiceCallStore.setState({ announcing: true });
     try { window.speechSynthesis.speak(utterance); } catch { stop(); }
     return () => { stop(); };
   }, [receipt, enabled, busy, speakerMuted, available, session, stop]);

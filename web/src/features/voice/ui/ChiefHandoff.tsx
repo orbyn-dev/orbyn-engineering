@@ -4,7 +4,7 @@ type Receipt = NonNullable<LiveVoiceCallState["handoff"]>;
 const labels: Record<Receipt["state"], string> = {
   queued: "Queued", held: "On hold", unavailable: "Status unavailable",
   admitted: "Accepted", starting: "Starting", running: "Running",
-  awaiting_approval: "Waiting for approval", completed: "Completed",
+  awaiting_approval: "Waiting for approval", completed: "Chief turn completed. Check chat for any delegated work.",
   failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted",
 };
 
@@ -22,7 +22,7 @@ export function ChiefHandoff() {
   if (!receipt) return null;
   return <section className="lvo-handoff" aria-label="Latest voice request">
     <div className="lvo-title-row">
-      <strong className="lvo-caption" role="status">Chief of Staff · {labels[receipt.state]}</strong>
+      <strong className="lvo-caption" role="status">{receipt.state !== "completed" && "Chief of Staff · "}{labels[receipt.state]}</strong>
       {receipt.run_id && <button type="button" className="lvo-btn" onClick={() => void viewRun(receipt)}>
         View run
       </button>}

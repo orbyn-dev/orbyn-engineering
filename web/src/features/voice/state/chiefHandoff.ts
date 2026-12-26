@@ -1,9 +1,14 @@
-import type { LiveVoiceCallState } from "./liveVoiceCallStore";
+import { api } from "../../../api/client";
+import type { LiveTalkerStatus, LiveTalkerStreamEvent } from "../../../api/types";
 
-type Receipt = NonNullable<LiveVoiceCallState["handoff"]>;
+type Receipt = Extract<LiveTalkerStreamEvent, { type: "chief_handoff" }>;
+type Binding = {
+  active: boolean; chiefChat: boolean; chiefModel: string | null; status: string;
+  sessionId: string | null; threadId: string | null; handoff: Receipt | null;
+};
 const seen = new WeakMap<Receipt, Set<string>>();
 
-export function acceptsHandoff(s: LiveVoiceCallState, event: Receipt): boolean {
+export function acceptsHandoff(s: Binding, event: Receipt): boolean {
   if (!s.active || !s.chiefChat || !s.chiefModel || s.status === "error" ||
       event.session_id !== s.sessionId || event.thread_id !== s.threadId) return false;
   const prev = s.handoff;
@@ -20,3 +25,9 @@ export function acceptsHandoff(s: LiveVoiceCallState, event: Receipt): boolean {
 
 // An interruption may leave the call in "listening" without a status change.
 export const handoffPlayback = new EventTarget();
+
+export async function readChiefOwner(sessionId?: string | null, threadId?: string | null): Promise<LiveTalkerStatus | null> {
+  const status = await api.voiceLiveStatus(AbortSignal.timeout(5000)).catch(() => null);
+  return sessionId && threadId && status?.active && status.session_id === sessionId &&
+    status.thread_id === threadId && status.provider === "local_hybrid" ? status : null;
+}

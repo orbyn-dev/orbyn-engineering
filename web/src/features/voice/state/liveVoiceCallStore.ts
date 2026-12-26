@@ -1,4 +1,4 @@
-import { acceptsHandoff, handoffPlayback } from "./chiefHandoff";
+import { acceptsHandoff, handoffPlayback, readChiefOwner } from "./chiefHandoff";
 import { expectsChiefChat, requireChiefChat, MissingChiefChat, readChiefBinding } from "./chiefChat";
 import { create } from "zustand";
 import { ApiFailure, api } from "../../../api/client";
@@ -50,6 +50,8 @@ let liveStreamAbort: AbortController | null = null;
 let stopLiveStreamFn: (() => void) | null = null;
 let assistantCaptionFinal = true;
 let desktopCaptureActive = false;
+// A refresh must not mistake a known replacement for an orphan on reload.
+let detachedChief = false;
 let lastDesktopSpeaking = false;
 
 function syncDesktopSpeaking(speaking: boolean): void {
@@ -123,6 +125,8 @@ export interface LiveVoiceCallState extends VoicePickerState {
   userCaption: string;
   assistantCaption: string;
   turnNotice: LiveCallTurnNotice | null;
+  announcing: boolean;
+  partialSpeech: boolean;
   handoff: Extract<LiveTalkerStreamEvent, { type: "chief_handoff" }> | null;
   error: string | null;
   pickerOpen: boolean;
@@ -141,7 +145,7 @@ export interface LiveVoiceCallState extends VoicePickerState {
 }
 
 const baseState = (stored: StoredLiveVoicePrefs) => ({
-  handoff: null, chiefChat: false, changingModel: false, missingChief: false, chiefModel: null as string | null, resumeChief: false,
+  announcing: false, partialSpeech: false, handoff: null, chiefChat: false, changingModel: false, missingChief: false, chiefModel: null as string | null, resumeChief: false,
   active: false, status: "idle" as LiveCallStatus, sessionId: null as string | null, threadId: null as string | null,
   provider: "local_hybrid" as LiveTalkerProvider, providerExplicit: false, keyConfigured: false,
   liveStatusLoaded: false, liveStatusError: null as string | null, micMuted: false, startedAt: null as number | null,
@@ -155,10 +159,26 @@ function resetEndedCall(
   extra?: Partial<LiveVoiceCallState>,
 ): void {
   teardownLiveStream();
-  void stopDesktopCaptureSafe();
+  if (desktopCaptureActive) void stopDesktopCaptureSafe();
   useLiveVoiceUiStore.getState().clearSession();
   clearLegacyVoiceArtifacts();
-  set({ handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
+  set({ announcing: false, partialSpeech: false, handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
+}
+
+function detachChief(set: (partial: Partial<LiveVoiceCallState>) => void) {
+  callSeq += 1;
+  liveStatusSeq += 1;
+  muteSeq += 1;
+  detachedChief = true;
+  handoffPlayback.dispatchEvent(new Event("interrupt"));
+  resetEndedCall(set, { chiefChat: false, changingModel: false, chiefModel: null, resumeChief: true });
+}
+
+async function releaseLateStart(chief: boolean, res: LiveTalkerStatus) {
+  if (!chief) { void stopDesktopCaptureSafe(true); return; }
+  if (desktopCaptureActive) await stopDesktopCaptureSafe();
+  if (res.provider === "local_hybrid" && await readChiefOwner(res.session_id, res.thread_id)) await api.voiceLiveStop().catch(() => undefined);
+  else detachedChief = true;
 }
 
 function applyLiveStreamEvent(
@@ -173,7 +193,7 @@ function applyLiveStreamEvent(
     const cur = get();
     if (cur.chiefChat && live.active && (live.session_id !== cur.sessionId ||
       live.thread_id !== cur.threadId || live.provider !== "local_hybrid")) {
-      void cur.pauseChief();
+      detachChief(set);
       return;
     }
     if (!live.active && !live.error && cur.active && cur.status !== "connecting" && cur.status !== "error") {
@@ -194,7 +214,7 @@ function applyLiveStreamEvent(
   } else if (event.type === "listening") {
     set((s) => (s.active ? { status: "listening", error: null, turnNotice: null } : s));
   } else if (event.type === "user_transcript") {
-    set((s) => (s.active ? { userCaption: event.text, status: !s.micMuted && s.status !== "error" ? (event.is_final ? "thinking" : "listening") : s.status } : s));
+    set((s) => (s.active ? { partialSpeech: !event.is_final, userCaption: event.text, status: !s.micMuted && s.status !== "error" ? (event.is_final ? "thinking" : "listening") : s.status } : s));
   } else if (event.type === "assistant_text") {
     set((s) => {
       if (!s.active) return s;
@@ -233,18 +253,43 @@ function attachLiveStream(
   seq: number,
   set: (partial: Partial<LiveVoiceCallState> | ((s: LiveVoiceCallState) => Partial<LiveVoiceCallState> | LiveVoiceCallState)) => void,
   get: () => LiveVoiceCallState,
+  attempt = 0,
 ): void {
   teardownLiveStream();
   if (typeof api.subscribeVoiceLiveStream !== "function") return;
   const controller = new AbortController();
   liveStreamAbort = controller;
+  let disconnected = false;
+  const current = () => seq === callSeq && liveStreamAbort === controller && !controller.signal.aborted;
+  const reconnect = () => {
+    if (!current() || disconnected) return;
+    disconnected = true;
+    const { sessionId, threadId } = get();
+    set({ handoff: null, turnNotice: null });
+    if (attempt >= 2 || get().status === "error") { detachChief(set); return; }
+    const timer = setTimeout(async () => {
+      if (!current()) return;
+      const status = await readChiefOwner(sessionId, threadId);
+      if (!current()) return;
+      if (!status || status.error) { detachChief(set); return; }
+      set({ micMuted: Boolean(status.muted) });
+      attachLiveStream(seq, set, get, attempt + 1);
+    }, 350 * 2 ** attempt);
+    controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  };
   stopLiveStreamFn = api.subscribeVoiceLiveStream(
     {
-      onEvent: (event) => { if (seq === callSeq && liveStreamAbort === controller) applyLiveStreamEvent(event, set, get); },
-      onError: (failure) => { if (seq === callSeq && !controller.signal.aborted) set((s) => (s.active ? { status: "error", error: errorText(failure), turnNotice: null } : s)); },
+      onEvent: (event) => { if (current() && !disconnected) applyLiveStreamEvent(event, set, get); },
+      onError: (failure) => {
+        if (!current()) return;
+        if (get().chiefChat) return reconnect();
+        set((s) => (s.active ? { status: "error", error: errorText(failure), turnNotice: null } : s));
+      },
       onClose: () => {
-        if (seq !== callSeq || controller.signal.aborted) return;
-        if (liveStreamAbort === controller) { set({ handoff: null }); liveStreamAbort = null; stopLiveStreamFn = null; }
+        if (!current()) return;
+        if (get().chiefChat) return reconnect();
+        liveStreamAbort = null;
+        stopLiveStreamFn = null;
         void get().refreshLiveStatus().then((live) => {
           if (seq !== callSeq) return;
           const cur = get();
@@ -288,7 +333,8 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       if (live.active && (live.provider === "local_hybrid" || current.chiefChat || expectsChiefChat()) &&
         (!current.active || !current.sessionId || current.sessionId !== live.session_id ||
           current.threadId !== live.thread_id || current.provider !== live.provider)) {
-        await current.stopCall();
+        if (current.active && current.chiefChat) detachChief(set);
+        else if (!detachedChief) await current.stopCall();
         return null;
       }
       if (expectedProvider && live.provider !== expectedProvider) return null;
@@ -326,7 +372,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     let explicitProvider: LiveTalkerProvider | undefined = chiefChat ? "local_hybrid" : opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
-    set({ handoff: null, chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
+    set({ announcing: false, partialSpeech: false, handoff: null, chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
@@ -362,11 +408,12 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       pendingStart = new Promise<void>((resolve) => { endStart = resolve; });
       const res = await api.voiceLiveStart({ expected_routing_mode: route, ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
       if (seq !== callSeq) {
-        if (res.active) void stopDesktopCaptureSafe(true);
+        if (res.active) await releaseLateStart(chiefChat, res);
         return false;
       }
-      if (chiefChat && (res.provider !== "local_hybrid" || res.thread_id !== threadId)) {
-        throw new Error("The voice service did not confirm this chat.");
+      if (chiefChat && res.active && (!res.session_id || res.provider !== "local_hybrid" || res.thread_id !== threadId)) {
+        detachChief(set);
+        return false;
       }
       if (!res.active || res.error) {
         void stopDesktopCaptureSafe(res.active);
@@ -380,13 +427,13 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
           lastDesktopSpeaking = false;
           await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: voice.voiceEngine ?? config.engine ?? null, locale: locale ?? res.locale ?? voice.voiceLocale ?? config.locale ?? null, turnEndSilenceMs: voice.turnEndSilenceMs ?? config.turn_end_silence_ms ?? null });
         } catch (captureErr: unknown) {
+          if (seq !== callSeq) { await releaseLateStart(chiefChat, res); return false; }
           void stopDesktopCaptureSafe(true);
-          if (seq !== callSeq) return false;
           set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: errorText(captureErr) });
           return false;
         }
         if (seq !== callSeq) {
-          void stopDesktopCaptureSafe(true);
+          await releaseLateStart(chiefChat, res);
           return false;
         }
       }
@@ -396,12 +443,13 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         micMuted: Boolean(res.muted), assistantCaption: res.last_announcement ?? "", turnNotice: null,
         error: null, startedAt: get().startedAt ?? Date.now(),
       });
+      detachedChief = false;
       attachLiveStream(seq, set, get);
       return true;
     } catch (failure: unknown) {
       // Start can take effect even when its reply is lost. Register cleanup
       // before releasing the start barrier, including after a local hangup.
-      if (endStart) void stopDesktopCaptureSafe(true);
+      if (endStart && !(chiefChat && seq !== callSeq)) void stopDesktopCaptureSafe(true);
       if (seq !== callSeq) return false;
       teardownLiveStream();
       set({ active: true, status: "error", sessionId: null, missingChief: failure instanceof MissingChiefChat, error: errorText(failure) });
@@ -447,6 +495,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async stopCall() {
+    const stopService = !(get().chiefChat && !get().sessionId) && !detachedChief;
     set({ chiefChat: false, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false });
     callSeq += 1;
     liveStatusSeq += 1;
@@ -456,8 +505,8 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     useLiveVoiceUiStore.getState().clearSession();
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
     clearLegacyVoiceArtifacts();
-    const release = stopDesktopCaptureSafe(true);
-    set({ handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
+    const release = stopDesktopCaptureSafe(stopService);
+    set({ announcing: false, partialSpeech: false, handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
     await Promise.all([closeLegacy, release]);
   },
 
@@ -538,11 +587,11 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     set((s) => ({ userCaption: patch.user ?? s.userCaption, assistantCaption: patch.assistant ?? s.assistantCaption }));
   },
 
-  reset() { callSeq += 1; liveStatusSeq += 1; muteSeq += 1; mountedOverlays = 0; teardownLiveStream(); if (desktopCaptureActive) void stopDesktopCaptureSafe(); stopPreviewPlayback(); set(baseState({})); },
+  reset() { detachedChief = false; callSeq += 1; liveStatusSeq += 1; muteSeq += 1; mountedOverlays = 0; teardownLiveStream(); if (desktopCaptureActive) void stopDesktopCaptureSafe(); stopPreviewPlayback(); set(baseState({})); },
 }));
 
 if (typeof window !== "undefined") {
-  useLiveVoiceCallStore.subscribe((s) => syncDesktopSpeaking(s.active && !s.micMuted && s.status === "speaking"));
+  useLiveVoiceCallStore.subscribe((s) => syncDesktopSpeaking(s.active && !s.micMuted && (s.announcing || s.status === "speaking")));
   window.addEventListener("orbyn:live-voice-prefs", (e: Event) => {
     const d = (e as CustomEvent<StoredLiveVoicePrefs>).detail;
     if (d && typeof d === "object") useLiveVoiceCallStore.setState((s) => ({ voiceId: typeof d.voiceId === "string" && d.voiceId.trim() ? d.voiceId.trim() : s.voiceId, speed: typeof d.speed === "number" ? clampVoiceSpeed(d.speed) : s.speed, language: typeof d.language === "string" && VOICE_LANGUAGE_OPTIONS.some((o) => o.value === d.language) ? d.language : s.language }));
