@@ -124,3 +124,120 @@ it("discovers Chief from the service before local bootstrap and pins the route",
   expect(live.getState()).toMatchObject({ chiefChat: true, chiefModel: thread.model });
   expect(api.voiceLiveStart).toHaveBeenCalledWith(expect.objectContaining({ expected_routing_mode: "chief_chat" }));
 });
+
+it("follows only the latest validated Chief receipt through approval and completion", async () => {
+  await live.getState().startCall({ threadId: "t" });
+  const emit = vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]![0].onEvent!;
+  const queued = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+    queued_message_id: "q", prompt: "Review authentication", run_id: null, state: "queued" } as const;
+  emit({ ...queued, session_id: "elsewhere" });
+  emit({ ...queued, thread_id: "other" });
+  expect(live.getState().handoff).toBeNull();
+  emit(queued);
+  render(<LiveVoiceCallOverlay threadId="t" projectId="p" />);
+  expect(await screen.findByText("Chief of Staff · Queued")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "View run" })).toBeNull();
+  const running = { ...queued, run_id: "r", state: "running" } as const;
+  act(() => { emit(running); emit(queued); });
+  expect(screen.getByText("Chief of Staff · Running")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "View run" })).toBeTruthy();
+  act(() => { emit({ ...running, state: "awaiting_approval" }); });
+  expect(screen.getByText("Chief of Staff · Waiting for approval")).toBeTruthy();
+  act(() => { emit({ ...running, state: "completed" }); emit(running); });
+  expect(screen.getByText("Chief turn completed. Check chat for any delegated work.")).toBeTruthy();
+  act(() => { emit({ ...queued, request_id: "b", queued_message_id: "q2", prompt: "Review tests" }); emit(running); });
+  expect(screen.getByText("Review tests")).toBeTruthy();
+  await act(async () => { await live.getState().stopCall(); emit(running); });
+  expect(live.getState().handoff).toBeNull();
+});
+
+it("uses opt-in local alerts, interrupts without cancelling, and silences on disconnect", async () => {
+  const speak = vi.fn();
+  const cancel = vi.fn();
+  const voice = { localService: true, lang: "en-US" };
+  vi.stubGlobal("speechSynthesis", { speak, cancel, getVoices: () => [{ ...voice, localService: false }, voice] });
+  vi.stubGlobal("SpeechSynthesisUtterance", class { constructor(public text: string) {} });
+  try {
+    await live.getState().startCall({ threadId: "t" });
+    const stream = vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]![0];
+    const receipt = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+      queued_message_id: "q", prompt: "Private request", run_id: "r", state: "awaiting_approval" } as const;
+    render(<LiveVoiceCallOverlay threadId="t" projectId="p" />);
+    act(() => stream.onEvent!(receipt));
+    fireEvent.click(await screen.findByRole("button", { name: "Spoken updates off" }));
+    expect(speak).not.toHaveBeenCalled();
+    act(() => stream.onEvent!({ ...receipt, state: "running" }));
+    act(() => stream.onEvent!(receipt));
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({ voice, text: "Chief of Staff needs your approval." }));
+    expect(live.getState().announcing).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(live.getState().announcing).toBe(false);
+    expect(cancel).toHaveBeenCalled();
+    expect(live.getState().active).toBe(true);
+    act(() => stream.onEvent!({ type: "muted", muted: true }));
+    act(() => stream.onEvent!({ ...receipt, state: "completed" }));
+    act(() => stream.onEvent!({ type: "muted", muted: false }));
+    act(() => stream.onEvent!({ type: "user_transcript", text: "Wait", is_final: false }));
+    act(() => stream.onEvent!({ ...receipt, request_id: "partial" }));
+    act(() => stream.onEvent!({ type: "user_transcript", text: "Wait", is_final: true }));
+    act(() => stream.onEvent!({ type: "turn_notice", kind: "waiting_for_more", message: "Listening" }));
+    act(() => stream.onEvent!({ ...receipt, request_id: "waiting" }));
+    act(() => stream.onEvent!({ type: "listening" }));
+    expect(speak).toHaveBeenCalledTimes(1);
+    act(() => stream.onEvent!({ ...receipt, request_id: "b", queued_message_id: "q2", run_id: "r2" }));
+    expect(speak).toHaveBeenCalledTimes(2);
+    vi.spyOn(api, "voiceLiveStatus").mockRejectedValue(new Error("offline"));
+    cancel.mockClear();
+    await act(async () => { stream.onClose?.(); });
+    expect(cancel).toHaveBeenCalled();
+    expect(live.getState().handoff).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(["error", "eof"])("reconnects a verified Chief stream after %s, ignoring stale frames", async cause => {
+  vi.useFakeTimers();
+  try {
+    await live.getState().startCall({ threadId: "t" });
+    const status = await vi.mocked(api.voiceLiveStart).mock.results[0]!.value;
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValue(status);
+    const streams = vi.mocked(api.subscribeVoiceLiveStream).mock.calls;
+    const first = streams[0]![0];
+    const receipt = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+      queued_message_id: "q", prompt: "Check tests", run_id: "run", state: "running" } as const;
+    first.onEvent!(receipt);
+    if (cause === "eof") first.onClose!();
+    else first.onError!(new Error("lost connection"));
+    first.onEvent!(receipt);
+    expect(live.getState().handoff).toBeNull();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(streams).toHaveLength(2);
+    streams[1]![0].onEvent!({ ...receipt, state: "completed" });
+    first.onClose!();
+    first.onEvent!({ ...receipt, request_id: "stale" });
+    expect(live.getState().handoff?.state).toBe("completed");
+    streams[1]![0].onClose!();
+    vi.mocked(api.voiceLiveStatus).mockResolvedValue({ ...status, session_id: "replacement" });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(streams).toHaveLength(2);
+    expect(live.getState()).toMatchObject({ active: false, resumeChief: true, handoff: null });
+    await live.getState().refreshLiveStatus();
+    expect(api.voiceLiveStop).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it("does not hang up a replacement when a Chief start resolves after local hangup", async () => {
+  const start = vi.mocked(api.voiceLiveStart);
+  type Status = Awaited<ReturnType<typeof api.voiceLiveStart>>;
+  const old = await start({});
+  start.mockClear();
+  let resolve!: (value: Status) => void;
+  start.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const pending = live.getState().startCall({ threadId: "t" });
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  vi.spyOn(api, "voiceLiveStatus").mockResolvedValue({ ...old, session_id: "replacement" });
+  await live.getState().stopCall();
+  resolve(old);
+  expect(await pending).toBe(false);
+  expect(api.voiceLiveStop).not.toHaveBeenCalled();
+  expect(live.getState().active).toBe(false);
+});

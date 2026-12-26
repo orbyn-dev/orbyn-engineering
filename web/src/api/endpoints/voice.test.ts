@@ -507,6 +507,22 @@ describe("mock plugins voice & computer-consent scenario", () => {
     stop();
   });
 
+  it("accepts split Chief receipts only with consistent run identity and state", async () => {
+    const queued = { type: "chief_handoff", session_id: "a", thread_id: "t", request_id: "request",
+      queued_message_id: "q", prompt: "Review login", run_id: null, state: "queued" };
+    const running = { ...queued, run_id: "run", state: "running" };
+    const frames = [queued, { ...queued, state: "running" }, { ...running, state: "queued" },
+      { ...queued, thread_id: "" }, { ...running, state: "unknown" }, running]
+      .map(r => `event: chief_handoff\ndata: ${JSON.stringify(r)}\n\n`).join("");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([frames.slice(0, 58), frames.slice(58)])));
+    const onEvent = vi.fn();
+    const onClose = vi.fn();
+    const stop = api.subscribeVoiceLiveStream({ onEvent, onClose });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onEvent.mock.calls).toEqual([[queued], [running]]);
+    stop();
+  });
+
   it("parses all 6 turn_notice SSE kinds across split chunks, ignores invalid kinds, and exposes steer_task in mock tools", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       sseResponse([

@@ -114,7 +114,30 @@ function isVoiceTurnNoticeKind(value: unknown): value is VoiceTurnNoticeKind {
   return typeof value === "string" && VOICE_TURN_NOTICE_KINDS.has(value);
 }
 
+const runStates = ["admitted", "starting", "running", "awaiting_approval", "completed", "failed", "cancelled", "interrupted"] as const satisfies readonly import("../../generated/RunState").RunState[];
+const queueStates = ["queued", "held", "unavailable"] as const;
+
+type Handoff = {
+  type: "chief_handoff";
+  session_id: string;
+  request_id: string;
+  thread_id: string;
+  prompt: string;
+  queued_message_id: string;
+  run_id: string | null;
+  state: typeof runStates[number] | typeof queueStates[number];
+};
+
+function isHandoff(obj: Record<string, unknown>): obj is Handoff {
+  const nonempty = (s: unknown) => typeof s === "string" && !!s.trim();
+  const states: readonly string[] = obj.run_id === null ? queueStates : runStates;
+  return obj.type === "chief_handoff" && nonempty(obj.session_id) && nonempty(obj.thread_id)
+    && nonempty(obj.request_id) && nonempty(obj.queued_message_id) && nonempty(obj.prompt)
+    && (obj.run_id === null || nonempty(obj.run_id)) && typeof obj.state === "string" && states.includes(obj.state);
+}
+
 export type LiveTalkerStreamEvent =
+  | Handoff
   | { type: "status"; status: LiveTalkerStatus }
   | { type: "listening" }
   | { type: "speaking" }
@@ -294,6 +317,7 @@ function parseLiveVoiceFrame(frame: SseFrame): LiveTalkerStreamEvent | null {
   if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
     return { type: kind, text: obj.text, is_final: obj.is_final === true };
   }
+  if (kind === "chief_handoff" && obj && isHandoff(obj)) return obj;
   if (kind === "turn_notice" && obj && isVoiceTurnNoticeKind(obj.kind) && typeof obj.message === "string") {
     return { type: "turn_notice", kind: obj.kind, message: obj.message };
   }
