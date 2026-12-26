@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import { useIdeMode } from "../../../features/ide";
 import { setTranscriptsApi } from "../../../features/thread/composer/transcripts/transcriptDrop";
-import { useDraftStore } from "../../../product/state/draftStore";
+import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -117,6 +117,15 @@ describe("on a thread screen", () => {
 });
 
 describe("on a screen with no thread", () => {
+  it.each(["", "unfinished"])("resolves the project before attaching to a draft containing '%s'", (text) => {
+    useUi.setState({ draftProject: "A", drafts: { [DRAFT_KEY]: text } });
+    render(<FileDrop route={{ name: "project", projectId: "B" }} draftShown={false} />);
+    drop(held([file("B.txt")]));
+    expect(useUi.getState().draftProject).toBe(text ? "A" : "B");
+    expect(useDraftStore.getState().files.map((item) => item.name)).toEqual(text ? [] : ["B.txt"]);
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe(text);
+  });
+
   it("starts a new thread draft with the file attached", async () => {
     const upload = vi.spyOn(api, "uploadAttachment");
     await openSkills();

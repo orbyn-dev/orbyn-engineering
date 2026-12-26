@@ -4,7 +4,7 @@ import { useLingering } from "../../../lib/lingering";
 import { MOTION } from "../../../lib/motion";
 // eslint-disable-next-line architecture/boundaries -- keep the full thread screen lazy in the shell
 import { isHistoricalRecord } from "../../../features/thread/crew/AskChief";
-import { useDraftStore } from "../../../product/state/draftStore";
+import { DRAFT_KEY, hasNewDraft, useDraftStore } from "../../../product/state/draftStore";
 import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -16,18 +16,9 @@ const fileCount = (count: number) => count === 1 ? "1 file" : `${count} files`;
 function readDrop(data: DataTransfer) {
   const items = fileItems(data);
   if (!items.length) return Array.from(data.files);
-  const files: File[] = [];
-  let folder = false;
-  for (const item of items) {
-    if (item.webkitGetAsEntry?.()?.isDirectory) {
-      folder = true;
-      continue;
-    }
-    const file = item.getAsFile();
-    if (file) files.push(file);
-  }
-  if (folder) useUi.getState().pushToast("Folders can’t be attached.", "failed");
-  return files;
+  const files = items.filter((item) => !item.webkitGetAsEntry?.()?.isDirectory);
+  if (files.length !== items.length) useUi.getState().pushToast("Folders can’t be attached.", "failed");
+  return files.map((item) => item.getAsFile()).filter((file) => file !== null);
 }
 
 function flightStyle({ clientX: left, clientY: top }: DragEvent) {
@@ -47,10 +38,14 @@ export function FileDrop({ route, draftShown }: { route: Route; draftShown: bool
     route.name === "thread" && (!thread || isHistoricalRecord(thread) || Boolean(thread.lifecycle?.archived_at)),
   );
   const attach = useEffectEvent((event: DragEvent, data: DataTransfer) => {
-    const { pushToast, welcomeStep } = useUi.getState();
+    const { pushToast, welcomeStep, draftProject, drafts: text, setPrefs } = useUi.getState();
     if (blocked()) return pushToast("This thread can’t take files.", "failed");
     const files = readDrop(data);
     if (!files[0]) return;
+    if (route.name === "project" && route.projectId !== draftProject) {
+      if (hasNewDraft(text[DRAFT_KEY])) return pushToast("Finish your existing draft before attaching files to another project.", "failed");
+      setPrefs({ draftProject: route.projectId });
+    }
     const name = files.length === 1 ? files[0].name : fileCount(files.length);
     setFlight({ name, style: flightStyle(event) });
     const drafts = useDraftStore.getState();
