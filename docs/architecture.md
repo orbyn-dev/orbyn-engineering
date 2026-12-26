@@ -4905,7 +4905,8 @@ the Chief or another bot. `send`/`queue` enqueue through the bot drain without a
 inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
 the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
 eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
-retries replay it and only a declined record may be retried. Its state moves from `queued` to
+retries replay it and only a declined record may be retried. A snapshot deliberately
+removed from the queue stays declined under that client ID, even after its bytes are deleted. Its state moves from `queued` to
 `accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
 `declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
 identity, target and state but never the message text; migration 139 adds the attachment
@@ -4913,7 +4914,10 @@ snapshot (ids, names, mime types, sizes and kinds only — never bytes or paths)
 edited, removed, declined and delivered rows. Task-specific replies are declined explicitly, and
 the command accepts no permission, model or lease override.
 `GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
-launches nothing.
+launches nothing. Capability checks and submission both resolve an exact bot ID across
+the project and default rosters before accepting a display name. For a snapshot,
+the admission transaction requires the exact requested ID of an enabled project
+bot in a Ready profile. A display name or global fallback cannot receive it.
 
 **Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
 names ready attachments of the parent thread (upload and photo conversion stay the existing

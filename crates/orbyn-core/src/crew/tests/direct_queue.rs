@@ -526,3 +526,65 @@ async fn a_queued_edit_or_removal_leaves_another_threads_queue_alone() {
         task_a
     );
 }
+
+#[tokio::test]
+async fn removing_a_snapshot_blocks_delayed_retries_even_after_cleanup() {
+    use orbyn_contracts::{
+        AttachmentSource, DIRECT_REMOVED_BEFORE_START_REASON, DirectAttachmentKind,
+        DirectBotAttachment,
+    };
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    let project = w.core.store.thread(&w.lead).unwrap().project_id;
+    save_roster(&w, &project, 4);
+    let image = w
+        .core
+        .add_attachment(&w.lead, "shot.png", "image/png", b"png")
+        .unwrap();
+    w.core
+        .set_attachment_source(
+            &image.id,
+            AttachmentSource::SnapShot {
+                captured_at: "2026-11-22T10:00:00Z".into(),
+                app_name: "Browser".into(),
+                window_title: "Example".into(),
+                app_id: None,
+                accessible_text: None,
+            },
+        )
+        .unwrap();
+    let request = || crate::store::NewDirectBotMessage {
+        thread_id: &w.lead,
+        project_id: &project,
+        bot_id: "builder",
+        client_message_id: "removed-snapshot",
+        action: DirectBotAction::Send,
+    };
+    let store = &w.core.store;
+    let (msg, _) = store
+        .begin_direct_bot_message_with_attachments(
+            request(),
+            &[DirectBotAttachment {
+                id: image.id.clone(),
+                name: image.name,
+                mime: image.mime,
+                kind: DirectAttachmentKind::Image,
+                size: image.size,
+            }],
+        )
+        .unwrap();
+    store
+        .set_direct_bot_message(
+            &msg.id,
+            DirectBotMessageStatus::Declined,
+            None,
+            None,
+            Some(DIRECT_REMOVED_BEFORE_START_REASON),
+        )
+        .unwrap();
+    w.core.remove_attachment(&image.id).unwrap();
+    let (receipt, replayed) = store.begin_direct_bot_message(request()).unwrap();
+    assert!(replayed);
+    assert_eq!(receipt.id, msg.id);
+    assert_eq!(receipt.status, DirectBotMessageStatus::Declined);
+    assert_eq!(store.pending_direct_bot_messages_count(&w.lead).unwrap(), 0);
+}

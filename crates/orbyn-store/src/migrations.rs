@@ -22,8 +22,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (17, VISITS_AND_RESUMES),
     (18, PROJECT_SETUP),
     (19, PREPARATION_RETRY),
-    // Fence older cleanup writers that ignore project Off/Custom and could remove a protected worktree.
-    (20, "SELECT 1;"),
+    (20, "SELECT 1;"), // Fence older cleanup writers that ignore project Off/Custom.
     (21, PROJECT_ICONS),
     (22, PROJECT_IMAGE_HISTORY),
     (23, QUESTION_ATTACHMENTS),
@@ -193,6 +192,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (166, sql!("threads/composer/send_attempts.sql")),
     (167, sql!("threads/composer/expected_mode.sql")),
     (168, sql!("threads/composer/run_mode.sql")),
+    (169, sql!("crew_planning/direct/removed_snapshot.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
