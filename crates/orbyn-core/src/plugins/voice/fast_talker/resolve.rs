@@ -350,7 +350,8 @@ pub(crate) fn resolve_chief_chat_client(
     let resume = core.store.engine_session(tid).ok()?;
     let (profile, model) = resolve_chat_profile(
         &core.harness_connections,
-        thread.model.as_deref()?,
+        &thread.project_id,
+        thread.model.as_deref(),
         resume.as_deref(),
     )?;
     build_client(

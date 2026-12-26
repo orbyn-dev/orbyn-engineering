@@ -127,16 +127,17 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
             is_final: true,
         })
     };
-    assert!(start().await.is_err());
-    pick("chat:model-a");
     let mut events = core.subscribe_live_talker();
     assert!(start().await.unwrap().tools.is_empty());
     for (account, model, server, prompt) in [
+        ("other", "model-b", &other, "Use the inherited selection"),
         ("chat", "model-a", &listener, "First private message"),
         ("chat", "model-d", &listener, "Second message"),
         ("other", "model-d", &other, "New account"),
     ] {
-        pick(&format!("{account}:{model}"));
+        if model != "model-b" {
+            pick(&format!("{account}:{model}"));
+        }
         say(prompt).await.unwrap();
         let body = timeout(Duration::from_secs(5), receive_request(server, false))
             .await
