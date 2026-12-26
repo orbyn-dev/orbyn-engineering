@@ -1,6 +1,7 @@
 import { api } from "../../../api/client";
 import { followThread } from "../../../api/sse";
-import { navigate } from "../../../product/state/route";
+import { deferNavigation } from "../../../product/state/navigationGuard";
+import { navigate, parseRoute } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -18,12 +19,25 @@ const origin = new WeakMap<Receipt, string>();
 
 export async function openDelivery(receipt: Receipt) {
   const { threadId, botId } = receipt;
+  const from = window.location.hash;
   const thread = await api.thread(threadId);
+  if (thread.id !== threadId || window.location.hash !== from) throw new Error("Conversation changed.");
   useWorkspace.getState().putThread(thread);
-  navigate({ name: "thread", id: threadId });
-  const messageId = origin.get(receipt);
-  if (messageId) useUi.getState().revealMessage(threadId, messageId);
-  if (botId) useUi.getState().openPanelTab(botTabId(botId));
+  const open = () => {
+    if (window.location.hash !== from) return;
+    navigate({ name: "thread", id: threadId });
+    const route = parseRoute(window.location.hash);
+    if (route.name !== "thread" || route.id !== threadId) return;
+    const ui = useUi.getState();
+    const messageId = origin.get(receipt);
+    if (messageId) ui.revealMessage(threadId, messageId);
+    if (botId) {
+      // Restore the destination layout first. Shell's later layout effect is then a no-op.
+      ui.setLayoutKey(threadId);
+      ui.openPanelTab(botTabId(botId));
+    }
+  };
+  if (!deferNavigation(open)) open();
 }
 
 export async function openDestination(destination: Destination, current: () => boolean) {

@@ -2,10 +2,12 @@ import { api } from "../../../api/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
+import { botTabId, DRAFT_LAYOUT, useUi } from "../../../product/state/ui";
+import { navigate, parseRoute } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
 import { clearInitialThreadModes, getRememberedThreadMode, rememberInitialThreadMode } from "../../thread";
-import { createDelivery, listDestinations, openDestination, watchDelivery, type Destination } from "./index";
+import { createDelivery, listDestinations, openDelivery, openDestination, watchDelivery, type Destination } from "./index";
 
 const target: Destination = { id: "test", kind: "solo", projectId: "p", threadId: "t", preferred: true,
   label: "Project › Thread", notice: "", engine: "codex", model: "vision" };
@@ -310,3 +312,43 @@ it.each([overflowText, overflowText.replace("'", "’"), "private " + overflowTe
     expect(result.message).not.toMatch(/8219|private/);
   },
 );
+
+it.each(["draft", "other", "same"])("opens the queued bot on the destination layout from %s", async (source) => {
+  service();
+  const saved = useUi.getState();
+  const hash = window.location.hash;
+  try {
+    const prior = source === "draft" ? DRAFT_LAYOUT : source === "same" ? "t" : "other";
+    navigate(source === "draft" ? { name: "home" } : { name: "thread", id: prior });
+    saved.setLayoutKey("t");
+    saved.closeAllPanelTabs();
+    saved.setLayoutKey(prior);
+    await openDelivery({ threadId: "t", botId: "builder", queued: true });
+    expect(parseRoute(window.location.hash)).toMatchObject({ name: "thread", id: "t" });
+    saved.setLayoutKey("t"); // Shell layout effect
+    expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: botTabId("builder") });
+    if (prior !== "t") {
+      saved.setLayoutKey(prior);
+      expect(useUi.getState().panelTabOrder).not.toContain(botTabId("builder"));
+    }
+  } finally {
+    useUi.setState(saved, true);
+    window.location.hash = hash;
+  }
+});
+
+it("does not redirect or open the bot when another conversation wins the lookup race", async () => {
+  service();
+  const hash = window.location.hash;
+  const open = vi.spyOn(useUi.getState(), "openPanelTab");
+  try {
+    navigate({ name: "home" });
+    const pending = openDelivery({ threadId: "t", botId: "builder", queued: true });
+    navigate({ name: "thread", id: "other" });
+    await expect(pending).rejects.toThrow("Conversation changed");
+    expect(parseRoute(window.location.hash)).toMatchObject({ name: "thread", id: "other" });
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    window.location.hash = hash;
+  }
+});
