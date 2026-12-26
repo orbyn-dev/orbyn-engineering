@@ -1,3 +1,4 @@
+import { isAzureWiqlRead } from "./service/azureRequests";
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
 import {
@@ -175,7 +176,7 @@ const held = (key: string) => azure.state.issues.find((issue) => issue.id === Nu
 
 /** The writes the stand-in saw after `from`: everything but a read, and the WIQL read that is a POST. */
 const writesSince = (from: number): RecordedRequest[] =>
-  azure.requests.slice(from).filter((request) => request.method !== "GET" && !request.path.endsWith("/wiql"));
+  azure.requests.slice(from).filter((request) => request.method !== "GET" && !isAzureWiqlRead(SCOPE, request));
 
 async function ownItem(title: string): Promise<string> {
   return (await createItem({ title })).key;
@@ -212,7 +213,7 @@ for (const failing of CASES) {
       expect(writes[0]).toMatchObject({ method: "POST", path: `${WORK_ITEMS}/$Issue`, authorized: true });
       expect(azure.failedWrites.slice(failedBefore)).toEqual(writes);
       // The failed create still sends exactly the title and default attribution.
-      const sent = azure.bodies.slice(bodiesBefore);
+      const sent = azure.bodies.slice(bodiesBefore).filter((sent) => !isAzureWiqlRead(SCOPE, sent));
       expect(sent).toHaveLength(1);
       expect(sent[0]?.body).toEqual([
         { op: "add", path: "/fields/System.Title", value: "Create under failure" },
@@ -249,7 +250,7 @@ for (const failing of CASES) {
       expect(writes).toHaveLength(1);
       expect(writes[0]).toMatchObject({ method: "POST", path: `/acme/Orbyn/_apis/wit/workItems/${key}/comments`, authorized: true });
       expect(azure.failedWrites.slice(failedBefore)).toEqual(writes);
-      expect(azure.bodies.slice(bodiesBefore).map((sent) => sent.body)).toEqual([{ text: "Never stored." }]);
+      expect(azure.bodies.slice(bodiesBefore).filter((sent) => !isAzureWiqlRead(SCOPE, sent)).map((sent) => sent.body)).toEqual([{ text: "Never stored." }]);
       // Unchanged in the tracker, and in what the service lists (reads still work while writes fail).
       expect(JSON.stringify(held(key)?.comments)).toBe(commentsBefore);
       const read = await readItem(key);
