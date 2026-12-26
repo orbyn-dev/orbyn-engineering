@@ -23,6 +23,22 @@ impl Core {
         self.store.list_threads(project_id, archived)
     }
 
+    pub fn project_thread_modes(
+        &self,
+        project: &str,
+        ids: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, Option<orbyn_contracts::CrewThreadMode>>> {
+        let mut modes = self.store.project_thread_modes(project, ids)?;
+        // Do not offer a choice while a different channel mode is being saved.
+        modes.retain(|id, saved| {
+            self.runs
+                .channel_mode(id)
+                .live
+                .is_none_or(|live| *saved == Some(live))
+        });
+        Ok(modes)
+    }
+
     pub fn thread_family(&self, id: &str) -> Result<ThreadFamily> {
         self.store.thread_family(id)
     }

@@ -317,3 +317,33 @@ async fn a_lost_queue_response_replays_only_the_original_mode_and_input() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn thread_modes_are_scoped_bounded_and_never_inferred_or_initialized() {
+    let served = serve("thread-modes").await;
+    let thread = &served.thread;
+    let project = served.core.thread(thread).unwrap().project_id;
+    let path = format!("/api/projects/{project}/thread-modes?ids={thread},missing");
+    let (refused, _) = served.call_as("GET", &path, None, None, None).await;
+    assert!(matches!(refused, 401 | 403));
+    assert_eq!(served.get(&path).await, (200, json!({ (thread): null })));
+    assert_eq!(served.core.store.crew_thread_mode(thread).unwrap(), None);
+    for mode in [
+        orbyn_contracts::CrewThreadMode::Solo,
+        orbyn_contracts::CrewThreadMode::Team,
+    ] {
+        served
+            .core
+            .store
+            .set_crew_thread_mode(thread, mode)
+            .unwrap();
+        assert_eq!(served.get(&path).await, (200, json!({ (thread): mode })));
+    }
+    let other = format!("/api/projects/other/thread-modes?ids={thread}");
+    assert_eq!(served.get(&other).await, (200, json!({})));
+    let too_many = format!(
+        "/api/projects/{project}/thread-modes?ids={}",
+        ["t"; 65].join(",")
+    );
+    assert!((400..500).contains(&served.get(&too_many).await.0));
+}
