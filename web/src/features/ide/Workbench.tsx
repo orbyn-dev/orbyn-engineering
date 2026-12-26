@@ -93,7 +93,11 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const splitRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLElement>(null);
   const splitRatioRef = useRef(splitRatio);
-  splitRatioRef.current = splitRatio;
+  const resizeSplit = (ratio: number) => {
+    // PaneSplitter commits an arrow key immediately after applying its delta.
+    splitRatioRef.current = clampSplitRatio(ratio);
+    setSplitRatio(splitRatioRef.current);
+  };
 
   useEffect(() => {
     const el = areaRef.current;
@@ -482,13 +486,13 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
               </div>
               {secondary && (
                 <>
-                  <div className="code-splitter-host" onDoubleClick={() => { setSplitRatio(SPLIT_DEFAULT_RATIO); writeStoredSplitRatio(SPLIT_DEFAULT_RATIO); }}>
+                  <div className="code-splitter-host" onDoubleClick={() => { resizeSplit(SPLIT_DEFAULT_RATIO); writeStoredSplitRatio(SPLIT_DEFAULT_RATIO); }}>
                     <PaneSplitter
                       orientation="vertical"
                       label="Resize split editor"
                       onDelta={(delta) => {
                         const totalWidth = splitRef.current?.clientWidth || 800;
-                        setSplitRatio((prev) => clampSplitRatio(prev + delta / totalWidth));
+                        resizeSplit(splitRatioRef.current + delta / totalWidth);
                       }}
                       onResizeEnd={() => writeStoredSplitRatio(splitRatioRef.current)}
                     />
