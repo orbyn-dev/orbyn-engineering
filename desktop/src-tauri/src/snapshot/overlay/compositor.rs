@@ -25,6 +25,7 @@ pub(super) fn matches_surface(w: &WindowCandidate, path: &[u8], screen: Rect) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::overlay::{Point, pick_hovered_window};
 
     const SCREEN: Rect = Rect::new(0., 0., 1800., 1170.);
 
@@ -95,6 +96,49 @@ mod tests {
             },
         ] {
             assert!(!matches_surface(&other, DOCK, SCREEN));
+        }
+    }
+
+    #[test]
+    fn only_the_next_opaque_app_can_be_isolated_and_exclusions_still_win() {
+        let app = WindowCandidate {
+            window_id: 8,
+            owner_pid: 21,
+            layer: 3,
+            app_id: "test.invoice".into(),
+            app_name: "Invoice".into(),
+            bounds: Rect::new(80., 108., 760., 442.),
+            dock_surface: false,
+            ..dock()
+        };
+        let windows = [dock(), app.clone()];
+        let pick = |list: &[WindowCandidate], blocked: &[String]| {
+            pick_hovered_window(Point::new(155., 225.), list, 99, blocked).map(|w| w.window_id)
+        };
+        assert_eq!(pick(&windows, &[]), Some(8));
+        for excluded in ["com.apple.dock", "test.invoice"] {
+            assert_eq!(pick(&windows, &[excluded.into()]), None);
+        }
+        for blocker in [
+            WindowCandidate {
+                dock_surface: false,
+                ..dock()
+            },
+            WindowCandidate {
+                owner_pid: 99,
+                ..app.clone()
+            },
+            WindowCandidate {
+                app_id: String::new(),
+                ..app.clone()
+            },
+            WindowCandidate {
+                alpha: 0.8,
+                ..app.clone()
+            },
+        ] {
+            let list = [dock(), blocker, app.clone()];
+            assert_eq!(pick(&list, &[]), None);
         }
     }
 }
