@@ -207,18 +207,43 @@ impl Fixture {
         for mut worker in workers {
             worker.write_all(&[1]).await.unwrap();
         }
-        let result = timeout(Duration::from_secs(55), async {
-            loop {
-                let goal = self.snapshot().await["goal"].clone();
-                if goal["state"] != "active" || stream.next().await.is_none() {
-                    return goal;
+        // Automatic builders hand edits to the service for commit. Only the two
+        // successful writes can start a fresh budget for integration and review.
+        let mut waiting_for_writers = self.automatic;
+        let goal = loop {
+            let result = timeout(Duration::from_secs(55), async {
+                loop {
+                    let goal = self.snapshot().await["goal"].clone();
+                    if goal["state"] != "active" {
+                        return Some(goal);
+                    }
+                    if waiting_for_writers
+                        && ["server", "client"].iter().all(|step| {
+                            goal["attempts"].as_array().unwrap().iter().any(|attempt| {
+                                attempt["step_id"] == *step && attempt["state"] == "succeeded"
+                            })
+                        })
+                    {
+                        return None;
+                    }
+                    if stream.next().await.is_none() {
+                        return Some(goal);
+                    }
+                }
+            })
+            .await;
+            match result {
+                Ok(Some(goal)) => break goal,
+                Ok(None) => waiting_for_writers = false,
+                Err(_) => {
+                    let phase = if waiting_for_writers {
+                        "automatic builder commits"
+                    } else {
+                        "goal completion"
+                    };
+                    panic!("timed out waiting for {phase}: {}", self.snapshot().await);
                 }
             }
-        })
-        .await;
-        let goal = match result {
-            Ok(goal) => goal,
-            Err(_) => panic!("goal timed out: {}", self.snapshot().await),
         };
         assert_eq!(goal["state"], "completed", "{goal}");
         let attempts = goal["attempts"].as_array().unwrap();
