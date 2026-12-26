@@ -167,3 +167,72 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
 
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_reviewed_solo_run_stays_solo_after_the_channel_switches_to_team() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let (project, parent) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "chief", "alpha");
+    let mut profile = test_profile(&project.id, test_bot(BotEffort::Default));
+    profile.default_thread_mode = Some(CrewThreadMode::Team);
+    core.crew_save_project_profile(&project.id, profile)
+        .await
+        .unwrap();
+    core.store
+        .set_crew_thread_mode(&parent.id, CrewThreadMode::Solo)
+        .unwrap();
+    let attempt = crate::SendAttempt::new("one", "runs", &"ask")
+        .unwrap()
+        .expecting(
+            CrewThreadMode::Solo,
+            crate::store::ChannelMode {
+                enabled: true,
+                live: None,
+            },
+        )
+        .unwrap();
+    let (run, _) = core
+        .store
+        .admit_prepared_once(
+            crate::store::Admission {
+                thread_id: &parent.id,
+                prompt: "ask",
+                actor: "user",
+            },
+            &[],
+            None,
+            Some(&attempt),
+        )
+        .unwrap();
+    let post = ThreadPostRequest {
+        project_id: project.id.clone(),
+        text: "switch".into(),
+        mode: Some(CrewThreadMode::Team),
+        reply_to_task_id: None,
+        run_solo_once: false,
+        estimated_files: None,
+        requires_new_test: false,
+        target_bot_id: None,
+    };
+    core.crew_post_thread_channel(&parent.id, &post)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.crew.channels.thread_mode(&parent.id),
+        Some(CrewThreadMode::Team)
+    );
+    assert!(core.is_solo_thread(&parent));
+    assert!(core.chief_of_staff_context(&parent).is_none());
+    let binding = cos_binding(&project.id, &parent.id, &run.id);
+    assert!(
+        !tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding))
+            .iter()
+            .any(|name| name == "crew_delegate")
+    );
+    core.store
+        .finish_run(&run.id, RunState::Failed, Some("done"))
+        .unwrap();
+    assert!(!core.is_solo_thread(&parent));
+    assert!(core.chief_of_staff_context(&parent).is_some());
+}

@@ -32,6 +32,12 @@ impl Store {
                 key.check_mode(tx, admission.thread_id)?;
             }
             let run = crate::runs::admit_in(tx, appended, &self.epoch, &admission)?;
+            if let Some(expected) = attempt.and_then(|key| key.expected) {
+                tx.execute(
+                    "UPDATE runs SET expected_mode = ?2 WHERE id = ?1",
+                    [&run.id, &serde_json::to_string(&expected)?],
+                )?;
+            }
             capture_input(tx, &run, admission.prompt, attachments)?;
             if let Some((goal, expected)) = goal {
                 crate::crew_goal::record_planning(
