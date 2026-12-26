@@ -3,8 +3,6 @@
 
 #![cfg(target_os = "macos")]
 
-#[cfg(test)]
-#[allow(dead_code)]
 pub(super) mod geometry;
 
 use std::ffi::c_void;

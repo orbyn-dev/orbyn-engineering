@@ -127,7 +127,13 @@ pub enum SelectionOutcome {
         monitor_scale: f64,
         pinned: Vec<WindowCandidate>,
     },
-    Window(WindowCandidate),
+    Window(WindowCandidate, bool),
+    Element {
+        toggle: bool,
+        window: WindowCandidate,
+        point: Point,
+        rect: Rect,
+    },
     Excluded {
         app_name: String,
     },
@@ -303,8 +309,10 @@ pub fn format_dimensions_badge(w_pt: f64, h_pt: f64, scale: f64) -> String {
 
 pub fn format_hover_pill(app_name: Option<&str>) -> String {
     match app_name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(n) => format!("{n} · Click to capture · Drag to select region · Esc to cancel"),
-        None => "Click a window · Drag to select region · Esc to cancel".to_owned(),
+        Some(n) => {
+            format!("{n} · Click for Window · ⌥ Element · ⌘ Toggle · Drag for Area · Esc")
+        }
+        None => "Window · Hold ⌥ for Element · Drag for Area · Esc to cancel".to_owned(),
     }
 }
 
@@ -515,7 +523,7 @@ mod tests {
             Some((2000, 1200))
         );
         assert_eq!(format_dimensions_badge(480.0, 320.0, 2.0), "960 × 640");
-        assert!(format_hover_pill(Some("Safari")).starts_with("Safari · Click to capture"));
+        assert!(format_hover_pill(Some("Safari")).starts_with("Safari · Click for Window"));
 
         let (p1, m1) =
             diagnose_capture_error("SCShareableContent", "declined (-3801)", false, true);
@@ -541,14 +549,17 @@ mod tests {
             recv_outcome_with_stop(&rx, &stop, Duration::from_millis(5), || {}),
             region
         );
-        let win = SelectionOutcome::Window(win(
-            7,
-            401,
-            0,
-            "com.apple.Safari",
-            "Safari",
-            r(0., 0., 800., 600.),
-        ));
+        let win = SelectionOutcome::Window(
+            win(
+                7,
+                401,
+                0,
+                "com.apple.Safari",
+                "Safari",
+                r(0., 0., 800., 600.),
+            ),
+            false,
+        );
         tx.send(win.clone()).unwrap();
         assert_eq!(
             recv_outcome_with_stop(&rx, &stop, Duration::from_millis(5), || {}),

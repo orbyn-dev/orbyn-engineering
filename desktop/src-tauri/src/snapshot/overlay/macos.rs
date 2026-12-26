@@ -5,6 +5,7 @@
 #![cfg(target_os = "macos")]
 
 mod precision;
+use precision::Preview;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -52,6 +53,8 @@ struct SessionShared {
     candidates: Vec<WindowCandidate>,
     active_screen: Cell<usize>,
     hovered: RefCell<Option<WindowCandidate>>,
+    preview: Cell<Preview>,
+    await_option_release: Cell<bool>,
     sender: RefCell<Option<mpsc::Sender<SelectionOutcome>>>,
 }
 
@@ -163,6 +166,10 @@ define_class!(
         fn right_mouse_down(&self, _: &NSEvent) {
             finish_session(&self.ivars().shared, SelectionOutcome::Cancelled);
         }
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, _: &NSEvent) {
+            self.refresh_modifiers();
+        }
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
@@ -172,7 +179,11 @@ define_class!(
         fn mouse_down(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let pt = Point::new(p.x, p.y);
+            let before = self.ivars().shared.preview.get();
             self.update_hover(pt);
+            if before != self.ivars().shared.preview.get() {
+                self.ivars().shared.preview.set(Preview::Element(None));
+            }
             self.ivars().drag.set(Some(Drag::new(pt)));
             self.setNeedsDisplay(true);
         }
@@ -214,19 +225,8 @@ define_class!(
                 );
                 return;
             }
-            if !drag.is_click() {
-                self.setNeedsDisplay(true);
-                return;
-            }
-            self.update_hover(end);
-            let chosen = shared.hovered.borrow().clone();
-            if let Some(w) = chosen {
-                let frame = self.ivars().screen_frame;
-                let cursor = appkit_point_to_cg(Point::new(frame.x + end.x, frame.y + end.y), shared.primary_height);
-                let live = precision::inventory(shared);
-                let still_selected = pick_hovered_window(cursor, &live, shared.self_pid, &shared.excluded_apps)
-                    .is_some_and(|now| now.layer == w.layer && w.matches_live(now.window_id, now.owner_pid, &now.app_id, now.bounds));
-                finish_session(shared, if still_selected { SelectionOutcome::Window(w) } else { SelectionOutcome::Cancelled });
+            if drag.is_click() {
+                self.commit_click(end, ev);
             } else {
                 self.setNeedsDisplay(true);
             }
@@ -281,7 +281,12 @@ impl OrbynSelectionView {
             &shared.excluded_apps,
         )
         .cloned();
-        let changed = prev_screen != self.ivars().screen_index
+        let preview = self.preview(
+            appkit_point_to_cg(global, shared.primary_height),
+            next.as_ref(),
+        );
+        let changed = shared.preview.replace(preview) != preview
+            || prev_screen != self.ivars().screen_index
             || shared.hovered.borrow().as_ref().map(|w| w.window_id)
                 != next.as_ref().map(|w| w.window_id);
         *shared.hovered.borrow_mut() = next;
@@ -301,13 +306,13 @@ impl OrbynSelectionView {
             if !is_active_screen || drag.is_some_and(|d| !d.is_click()) {
                 return None;
             }
-            shared.hovered.borrow().as_ref().map(|w| {
+            shared.hovered.borrow().as_ref().and_then(|w| {
                 let local = cg_rect_to_view_local(
-                    w.bounds,
+                    shared.preview.get().bounds(w.bounds)?,
                     self.ivars().screen_frame,
                     shared.primary_height,
                 );
-                (clamp_rect(local, vr), false)
+                Some((clamp_rect(local, vr), false))
             })
         });
 
@@ -349,7 +354,12 @@ impl OrbynSelectionView {
         }
         if is_active_screen {
             let app_name = shared.hovered.borrow().as_ref().map(|w| w.app_name.clone());
-            draw_pill_clamped(&format_hover_pill(app_name.as_deref()), 12.5, None, vr);
+            draw_pill_clamped(
+                &shared.preview.get().hint(app_name.as_deref()),
+                12.5,
+                None,
+                vr,
+            );
         }
     }
 }
@@ -449,6 +459,8 @@ pub fn run_selection(
             candidates,
             active_screen: Cell::new(active_idx),
             hovered: RefCell::new(initial_hover),
+            preview: Cell::new(Preview::Window),
+            await_option_release: Cell::new(precision::option_down()),
             sender: RefCell::new(Some(tx)),
         });
 
@@ -502,6 +514,7 @@ pub fn run_selection(
 
         if let Some((active_panel, active_view)) = panels.get(active_idx) {
             active_panel.makeKeyAndOrderFront(None);
+            active_view.refresh_modifiers();
             let _ = active_panel.makeFirstResponder(Some(active_view));
         }
         NSApplication::sharedApplication(mtm).activate();
