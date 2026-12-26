@@ -62,12 +62,74 @@ test("settings narrow search opens cleanly inside the viewport and closes with E
   expect(menuBox).not.toBeNull();
   expect(menuBox!.x).toBeGreaterThanOrEqual(0);
   expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(390);
-  await expect(menu.getByRole("option", { name: "System & Shortcuts", exact: true })).toBeVisible();
+  await expect(menu.getByRole("option", { name: "Keybindings", exact: true })).toBeVisible();
   await search.press("Escape");
   await expect(menu).toHaveCount(0);
   await search.press("Escape");
   await expect(search).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Search settings" })).toBeFocused();
+});
+
+test("keyboard search preserves composition and reveals the active result in a narrow settings strip", async ({ page }) => {
+  await openSettings(page, 320);
+  // The layout viewport of a 1280 × 960 window at 400% zoom.
+  await page.setViewportSize({ width: 320, height: 240 });
+  const toggle = page.getByRole("button", { name: "Search settings" });
+  await toggle.press("ControlOrMeta+f");
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect(search).toBeFocused();
+  await search.fill("short");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "cut", selectionStart: 3, selectionEnd: 3 });
+  await expect(search).toHaveValue("shortcut");
+  const options = page.getByRole("listbox", { name: "Search results" }).getByRole("option");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("shortcut");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await cdp.send("Input.insertText", { text: "cut" });
+  await cdp.detach();
+
+  await search.press("ArrowUp");
+  const last = page.getByRole("option", { name: "Keybindings", exact: true });
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await last.click({ trial: true });
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.press("Escape");
+  await expect(toggle).toBeFocused();
+  await toggle.click({ trial: true });
+});
+
+test("stationary pointers and resizing keep the keyboard search choice", async ({ page }) => {
+  await openSettings(page, 1024);
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  const last = page.getByRole("option", { name: "Keybindings", exact: true });
+  await search.fill("shortcut");
+  await last.hover();
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await search.press("Escape");
+  await expect(last).toBeHidden();
+
+  // Reopen under the same pointer. ArrowUp should wrap from the first result.
+  await search.fill("shortcut");
+  await expect(last).toBeInViewport();
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await search.press("ArrowUp");
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  for (const width of [767, 320, 768]) {
+    await page.setViewportSize({ width, height: width === 320 ? 240 : 480 });
+    await expect(page.locator(".settings-nav-strip")).toHaveCount(width < 768 ? 1 : 0);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("shortcut");
+    await expect(last).toHaveAttribute("aria-selected", "true");
+    await expect(last).toBeInViewport({ ratio: 1 });
+  }
+  await search.press("ArrowDown");
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
 });
 
 test("resizing past 767 px restores the docked sidebar", async ({ page }) => {
@@ -95,7 +157,7 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/maintenance");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const open = nav.getByRole("link", { name: "System & Shortcuts" });
+  const open = nav.getByRole("link", { name: "System" });
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });

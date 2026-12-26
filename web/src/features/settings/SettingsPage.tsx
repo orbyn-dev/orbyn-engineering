@@ -9,7 +9,7 @@ import { useAsync } from "../../lib/useAsync";
 import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection } from "../../product/state/route";
 import { isMacClient } from "../../lib/platform";
 import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
-import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
 import { groups } from "./nav/settingsGroups";
@@ -100,6 +100,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const narrowSearchBtn = useRef<HTMLButtonElement>(null);
   const narrowStrip = useRef<HTMLElement>(null);
   const focusSearch = useRef(false);
+  const searchFocused = useRef(false);
   const restoreSearchFocus = useRef(false);
   const navId = useId();
   const narrowSearchId = useId();
@@ -118,14 +119,20 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     : null;
   const { Component: View } = resolveSettingsSectionPanel(current);
   const closeNarrowSearch = useCallback((returnFocus = false) => {
+    searchFocused.current = false;
     restoreSearchFocus.current = returnFocus;
     setNarrowSearchOpen(false);
     setQuery("");
     setActiveSearchIndex(0);
   }, []);
-  useEffect(() => {
+  // The category strip and docked sidebar mount different inputs at the breakpoint.
+  useLayoutEffect(() => {
     if (!narrow) setNarrowSearchOpen(false);
+    else if (searchFocused.current) setNarrowSearchOpen(true);
   }, [narrow]);
+  useLayoutEffect(() => {
+    if (searchFocused.current) searchInput.current?.focus();
+  }, [narrow, narrowSearchOpen]);
   useEffect(() => {
     setNarrowSearchOpen(false);
   }, [current]);
@@ -259,9 +266,17 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     setStripCanScrollRight(strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2);
   }, []);
   useEffect(() => {
-    if (!searching || safeActiveSearchIndex < 0) return;
-    ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [searching, safeActiveSearchIndex]);
+    if (!searching || safeActiveSearchIndex < 0 || (narrow && !narrowSearchOpen)) return;
+    const menu = ref.current?.querySelector<HTMLElement>(".settings-search-menu");
+    if (!menu) return;
+    const reveal = () => menu.querySelector<HTMLElement>('a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
+    reveal();
+    // Zoom can resize the result list again after the shell switches layouts.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [searching, safeActiveSearchIndex, narrow, narrowSearchOpen]);
   useEffect(() => {
     if (narrow) {
       const strip = narrowStrip.current;
@@ -291,7 +306,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     if (scroller) scroller.scrollTop = 0;
   }, [current]);
 
-  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
+  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerMove: () => setActiveSearchIndex(index) });
 
   const renderSearchBox = () => (
     <div className="settings-search-wrap" data-searching={searching ? "true" : undefined}>
@@ -301,12 +316,22 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
           ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
           aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
           placeholder="Search settings" value={query}
+          onFocus={() => { searchFocused.current = true; }}
+          onBlur={(event) => {
+            // A media query can hide the focused input before ResizeObserver switches layouts.
+            if (event.relatedTarget || event.currentTarget.getClientRects().length) searchFocused.current = false;
+          }}
           onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) {
+              // A search input would otherwise clear the query when dismissing an IME candidate.
+              if (event.key === "Escape") event.preventDefault();
+              return;
+            }
             if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
             if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
             if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && narrowSearchOpen) closeNarrowSearch(true); else onClose(); }
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter") {
               (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
             }
           }}
