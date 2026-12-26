@@ -1,11 +1,13 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
 import { isMacClient } from "../../../lib/platform";
 import { setActiveKeybindingRules } from "../../../product/shell/shortcuts";
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
+import { LiveVoiceHeader } from "../ui/LiveVoiceHeader";
 import { ComposerDictateButton, ComposerDictationBar } from "../ui/ComposerDictationControls";
 
 import { installFakeSpeechRec } from "./test-support";
@@ -23,12 +25,130 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     setActiveKeybindingRules(null);
     useDictationStore.getState().reset();
     useVoiceStore.getState().reset();
     useLiveVoiceCallStore.getState().reset();
     delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
     vi.restoreAllMocks();
+  });
+
+  function deferredReply() {
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: string) => void;
+    const promise = new Promise<unknown>((ok, fail) => { resolve = ok; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  function pendingDesktopMic() {
+    const start = deferredReply();
+    const cancel = deferredReply();
+    const invoke = vi.fn((command: string, _args?: { options?: { startup_id?: number } }): unknown => {
+      if (command === "voice_start") return start.promise;
+      if (command === "voice_cancel") return cancel.promise;
+      if (command === "voice_stop") return { stopped: true, session_id: "first", last_transcript: "go home" };
+      return null;
+    });
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+    const insert = vi.fn();
+    render(<ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />);
+    act(() => useDictationStore.getState().startDictation(THREAD_ID));
+    return { start, cancel, invoke, insert };
+  }
+
+  it("only announces listening after desktop capture is ready", async () => {
+    const { start } = pendingDesktopMic();
+    expect(screen.getByRole("status")).toHaveTextContent("Starting microphone…");
+    expect(screen.queryByText(/Listening/)).toBeNull();
+    await act(async () => start.resolve({ session_id: "first", listening: true }));
+    expect(screen.getByRole("status")).toHaveTextContent(/Listening/);
+  });
+
+  it.each([false, true])("shows a denied mic only inline, without live call controls (released: %s)", async (released) => {
+    const { start, insert } = pendingDesktopMic();
+    render(<LiveVoiceHeader />);
+    if (released) act(() => useDictationStore.getState().stopDictation(insert));
+    await act(async () => start.reject("Microphone access denied."));
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Microphone access denied.");
+    act(() => screen.getByRole("button", { name: "Cancel dictation" }).click());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the startup error visible and does not insert after a refused start", async () => {
+    const { start, insert } = pendingDesktopMic();
+    act(() => useDictationStore.getState().stopDictation(insert));
+    await act(async () => start.reject("Allow microphone access in System Settings."));
+    expect(screen.getByRole("alert")).toHaveTextContent("Allow microphone access in System Settings.");
+    expect(screen.queryByText(/Listening/)).toBeNull();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("cancels startup immediately and serializes a replacement behind both replies", async () => {
+    const { start, cancel, invoke, insert } = pendingDesktopMic();
+    act(() => useDictationStore.getState().stopDictation(insert));
+    act(() => screen.getByRole("button", { name: "Cancel dictation" }).click());
+    const startupId = invoke.mock.calls.find(([cmd]) => cmd === "voice_start")?.[1]?.options?.startup_id;
+    expect(Number.isSafeInteger(startupId)).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("voice_cancel", { startupId });
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => useDictationStore.getState().startDictation(THREAD_ID));
+    await act(async () => start.reject("Cancelled"));
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_start")).toHaveLength(1);
+    invoke.mockImplementation((command) => command === "voice_start" ? { session_id: "replacement", listening: true } : null);
+    await act(async () => cancel.resolve({ stopped: true, session_id: "first" }));
+    expect(useVoiceStore.getState().activeSessionId).toBe("replacement");
+    const replacement = invoke.mock.calls.filter(([cmd]) => cmd === "voice_start")[1]?.[1]?.options?.startup_id;
+    expect(replacement).toBeGreaterThan(startupId!);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps late cleanup scoped if Cancel arrives before native registration", async () => {
+    const { start, cancel, invoke, insert } = pendingDesktopMic();
+    const startupId = invoke.mock.calls.find(([cmd]) => cmd === "voice_start")?.[1]?.options?.startup_id;
+    act(() => screen.getByRole("button", { name: "Cancel dictation" }).click());
+    await act(async () => cancel.resolve({ stopped: false, session_id: null }));
+    await act(async () => start.resolve({ session_id: "late", listening: true }));
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_cancel")).toEqual([
+      ["voice_cancel", { startupId }], ["voice_cancel", { startupId }],
+    ]);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("discards late success after Cancel without issuing a second global stop", async () => {
+    const { start, cancel, invoke, insert } = pendingDesktopMic();
+    act(() => useDictationStore.getState().stopDictation(insert));
+    act(() => screen.getByRole("button", { name: "Cancel dictation" }).click());
+    await act(async () => cancel.resolve({ stopped: true, session_id: "first" }));
+    await act(async () => start.resolve({ session_id: "first", listening: true }));
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_cancel")).toHaveLength(1);
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "voice_stop")).toBe(false);
+    expect(insert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
+  });
+
+  it("holds a quick release through desktop permission latency and inserts once", async () => {
+    vi.useFakeTimers();
+    try {
+      const { start, insert, invoke } = pendingDesktopMic();
+      act(() => {
+        useDictationStore.getState().promoteToHold();
+        useDictationStore.getState().stopDictation(insert);
+        vi.advanceTimersByTime(6000);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent("Starting microphone…");
+      await act(async () => start.resolve({ session_id: "first", listening: true }));
+      expect(insert).toHaveBeenCalledExactlyOnceWith("go home");
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_stop")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("announces a timeout and lets the user insert the retained text once", () => {

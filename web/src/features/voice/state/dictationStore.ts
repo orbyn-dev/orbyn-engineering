@@ -7,6 +7,7 @@ export type DictationMode = "idle" | "toggle" | "hold";
 
 export interface DictationState {
   active: boolean;
+  starting: boolean;
   paused: boolean;
   mode: DictationMode;
   threadId: string | null;
@@ -185,11 +186,20 @@ function startDaemonRec(seq: number): void {
   // A thread_id asks Core to route final speech to a run. The composer alone owns the draft.
   daemonStart = useVoiceStore.getState().startListening(null, { autoDeliver: false, manualStop: true });
   void daemonStart.then((ok) => {
-    if (seq === dictationSeq) daemonStart = null;
-    if (ok || seq !== dictationSeq || pending) return;
+    if (seq !== dictationSeq) return;
+    daemonStart = null;
+    if (ok) {
+      useDictationStore.setState({ starting: false });
+      return;
+    }
     const s = useDictationStore.getState();
     if (s.active && !s.paused && s.usedVoiceStore) {
-      useDictationStore.setState({ active: false, mode: "idle", usedVoiceStore: false, error: useVoiceStore.getState().error || "Microphone capture stopped unexpectedly." });
+      // A rejected draft belongs to the inline bar, not the shared live header.
+      const voice = useVoiceStore.getState();
+      const error = voice.error || "Microphone capture stopped unexpectedly.";
+      if (voice.phase === "idle" && voice.error) voice.setError(null);
+      if (pending) pending.complete(error);
+      else useDictationStore.setState({ active: false, starting: false, mode: "idle", usedVoiceStore: false, error });
     }
   });
 }
@@ -229,7 +239,7 @@ type Finish = {
   pause: boolean;
   insert?: (text: string) => void;
   complete(error?: string): void;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
 };
 let pending: Finish | null = null;
 
@@ -269,13 +279,14 @@ function finishSegment(pause: boolean, insert?: (text: string) => void): void {
       if (text) request.insert?.(text);
     }
   };
-  const timer = setTimeout(() => complete("Dictation timed out. Check the text before inserting it."), FINISH_TIMEOUT_MS);
-  pending = { pause, insert, complete, timer };
+  const deadline = () => setTimeout(() => complete("Dictation timed out. Check the text before inserting it."), FINISH_TIMEOUT_MS);
+  pending = { pause, insert, complete, timer: state.starting ? undefined : deadline() };
   if (state.paused || state.error) complete();
   else if (state.usedVoiceStore) {
     const stop = async () => {
       if (daemonStart) await daemonStart;
-      if (seq !== dictationSeq) return;
+      if (seq !== dictationSeq || !pending) return;
+      pending.timer ??= deadline();
       const voice = useVoiceStore.getState();
       if (voice.autoDeliver || (voice.phase !== "listening" && !voice.activeSessionId)) { complete(voice.error ?? undefined); return; }
       const ok = await voice.stopListening({ send: false, onDraftFinal: (text) => { final = text; } });
@@ -289,7 +300,7 @@ function finishSegment(pause: boolean, insert?: (text: string) => void): void {
   } else complete();
 }
 
-const IDLE = { active: false, paused: false, mode: "idle" as DictationMode, threadId: null as string | null, committedPrefix: "", interimText: "", error: null as string | null, usedVoiceStore: false };
+const IDLE = { active: false, starting: false, paused: false, mode: "idle" as DictationMode, threadId: null as string | null, committedPrefix: "", interimText: "", error: null as string | null, usedVoiceStore: false };
 
 export const useDictationStore = create<DictationState>((set, get) => ({
   ...IDLE,
@@ -301,7 +312,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     stopBrowserRec(true);
     const voice = useVoiceStore.getState();
     const useDaemon = voice.voiceEnabled && voice.modelReady && canSendPersonKey();
-    set({ active: true, paused: false, mode, threadId, committedPrefix: "", interimText: "", error: null, usedVoiceStore: useDaemon });
+    set({ active: true, paused: false, mode, threadId, committedPrefix: "", interimText: "", error: null, starting: useDaemon, usedVoiceStore: useDaemon });
     if (useDaemon) startDaemonRec(seq);
     else startBrowserRec(seq);
   },
@@ -320,7 +331,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     stopBrowserRec(true);
     const voice = useVoiceStore.getState();
     const useDaemon = voice.voiceEnabled && voice.modelReady && canSendPersonKey();
-    set({ paused: false, error: null, usedVoiceStore: useDaemon, interimText: s.committedPrefix });
+    set({ paused: false, error: null, starting: useDaemon, usedVoiceStore: useDaemon, interimText: s.committedPrefix });
     if (useDaemon) startDaemonRec(seq);
     else startBrowserRec(seq);
   },

@@ -552,7 +552,7 @@ describe("useVoiceStore", () => {
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
     await startVoiceSession({ thread_id: "t-manual", manual_stop: true });
     expect(invoke).toHaveBeenCalledWith("voice_start", {
-      options: { thread_id: "t-manual", manual_stop: true },
+      options: { thread_id: "t-manual", manual_stop: true, startup_id: expect.any(Number) },
     });
   });
 

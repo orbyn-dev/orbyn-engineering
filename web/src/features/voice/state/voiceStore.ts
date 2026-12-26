@@ -2,6 +2,7 @@ import type { VoiceTranscriptEvent } from "../../../api/types";
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
 import {
+  cancelStartingDraft,
   deliverVoiceTranscript,
   loadVoiceBootstrapSnapshot,
   resetVoiceBridgeState,
@@ -331,6 +332,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             before.activeSessionId !== null;
           if (inFlightStartPromise) {
             stopAwaitingStart = true;
+            if (opts?.cancel && !before.autoDeliver) cancelStartingDraft();
             pendingOrphanStop = false;
             try {
               await inFlightStartPromise.catch(() => undefined);
