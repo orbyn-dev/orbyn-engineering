@@ -185,7 +185,7 @@
     "crates/orbyn-store/src/projects/profiles.rs": 607,
     "crates/orbyn-store/src/projects/setup.rs": 886,
     "crates/orbyn-store/src/pulls/queue.rs": 817,
-    "crates/orbyn-store/src/threads/checkpoints.rs": 786,
+    "crates/orbyn-store/src/threads/checkpoints.rs": 784,
     "crates/orbyn-store/src/threads/lifecycle.rs": 815,
     "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 769,
     "crates/orbynd/src/bin/orbyn_fake_engine/claude.rs": 670,
