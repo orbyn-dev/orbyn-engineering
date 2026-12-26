@@ -48,7 +48,7 @@ pub(crate) mod crew_selection;
 #[cfg(test)]
 #[path = "core/crew_tests/mod.rs"]
 mod crew_tests;
-#[path = "core/crew_thread_modes.rs"]
+#[path = "core/profile/thread_modes.rs"]
 mod crew_thread_modes;
 
 #[path = "lifecycle/crew_artifact_prunes.rs"]
