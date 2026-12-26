@@ -2,6 +2,8 @@
 //! protocol framing, barge-in stop-phrase detection, and deterministic test doubles.
 
 pub mod gemini;
+mod handoff;
+pub use handoff::ChiefHandoffReceipt;
 pub mod local_hybrid;
 pub mod openai;
 #[cfg(test)]
@@ -218,6 +220,7 @@ pub enum VoiceTurnNoticeKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiveTalkerEvent {
+    ChiefHandoff(ChiefHandoffReceipt),
     Listening,
     /// Local playback has actually started. Captions are independent.
     Speaking,

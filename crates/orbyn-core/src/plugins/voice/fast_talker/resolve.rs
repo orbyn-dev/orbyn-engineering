@@ -366,20 +366,25 @@ impl Core {
     }
 }
 
+type ChiefClient = (Vec<LiveToolSpec>, Arc<dyn FastTalkerModelClient>);
+
 /// Resolve again for every turn. The composer persists its picker change on
 /// selection, independently of sending a message.
-pub(crate) fn resolve_chief_chat_client(
-    core: &Core,
-    tid: &str,
-) -> Option<Arc<dyn FastTalkerModelClient>> {
+pub(crate) fn resolve_chief_chat_client(core: &Core, tid: &str) -> Option<ChiefClient> {
     let (profile, model) = chief_chat_profile(core, tid)?;
-    build_client(
+    let tools = if profile.capabilities.tools_verified(profile.verification) {
+        vec![super::handoff::tool()]
+    } else {
+        vec![]
+    };
+    let client = build_client(
         &profile,
         &model,
         core.harness_connections.credentials(),
-        &[],
+        &tools,
         tid,
-    )
+    )?;
+    Some((tools, client))
 }
 
 /// Resolves the fastest available direct streaming LLM client for `FastCompanion` mode.
