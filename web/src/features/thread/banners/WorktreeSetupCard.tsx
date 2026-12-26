@@ -48,15 +48,28 @@ export function WorktreeSetupCard({ thread }: { thread: Thread }) {
   const { reload, setData } = state;
   // The window's shared stream gives the setup now and each change; the read above stays the way to start and the fallback.
   const [streamed, setStreamed] = useState(false);
+  const fallback = useRef<Promise<void> | null>(null);
   useEffect(() => {
+    fallback.current = null;
     setStreamed(false);
-    return followSetup(thread.id, (next) => setData(next), setStreamed);
+    return followSetup(thread.id, (next) => {
+      fallback.current = null;
+      setData(next);
+    }, setStreamed);
   }, [thread.id, setData]);
   useEffect(() => {
     if (!going || streamed) return;
-    const timer = setInterval(() => void reload(), POLL_MS);
+    const timer = setInterval(() => {
+      // reload aborts its predecessor. Skip ticks until this read settles or a stream frame supersedes it.
+      if (fallback.current) return;
+      const read = reload();
+      fallback.current = read;
+      void read.finally(() => {
+        if (fallback.current === read) fallback.current = null;
+      });
+    }, POLL_MS);
     return () => clearInterval(timer);
-  }, [going, streamed, reload]);
+  }, [going, streamed, reload, thread.id]);
   // A successful setup stays a moment, so its result is seen, then leaves.
   useEffect(() => {
     if (!succeeded) return;

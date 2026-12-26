@@ -71,6 +71,66 @@ it("reads the setup again each second only while the topic is not live", async (
   }
 });
 
+it("lets a slow fallback read finish without restarting it on every tick", async () => {
+  const reads = countReads();
+  render(<WorktreeSetupCard thread={thread} />);
+  await screen.findByText("Setting up worktree (install dependencies)…");
+  act(() => follows[0]!.onStatus(true));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const base = globalThis.fetch;
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => { finish = resolve; });
+  const pending = vi.fn((input: string, init?: RequestInit) =>
+    input === "/api/threads/th/setup" ? delayed : base(input, init));
+  vi.stubGlobal("fetch", pending);
+  act(() => follows[0]!.onStatus(false));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+  expect(pending).toHaveBeenCalledTimes(1);
+  act(() => follows[0]!.onStatus(true));
+  act(() => follows[0]!.onStatus(false));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+  expect(pending).toHaveBeenCalledTimes(1);
+  expect(pending.mock.calls[0]![1]?.signal?.aborted).toBe(false);
+  await act(async () => {
+    finish(Response.json(setup({ phase: "stopped" })));
+    await delayed;
+  });
+  expect(await screen.findByText("Worktree setup (install dependencies) stopped")).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+  expect(pending).toHaveBeenCalledTimes(1);
+  expect(reads()).toBe(1);
+});
+
+it("does not let a pending poll block another thread or survive unmount", async () => {
+  countReads();
+  const { rerender, unmount } = render(<WorktreeSetupCard thread={thread} />);
+  await screen.findByText("Setting up worktree (install dependencies)…");
+  act(() => follows[0]!.onStatus(true));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const base = globalThis.fetch;
+  const signals: AbortSignal[] = [];
+  let secondInitial = true;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input === "/api/threads/second/setup" && secondInitial) {
+      secondInitial = false;
+      return base(input, init);
+    }
+    if (init?.signal) signals.push(init.signal);
+    return new Promise<Response>(() => {});
+  });
+  act(() => follows[0]!.onStatus(false));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+  expect(signals).toHaveLength(1);
+  rerender(<WorktreeSetupCard thread={{ ...thread, id: "second" }} />);
+  expect(signals[0]!.aborted).toBe(true);
+  await screen.findByText("Setting up worktree (install dependencies)…");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+  expect(signals).toHaveLength(2);
+  expect(signals[1]!.aborted).toBe(false);
+  unmount();
+  expect(signals[1]!.aborted).toBe(true);
+});
+
 it("stops following when the card goes away", async () => {
   countReads();
   const { unmount } = render(<WorktreeSetupCard thread={thread} />);
