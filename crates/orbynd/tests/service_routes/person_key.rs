@@ -71,12 +71,9 @@ fn options_probing(
             )]
         })
         .unwrap_or_default();
+    let parent = desktop.then(|| "--parent-stdin".into());
     Options {
-        args: if desktop {
-            vec!["--parent-stdin".into()]
-        } else {
-            vec![]
-        },
+        args: parent.into_iter().collect(),
         env: vec![
             ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
             // The most the service says, so the log check below reads a real log.
@@ -767,9 +764,12 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
         }
     }
 
-    // Empty requests can trigger real updates or workspace changes. Exercise those with the stub in
-    // routes/classes.rs (the_layer_guards_every_enforced_route).
-    const SKIPPED: [&str; 7] = [
+    // Never run installers, uninstallers or workspace updates with a real person key.
+    // The stub in routes/classes/tests.rs checks these with missing, wrong and valid keys.
+    const SKIPPED: [&str; 10] = [
+        "/api/devices/tools/agent-device/install",
+        "/api/engines/antigravity/runtime/install",
+        "/api/engines/antigravity/runtime",
         "/api/updates/app/apply",
         "/api/updates/app/download",
         "/api/updates/apply-all",
