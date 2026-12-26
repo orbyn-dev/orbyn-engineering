@@ -24,6 +24,7 @@
     "allow-snapshot-take",
     "allow-snapshot-discard",
     "allow-snapshot-setup",
+    "allow-point-chat-panel",
     "allow-quick-launcher-state",
     "allow-quick-launcher-configure",
     "allow-quick-launcher-setup",

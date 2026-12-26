@@ -30,7 +30,8 @@
         "main-windows",
         "shell-windows",
         "computer-overlay",
-        "live-pill"
+        "live-pill",
+        "point-chat"
       ]
     }
   },

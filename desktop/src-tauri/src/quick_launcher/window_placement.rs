@@ -304,7 +304,7 @@ pub fn launcher_collection_behavior() -> objc2_app_kit::NSWindowCollectionBehavi
 /// Applies canonical floating window level, full-screen Space behavior, and screen-capture
 /// exclusion (`NSWindowSharingType::None`) to the quick launcher / menu-bar overlay window.
 #[cfg(target_os = "macos")]
-pub(super) fn configure_window(window: &WebviewWindow) {
+pub(crate) fn configure_window(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowSharingType};
 
     if let Ok(raw) = window.ns_window()
@@ -319,7 +319,7 @@ pub(super) fn configure_window(window: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn configure_window(_window: &WebviewWindow) {}
+pub(crate) fn configure_window(_window: &WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {

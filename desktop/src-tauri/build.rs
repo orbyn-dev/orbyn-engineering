@@ -27,6 +27,8 @@ fn main() {
         "snapshot_take",
         "snapshot_discard",
         "snapshot_setup",
+        "point_chat_panel",
+        "point_chat_action",
         "quick_launcher_state",
         "quick_launcher_configure",
         "quick_launcher_setup",
