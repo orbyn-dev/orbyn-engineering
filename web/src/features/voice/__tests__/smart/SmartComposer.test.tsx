@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "../../../api/client";
-import { useVoiceStore } from "../state/voiceStore";
+import { api } from "../../../../api/client";
+import { useVoiceStore } from "../../state/voiceStore";
 import { mockSmartCapability, profile } from "./smartFixture";
-import { useUi } from "../../../product/state/ui";
-import { useDictationStore } from "../state/dictationStore";
-import { saveSmartPrefs } from "../state/smartDictationPrefs";
-import { useSmartDictation } from "../ui/useSmartDictation";
+import { useUi } from "../../../../product/state/ui";
+import { useDictationStore } from "../../state/dictationStore";
+import { saveSmartPrefs } from "../../state/smartDictationPrefs";
+import { useSmartDictation } from "../../ui/composer/useSmartDictation";
 
 const ok = { outcome: "refined" as const, text: "Check login.", elapsed_ms: 1 };
 const raw = "um check login";

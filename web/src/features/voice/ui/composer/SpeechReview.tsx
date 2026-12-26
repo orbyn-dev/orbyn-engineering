@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { navigate } from "../../../product/state/route";
+import { navigate } from "../../../../product/state/route";
 import "./speechReview.css";
 
 export type ReviewPhase = "pending" | "original" | "review" | "conflict" | "timeout" | "unavailable";
