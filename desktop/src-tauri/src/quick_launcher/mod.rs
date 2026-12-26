@@ -379,10 +379,9 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         }
         window_placement::configure_window(&window);
         window_placement::position_menubar_window(app, &window, rect);
-        let _ = window.show();
-        overlays::note_active(app, MENUBAR_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        if overlays::show_window(app, &window) {
+            let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        }
         return;
     }
     let Some(core_url) = crate::core_app_url(app) else {
@@ -399,10 +398,9 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         MENUBAR_HEIGHT,
     ) {
         window_placement::position_menubar_window(app, &window, rect);
-        let _ = window.show();
-        overlays::note_active(app, MENUBAR_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        if overlays::show_window(app, &window) {
+            let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
+        }
     }
 }
 
@@ -411,10 +409,9 @@ pub fn open_quick_launcher(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LAUNCHER_WINDOW) {
         window_placement::configure_window(&window);
         window_placement::position_launcher_window(app, &window);
-        let _ = window.show();
-        overlays::note_active(app, LAUNCHER_WINDOW);
-        let _ = window.set_focus();
-        let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
+        if overlays::show_window(app, &window) {
+            let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
+        }
         return;
     }
     let Some(core_url) = crate::core_app_url(app) else {
@@ -431,9 +428,7 @@ pub fn open_quick_launcher(app: &AppHandle) {
         LAUNCHER_HEIGHT,
     ) {
         window_placement::position_launcher_window(app, &window);
-        let _ = window.show();
-        overlays::note_active(app, LAUNCHER_WINDOW);
-        let _ = window.set_focus();
+        overlays::show_window(app, &window);
     }
 }
 
