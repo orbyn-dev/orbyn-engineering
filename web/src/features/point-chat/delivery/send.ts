@@ -4,7 +4,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { getProjectCrewProfile, postThreadChannel } from "../../crew";
-import { removeSnapshotUploads, snapshotRefused, withSnapshotUploads } from "../../snapshot";
+import { snapshotRefused, withSnapshotUploads } from "../../snapshot";
 import { getDirectAttachmentCapabilities, postDirectBotMessage, rememberInitialThreadMode } from "../../thread";
 import { imageCheck, inaccessible, type Destination } from "./destinations";
 
@@ -21,7 +21,7 @@ function blocked(message = "This destination changed. Choose the conversation ag
   throw new ApiFailure("destination_changed", message, 409);
 }
 
-async function resolveThread(target: Destination, shots: readonly Shot[], current: () => boolean) {
+async function resolveThread(target: Destination, shots: readonly { file: { size: number } }[], current: () => boolean) {
   const { kind, botId, projectId, threadId, engine, model } = target;
   const [projects, existing, engines] = await Promise.all([
     api.projects(), threadId ? api.thread(threadId) : null, kind === "bot" ? [] : api.engines(),
@@ -89,6 +89,60 @@ async function route(thread: Thread, target: Destination, current: () => boolean
   return Boolean(latest.active_run || queue.length);
 }
 
+// Keep the admission request separate from the capture closure. A replay must
+// neither retain pixels and AX text nor run a second thread creation/upload.
+interface Admission {
+  target: Destination; prompt: string; ids: string[]; threadId: string;
+  key: string; queued: boolean; includeText: boolean; sizes: number[];
+}
+
+async function submit({ target, prompt, ids, key, threadId, queued }: Admission): Promise<Receipt> {
+  const { botId } = target;
+  const admission = { key, mode: target.kind === "channel" ? "team" as const : "solo" as const };
+  if (botId) {
+    const { message } = await postDirectBotMessage(threadId, botId, {
+      project_id: target.projectId, client_message_id: key, text: prompt, action: "send", attachment_ids: ids,
+    });
+    if (message.status === "declined") blocked(message.reason ?? "This bot declined the message.");
+    return { threadId, botId, queued: message.status === "queued", message: message.status === "uncertain"
+      ? "Delivery is unconfirmed. Check the bot conversation." : "Open the bot conversation to follow the reply." };
+  }
+  if (queued) {
+    await api.enqueue(threadId, prompt, ids, admission);
+    return { threadId, queued };
+  }
+  const run = await api.startRun(threadId, prompt, ids, {}, admission);
+  return { threadId, queued, runId: run.id };
+}
+
+async function replayAdmission(request: Admission, current: () => boolean) {
+  const { target, sizes } = request;
+  if (!target.threadId || target.kind === "new" || !current()) blocked();
+  await resolveThread(target, sizes.map((size) => ({ file: { size } })), current);
+  if (!current()) blocked();
+  // Even a 4xx response may be an authorization change before receipt
+  // lookup. Never turn a lost prior response into a fresh send.
+  return submit(request);
+}
+
+function detachedAttempt(request: Admission) {
+  let pending: Promise<Receipt> | undefined;
+  let finished = false;
+  return {
+    get uncertain() { return !finished && !pending; },
+    send() {
+      if (finished) return Promise.reject(new Error("Already delivered."));
+      pending ??= replayAdmission(request, () => !request.includeText || useUi.getState().snapshotIncludeAccessibility)
+        .then((receipt) => {
+          finished = true;
+          void useWorkspace.getState().refreshThread(receipt.threadId);
+          return receipt;
+        }).finally(() => { pending = undefined; });
+      return pending;
+    },
+  };
+}
+
 export function createDelivery(
   destination: Destination, prompt: string, shots: readonly Shot[], includeText: boolean, stillCurrent: () => boolean,
 ) {
@@ -96,26 +150,14 @@ export function createDelivery(
   const batch = shots.map(({ file, source }) => ({ file, source: structuredClone(source) }));
   const key = crypto.randomUUID();
   const current = () => stillCurrent() && (!includeText || useUi.getState().snapshotIncludeAccessibility);
-  let replay: { ids: string[]; submit: () => Promise<Receipt> } | undefined;
+  let replay: Admission | undefined;
   let pending: Promise<Receipt> | undefined;
   let finished = false;
 
   async function send(): Promise<Receipt> {
     if ((target.kind === "bot") !== Boolean(target.botId) || (target.kind === "new") !== !target.threadId) blocked();
     if (finished || !current() || target.reason || !batch.length || !prompt.trim()) blocked(target.reason);
-    if (replay) {
-      if (target.kind === "bot") await resolveThread(target, batch, current);
-      if (!current()) blocked();
-      try {
-        return await replay.submit();
-      } catch (error) {
-        if (snapshotRefused(error)) {
-          finished = true;
-          await removeSnapshotUploads(replay.ids);
-        }
-        throw error;
-      }
-    }
+    if (replay) return replayAdmission(replay, current);
     const thread = await resolveThread(target, batch, current);
     const threadId = thread.id;
     return withSnapshotUploads(threadId, batch, async (ids) => {
@@ -129,33 +171,24 @@ export function createDelivery(
       } catch (error) {
         blocked(error instanceof ApiFailure ? error.message : "Couldn’t check the destination.");
       }
-      const admission = { key, mode: target.kind === "channel" ? "team" as const : "solo" as const };
-      const submit = async (): Promise<Receipt> => {
-        if (botId) {
-          const { message } = await postDirectBotMessage(threadId, botId, {
-            project_id: target.projectId, client_message_id: key, text: prompt, action: "send", attachment_ids: ids,
-          });
-          if (message.status === "declined") blocked(message.reason ?? "This bot declined the message.");
-          return { threadId, botId, queued: message.status === "queued", message: message.status === "uncertain"
-            ? "Delivery is unconfirmed. Check the bot conversation." : "Open the bot conversation to follow the reply." };
-        }
-        if (queued) {
-          await api.enqueue(threadId, prompt, ids, admission);
-          return { threadId, queued };
-        }
-        const run = await api.startRun(threadId, prompt, ids, {}, admission);
-        return { threadId, queued, runId: run.id };
-      };
+      const request: Admission = { key, ids: [...ids], threadId, prompt, queued, includeText,
+        target: { ...target, kind: target.kind === "new" ? "solo" : target.kind, threadId, model: botId ? target.model : thread.model },
+        sizes: batch.map((item) => item.file.size) };
       try {
-        return await submit();
+        return await submit(request);
       } catch (error) {
-        if (!snapshotRefused(error)) replay = { ids, submit };
+        if (!snapshotRefused(error)) replay = request;
         throw error;
       }
     }, current, includeText);
   }
 
   return {
+    detachReplay() {
+      if (!replay || pending || finished) return undefined;
+      finished = true;
+      return detachedAttempt(replay);
+    },
     get uncertain() { return Boolean(replay && !finished && !pending); },
     send() {
       pending ??= send().then((receipt) => {

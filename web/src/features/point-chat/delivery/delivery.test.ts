@@ -119,15 +119,14 @@ it("shows only the matching answer and never borrows one for a queue entry", asy
   await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ message: expect.stringMatching(/Queued/) });
 });
 
-it.each([409, 422, 408, 503])("cleans only a definite refusal on replay (%i)", async (retryStatus) => {
+it.each([401, 403, 409, 422, 408, 503])("does not interpret a replay error as refusal of the first attempt (%i)", async (retryStatus) => {
   const calls = service({ lost: true, retryStatus });
   const delivery = attempt();
   await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
   await expect(delivery.send()).rejects.toMatchObject({ status: retryStatus });
-  const uncertain = retryStatus === 408 || retryStatus >= 500;
-  expect(delivery.uncertain).toBe(uncertain);
+  expect(delivery.uncertain).toBe(true);
   expect(calls.filter((c) => c.path.startsWith("/api/attachments/") && !c.path.endsWith("/source"))
-    .map((c) => c.path)).toEqual(uncertain ? [] : ["/api/attachments/one", "/api/attachments/two"]);
+    .map((c) => c.path)).toEqual([]);
 });
 
 it("rejects a bot removed during upload without posting a direct message", async () => {
@@ -154,4 +153,36 @@ it("queues on a busy Crew conversation without changing its mode", async () => {
   await expect(attempt(rows[1]).send()).resolves.toMatchObject({ queued: true });
   expect(calls.some((c) => c.path.endsWith("/channel/post"))).toBe(false);
   expect(calls.at(-1)!.headers.get("X-Orbyn-Expected-Mode")).toBe("team");
+});
+
+it("can confirm an expired delivery without original files or a live picker", async () => {
+  const calls = service({ lost: true });
+  let alive = true;
+  const delivery = createDelivery(target, "Question", shots, false, () => alive);
+  await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
+  alive = false;
+  const detached = delivery.detachReplay()!;
+  expect(delivery.detachReplay()).toBeUndefined();
+  expect(detached.uncertain).toBe(true);
+  const [one, two] = await Promise.all([detached.send(), detached.send()]);
+  expect(one).toEqual(two);
+  expect(one.runId).toBe("receipt");
+  expect(detached.uncertain).toBe(false);
+  await expect(detached.send()).rejects.toThrow("Already delivered");
+  expect(calls.filter((c) => c.path.endsWith("/attachments"))).toHaveLength(2);
+  const writes = calls.filter((c) => c.path.endsWith("/runs"));
+  expect(writes).toHaveLength(2);
+  expect(writes[0]!.body).toBe(writes[1]!.body);
+  expect(writes[0]!.headers.get("Idempotency-Key")).toBe(writes[1]!.headers.get("Idempotency-Key"));
+});
+
+it("checks the reviewed model again before replay even after expiry", async () => {
+  service({ lost: true });
+  const delivery = attempt();
+  await expect(delivery.send()).rejects.toMatchObject({ status: 0 });
+  const detached = delivery.detachReplay()!;
+  const changed = service({ image: false });
+  await expect(detached.send()).rejects.toMatchObject({ status: 409 });
+  expect(detached.uncertain).toBe(true);
+  expect(changed).toEqual([]);
 });
