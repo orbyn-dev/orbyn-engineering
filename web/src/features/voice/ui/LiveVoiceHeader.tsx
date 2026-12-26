@@ -47,6 +47,7 @@ export function LiveVoiceHeader({
   const vadActive = useVoiceStore((state) => state.vadActive);
   const partialText = useVoiceStore((state) => state.partialText);
   const finalText = useVoiceStore((state) => state.finalText);
+  const pillOpen = useVoiceStore((state) => state.pillOpen);
   const error = useVoiceStore((state) => state.error);
   const activeThreadId = useVoiceStore((state) => state.activeThreadId);
   const startListening = useVoiceStore((state) => state.startListening);
@@ -75,7 +76,7 @@ export function LiveVoiceHeader({
   const matchesThread = !threadId || !activeThreadId || activeThreadId === threadId;
   const hasCapturedText = Boolean(partialText.trim() || finalText.trim());
   const isLiveSession = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (phase !== "idle" || paused || micMuted);
-  const isVisible = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (isLiveSession || hasCapturedText || Boolean(error));
+  const isVisible = !suppressedByOverlay && matchesThread && voiceEnabled && modelReady && autoDeliver && (isLiveSession || hasCapturedText || Boolean(error && (pillOpen || sessionStartedAt !== null)));
 
   useEffect(() => {
     if (isLiveSession) {

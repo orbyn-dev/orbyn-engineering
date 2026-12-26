@@ -50,6 +50,25 @@ describe("LiveVoiceHeader", () => {
     expect(screen.getByTestId("live-voice-timer")).toHaveTextContent("0:04");
   });
 
+  it("does not turn an inactive microphone error into a call on focus", async () => {
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue({ voice: { enabled: true } } as never);
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const status = vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true, listening: false, model_installed: true, engine: "os_native",
+    });
+    render(<><VoiceRuntime threadId="t-denied" /><LiveVoiceHeader /></>);
+    await act(async () => {});
+    status.mockResolvedValue({
+      ready: true, listening: false, model_installed: true, engine: "os_native", error: "Microphone denied",
+    });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(useVoiceStore.getState()).toMatchObject({ error: "Microphone denied", modelReady: true, voiceEnabled: true });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(screen.queryByRole("button", { name: /End/ })).toBeNull();
+    act(() => useVoiceStore.setState({ phase: "listening", error: "Recording interrupted" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Recording interrupted");
+  });
+
   it("supports mic mute, speaker mute stopping and suppressing TTS, Send, collapse chevron, and red End button", async () => {
     const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
       stopped: true,
