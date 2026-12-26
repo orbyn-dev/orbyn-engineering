@@ -394,7 +394,9 @@ impl RunManager {
         let task = tokio::spawn({
             let run_id = run.id.clone();
             async move {
-                let recovery_prompt = prompt.clone();
+                // Automatic context recovery can only admit plain text. Never replay
+                // an expanded snapshot prompt without its image or other files.
+                let recovery_prompt = files.is_empty().then(|| prompt.clone());
                 let supervised = {
                     let manager = manager.clone();
                     let run_id = run_id.clone();
@@ -420,7 +422,7 @@ impl RunManager {
                 // Slice 3: bounded host trigger / rejection retry after the run is closed and
                 // drained. Runs directly on the manager; no Core handle or scheduler is needed.
                 manager
-                    .recovery_after_run(&thread_id, &run_id, &recovery_prompt)
+                    .recovery_after_run(&thread_id, &run_id, recovery_prompt.as_deref())
                     .await;
             }
         });

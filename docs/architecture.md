@@ -1041,6 +1041,11 @@ generation even if the threshold is crossed again. Channel bots on a host-trigge
 host-trigger (`channel_bot`): their existing failed-run checkpoint/pause path is the safe path,
 and they are never auto-continued or host-compacted outside channel tracking.
 
+Automatic context recovery can replay only a complete text-only turn. A context rejection
+on a turn with files records `replay_unsafe` and leaves the failed turn for explicit review.
+It never starts a compaction or a second run with the files missing, even when the prompt
+contains text extracted from a snapshot.
+
 A failed run whose provider error is a confirmed context-length rejection (closed reasons
 `context_length_exceeded`, `maximum_context_length`, `prompt_too_long`,
 `context_window_exceeded`; auth/quota/rate-limit and unknown text never classify) records
