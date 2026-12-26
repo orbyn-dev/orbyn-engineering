@@ -17,6 +17,21 @@ pub(super) enum PostOutcome {
 
 pub(super) trait LiveDaemonTransport: Send + Sync {
     fn post_json(&self, path: &str, body: &str) -> PostOutcome;
+
+    fn send_final(&self, session_id: &str, text: &str) -> orbyn_voice::VoiceResult<PostOutcome> {
+        use base64::Engine as _;
+        // Construct once, outside the transport's keep-alive reconnect loop.
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| {
+            orbyn_voice::VoiceError::Audio("Cannot identify the spoken turn.".into())
+        })?;
+        let request_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+        let body = serde_json::json!({
+            "text": text, "is_final": true, "session_id": session_id, "request_id": request_id
+        })
+        .to_string();
+        Ok(self.post_json("/api/voice/live/transcript", &body))
+    }
 }
 
 #[derive(Debug, Clone)]

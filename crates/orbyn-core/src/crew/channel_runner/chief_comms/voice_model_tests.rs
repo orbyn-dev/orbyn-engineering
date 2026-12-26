@@ -128,10 +128,10 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: text.into(),
             is_final: true,
+            session_id: core.live_talker_status().unwrap().session_id,
+            request_id: Some(crate::util::new_id()),
         })
     };
-    assert!(start().await.is_err());
-    pick("chat:model-a");
     for (expected_routing_mode, id) in [
         (None, None),
         (None, Some(call_id)),
@@ -153,11 +153,22 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
     assert!(started.tools.is_empty());
     assert_eq!(started.session_id.as_deref(), Some(call_id));
     for (account, model, server, prompt) in [
+        ("other", "model-b", &other, "Use the inherited selection"),
         ("chat", "model-a", &listener, "First private message"),
         ("chat", "model-d", &listener, "Second message"),
         ("other", "model-d", &other, "New account"),
     ] {
-        pick(&format!("{account}:{model}"));
+        if model != "model-b" {
+            pick(&format!("{account}:{model}"));
+        }
+        let selection = core.voice_chief_model(&chat.id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&selection).unwrap(),
+            serde_json::json!({
+                "thread_id": chat.id, "profile_id": account, "model_id": model,
+                "tools_available": false,
+            })
+        );
         say(prompt).await.unwrap();
         let body = timeout(Duration::from_secs(5), receive_request(server, false))
             .await
@@ -187,6 +198,7 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
     for unsolicited in [true, false] {
         if !unsolicited {
             pick("missing:model-a");
+            assert!(core.voice_chief_model(&chat.id).is_none());
         }
         say("Hello there").await.unwrap();
         if unsolicited {

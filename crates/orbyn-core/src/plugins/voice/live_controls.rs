@@ -125,6 +125,10 @@ impl LiveTalkerController {
             return Ok(ingest_resp(false, false));
         }
 
+        // Reserve the identity before the first await, including concurrent delivery.
+        if !self.claim_transcript(&snapshot, &req)? {
+            return Ok(ingest_resp(false, false));
+        }
         let was_tts_speaking = tts.is_speaking();
         let should_interrupt = req.is_final || should_interrupt_on_partial(trimmed, 2);
 
@@ -341,6 +345,7 @@ mod tests {
         LiveTalkerTranscriptRequest {
             text: text.into(),
             is_final,
+            ..Default::default()
         }
     }
 

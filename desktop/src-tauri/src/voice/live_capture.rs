@@ -135,7 +135,7 @@ fn commit_turn_and_reopen(
     policy: &mut TaskRestartPolicy,
     fatal: &mut bool,
 ) -> bool {
-    let cd = match finish_turn(stream, p.transport.as_ref()) {
+    let cd = match finish_turn(stream, p.transport.as_ref(), &p.session_id) {
         Ok(Some(PostOutcome::Ok)) => {
             policy.on_progress();
             Duration::ZERO
@@ -158,16 +158,17 @@ fn commit_turn_and_reopen(
 fn finish_turn(
     stream: &mut Option<Box<dyn AsrStream>>,
     transport: &dyn LiveDaemonTransport,
+    session_id: &str,
 ) -> VoiceResult<Option<PostOutcome>> {
     let Some(mut active) = stream.take() else {
         return Ok(None);
     };
     let ftx = active.finish()?;
     let text = ftx.text.trim();
-    Ok((!text.is_empty()).then(|| {
-        let body = json!({ "text": text, "is_final": true }).to_string();
-        transport.post_json("/api/voice/live/transcript", &body)
-    }))
+    if text.is_empty() {
+        return Ok(None);
+    }
+    transport.send_final(session_id, text).map(Some)
 }
 
 fn apply_barge_action(
@@ -356,7 +357,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                             break;
                         }
                         if text != tb.3 && !tb.4.is_some_and(|t| t.elapsed() < throttle) {
-                            let body = json!({ "text": text, "is_final": false });
+                            let body = json!({ "text": text, "is_final": false, "session_id": p.session_id });
                             if ended("/api/voice/live/transcript", body) {
                                 break;
                             }
@@ -430,7 +431,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         && tb.0
         && !gate.is_tentatively_paused()
     {
-        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref()) {
+        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref(), &p.session_id) {
             tracing::warn!(
                 target: "voice::live_capture",
                 error = %err,

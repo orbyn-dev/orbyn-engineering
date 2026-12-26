@@ -12,6 +12,7 @@ export interface PointChatView {
   selected: number;
   prompt?: string;
   preview?: number;
+  status?: "Failed" | "Stopped" | "Queued" | "Completed" | "Sent" | "Unconfirmed";
   message?: string;
   error?: string;
   expiring?: boolean;
@@ -24,4 +25,9 @@ export interface PointChatView {
   includeText?: boolean;
   theme?: "light" | "dark" | "dim";
   reducedMotion?: boolean;
+}
+
+/** Only convey admission state across a lock, never receipt text or a reply. */
+export function receiptStatus(receipt: { queued: boolean; unconfirmed?: boolean }) {
+  return receipt.unconfirmed ? "Unconfirmed" : receipt.queued ? "Queued" : "Sent";
 }

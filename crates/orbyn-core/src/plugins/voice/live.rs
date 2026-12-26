@@ -26,6 +26,8 @@ pub(super) mod session;
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
+    transcripts: super::transcript_ingress::TranscriptIngress,
+    chief_chat: bool,
     active: bool,
     session_id: Option<String>,
     provider: ContractLiveProvider,
@@ -45,6 +47,8 @@ struct LiveRuntimeState {
 impl Default for LiveRuntimeState {
     fn default() -> Self {
         Self {
+            transcripts: Default::default(),
+            chief_chat: false,
             active: false,
             session_id: None,
             provider: ContractLiveProvider::LocalHybrid,
@@ -67,6 +71,7 @@ impl Default for LiveRuntimeState {
 }
 
 pub(super) struct ActiveSessionSnapshot {
+    pub(super) chief_chat: bool,
     pub(super) session_id: String,
     pub(super) thread_id: Option<String>,
     pub(super) backend: Option<BackendSlot>,
@@ -96,6 +101,7 @@ impl Drop for LiveTalkerController {
                 let _ = tts.stop();
             }
             guard.active = false;
+            guard.transcripts = Default::default();
             guard.session_id = None;
             (
                 guard.output_sink.take(),
@@ -155,11 +161,29 @@ impl LiveTalkerController {
             return None;
         }
         Some(ActiveSessionSnapshot {
+            chief_chat: guard.chief_chat,
             session_id: guard.session_id.clone().unwrap_or_default(),
             thread_id: guard.thread_id.clone(),
             backend: guard.backend.clone(),
             output_sink: guard.output_sink.clone(),
         })
+    }
+
+    pub(super) fn claim_transcript(
+        &self,
+        snapshot: &ActiveSessionSnapshot,
+        req: &super::LiveTalkerTranscriptRequest,
+    ) -> Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.active || state.session_id.as_deref() != Some(snapshot.session_id.as_str()) {
+            return Err(CoreError::Invalid("The voice session ended.".into()));
+        }
+        state
+            .transcripts
+            .claim(req, &snapshot.session_id, snapshot.chief_chat)
     }
 
     pub(super) fn set_muted_if_active(&self, muted: bool) -> bool {
@@ -264,6 +288,7 @@ impl LiveTalkerController {
             guard.capture = capture;
             guard.driver_task = Some(handle);
             guard.active = true;
+            guard.chief_chat = chief_chat;
             guard.session_id = Some(session_id.clone());
             guard.provider = provider;
             guard.thread_id = thread_id.clone();
@@ -324,6 +349,7 @@ impl LiveTalkerController {
             }
             let stopped = guard.active || guard.session_id.is_some();
             guard.active = false;
+            guard.transcripts = Default::default();
             guard.tts = None;
             guard.screen_frames_enabled = false;
             self.muted.store(false, Ordering::Release);
@@ -369,6 +395,7 @@ impl LiveTalkerController {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.active = false;
+            guard.transcripts = Default::default();
             guard.session_id = None;
             guard.tts = None;
             guard.screen_frames_enabled = false;
@@ -498,6 +525,7 @@ impl LiveTalkerController {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.session_id.as_deref() == Some(session_id) {
             guard.active = false;
+            guard.transcripts = Default::default();
             guard.session_id = None;
             guard.tts = None;
             guard.screen_frames_enabled = false;

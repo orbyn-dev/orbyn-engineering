@@ -1,4 +1,4 @@
-import { useRef, type Dispatch, type SetStateAction } from "react";
+import { useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import type { Approval, EngineStatus, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
 import { promptWithChips, type ComposerChip } from "../../../../product/composer/composerContext";
@@ -11,7 +11,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { cursorThreadApi, overrideRun } from "../../../cursorthread";
 import { snapshotSubmission, withSnapshotUploads } from "../../../snapshot";
 import { recordUserPrompt } from "../../../workspace";
-import { api } from "../../api";
+import { api, ApiFailure } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
 import type { ShownAttachment } from "../attachments/AttachmentStrip";
 import { localCommand, parseForkCommand, type RecallPosition } from "../input/composerInput";
@@ -64,7 +64,7 @@ export function useComposerSend({
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
   transcripts: { ids: readonly string[]; consume: () => void };
   snapshotMode?: "solo" | "team";
-  routeChannelPost: (prompt: string) => Promise<ChannelRouteOutcome>;
+  routeChannelPost: (prompt: string, capture?: { mode: "solo" | "team"; pinned: boolean }) => Promise<ChannelRouteOutcome>;
   gate: { clear: () => void; onSendFailure: (failure: unknown) => boolean };
   openGoal: () => void;
   beforeSend?: () => Promise<void>;
@@ -88,6 +88,8 @@ export function useComposerSend({
 
   const forkingRef = useRef(false);
   const sendingRef = useRef(false);
+  const currentMode = useRef(snapshotMode);
+  useLayoutEffect(() => { currentMode.current = snapshotMode; }, [snapshotMode]);
 
   const forkFromLatestTurn = async (typed: string, title: string | null) => {
     if (forkingRef.current) return;
@@ -194,6 +196,25 @@ export function useComposerSend({
       setError("Review the pending request before sending your snapshot. Your draft is kept.");
       return false;
     }
+    const recipients = snapshots.flatMap(({ snapshot }) => snapshot?.recipient ?? []);
+    if (recipients.some((to) => to.threadId !== thread.id || to.projectId !== thread.project_id ||
+        to.mode !== snapshotMode || to.engine !== thread.engine || to.model !== thread.model)) {
+      setError("Return to the conversation and mode you selected, or remove the capture. Your draft is kept.");
+      return false;
+    }
+    async function verifyRecipient() {
+      const live = await api.thread(thread.id).catch(() => null);
+      if (!live || live.scratch || live.project_removed || live.lifecycle?.archived_at ||
+          (live.lifecycle?.relation && live.lifecycle.relation !== "fork") ||
+          recipients.some((to) => to.threadId !== live.id || to.projectId !== live.project_id ||
+            to.engine !== live.engine || to.model !== live.model)) {
+        throw new ApiFailure("destination_changed", "Couldn’t verify the selected conversation and model. Review them before sending.", 409);
+      }
+    }
+    if (snapshots.length && snapshotMode && withoutApprovals && !busy) {
+      setError("Send with approvals so the conversation mode can be checked. Your draft is kept.");
+      return false;
+    }
     const queued = followUpBehavior === "queue";
     const steering = !snapshots.length && busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);
@@ -202,13 +223,15 @@ export function useComposerSend({
     if (!withoutApprovals) gate.clear();
     try {
       const shots = snapshots.map(({ file, snapshot }) => ({ file, source: snapshot!.source }));
-      const stillCurrent = () => attachments.every((file) => getAttachments().includes(file));
+      const stillCurrent = () => currentMode.current === snapshotMode &&
+        attachments.every((file) => getAttachments().includes(file));
       const submission = shots.length ? snapshotSubmission(
         shots, prompt.trim(), snapshotMode,
         [thread.id, thread.project_id, thread.engine, thread.model, attachments.map((file) => file.id), transcripts.ids],
         attachments.map((entry) => entry.file), stillCurrent, includeText,
       ) : null;
-      const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim());
+      const capture = shots.length && snapshotMode ? { mode: snapshotMode, pinned: recipients.length > 0 } : undefined;
+      const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim(), capture);
       if (routeOutcome === "blocked") return false;
       if (!submission?.replay) await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
@@ -220,6 +243,9 @@ export function useComposerSend({
         return true;
       }
       await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false)));
+      // A retry can be the first request to reach the service. Check it outside
+      // upload cleanup because a previous attempt may already own the files.
+      if (submission?.replay && recipients.length) await verifyRecipient();
       const run = submission?.replay ? await submission.replay.send() : await withSnapshotUploads(
         thread.id,
         shots,
@@ -227,6 +253,8 @@ export function useComposerSend({
           let next = 0;
           const ids = [...attachments.flatMap((file) => file.snapshot ? shotIds[next++]! : file.id ?? []), ...transcripts.ids];
           if (submission) {
+            // A failed first check is a definite refusal, so the new uploads can be removed.
+            if (recipients.length) await verifyRecipient();
             const override = !busy && withoutApprovals;
             return submission.submit(
               { thread, ids, route: busy ? "queue" : override ? "override" : "run" },

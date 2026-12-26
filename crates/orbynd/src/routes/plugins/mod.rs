@@ -64,6 +64,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/start", post(voice::voice_start))
         .route("/api/voice/stop", post(voice::voice_stop))
         .route("/api/voice/tts/stop", post(voice::voice_tts_stop))
+        .route("/api/voice/live/chief-model", get(voice::chief_model))
         .route("/api/voice/live/status", get(voice::voice_live_status))
         .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))
@@ -203,7 +204,12 @@ async fn set_voice_config(
 }
 
 async fn voice_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.voice_status()?))
+    let mut status = state.core.voice_status()?;
+    if state.remote {
+        // A remote viewer cannot call local-only voice operations.
+        status.capabilities = None;
+    }
+    Ok(Json(status))
 }
 
 #[cfg(test)]

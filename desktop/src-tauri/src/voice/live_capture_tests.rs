@@ -248,6 +248,14 @@ fn local_hybrid_idle_turns_emit_zero_interrupts_and_recover_from_asr_errors() {
         "idle user speech must never fire spurious /interrupt"
     );
     let trs = tr.at("/api/voice/live/transcript");
+    assert!(trs.iter().all(|v| v["session_id"] == "lv-test"));
+    let ids: Vec<_> = trs
+        .iter()
+        .filter(|v| v["is_final"] == true)
+        .map(|v| v["request_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
     let has = |t, f| trs.iter().any(|v| v["text"] == t && v["is_final"] == f);
     assert!(has("Check", false) && has("Check CI now", true) && has("Deploy staging", true));
 }

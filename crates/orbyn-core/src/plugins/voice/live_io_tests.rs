@@ -435,7 +435,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert_eq!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "ignored".into(),
-            is_final: true
+            is_final: true,
+            ..Default::default()
         })
         .await
         .unwrap(),
@@ -509,7 +510,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "Check CI".into(),
-            is_final: false
+            is_final: false,
+            ..Default::default()
         })
         .await
         .unwrap()
@@ -519,7 +521,8 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(
         core.ingest_live_transcript(LiveTalkerTranscriptRequest {
             text: "stop everything".into(),
-            is_final: true
+            is_final: true,
+            ..Default::default()
         })
         .await
         .unwrap()

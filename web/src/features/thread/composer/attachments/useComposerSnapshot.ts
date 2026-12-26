@@ -18,7 +18,7 @@ export function useComposerSnapshot(
       preview: draft.preview,
       id: null,
       failure: null,
-      snapshot: { source: draft.source, captureId: draft.captureId },
+      snapshot: { source: draft.source, captureId: draft.captureId, recipient: draft.recipient },
     }))]);
   };
   const flow = useSnapshotDraftFlow({
