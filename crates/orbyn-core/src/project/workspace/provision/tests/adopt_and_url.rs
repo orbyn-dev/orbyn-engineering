@@ -49,7 +49,9 @@ async fn adopt_serializes_with_concurrent_snapshot_upgrade() {
 #[tokio::test]
 async fn upgrade_snapshot_preserves_migrated_url_after_replacement() {
     let dir = TempDir::new();
-    let migrated_upstream = library(&dir.path().join("orbyn-dev/orbyn-fullstack-skills"));
+    // The saved URL retains the repository slash even when library() canonicalizes a Windows path.
+    let migrated_upstream = dir.path().join("orbyn-dev/orbyn-fullstack-skills");
+    library(&migrated_upstream);
     let legacy_url = dir
         .path()
         .join("kinqsradio/orbyn-fullstack-skills")
