@@ -1,4 +1,5 @@
 import { MessageSquare, X } from "lucide-react";
+import { useId } from "react";
 import { Button } from "../../../../ui/controls";
 import type { TranscriptEntry } from "./useTranscripts";
 
@@ -15,6 +16,7 @@ export function TranscriptShelf({
   remove(key: string): void;
   addAsFile(entry: TranscriptEntry): void;
 }) {
+  const shelfId = useId();
   if (entries.length === 0) return null;
   const kept = entries.filter((entry) => entry.state === "ready");
   const others = entries.filter((entry) => entry.state !== "ready");
@@ -46,9 +48,9 @@ export function TranscriptShelf({
             <li key={entry.key} data-photo="" data-failed={entry.state === "refused" || undefined}>
               <span className="photo-box">{entry.state === "reading" ? <i className="spin photo-spin" aria-label="Working" /> : <MessageSquare size={14} aria-hidden />}</span>
               <span className="photo-text">
-                <span className="photo-name">{entry.file.name}</span>
+                <span className="photo-name" id={`${shelfId}-name-${entry.key}`}>{entry.file.name}</span>
                 {entry.state === "refused" ? (
-                  <span className="photo-line photo-failure" role="alert">
+                  <span className="photo-line photo-failure" role="alert" id={`${shelfId}-reason-${entry.key}`}>
                     {entry.reason}
                   </span>
                 ) : (
@@ -58,7 +60,11 @@ export function TranscriptShelf({
                 )}
               </span>
               {entry.state === "refused" && entry.canAddAsFile ? (
-                <Button small onClick={() => addAsFile(entry)}>
+                <Button
+                  small
+                  aria-describedby={`${shelfId}-name-${entry.key} ${shelfId}-reason-${entry.key}`}
+                  onClick={() => addAsFile(entry)}
+                >
                   Add as a file
                 </Button>
               ) : null}
