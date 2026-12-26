@@ -187,7 +187,29 @@ describe("Voice shell & composer integration", () => {
     expect(startSpy).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("blocks shortcut takeover of a browser draft (paused=%s)", async (paused) => {
+    const hotkeys = vi.spyOn(bridge, "subscribeNativeVoiceHotkey").mockReturnValue(() => undefined);
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(useVoiceStore.getState(), "bootstrap").mockResolvedValue();
+    const start = vi.spyOn(api, "voiceStart");
+    useDictationStore.setState({ active: true, paused, threadId: thread.id, usedVoiceStore: false });
+    render(<VoiceRuntime threadId={thread.id} />);
+    await act(async () => {
+      const hotkey = hotkeys.mock.calls[0]![0];
+      hotkey("press");
+      hotkey("release");
+      hotkey("toggle");
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("keeps push-to-talk press and release from sending or stopping a composer draft", async () => {
+    const busy: Thread = { ...thread, active_run: {
+      id: "chief", thread_id: thread.id, state: "running", chief_comms_mode: "standard",
+      started_at: thread.created_at, ended_at: null, error: null,
+    } };
+    const transport = installComposerTransport({ threads: { [thread.id]: busy } });
+    useUi.getState().setDraft(thread.id, "Existing text");
     const hotkeys = vi.spyOn(bridge, "subscribeNativeVoiceHotkey").mockReturnValue(() => undefined);
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     vi.spyOn(useVoiceStore.getState(), "bootstrap").mockResolvedValue();
@@ -195,11 +217,11 @@ describe("Voice shell & composer integration", () => {
       session_id: "draft", listening: true, engine: "os_native", ready: true,
     });
     const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({
-      session_id: "draft", stopped: true, last_transcript: "go home",
+      session_id: "draft", stopped: true, last_transcript: "merge this now",
     });
     const send = vi.spyOn(api, "startRun");
     useVoiceStore.setState({ voiceMode: "push_to_talk" });
-    render(<><VoiceRuntime threadId={thread.id} /><Composer thread={thread} engine={null} showContext /></>);
+    render(<><VoiceRuntime threadId={thread.id} /><Composer thread={busy} engine={null} showContext /></>);
     await act(async () => { useDictationStore.getState().startDictation(thread.id); });
     expect(useVoiceStore.getState()).toMatchObject({ autoDeliver: false, phase: "listening" });
     await act(async () => {
@@ -211,9 +233,10 @@ describe("Voice shell & composer integration", () => {
     expect(await useVoiceStore.getState().stopListening({ send: true })).toBe(false);
     expect(stop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("go home"));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Existing text merge this now"));
     expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
     expect(send).not.toHaveBeenCalled();
+    expect(transport.requestsFor("POST", /\/(runs|queue|steer|tools)(\/|$)/)).toEqual([]);
   });
 
   it("prevents useGlobalKeys from double-toggling the voice pill when Tauri native hotkey is registered", async () => {

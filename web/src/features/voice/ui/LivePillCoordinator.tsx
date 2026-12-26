@@ -15,6 +15,7 @@ import {
   type LivePillActionPayload,
   type LivePillApprovalItem,
 } from "../../live-pill";
+import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 
@@ -179,6 +180,11 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
       const voice = useVoiceStore.getState();
       const ui = useLiveVoiceUiStore.getState();
       const computer = useComputerControlStore.getState();
+
+      // Native pill events can arrive after the composer takes ownership.
+      if ((!voice.autoDeliver || useDictationStore.getState().active) && (
+        payload.kind === "voice_start" || payload.kind === "voice_end" || payload.kind === "voice_toggle_mute"
+      )) return;
 
       switch (payload.kind) {
         case "voice_start": {
