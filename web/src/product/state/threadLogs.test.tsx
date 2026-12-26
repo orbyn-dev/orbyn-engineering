@@ -4,9 +4,10 @@ import * as sse from "../../api/sse";
 import * as streamHub from "../../api/streamHub";
 import type { WireThreadEvent } from "../../api/types";
 import { emptyLog } from "../timeline/projection";
-import { MAX_CACHED_THREADS, useThreadLogs, useThreadStream } from "./threadLogs";
+import { MAX_CACHED_THREADS, coolAllThreads, useThreadLogs, useThreadStream, warmThread } from "./threadLogs";
 
 afterEach(() => {
+  coolAllThreads();
   vi.useRealTimers();
   vi.restoreAllMocks();
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
@@ -186,4 +187,42 @@ describe("useThreadLogs LRU eviction (#3442)", () => {
 
     view.unmount();
   });
+});
+
+it("hands a pending read to the opened thread and releases it on return to Inbox", () => {
+  vi.useFakeTimers();
+  const stop = vi.fn();
+  const follow = vi.spyOn(sse, "followThread").mockReturnValue(stop);
+  warmThread("lead");
+  const view = render(<Probe threadId="lead" />);
+  warmThread("lead");
+  expect(follow).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(11_000);
+  expect(stop).not.toHaveBeenCalled();
+  view.unmount();
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+it("expires an unused read without stopping a different open thread", () => {
+  vi.useFakeTimers();
+  const stop = vi.fn();
+  vi.spyOn(sse, "followThread").mockImplementation((id) => () => stop(id));
+  warmThread("ignored");
+  const view = render(<Probe threadId="other" />);
+  vi.advanceTimersByTime(11_000);
+  expect(stop.mock.calls).toEqual([["ignored"]]);
+  view.unmount();
+  expect(stop.mock.calls).toEqual([["ignored"], ["other"]]);
+});
+
+it("retries a failed preview when the thread opens", () => {
+  const stop = vi.fn();
+  const follow = vi.spyOn(sse, "followThread").mockReturnValue(stop);
+  warmThread("failed");
+  follow.mock.calls[0]![1].onStatus("failed");
+  const view = render(<Probe threadId="failed" />);
+  expect(follow).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(stop).toHaveBeenCalledTimes(2);
 });

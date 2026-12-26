@@ -205,7 +205,12 @@ function followLog(threadId: string): () => void {
  * from `lastSeq` so trailing tool results and `RUN_FINISHED` arrive promptly.
  */
 export function useThreadStream(threadId: string, activeRunId?: string | null): void {
-  useEffect(() => followLog(threadId), [threadId]);
+  useEffect(() => {
+    const pending = takeWarmThread(threadId);
+    if (pending && useThreadLogs.getState().streams[threadId]?.status !== "failed") return pending;
+    pending?.();
+    return followLog(threadId);
+  }, [threadId]);
   const stream = useThreadLogs((state) => state.streams[threadId]?.status);
   const runs = useThreadLogs((state) => state.logs[threadId]?.runs);
   const openRuns = useMemo(() => {
@@ -242,22 +247,27 @@ const WARM_MS = 10_000;
 const WARM_CAP = 3;
 const warming = new Map<string, { stop(): void; timer: ReturnType<typeof setTimeout> }>();
 
-function cool(threadId: string) {
+/** Transfer ownership of a pending read and its cleanup to the mounted view. */
+function takeWarmThread(threadId: string) {
   const held = warming.get(threadId);
   if (!held) return;
   clearTimeout(held.timer);
   warming.delete(threadId);
-  held.stop();
+  return held.stop;
+}
+
+function cool(threadId: string) {
+  takeWarmThread(threadId)?.();
 }
 
 /**
  * Starts reading a thread's log before it opens, from the pointer or focus arriving on its sidebar row, so
  * the first switch finds the rows held instead of waiting for the subscribe and the replay. The thread's own
- * view joins the same topic when it opens; a read nobody opens is let go after WARM_MS. A thread whose log
+ * view takes over the pending read when it opens; a read nobody opens is let go after WARM_MS. A thread whose log
  * is already held has nothing to fetch ahead: its view resumes by seq.
  */
 export function warmThread(threadId: string): void {
-  if (warming.has(threadId) || (useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0) > 0) return;
+  if (isThreadActive(threadId) || (useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0) > 0) return;
   if (warming.size >= WARM_CAP) {
     const oldest = warming.keys().next().value;
     if (oldest !== undefined) cool(oldest);

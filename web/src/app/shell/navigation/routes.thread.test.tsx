@@ -59,7 +59,7 @@ it("a failed direct chat import keeps the reload action and allows navigation aw
   const onScreen = vi.fn();
   const view = render(<RouteView route={{ name: "thread", id: "failed" }} needsProject={false} onScreen={onScreen} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("This screen did not open");
-  expect(stop).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   await waitFor(() => expect(onScreen).toHaveBeenCalledWith("#/threads/failed"));
   view.rerender(<RouteView route={{ name: "not-found", path: "missing" }} needsProject={false} onScreen={onScreen} />);
