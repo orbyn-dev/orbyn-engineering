@@ -4,7 +4,7 @@ import { createSnapshotMock } from "../../../mock/snapshot";
 import { useUi } from "../../product/state/ui";
 import { installSnapshotTransport } from "./shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "./runtime";
-import { DEFAULT_SETTINGS, recordingTarget, takeOf } from "./snapshotFixture.test-support";
+import { DEFAULT_SETTINGS, recordingTarget, sourceOf, takeOf } from "./snapshotFixture.test-support";
 
 let mock: ReturnType<typeof createSnapshotMock>;
 
@@ -154,6 +154,36 @@ describe("capturing", () => {
       "Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.",
     );
     expect(useUi.getState().toasts.at(-1)?.kind).toBe("done");
+  });
+
+  it.each(["capture", "take"])("forgets text revoked while %s is pending, even if enabled again", async (when) => {
+    useUi.setState({ snapshotEnabled: true, snapshotIncludeAccessibility: true });
+    const take = takeOf({ source: sourceOf({ accessible_text: "private" }) });
+    let complete!: () => void;
+    const gate = new Promise<void>((resolve) => { complete = resolve; });
+    installSnapshotTransport({
+      async invoke(command, args) {
+        if (command === "snapshot_take") {
+          await gate;
+          return take;
+        }
+        return mock.invoke(command, args);
+      },
+      listen: (event, handler) => mock.listen(event, handler),
+    });
+    await start();
+    const { target, delivered } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+    if (when === "take") mock.emit("snapshot://ready", { id });
+    useUi.setState({ snapshotIncludeAccessibility: false });
+    useUi.setState({ snapshotIncludeAccessibility: true });
+    if (when === "capture") mock.emit("snapshot://ready", { id });
+    complete();
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    expect(delivered[0]).toMatchObject({ captureId: id, source: { app_name: "Safari" } });
+    expect(delivered[0]).not.toHaveProperty("source.accessible_text");
   });
 
   it("discards an in-flight capture when its original composer disappears before ready", async () => {
