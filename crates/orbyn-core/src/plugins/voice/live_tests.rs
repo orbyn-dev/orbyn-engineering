@@ -154,7 +154,15 @@ pub(super) async fn live_test_core(
         })
         .await
         .unwrap();
-    let project = core.new_project("live-proj", false, None).await.unwrap();
+    // Run the real voice queue in a plain folder so Git checkpoints do not consume
+    // the arbitration window. Stop discovery at its private parent even when the
+    // system temp directory is inside a checkout.
+    let parent = dir.path().join("plain");
+    let folder = parent.join("live-proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(parent.join(".git"), "gitdir: ./missing\n").unwrap();
+    let project = core.add_project(folder.to_str().unwrap()).await.unwrap();
+    assert!(!project.is_git, "voice fixture inherited a Git checkout");
     core.store.trust_project(&project.id, "t").unwrap();
     let thread = core
         .create_thread(CreateThread {

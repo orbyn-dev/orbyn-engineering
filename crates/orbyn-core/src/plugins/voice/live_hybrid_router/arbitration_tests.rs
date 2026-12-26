@@ -39,8 +39,14 @@ async fn say(core: &Core, text: &str) {
     core.ingest_live_transcript(req).await.unwrap();
 }
 
-async fn recv_final(rx: &mut Receiver<LiveTalkerEvent>) -> (Vec<VoiceTurnNoticeKind>, String) {
-    within("final assistant text", async {
+async fn recv_final(
+    rx: &mut Receiver<LiveTalkerEvent>,
+    turns: u64,
+) -> (Vec<VoiceTurnNoticeKind>, String) {
+    // Windows can spend most of a five-second turn budget in workspace preparation.
+    // A merged or queued reply also waits for the turns ahead of it to finish.
+    let seconds = if cfg!(windows) { 5 * turns } else { 5 };
+    tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
         let mut notices = Vec::new();
         loop {
             match rx.recv().await {
@@ -55,6 +61,7 @@ async fn recv_final(rx: &mut Receiver<LiveTalkerEvent>) -> (Vec<VoiceTurnNoticeK
         }
     })
     .await
+    .unwrap_or_else(|_| panic!("no final assistant text across {turns} turn(s) in {seconds}s"))
 }
 
 async fn wait_notice(rx: &mut Receiver<LiveTalkerEvent>, wanted: VoiceTurnNoticeKind) -> String {
@@ -156,7 +163,7 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     say(&core, "and run tests").await;
     wait_stop_req(&core, &run1_id).await;
     start_release.notify_one();
-    let (notices, text) = recv_final(&mut rx).await;
+    let (notices, text) = recv_final(&mut rx, 2).await;
     assert!(
         notices.contains(&VoiceTurnNoticeKind::Thinking)
             && notices.contains(&VoiceTurnNoticeKind::Merged)
@@ -173,7 +180,7 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     wait_spoken(&tts, "Initial look.").await;
     tts.finish_speaking();
     say(&core, "include clippy").await;
-    let (notices, text) = recv_final(&mut rx).await;
+    let (notices, text) = recv_final(&mut rx, 1).await;
     assert!(notices.contains(&VoiceTurnNoticeKind::Steered));
     assert_eq!(text, "Steered reply for include clippy.");
     assert!(core.live_talker_status().unwrap().error.is_none());
@@ -184,7 +191,7 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     queue_on(&core, &tid, &mut rx, "Run slow check", "Then summarize").await;
     assert!(core.live_talker_status().unwrap().error.is_none());
     q_gate.notify_one();
-    assert_eq!(recv_final(&mut rx).await.1, "Queued follow-up reply.");
+    assert_eq!(recv_final(&mut rx, 2).await.1, "Queued follow-up reply.");
     assert!(core.live_talker_status().unwrap().error.is_none());
     tts.finish_speaking();
     wait_idle(&core).await;
@@ -192,7 +199,7 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     // 4. Paired sequential identical valid utterances: both admitted and spoken.
     for expected in ["Status pass one.", "Status pass two."] {
         say(&core, "Check status").await;
-        assert_eq!(recv_final(&mut rx).await.1, expected);
+        assert_eq!(recv_final(&mut rx, 1).await.1, expected);
         tts.finish_speaking();
         wait_idle(&core).await;
     }
@@ -249,7 +256,7 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     say(&core, "My voice follow-up").await;
     wait_notice(&mut rx, VoiceTurnNoticeKind::Queued).await;
     g_multi.notify_one();
-    assert_eq!(recv_final(&mut rx).await.1, "Exact voice reply.");
+    assert_eq!(recv_final(&mut rx, 3).await.1, "Exact voice reply.");
     tts.finish_speaking();
     wait_idle(&core).await;
 
