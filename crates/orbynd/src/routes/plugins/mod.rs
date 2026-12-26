@@ -47,6 +47,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/computer/history", get(computer_history))
         .route("/api/voice/config", get(voice_config).put(set_voice_config))
+        .route(
+            "/api/voice/config/chief",
+            axum::routing::put(set_voice_config),
+        )
         .route("/api/voice/status", get(voice_status))
         .route("/api/voice/catalog", get(voice::voice_catalog))
         .route("/api/voice/preview", post(voice::voice_preview))
@@ -64,6 +68,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/live/status", get(voice::voice_live_status))
         .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))
+        .route(
+            "/api/voice/live/start-session",
+            post(voice::voice_live_start_session),
+        )
         .route("/api/voice/live/stop", post(voice::voice_live_stop))
         .route(
             "/api/voice/live/stop-session",

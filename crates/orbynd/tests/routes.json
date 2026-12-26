@@ -875,6 +875,7 @@
     ["POST","/api/voice/live/interrupt","person"],
     ["POST","/api/voice/live/mute","person"],
     ["POST","/api/voice/live/start","person"],
+    ["POST","/api/voice/live/start-session","person"],
     ["POST","/api/voice/live/stop","person"],
     ["POST","/api/voice/live/stop-session","person"],
     ["POST","/api/voice/live/transcript","person"],
@@ -938,7 +939,8 @@
     ["PUT","/api/threads/{id}/mcp-apps/{render_id}/context","local"],
     ["PUT","/api/threads/{id}/profile","person"],
     ["PUT","/api/usage/billing/org/{provider}","person"],
-    ["PUT","/api/voice/config","person"]
+    ["PUT","/api/voice/config","person"],
+    ["PUT","/api/voice/config/chief","person"]
   ],
   "public": [
     ["GET","/api/devices/agent-access/requests/{id}",401],

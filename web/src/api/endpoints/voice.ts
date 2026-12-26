@@ -55,6 +55,7 @@ export interface VoiceStopResponse {
 
 /** Optional request payload for `POST /api/voice/live/start`. */
 export interface LiveTalkerStartRequest {
+  call_id?: string;
   expected_routing_mode?: import("../../generated/VoiceRoutingMode").VoiceRoutingMode;
   provider?: LiveTalkerProvider;
   thread_id?: string;
@@ -468,7 +469,9 @@ export const voiceEndpoints = {
 
   /** Starts a full-duplex Live Talker session. */
   voiceLiveStart: (body: LiveTalkerStartRequest = {}) =>
-    request<LiveTalkerStatus>("POST", "/api/voice/live/start", body),
+    body.call_id
+      ? request<LiveTalkerStatus>("POST", "/api/voice/live/start-session", body, AbortSignal.timeout(15000))
+      : request<LiveTalkerStatus>("POST", "/api/voice/live/start", body),
 
   /** Stops an active full-duplex Live Talker session. */
   voiceLiveStop: () =>

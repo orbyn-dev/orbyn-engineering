@@ -80,6 +80,7 @@ export function createVoicePluginMock(
 ) {
   let lastTranscript: string | null = null;
   let liveActive = false;
+  const claimedCalls = new Set<string>();
   let liveSessionId: string | null = null;
   let liveProvider: LiveTalkerProvider = "local_hybrid";
   let liveThreadId: string | null = null;
@@ -194,7 +195,7 @@ export function createVoicePluginMock(
     if (method === "GET" && action === "status") {
       return { status: 200, body: liveSnapshot() };
     }
-    if (method === "POST" && action === "start") {
+    if (method === "POST" && (action === "start" || action === "start-session")) {
       if (body !== undefined && !isRecord(body)) {
         return err(400, "invalid_input", "Invalid live talker start request.");
       }
@@ -210,9 +211,20 @@ export function createVoicePluginMock(
       if (requestedProvider !== "local_hybrid") {
         return err(400, "invalid_input", "Cloud live talker requires an API key saved in the OS Keychain.");
       }
+      const id = isRecord(body) && typeof body.call_id === "string" ? body.call_id : null;
+      if (voice.routing_mode === "chief_chat" && (action !== "start-session" ||
+          !isRecord(body) || body.expected_routing_mode !== "chief_chat")) {
+        return err(400, "invalid_input", "Choose a guarded Chief call.");
+      }
+      if (action === "start-session") {
+        if (!id || !/^voice-[0-9a-f]{32}$/.test(id) || claimedCalls.has(id) || voice.routing_mode !== "chief_chat") {
+          return err(400, "invalid_input", "Invalid or reused Chief call ID.");
+        }
+        claimedCalls.add(id);
+      }
       liveActive = true;
       liveMuted = false;
-      liveSessionId = `live-${++liveSeq}`;
+      liveSessionId = action === "start-session" ? id : `live-${++liveSeq}`;
       liveProvider = requestedProvider;
       liveThreadId = isRecord(body) && typeof body.thread_id === "string" ? body.thread_id : null;
       liveScreenFrames =
@@ -221,6 +233,7 @@ export function createVoicePluginMock(
       return { status: 200, body: liveSnapshot() };
     }
     if (method === "POST" && (action === "stop" || action === "stop-session")) {
+      if (action === "stop-session" && isRecord(body) && typeof body.expected_session_id === "string") claimedCalls.add(body.expected_session_id);
       if (action === "stop-session" && (!isRecord(body) || !body.expected_session_id || body.expected_session_id !== liveSessionId)) {
         return { status: 200, body: { stopped: false, session_id: null } };
       }

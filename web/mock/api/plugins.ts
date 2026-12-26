@@ -565,6 +565,7 @@ export function createPluginsMock() {
     }
 
     if (seg[1] === "voice") {
+      if (method === "PUT" && seg[2] === "config" && seg[3] === "chief") return handleVoiceConfigPut(body);
       if (seg[2] === "config" && seg.length === 3) {
         if (method === "GET") return { status: 200, body: structuredClone(voice) };
         if (method === "PUT") return handleVoiceConfigPut(body);

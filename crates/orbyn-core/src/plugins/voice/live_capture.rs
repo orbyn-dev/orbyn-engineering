@@ -392,6 +392,16 @@ impl Core {
         }
         let chief_chat = route == orbyn_contracts::VoiceRoutingMode::ChiefChat;
         if chief_chat
+            && (req.expected_routing_mode != Some(route)
+                || !req
+                    .call_id
+                    .as_deref()
+                    .is_some_and(super::live::session::valid))
+            || !chief_chat && req.call_id.is_some()
+        {
+            return Err(CoreError::Invalid("Invalid Chief call ID or route.".into()));
+        }
+        if chief_chat
             && (provider != ContractLiveProvider::LocalHybrid
                 || req.provider.unwrap_or(voice_cfg.live_provider)
                     != ContractLiveProvider::LocalHybrid
@@ -518,6 +528,7 @@ impl Core {
                 backend,
                 config,
                 chief_chat,
+                req.call_id,
                 req.thread_id,
                 Some(Arc::downgrade(self)),
                 self.voice.inner.events_tx.clone(),
