@@ -15,6 +15,7 @@ mod chief_comms;
 mod chief_comms_reply;
 mod corrupt_json;
 mod crew_batch_budgets;
+mod hydration;
 mod migration_checksums;
 mod perf_budgets;
 mod read_pool;
