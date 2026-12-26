@@ -37,7 +37,7 @@ TITLE = "CI is red on main"
 RED = ("failure", "timed_out", "startup_failure")
 FAILED_JOB = ("failure", "timed_out")
 PAGE = 100
-# ci-retry.yml reruns a failed first attempt once when one of these macOS jobs failed, and the
+# When active, ci-retry.yml reruns a failed first attempt if one of these macOS jobs failed, and the
 # rerun fires its own completed event. Alerting on the first attempt would open an issue for
 # every retried flake, so the first attempt waits for that rerun. Keep in step with ci-retry.yml.
 RETRIED_JOBS = ("Desktop cache warm (macos-15)", "Desktop build (macos-15)")
@@ -185,9 +185,19 @@ def ensure_label(ctx: Context) -> None:
             raise
 
 
-def retry_pending(run: dict, jobs: list[dict]) -> bool:
-    """True when ci-retry.yml will rerun this failed first attempt, so its result is not final."""
-    return run.get("run_attempt", 1) == 1 and any(name in RETRIED_JOBS for name in failed_jobs(jobs))
+def retry_pending(ctx: Context, run: dict, jobs: list[dict]) -> bool:
+    """Defer only failures eligible for the active CI retry workflow."""
+    if run.get("name") != "CI" or run.get("conclusion") != "failure" or run.get("run_attempt") != 1:
+        return False
+    # Timed-out jobs belong in the alert, but ci-retry.yml selects only failures.
+    if not any(job.get("conclusion") == "failure" and job.get("name") in RETRIED_JOBS for job in jobs):
+        return False
+    try:
+        workflow = api_get(ctx.gh, f"repos/{ctx.repo}/actions/workflows/ci-retry.yml")
+    except (GhError, ValueError):
+        ctx.out("Could not verify CI retry is enabled. Reporting the failure now.")
+        return False
+    return isinstance(workflow, dict) and workflow.get("state") == "active"
 
 
 def newer_red_run(ctx: Context, run: dict) -> dict | None:
@@ -236,8 +246,8 @@ def handle(ctx: Context, run_id: int) -> str:
         return "closed"
 
     jobs = pages(ctx.gh, f"repos/{ctx.repo}/actions/runs/{run_id}/jobs?filter=latest", "jobs")
-    if retry_pending(run, jobs):
-        ctx.out("A macOS desktop job failed on the first attempt: ci-retry reruns it once, so this waits for that rerun.")
+    if retry_pending(ctx, run, jobs):
+        ctx.out("CI retry is active and this macOS desktop failure qualifies. Waiting for the rerun.")
         return "waiting-for-retry"
     if not issues:
         ensure_label(ctx)
