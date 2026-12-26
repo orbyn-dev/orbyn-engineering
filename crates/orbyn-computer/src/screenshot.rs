@@ -159,6 +159,43 @@ mod tests {
     }
 
     #[test]
+    fn jpeg_encoders_preserve_rgb_order_and_ignore_alpha_and_padding() {
+        let rgb = [220, 30, 10, 20, 180, 60, 40, 70, 240, 210, 160, 50];
+        let rgba = [
+            220, 30, 10, 0, 20, 180, 60, 255, 40, 70, 240, 80, 210, 160, 50, 130,
+        ];
+        let bgra = [
+            10, 30, 220, 255, 60, 180, 20, 0, 91, 92, 93, // three padding bytes
+            240, 70, 40, 11, 50, 160, 210, 42,
+        ];
+        // Encode known RGB directly so a matching channel swap in both helpers still fails.
+        let mut expected = Vec::new();
+        JpegEncoder::new_with_quality(&mut expected, DEFAULT_JPEG_QUALITY)
+            .encode(&rgb, 2, 2, ExtendedColorType::Rgb8)
+            .unwrap();
+        assert_eq!(
+            encode_rgba_jpeg(&rgba, 2, 2, DEFAULT_JPEG_QUALITY).unwrap(),
+            expected
+        );
+        assert_eq!(
+            encode_bgra_jpeg(&bgra, 2, 2, 11, DEFAULT_JPEG_QUALITY).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn bgra_requires_the_last_pixel_but_no_final_row_padding() {
+        let stride = 12;
+        let bgra = [0; 12 + 8];
+        assert!(encode_bgra_jpeg(&bgra, 2, 2, stride, DEFAULT_JPEG_QUALITY).is_ok());
+        let truncated = &bgra[..bgra.len() - 1];
+        assert!(matches!(
+            encode_bgra_jpeg(truncated, 2, 2, stride, DEFAULT_JPEG_QUALITY),
+            Err(ComputerError::ImageError(_))
+        ));
+    }
+
+    #[test]
     fn encode_bgra_jpeg_handles_strided_buffer_and_rejects_bad_stride() {
         let stride = 4 * 4 + 8;
         let bgra = vec![180u8; stride * 4];
