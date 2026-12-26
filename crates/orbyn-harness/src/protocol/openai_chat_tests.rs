@@ -321,6 +321,31 @@ fn parser_preserves_missing_usage_and_never_double_counts_reasoning() {
 }
 
 #[test]
+fn parser_does_not_combine_different_call_ids_at_one_index() {
+    let first = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"first","function":{"name":"read_","arguments":"{"}}]}}]}"#;
+    let second = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"second","function":{"name":"file","arguments":"}"}}]}}]}"#;
+    let done = "data: [DONE]";
+    assert!(matches!(
+        feed_events(&[first, second, done]),
+        Err(ProtocolError::InvalidToolCall { call_id, .. }) if call_id == "second"
+    ));
+
+    let continuation = second.replace("second", "first");
+    let (chunks, _) = feed_events(&[first, &continuation, done]).expect("same ID can continue");
+    assert_eq!(
+        chunks,
+        vec![
+            ModelChunk::ToolCall(ToolProposal {
+                call_id: "first".into(),
+                name: "read_file".into(),
+                arguments: json!({}),
+            }),
+            ModelChunk::Complete,
+        ]
+    );
+}
+
+#[test]
 fn parser_accepts_gemini_openai_compat_tool_calls_omitting_index() {
     let done = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#;
     let f1 = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_g1","type":"function","function":{"name":"delegate_task","arguments":"{\"prompt\":\"check tests\"}"}},{"id":"call_g2","type":"function","function":{"name":"task_status","arguments":"{}"}}]}}]}"#;
