@@ -143,11 +143,12 @@ def fetch_single_upstream(repo_slug: str, reviewed_commit: str, token: str | Non
         return {"status": "err", "failure": {"kind": "network_error", "data": str(exc)}}
 
     try:
+        # The branch can move after the HEAD lookup. Keep counts and paths on the recorded SHA.
         compare_data, compare_headers = github_get(
-            f"/repos/{repo_slug}/compare/{reviewed_commit}...{quoted_branch}", token
+            f"/repos/{repo_slug}/compare/{reviewed_commit}...{head_commit}", token
         )
     except urllib.error.HTTPError as exc:
-        return classify_http_error(exc, f"compare {reviewed_commit[:12]}...{default_branch}")
+        return classify_http_error(exc, f"compare {reviewed_commit[:12]}...{head_commit[:12]}")
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         return {"status": "err", "failure": {"kind": "network_error", "data": str(exc)}}
 

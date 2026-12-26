@@ -155,10 +155,12 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
   const owner = activeCaptureOwner;
 
   if (owner === "native" || (owner === null && isNativeVoiceBridgeAvailable())) {
-    activeCaptureOwner = null;
     try {
       const parsed = await invokeNativeVoiceStop(cancel);
-      if (parsed) return parsed;
+      if (parsed) {
+        activeCaptureOwner = null;
+        return parsed;
+      }
     } catch (error) {
       if (owner === "native") {
         throw error;

@@ -259,6 +259,9 @@ test.describe("Linked threads refresh failure and phone bottom sheets", () => {
 
     let broken = false;
     try {
+      // Compare the standalone header's detail read with the card's links read.
+      // At 1024px and up the embedded issue rail replaces the chip with Start a thread.
+      await page.setViewportSize({ width: 980, height: WINDOW.height });
       await page.goto(`${service.page}#/issues/linear/ENG/ENG-1`);
       await expect(page.getByRole("heading", { name: "Crash on start", exact: true })).toBeVisible({ timeout: 30_000 });
       const card = page.getByRole("group", { name: "Linked threads" });

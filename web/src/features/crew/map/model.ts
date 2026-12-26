@@ -2,7 +2,6 @@
 // Pure functions. The reads now carry a worker's tokens and branch (`FlowNode.tokens`, `FlowNode.branch`, #2962) and a lane's
 // level (`FlowLane.level`, #2962), but no word here renders them; the routes still carry no blocked state, a message's text or a
 // fact's value.
-import { validTaskId } from "../writes/api";
 import type { FlowEdge } from "../../../generated/FlowEdge";
 import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowDeliveryMode } from "../../../generated/FlowDeliveryMode";
@@ -29,15 +28,6 @@ export function stateWord(node: Pick<FlowNode, "role" | "state">): { text: strin
     case "cancelled": return { text: "Cancelled", tone: "neutral" };
     default: return { text: node.state.replaceAll("_", " "), tone: "neutral" };
   }
-}
-
-/**
- * The state word a worker row shows: "Working" for a worker that owns live work now (it replaces Running and Verifying, KC3), else the
- * task's own. An older service sends no `working`, and the task's word stands then.
- */
-export function workerState(node: Pick<FlowNode, "role" | "state" | "working">): { text: string; tone: Tone } {
-  if (node.role !== "lead" && node.working) return { text: "Working", tone: "info" };
-  return stateWord(node);
 }
 
 /** The muted line under a working worker's task: why it owns live work. Plain running has none; an unknown value is left out. */
@@ -166,12 +156,6 @@ export function laneFacts(lane: Pick<FlowLane, "tier" | "commit" | "same_engine"
   ].filter((one): one is string => one !== null);
 }
 
-/**
- * Whether a member's name can be sent as the messages filter. The service refuses a name that fails its id check, and a name it
- * scrubbed ("[redacted]", "Withheld.") is no member's id at all: those are shown, but never sent.
- */
-export const memberFilterable = (member: string): boolean => validTaskId(member) && member !== "Withheld.";
-
 /** How long a node has been going, as the design writes it ("4m 12s", "2h 14m"); null when the time cannot be read. */
 export function since(iso: string | null | undefined, now: number = Date.now()): string | null {
   if (!iso) return null;
@@ -199,9 +183,6 @@ export function elapsedWord(node: Pick<FlowNode, "state" | "created_at" | "updat
   const end = Date.parse(node.updated_at ?? "");
   return Number.isNaN(end) ? null : since(node.created_at, end);
 }
-
-/** The name a lane or a tree card calls a member: the lead is "Lead"; every other member is its own name. */
-export const memberName = (node: Pick<FlowNode, "role" | "member">): string => (node.role === "lead" ? "Lead" : node.member);
 
 // The wide tree of Crew Designs' crew-map: the lead in the first column, the workers in the second.
 // The widths, heights and gaps keep the two columns aligned with real card content.
