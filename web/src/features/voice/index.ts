@@ -14,13 +14,13 @@ export {
   type ComposerDictateButtonProps,
   type ComposerDictationBarProps,
   type ComposerStartVoiceButtonProps,
-} from "./ui/ComposerDictationControls";
+} from "./ui/composer/ComposerDictationControls";
 export {
   ComposerVoiceButton,
   ComposerVoiceTray,
   type ComposerVoiceButtonProps,
   type ComposerVoiceTrayProps,
-} from "./ui/ComposerVoiceControls";
+} from "./ui/composer/ComposerVoiceControls";
 export const FloatingVoicePill = lazy(() =>
   import("./ui/FloatingVoicePill").then((module) => ({ default: module.FloatingVoicePill })),
 );
@@ -78,4 +78,4 @@ export {
 export { readSmartPrefs, saveSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "./state/smartDictationPrefs";
 export { refineSpeech } from "./state/smartDictation";
 export { supportsVoiceFeature } from "./state/voiceCapabilities";
-export { useSmartDictation } from "./ui/useSmartDictation";
+export { useSmartDictation } from "./ui/composer/useSmartDictation";

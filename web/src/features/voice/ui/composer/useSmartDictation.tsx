@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { api } from "../../../api/client";
-import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
-import { useUi } from "../../../product/state/ui";
-import { supportsVoiceFeature } from "../state/voiceCapabilities";
-import { useVoiceStore } from "../state/voiceStore";
-import { useDictationStore } from "../state/dictationStore";
-import { insertSpeech, refineSpeech, replaceSpeech } from "../state/smartDictation";
-import { readSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "../state/smartDictationPrefs";
+import { api } from "../../../../api/client";
+import { isOrbynHarnessEngine } from "../../../../product/engines/harnessModel";
+import { useUi } from "../../../../product/state/ui";
+import { supportsVoiceFeature } from "../../state/voiceCapabilities";
+import { useVoiceStore } from "../../state/voiceStore";
+import { useDictationStore } from "../../state/dictationStore";
+import { insertSpeech, refineSpeech, replaceSpeech } from "../../state/smartDictation";
+import { readSmartPrefs, resolveSmartChat, resolveSmartModel, type SmartPrefs } from "../../state/smartDictationPrefs";
 import { SpeechReview, type ReviewPhase } from "./SpeechReview";
 
 interface Owner {

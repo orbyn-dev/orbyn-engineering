@@ -1,4 +1,4 @@
-import { mockSmartDraft } from "../voice/__tests__/smartFixture";
+import { mockSmartDraft } from "../voice/__tests__/smart/smartFixture";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ApiFailure, api } from "../../api/client";

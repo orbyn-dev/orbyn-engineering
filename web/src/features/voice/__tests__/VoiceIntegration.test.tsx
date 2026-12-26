@@ -1,4 +1,4 @@
-import { mockSmartDraft } from "./smartFixture";
+import { mockSmartDraft } from "./smart/smartFixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";

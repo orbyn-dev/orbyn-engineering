@@ -1,8 +1,8 @@
 import { vi } from "vitest";
-import { api } from "../../../api/client";
-import type { ManagedProviderProfile } from "../../../api/endpoints/harness";
-import { useVoiceStore } from "../state/voiceStore";
-import { saveSmartPrefs } from "../state/smartDictationPrefs";
+import { api } from "../../../../api/client";
+import type { ManagedProviderProfile } from "../../../../api/endpoints/harness";
+import { useVoiceStore } from "../../state/voiceStore";
+import { saveSmartPrefs } from "../../state/smartDictationPrefs";
 
 export const profile: ManagedProviderProfile = {
   profile_id: "local", name: "Editor", protocol: "open_ai_chat_completions",

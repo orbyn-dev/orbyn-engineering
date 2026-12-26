@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../../api/client";
-import type { ManagedProviderProfile } from "../../../api/endpoints/harness";
-import { insertSpeech, refineSpeech, replaceSpeech } from "../state/smartDictation";
-import { readSmartPrefs, resolveSmartChat, resolveSmartModel, saveSmartPrefs } from "../state/smartDictationPrefs";
+import { api } from "../../../../api/client";
+import type { ManagedProviderProfile } from "../../../../api/endpoints/harness";
+import { insertSpeech, refineSpeech, replaceSpeech } from "../../state/smartDictation";
+import { readSmartPrefs, resolveSmartChat, resolveSmartModel, saveSmartPrefs } from "../../state/smartDictationPrefs";
 
 const chat = { profileId: "editor", modelId: "mini", revision: 2 };
 const remote: ManagedProviderProfile = {

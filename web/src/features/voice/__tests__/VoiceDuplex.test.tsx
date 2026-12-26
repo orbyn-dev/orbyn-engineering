@@ -15,7 +15,7 @@ import { installComposerTransport } from "../../thread/composer/support/composer
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
-import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/ComposerDictationControls";
+import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/composer/ComposerDictationControls";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoicePickerContent } from "../ui/VoicePickerPopover";
 
