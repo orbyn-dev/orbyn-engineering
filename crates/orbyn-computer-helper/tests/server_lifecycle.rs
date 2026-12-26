@@ -163,3 +163,26 @@ async fn idle_timeout_resets_when_last_authenticated_client_disconnects() {
         .expect("server should shut down after full idle timeout");
     assert!(!socket.exists(), "socket file must be removed on idle exit");
 }
+
+#[test]
+fn self_check_reports_readiness_without_starting_a_session() {
+    let binary = env!("CARGO_BIN_EXE_orbyn-computer-use");
+    let output = std::process::Command::new(binary)
+        .arg("--self-check")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["protocol_version"], HELPER_PROTOCOL_VERSION);
+    assert_eq!(report["takeover"]["monitoring"], false);
+    assert_eq!(
+        report["permissions"]["platform"],
+        orbyn_computer_helper::current_platform_name()
+    );
+    assert!(report["permissions"]["all_granted"].is_boolean());
+    let mixed = std::process::Command::new(binary)
+        .args(["--self-check", "--headless"])
+        .output()
+        .unwrap();
+    assert!(!mixed.status.success());
+}
