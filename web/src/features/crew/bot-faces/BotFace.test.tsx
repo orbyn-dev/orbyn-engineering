@@ -436,6 +436,7 @@ describe("babyFounder.css animation and theme rules", () => {
     const keyframeBlocks = [...babyCssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
     const expected = [
       "bb-eye-blink",
+      "bb-idle-gaze",
       "bb-eye-glance-right",
       "bb-think-tilt",
       "bb-hop",
