@@ -60,6 +60,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/start", post(voice::voice_start))
         .route("/api/voice/stop", post(voice::voice_stop))
         .route("/api/voice/tts/stop", post(voice::voice_tts_stop))
+        .route("/api/voice/live/chief-model", get(voice::chief_model))
         .route("/api/voice/live/status", get(voice::voice_live_status))
         .route("/api/voice/live/stream", get(voice_live::voice_live_stream))
         .route("/api/voice/live/start", post(voice::voice_live_start))

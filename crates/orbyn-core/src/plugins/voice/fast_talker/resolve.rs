@@ -331,12 +331,7 @@ fn resolve_from_keys(
         })
 }
 
-/// Resolve again for every turn. The composer persists its picker change on
-/// selection, independently of sending a message.
-pub(crate) fn resolve_chief_chat_client(
-    core: &Core,
-    tid: &str,
-) -> Option<Arc<dyn FastTalkerModelClient>> {
+fn chief_chat_profile(core: &Core, tid: &str) -> Option<(ProviderProfile, String)> {
     use crate::agents::driver::harness::native_driver::{
         ORBYN_HARNESS_ENGINE_ID, resolve_chat_profile,
     };
@@ -348,11 +343,36 @@ pub(crate) fn resolve_chief_chat_client(
         return None;
     }
     let resume = core.store.engine_session(tid).ok()?;
-    let (profile, model) = resolve_chat_profile(
+    resolve_chat_profile(
         &core.harness_connections,
-        thread.model.as_deref()?,
+        &thread.project_id,
+        thread.model.as_deref(),
         resume.as_deref(),
-    )?;
+    )
+}
+
+impl Core {
+    /// Resolve exactly as a spoken turn would, without starting the microphone,
+    /// admitting a run or exposing any provider configuration.
+    pub fn voice_chief_model(&self, tid: &str) -> Option<crate::plugins::voice::ChiefChatModel> {
+        let (profile, model) = chief_chat_profile(self, tid)?;
+        let plan = AdmittedProviderPlan::from_profile(&profile, &model, 0).ok()?;
+        Some(crate::plugins::voice::ChiefChatModel {
+            thread_id: tid.into(),
+            profile_id: profile.profile_id,
+            model_id: plan.requested_model,
+            tools_available: profile.capabilities.tools_verified(profile.verification),
+        })
+    }
+}
+
+/// Resolve again for every turn. The composer persists its picker change on
+/// selection, independently of sending a message.
+pub(crate) fn resolve_chief_chat_client(
+    core: &Core,
+    tid: &str,
+) -> Option<Arc<dyn FastTalkerModelClient>> {
+    let (profile, model) = chief_chat_profile(core, tid)?;
     build_client(
         &profile,
         &model,

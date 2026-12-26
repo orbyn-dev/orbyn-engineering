@@ -39,7 +39,7 @@ pub use model_packs::{
 pub use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
 pub use turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
 pub use types::{
-    LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
+    ChiefChatModel, LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
     LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
     LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, LiveTalkerTranscriptRequest,
     LiveTalkerTtsPauseResponse, LiveTalkerTtsResumeResponse, TranscriptRouteFn, VoiceStartRequest,

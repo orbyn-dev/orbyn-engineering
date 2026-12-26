@@ -370,22 +370,36 @@ fn explicit_profile(
     Ok(None)
 }
 
-/// Conversational calls must use an explicit picker entry. Never try a different
-/// account, project default or a locally configured fallback on an unknown ID.
+/// Match the typed Chief chat's managed selection. A qualified picker entry
+/// must resolve as-is, even when another account allows the same model.
 pub(crate) fn resolve_chat_profile(
     mgr: &HarnessConnectionsManager,
-    model: &str,
+    project_id: &str,
+    model: Option<&str>,
     resume: Option<&str>,
 ) -> Option<(ProviderProfile, String)> {
     let prior = match resume {
         Some(raw) => Some(decode_session_binding(raw)?),
         None => None,
     };
-    let (_, model_id) = model.split_once(':')?;
-    if model_id.trim().is_empty() {
-        return None;
-    }
-    let (managed, selected) = explicit_profile(mgr, Some(model), prior.as_ref()).ok()??;
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    let (managed, selected) = match model.and_then(|m| m.split_once(':')) {
+        Some((profile, id)) => {
+            if profile.trim().is_empty() || id.trim().is_empty() {
+                return None;
+            }
+            explicit_profile(mgr, model, prior.as_ref()).ok()??
+        }
+        None => {
+            if !valid_scope_part(project_id) {
+                return None;
+            }
+            let scope = EffectiveScope::Project {
+                project_id: project_id.into(),
+            };
+            inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
+        }
+    };
     if !managed.is_usable()
         || !(managed.allowed_models.contains(&selected)
             || (managed.allowed_models.is_empty() && managed.model_id == selected))
@@ -406,6 +420,20 @@ fn resolve_managed_selection(
         return Ok(Some(selection));
     }
 
+    inherited_selection(
+        mgr,
+        &scope_for_run(spec, project_id),
+        thread_model,
+        prior_binding,
+    )
+}
+
+fn inherited_selection(
+    mgr: &HarnessConnectionsManager,
+    scope: &EffectiveScope,
+    thread_model: Option<&str>,
+    prior_binding: Option<&HarnessSessionBinding>,
+) -> Result<Option<(ManagedProviderProfile, String)>> {
     if let Some(b) = prior_binding {
         let profile = mgr
             .validate_session_binding(&b.profile_id, b.revision)
@@ -417,9 +445,8 @@ fn resolve_managed_selection(
         return Ok(Some((profile, selected)));
     }
 
-    let scope = scope_for_run(spec, project_id);
     let Some(eff) = mgr
-        .resolve_effective_selection(&scope)
+        .resolve_effective_selection(scope)
         .map_err(map_conn_err)?
     else {
         return Ok(None);

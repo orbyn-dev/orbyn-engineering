@@ -416,6 +416,7 @@
     ["GET","/api/vault/items","local"],
     ["GET","/api/voice/catalog","local"],
     ["GET","/api/voice/config","local"],
+    ["GET","/api/voice/live/chief-model","local"],
     ["GET","/api/voice/live/status","local"],
     ["GET","/api/voice/live/stream","local"],
     ["GET","/api/voice/models","local"],

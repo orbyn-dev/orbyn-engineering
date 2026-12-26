@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
@@ -107,6 +107,34 @@ pub(super) async fn voice_tts_stop(
         "stopped": req.muted != Some(false),
         "muted": state.core.is_voice_tts_muted(),
     })))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChiefModelQuery {
+    thread_id: String,
+}
+
+pub(super) async fn chief_model(
+    State(state): State<AppState>,
+    Query(query): Query<ChiefModelQuery>,
+) -> ApiResult<impl IntoResponse> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Use the local voice service.",
+        ));
+    }
+    let selection =
+        tokio::task::spawn_blocking(move || state.core.voice_chief_model(&query.thread_id))
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| CoreError::Invalid("Chief chat model unavailable.".into()))?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(selection),
+    ))
 }
 
 pub(super) async fn voice_live_status(
@@ -329,6 +357,20 @@ async fn voice_live_status_start_and_stop_routes_enforce_enabled_and_local_hybri
     );
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let state = AppState::new(Arc::clone(&core), access, false, None);
+
+    let missing = || {
+        Query(ChiefModelQuery {
+            thread_id: "missing".into(),
+        })
+    };
+    let mut remote = state.clone();
+    remote.remote = true;
+    let denied = chief_model(State(remote), missing()).await.into_response();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let unavailable = chief_model(State(state.clone()), missing())
+        .await
+        .into_response();
+    assert_eq!(unavailable.status(), StatusCode::BAD_REQUEST);
 
     // Status works while inactive and defaults to local_hybrid without Computer Use tools.
     let status_res = voice_live_status(State(state.clone()))
