@@ -15,7 +15,7 @@ use crate::error::{CoreError, Result};
 
 pub(super) const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 pub(super) const PROJECT_PROFILE_KEY: &str = "crew_profile";
-const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
+pub(super) const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
 const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
 const CHANNEL_TASK_TURNS_KEY: &str = "crew_channel_task_turns";
 const CHANNEL_LAST_LAUNCH_KEY: &str = "crew_channel_last_launch";

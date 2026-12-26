@@ -296,6 +296,7 @@
     ["GET","/api/projects/{id}/sem/impact","local"],
     ["GET","/api/projects/{id}/session-plans","local"],
     ["GET","/api/projects/{id}/step-watches","local"],
+    ["GET","/api/projects/{id}/thread-modes","local"],
     ["GET","/api/projects/{id}/worktrees","local"],
     ["GET","/api/projects/{id}/worktrees/{worktree}/diff","local"],
     ["GET","/api/projects/{id}/worktrees/{worktree}/file","local"],

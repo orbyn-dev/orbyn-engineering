@@ -7207,6 +7207,7 @@ every method, path and which routes need a credential.
 | `POST /api/questions/:id/answer`, `/dismiss` | `AnswerQuestion`; `409 already_decided` carries the existing request |
 | `GET /api/threads/:id/messages?limit=` | `ThreadMessage[]`: the newest up to 1,000, each whole, in order |
 | `GET /api/threads/:id/items`, `/items/:item` | `ThreadItemRecord`: raw engine items and exit codes |
+| `GET /api/projects/:id/thread-modes?ids=` | Local read of up to 64 comma-separated conversation IDs in a trusted project. Returns saved Solo or Team mode by ID, null for unset, omitting unavailable threads and conflicting live modes. The read never initializes a mode. |
 | `GET /api/threads/:id/usage` | `ThreadUsage`, last reported by the engine |
 | `GET /api/threads/:id/runs/:run/changes` | `RunChanges`: files the engine reported or the agent declared, up to 200, with status and whether each can be restored |
 | `GET /api/threads/:id/runs/:run/changes/file?path=` | `ChangedFileContent`: both ends as kept, never the folder as it is now |
