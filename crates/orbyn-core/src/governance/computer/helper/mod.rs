@@ -4,6 +4,8 @@
 pub mod client;
 #[cfg(unix)]
 pub mod driver;
+#[cfg(target_os = "macos")]
+mod installation;
 pub mod launcher;
 
 #[cfg(all(test, unix))]

@@ -191,6 +191,13 @@ pub fn discover_bundled_helper_app_from(
 }
 
 pub fn resolve_stage_dir_from(env_stage: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return Some(
+            env_stage
+                .unwrap_or(Path::new("/Applications"))
+                .to_path_buf(),
+        );
+    }
     env_stage
         .map(Path::to_path_buf)
         .or_else(|| Some(home?.join("Library/Application Support/Orbyn Engineering/Computer Use")))
@@ -232,12 +239,15 @@ impl StageLockGuard {
     fn acquire(stage_dir: &Path) -> io::Result<Self> {
         use std::os::fd::AsRawFd;
 
+        use std::os::unix::fs::OpenOptionsExt;
         let lock_path = stage_dir.join(".stage.lock");
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
             .open(lock_path)?;
         loop {
             // SAFETY: `file.as_raw_fd()` is an open file descriptor owned by `file`.
@@ -255,58 +265,17 @@ impl StageLockGuard {
 
 /// Stages `source_app` into `<stage_dir>/Orbyn Computer Use.app` only when its content hash changed.
 pub fn stage_helper_app(source_app: &Path, stage_dir: &Path) -> io::Result<StageResult> {
-    create_dir_rwx(stage_dir)?;
-    #[cfg(unix)]
-    let _lock = StageLockGuard::acquire(stage_dir)?;
-
-    let sha256 = compute_helper_bundle_sha256(source_app)?;
-    let staged_app = stage_dir.join(HELPER_APP_NAME);
-    let stamp = stage_dir.join(HELPER_SHA256_STAMP);
-    if bundle_intact(&staged_app) && fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == sha256) {
-        return Ok(StageResult {
-            staged_app,
-            sha256,
-            copied: false,
-        });
+    #[cfg(target_os = "macos")]
+    if stage_dir == Path::new("/Applications") {
+        let home = env_path("HOME").ok_or_else(|| io::Error::other("Missing helper state home"))?;
+        let state = home.join("Library/Application Support/Orbyn Engineering/Computer Use/Install");
+        return stage_into(source_app, stage_dir, &state, super::installation::verify);
     }
-    if matches!(
-        (fs::canonicalize(source_app), fs::canonicalize(&staged_app)),
-        (Ok(a), Ok(b)) if a == b
-    ) {
-        write_stamp(&stamp, &sha256)?;
-        return Ok(StageResult {
-            staged_app,
-            sha256,
-            copied: false,
-        });
-    }
-    let nonce = random_hex(8)?;
-    let temp = stage_dir.join(format!(".{HELPER_APP_NAME}.staging.{nonce}"));
-    let _ = fs::remove_dir_all(&temp);
-    if let Err(err) = copy_dir_recursive(source_app, &temp) {
-        let _ = fs::remove_dir_all(&temp);
-        return Err(err);
-    }
-    if staged_app.exists() {
-        let old = stage_dir.join(format!(".{HELPER_APP_NAME}.old.{nonce}"));
-        fs::rename(&staged_app, &old)?;
-        if let Err(err) = fs::rename(&temp, &staged_app) {
-            let _ = fs::rename(&old, &staged_app);
-            let _ = fs::remove_dir_all(&temp);
-            return Err(err);
-        }
-        let _ = fs::remove_dir_all(&old);
-    } else if let Err(err) = fs::rename(&temp, &staged_app) {
-        let _ = fs::remove_dir_all(&temp);
-        return Err(err);
-    }
-    write_stamp(&stamp, &sha256)?;
-    Ok(StageResult {
-        staged_app,
-        sha256,
-        copied: true,
-    })
+    stage_into(source_app, stage_dir, stage_dir, |_| Ok(()))
 }
+
+mod staging;
+pub(super) use staging::stage_into;
 
 #[cfg(unix)]
 pub fn create_runtime_session() -> io::Result<RuntimeSessionGuard> {
@@ -527,8 +496,9 @@ fn random_hex(n: usize) -> io::Result<String> {
 }
 fn write_stamp(stamp: &Path, sha256: &str) -> io::Result<()> {
     let tmp = stamp.with_extension(format!("sha256.{}.tmp", random_hex(6)?));
-    if let Err(err) = fs::write(&tmp, format!("{sha256}\n")).and_then(|()| fs::rename(&tmp, stamp))
-    {
+    use std::io::Write;
+    let mut receipt = fs::File::create_new(&tmp)?;
+    if let Err(err) = writeln!(receipt, "{sha256}").and_then(|()| fs::rename(&tmp, stamp)) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
@@ -566,18 +536,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
             dst.join(entry.file_name()),
             entry.file_type()?,
         );
-        if ft.is_symlink() {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(fs::read_link(&from)?, &to)?;
-            #[cfg(not(unix))]
-            fs::copy(&from, &to)?;
-        } else if ft.is_dir() {
+        if ft.is_dir() {
             copy_dir_recursive(&from, &to)?;
-        } else {
+        } else if ft.is_file() {
             fs::copy(&from, &to)?;
             if let Ok(m) = fs::metadata(&from) {
                 let _ = fs::set_permissions(&to, m.permissions());
             }
+        } else {
+            return Err(io::Error::other("Unsupported helper bundle entry"));
         }
     }
     let _ = fs::set_permissions(dst, meta.permissions());
