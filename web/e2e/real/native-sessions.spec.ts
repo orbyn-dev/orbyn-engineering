@@ -1,10 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { startProject, type Service } from "./service";
+import { join } from "node:path";
+import { FAKE_ENGINE as executable, startProject, type Service } from "./service";
 
-const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd")), "orbyn-fake-engine");
 const history = (kind: string, text: string) => ({ sessionUpdate: kind, content: { type: "text", text } });
 const row = (sessionId: string, cwd: string, title: string) => ({ sessionId, cwd, title, history: [history("user_message_chunk", "saved question"), history("agent_message_chunk", "saved answer")] });
 const stored = (native: string) => readFileSync(join(native, "sessions.json"), "utf8");

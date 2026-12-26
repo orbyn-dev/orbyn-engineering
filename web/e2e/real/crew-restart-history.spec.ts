@@ -21,6 +21,7 @@ import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine"
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import { cancelOneWorker, cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
+import { serviceBinaries } from "./service/binaries";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
@@ -38,8 +39,7 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
  */
 
 const WEB = resolve(import.meta.dirname, "../..");
-const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
-const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
+const { bin: BIN, fake: FAKE_ENGINE } = serviceBinaries(WEB, process.env.ORBYN_BIN);
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const OUTCOME = "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
