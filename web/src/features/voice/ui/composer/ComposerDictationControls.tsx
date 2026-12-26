@@ -1,5 +1,5 @@
 import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type JSX, type PointerEvent as ReactPointerEvent } from "react";
 import type { KeybindingRule } from "../../../../api/types";
 import { isMacClient } from "../../../../lib/platform";
 import { commandShortcutLabel } from "../../../../product/shell/shortcutLabels";
@@ -57,6 +57,15 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   disabledRef.current = effectiveDisabled;
 
   const btnRef = useRef<HTMLButtonElement>(null);
+  const keyboardStart = useRef(false);
+  useLayoutEffect(() => {
+    if (!keyboardStart.current) return;
+    keyboardStart.current = false;
+    const button = btnRef.current;
+    if (active && button && document.activeElement === button) {
+      button.form?.querySelector<HTMLButtonElement>(".dictate-inline-actions button:not(:disabled)")?.focus();
+    }
+  }, [active, threadId]);
   const pDownAt = useRef<number | null>(null);
   const pStopOnUp = useRef(false);
   const pTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -178,11 +187,14 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
     pTimer.current = setTimeout(() => { pTimer.current = null; if (pDownAt.current !== null) promoteToHold(); }, DICTATION_HOLD_MS);
   };
 
-  const handleClick = () => {
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (skipClick.current) { skipClick.current = false; return; }
     if (effectiveDisabled) return;
     if (active || hasSalvageable) stopDictation(onInsertRef.current);
-    else startDictation(threadId, "toggle");
+    else {
+      keyboardStart.current = event.detail === 0;
+      startDictation(threadId, "toggle");
+    }
   };
 
   return (
@@ -324,7 +336,13 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
           className="dictate-inline-action"
           aria-label="Cancel dictation"
           title="Cancel dictation"
-          onClick={cancelDictation}
+          onClick={event => {
+            const button = event.currentTarget;
+            if (event.detail === 0 && document.activeElement === button) {
+              button.form?.querySelector<HTMLButtonElement>(".dictate-mic-btn")?.focus();
+            }
+            cancelDictation();
+          }}
         >
           <X size={13} aria-hidden />
         </button>
@@ -345,11 +363,27 @@ export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCa
   const startCall = useLiveVoiceCallStore((s) => s.startCall);
   const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
   const startingRef = useRef(false);
+  const keyboardStart = useRef<HTMLButtonElement | null>(null);
+  const connecting = useLiveVoiceCallStore(s => s.status === "connecting");
+  useLayoutEffect(() => {
+    const button = keyboardStart.current;
+    if (!button || connecting) return;
+    keyboardStart.current = null;
+    if (callActive && document.activeElement === button) {
+      const panel = button.form?.querySelector(".lvo-overlay");
+      const retry = panel?.querySelector<HTMLButtonElement>("[data-voice-retry]");
+      (retry ?? panel?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
+    }
+  }, [callActive, connecting, threadId]);
   const label = callActive ? "End voice chat" : "Start voice chat";
 
-  const handleClick = () => {
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (callActive) { void stopCall(); return; }
-    if (!onStartCall) { void startCall(threadId ? { threadId } : undefined); return; }
+    if (!onStartCall) {
+      keyboardStart.current = event.detail === 0 ? event.currentTarget : null;
+      void startCall(threadId ? { threadId } : undefined);
+      return;
+    }
     if (startingRef.current) return;
     startingRef.current = true;
     let result: void | Promise<void>;

@@ -174,6 +174,28 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     }
   });
 
+  it("moves keyboard focus to dictation actions and returns it on Cancel", async () => {
+    const user = userEvent.setup();
+    installFakeSpeechRec();
+    const onInsert = vi.fn();
+    render(<form>
+      <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={onInsert} />
+      <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={onInsert} />
+    </form>);
+    const mic = screen.getByTestId("composer-dictate-btn");
+    mic.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Pause dictation" })).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel dictation" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mic).toHaveFocus();
+    expect(onInsert).not.toHaveBeenCalled();
+    await user.click(mic);
+    expect(mic).toHaveFocus();
+  });
+
   it("shows live transcript with Pause, Done, and Cancel, gates browser vadActive, and pauses/resumes without losing text", async () => {
     const user = userEvent.setup();
     const recs = installFakeSpeechRec();
