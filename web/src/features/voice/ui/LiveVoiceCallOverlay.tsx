@@ -144,6 +144,7 @@ function LiveVoiceCallOverlayBody({
   const status = useLiveVoiceCallStore((s) => s.status);
   const activeThreadId = useLiveVoiceCallStore((s) => s.threadId);
   const chiefChat = useLiveVoiceCallStore(s => s.chiefChat);
+  const chiefTools = useLiveVoiceCallStore(s => s.chiefTools);
   const chiefModel = useLiveVoiceCallStore(s => s.chiefModel);
   const provider = useLiveVoiceCallStore((s) => s.provider);
   const micMuted = useLiveVoiceCallStore((s) => s.micMuted);
@@ -276,7 +277,7 @@ function LiveVoiceCallOverlayBody({
             </span>
           </div>
           {chiefChat && <div className="lvo-title-row">
-            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat</span>}
+            {chiefModel && <span className="lvo-caption">Using {chiefModel} from this chat{!chiefTools && " · Conversation only"}</span>}
             <button type="button" className="lvo-btn" onClick={() => {
               runHandlers("modelPicker.toggle");
             }}>Change model in chat</button>

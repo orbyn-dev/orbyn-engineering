@@ -12,7 +12,7 @@ async function listChiefChats(projectId: string, signal: AbortSignal) {
   if (!projects.some(p => p.id === projectId && p.trusted) || profile.state !== "ready") return [];
   const candidates = (await api.threads(projectId, signal)).filter(t =>
     t.project_id === projectId && !t.project_removed && !t.scratch && !t.lifecycle?.archived_at &&
-    (!t.lifecycle?.relation || t.lifecycle.relation === "fork") && isOrbynHarnessEngine(t.engine) && t.model);
+    (!t.lifecycle?.relation || t.lifecycle.relation === "fork") && isOrbynHarnessEngine(t.engine));
   const choices = [];
   for (let index = 0; index < candidates.length; index += 64) {
     if (signal.aborted) return [];

@@ -294,7 +294,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     let explicitProvider: LiveTalkerProvider | undefined = chiefChat ? "local_hybrid" : opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
-    set({ announcing: false, partialSpeech: false, handoff: null, chiefChat, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
+    set({ announcing: false, partialSpeech: false, handoff: null, chiefChat, changingModel: false, missingChief: false, chiefTools: false, chiefModel: null, resumeChief: false, active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
@@ -323,9 +323,9 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       }
       if (seq !== callSeq) return false;
       if (chiefChat) {
-        const chiefModel = await readChiefBinding(config, threadId);
+        const binding = await readChiefBinding(config, threadId);
         if (seq !== callSeq) return false;
-        set({ chiefModel });
+        set(binding);
       }
       pendingStart = new Promise<void>((resolve) => { endStart = resolve; });
       const res = await api.voiceLiveStart({ expected_routing_mode: route, ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
@@ -404,10 +404,17 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       if (seq === callSeq) await get().pauseChief();
       throw failure;
     }
-    return async model => {
+    return async saved => {
       if (seq !== callSeq) return;
-      if (!model) return get().pauseChief();
-      set({ chiefModel: model, changingModel: false });
+      if (!saved) return get().pauseChief();
+      try {
+        const binding = await readChiefBinding(await api.voiceConfig(), threadId);
+        if (seq !== callSeq) return;
+        set({ ...binding, changingModel: false });
+      } catch {
+        if (seq === callSeq) await get().pauseChief();
+        return;
+      }
       if (restore && get().micMuted && !await get().toggleMute() && seq === callSeq) await get().pauseChief();
     };
   },
@@ -423,7 +430,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
     const owner = get().chiefChat ? get().sessionId : null;
     const stopService = !get().chiefChat && !detachedChief;
     if (owner) detachedChief = true;
-    set({ chiefChat: false, changingModel: false, missingChief: false, chiefModel: null, resumeChief: false });
+    set({ chiefChat: false, changingModel: false, missingChief: false, chiefTools: false, chiefModel: null, resumeChief: false });
     callSeq += 1;
     liveStatusSeq += 1;
     muteSeq += 1;

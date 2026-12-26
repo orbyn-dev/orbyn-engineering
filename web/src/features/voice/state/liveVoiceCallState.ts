@@ -23,10 +23,11 @@ export interface LiveVoiceCallState extends VoicePickerState {
   chiefChat: boolean;
   missingChief: boolean;
   chiefModel: string | null;
+  chiefTools: boolean;
   resumeChief: boolean;
   pauseChief(): Promise<void>;
   changingModel: boolean;
-  holdChiefInput(threadId: string): Promise<(model: string | null) => Promise<void>>;
+  holdChiefInput(threadId: string): Promise<(saved: boolean) => Promise<void>>;
   active: boolean;
   status: LiveCallStatus;
   sessionId: string | null;
@@ -61,7 +62,7 @@ export interface LiveVoiceCallState extends VoicePickerState {
 }
 
 export const baseState = (stored: StoredLiveVoicePrefs) => ({
-  announcing: false, partialSpeech: false, handoff: null, chiefChat: false, changingModel: false, missingChief: false, chiefModel: null as string | null, resumeChief: false,
+  announcing: false, partialSpeech: false, handoff: null, chiefChat: false, changingModel: false, missingChief: false, chiefTools: false, chiefModel: null as string | null, resumeChief: false,
   active: false, status: "idle" as LiveCallStatus, sessionId: null as string | null, threadId: null as string | null,
   provider: "local_hybrid" as LiveTalkerProvider, providerExplicit: false, keyConfigured: false,
   liveStatusLoaded: false, liveStatusError: null as string | null, micMuted: false, startedAt: null as number | null,

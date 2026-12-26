@@ -458,6 +458,10 @@ export const voiceEndpoints = {
   voiceStopTts: (body?: { muted?: boolean }) =>
     request<{ stopped: boolean; muted?: boolean }>("POST", "/api/voice/tts/stop", body ?? {}),
 
+  /** Resolve the managed model before opening the microphone. */
+  voiceChiefModel: (threadId: string) =>
+    request<unknown>("GET", "/api/voice/live/chief-model?thread_id=" + encodeURIComponent(threadId)),
+
   /** Reads full-duplex Live Talker status (never returns API keys). */
   voiceLiveStatus: (signal?: AbortSignal) =>
     request<LiveTalkerStatus>("GET", "/api/voice/live/status", undefined, signal),

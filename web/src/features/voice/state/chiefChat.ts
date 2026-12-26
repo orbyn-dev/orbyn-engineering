@@ -1,5 +1,5 @@
 import { api } from "../../../api/client";
-import { readJson, writeJson } from "../../../lib/storage";
+import { isRecord, readJson, writeJson } from "../../../lib/storage";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 
 const key = "orbyn.voice.requireChiefChat";
@@ -39,9 +39,17 @@ export async function readChiefBinding(config: Awaited<ReturnType<typeof api.voi
   if (thread.id !== threadId) throw new Error("The voice service returned a different chat.");
   const modes = await api.projectThreadModes(thread.project_id, [threadId]);
   if (modes[threadId] !== "team") throw new MissingChiefChat("Choose a Chief of Staff chat.");
-  if (!isOrbynHarnessEngine(thread.engine) || !thread.model) {
+  if (!isOrbynHarnessEngine(thread.engine)) {
     throw new Error("Choose a supported model in a Chief of Staff chat.");
   }
   if (modelWrites.has(threadId)) throw new Error("Save the model in chat before resuming the call.");
-  return thread.model;
+  const resolved = await api.voiceChiefModel(threadId).catch(() => null);
+  if (!isRecord(resolved) || resolved.thread_id !== threadId ||
+    typeof resolved.profile_id !== "string" || !resolved.profile_id.trim() ||
+    typeof resolved.model_id !== "string" || !resolved.model_id.trim() ||
+    typeof resolved.tools_available !== "boolean") {
+    throw new Error("Can’t verify the Chief chat model. You can still dictate a draft.");
+  }
+  if (modelWrites.has(threadId)) throw new Error("Save the model in chat before resuming the call.");
+  return { chiefModel: resolved.profile_id + ":" + resolved.model_id, chiefTools: resolved.tools_available };
 }
