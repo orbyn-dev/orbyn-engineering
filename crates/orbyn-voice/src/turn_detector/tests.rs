@@ -87,6 +87,38 @@ fn heuristic_semantic_eot_25_plus_utterance_matrix() {
 }
 
 #[test]
+fn unfinished_request_waits_for_its_object_without_slowing_complete_commands() {
+    use LiveTurnEagerness::{Auto, High, Low, Medium};
+    for e in [Auto, High, Medium, Low] {
+        for text in [
+            "Can you find",
+            "Could you please locate?",
+            "Would you compare.",
+            "Will you identify",
+        ] {
+            let decision = ev(text, 1_344, e, -0.5);
+            assert!(
+                matches!(decision, TurnDecision::Unfinished { .. }),
+                "{text}"
+            );
+            assert_eq!(
+                ev(text, u64::from(decision.wait_ms()), e, -0.5),
+                TurnDecision::Finished
+            );
+        }
+    }
+    for text in [
+        "Can you find performance issues",
+        "What did you find?",
+        "Can you stop?",
+        "Stop",
+        "Run tests",
+    ] {
+        assert_eq!(ev(text, 640, Auto, 0.0), TurnDecision::Finished, "{text}");
+    }
+}
+
+#[test]
 fn adaptive_barge_in_and_backchannel_matrix() {
     use BargeInAction::*;
     for n in "uh-huh|Uh huh.|mm-hmm|MM HMM!|mhm|yeah|Yep!|yup|okay|OK.|right|sure|got it|Got it!|cool|nice|aha|hmm|uh|yeah yeah".split('|') {
@@ -284,6 +316,12 @@ fn whisper_mel_ring_buffer_and_hybrid_detector_suite() {
         ),
         (fin, 1)
     );
+
+    assert!(matches!(
+        ev(&high, "Can you find", 1_344, true),
+        TurnDecision::Unfinished { .. }
+    ));
+    assert_eq!(ev(&high, "Can you find performance issues", 640, true), fin);
 
     let (low, mid, fail) = (
         det(Ok(0.12), z()),
