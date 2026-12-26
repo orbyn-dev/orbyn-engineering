@@ -494,31 +494,32 @@ async fn launch_stages_masked_text_and_passes_images_natively_only_to_an_image_e
     );
     // The original upload still has its bytes; the worker reads a masked copy under its own dir.
     let original = w.core.store.attachment(&notes.id).unwrap().1;
-    assert!(
-        std::fs::read_to_string(&original)
-            .unwrap()
-            .contains(&secret)
-    );
+    let original_text = std::fs::read_to_string(&original).unwrap();
+    assert!(original_text.contains(&secret));
     let worker_dir = w
         .core
         .config
         .data_dir
-        .join("crew/worker-attachments")
+        .join("crew")
+        .join("worker-attachments")
         .join(sent.message.task_id.clone().unwrap_or_default());
-    let copy_name = std::fs::read_dir(&worker_dir)
+    let copy_path = std::fs::read_dir(&worker_dir)
         .unwrap()
         .filter_map(Result::ok)
         .find(|entry| entry.file_name().to_string_lossy().ends_with("notes.txt"))
         .expect("a masked text copy in the worker dir")
-        .file_name();
-    let copy = std::fs::read_to_string(worker_dir.join(copy_name)).unwrap();
+        .path();
+    let copy = std::fs::read_to_string(&copy_path).unwrap();
     assert!(!copy.contains(&secret));
     assert!(copy.contains("[hidden:"));
     // Binary and image paths are preserved originals; only the image is handed to the run natively.
     let binary_path = w.core.store.attachment(&binary.id).unwrap().1;
     let image_path = w.core.store.attachment(&image.id).unwrap().1;
-    assert!(prompt.contains(&binary_path));
-    assert!(prompt.contains(&image_path));
+    // Prompt fields are JSON strings, including escaped Windows path separators.
+    assert!(prompt.contains(&serde_json::to_string(&copy_path).unwrap()));
+    assert!(!prompt.contains(&serde_json::to_string(&original).unwrap()));
+    assert!(prompt.contains(&serde_json::to_string(&binary_path).unwrap()));
+    assert!(prompt.contains(&serde_json::to_string(&image_path).unwrap()));
     let native = w
         .attachments
         .lock()
