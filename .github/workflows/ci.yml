@@ -697,7 +697,7 @@ jobs:
           # An empty list would run the whole suite.
           [ -n "$files" ] || { echo "no spec files for this shard"; exit 1; }
           mapfile -t filters <<< "$files"
-          npm run test:e2e -- --reporter=./scripts/e2e-progress.mjs "${filters[@]}"
+          npm run test:e2e -- --reporter=./scripts/e2e/e2e-progress.mjs "${filters[@]}"
           test -s "$ORBYN_E2E_TIMING.json"
         working-directory: web
       # Per-spec durations, the input for refreshing web/e2e/shard-durations.json.

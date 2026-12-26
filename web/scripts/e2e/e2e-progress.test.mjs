@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import ProgressReporter from "./e2e-progress.mjs";
 
-const web = resolve(import.meta.dirname, "..");
+const web = resolve(import.meta.dirname, "../..");
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "orbyn-shard-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
