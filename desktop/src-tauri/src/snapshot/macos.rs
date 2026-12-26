@@ -19,7 +19,7 @@ use screencapturekit::screenshot_manager::{CGImage, CGImageExt, SCScreenshotMana
 use screencapturekit::shareable_content::SCShareableContentInfo;
 use tauri::AppHandle;
 
-use super::flow::{Captured, Capturer, Failure};
+use super::flow::{Captured, Capturer, Failure, RegionFailure};
 use super::overlay::{
     self, Rect, SelectionOutcome, backing_pixel_dimensions, crop_rgba, diagnose_capture_error,
     region_to_backing_pixel_rect, select_display_for_region,
@@ -210,6 +210,7 @@ impl MacCapturer {
         }
         match outcome {
             SelectionOutcome::Excluded { app_name } => Err(Failure::Excluded { app_name }),
+            SelectionOutcome::UnverifiedRegion => Err(Failure::Region(RegionFailure::Unverified)),
             SelectionOutcome::Cancelled => Err(Failure::Cancelled),
             SelectionOutcome::Window(window) => {
                 self.capture_selected_window(window, own_pid, is_excluded)

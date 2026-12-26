@@ -1,6 +1,9 @@
 //! Selection checks shared by the picker and capture-time validation.
 use super::{MIN_WINDOW_ALPHA, MIN_WINDOW_DIM_PT, Point, Rect, WindowCandidate};
 
+#[cfg(test)]
+use super::SelectionOutcome;
+
 impl WindowCandidate {
     pub fn matches_live(&self, id: u32, pid: i32, bundle: &str, bounds: Rect) -> bool {
         self.window_id == id
@@ -10,6 +13,26 @@ impl WindowCandidate {
             && bounds.is_valid()
             && self.bounds == bounds
     }
+}
+
+#[cfg(test)]
+pub fn protected_overlap(
+    region: Rect,
+    windows: &[WindowCandidate],
+    own: i32,
+    excluded: &[String],
+) -> Option<SelectionOutcome> {
+    windows
+        .iter()
+        .find(|w| {
+            w.owner_pid != own
+                && w.alpha != 0.
+                && w.bounds.intersection_area(region) > 0.
+                && orbyn_contracts::is_protected_app(&w.app_id, &w.app_name, excluded)
+        })
+        .map(|w| SelectionOutcome::Excluded {
+            app_name: w.app_name.clone(),
+        })
 }
 
 /// The first visible surface owns the hit, even when it cannot be captured.
