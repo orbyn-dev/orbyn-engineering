@@ -137,3 +137,148 @@ describe("Desktop Live Voice Capture Bridge & Store Wiring (#4660)", () => {
     expect(invokeSpy).toHaveBeenCalledWith("voice_live_capture_stop", undefined);
   });
 });
+
+describe("Live voice redial ownership", () => {
+  const call = useLiveVoiceCallStore.getState;
+  beforeEach(() => {
+    call().reset();
+    useVoiceStore.getState().reset();
+    useVoiceStore.setState({ voiceEngine: "os_native", turnEndSilenceMs: 550 });
+    vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "A" });
+  });
+  afterEach(() => { call().reset(); setBridge(); vi.restoreAllMocks(); });
+
+  it.each(["original", "other"])("waits for delayed service execution before replacing a call on the %s thread", async (threadId) => {
+    let active: string | null = null;
+    let execute!: () => void;
+    vi.mocked(api.voiceLiveStop).mockImplementation(async () => {
+      const previous = active;
+      active = null;
+      return { stopped: !!previous, session_id: previous };
+    });
+    const start = vi.spyOn(api, "voiceLiveStart")
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        execute = () => { active = "A"; resolve(liveStatus({ session_id: active })); };
+      }))
+      .mockImplementationOnce(async () => {
+        active = "B";
+        return liveStatus({ session_id: active, thread_id: threadId });
+      });
+    const first = call().startCall({ threadId: "original" });
+    await call().stopCall();
+    expect(call().active).toBe(false);
+    const second = call().startCall({ threadId });
+    expect(start).toHaveBeenCalledTimes(1);
+    execute();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(active).toBe("B");
+    expect(call()).toMatchObject({ active: true, sessionId: "B", threadId, status: "listening" });
+    vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]?.[0].onEvent?.({ type: "user_transcript", text: "Still here", is_final: true });
+    expect(call().userCaption).toBe("Still here");
+  });
+
+  it.each(["success", "failure"])("settles a delayed desktop start (%s) before replacing capture", async (outcome) => {
+    let capture: string | null = null;
+    let finish!: () => void;
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => { started = resolve; });
+    const invoke = vi.fn<InvokeFn>((cmd, args) => {
+      if (cmd === "voice_live_capture_stop") capture = null;
+      if (cmd !== "voice_live_capture_start") return true;
+      const session = (args?.options as { session_id: string }).session_id;
+      if (session === "B") { capture = session; return true; }
+      return new Promise<void>((resolve, reject) => {
+        finish = () => {
+          if (outcome === "success") { capture = session; resolve(); }
+          else reject(new Error("Old mic failed"));
+        };
+        started();
+      });
+    });
+    setBridge(invoke);
+    const start = vi.spyOn(api, "voiceLiveStart")
+      .mockResolvedValueOnce(liveStatus({ session_id: "A" }))
+      .mockResolvedValueOnce(liveStatus({ session_id: "B" }));
+    const first = call().startCall();
+    await starting;
+    await call().stopCall();
+    const second = call().startCall();
+    await Promise.resolve();
+    expect(start).toHaveBeenCalledTimes(1);
+    finish();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(capture).toBe("B");
+    expect(call()).toMatchObject({ active: true, sessionId: "B", status: "listening" });
+  });
+
+  it("releases a late start even when the next attempt fails", async () => {
+    let reply!: (status: LiveTalkerStatus) => void;
+    vi.spyOn(api, "voiceLiveStart")
+      .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))
+      .mockRejectedValueOnce(new Error("Replacement unavailable"));
+    const first = call().startCall();
+    await call().stopCall();
+    const second = call().startCall();
+    reply(liveStatus({ session_id: "A" }));
+    expect(await first).toBe(false);
+    expect(await second).toBe(false);
+    expect(api.voiceLiveStop).toHaveBeenCalledTimes(2);
+    expect(call()).toMatchObject({ status: "error", sessionId: null, error: "Replacement unavailable" });
+  });
+
+  it("bounds a stalled redial, then permits a fresh attempt when the old effect settles", async () => {
+    vi.useFakeTimers();
+    try {
+      let reply!: (status: LiveTalkerStatus) => void;
+      const start = vi.spyOn(api, "voiceLiveStart")
+        .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))
+        .mockResolvedValue(liveStatus({ session_id: "C" }));
+      const first = call().startCall();
+      await call().stopCall();
+      const second = call().startCall();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await second).toBe(false);
+      expect(call().status).toBe("error");
+      expect(start).toHaveBeenCalledTimes(1);
+      reply(liveStatus({ session_id: "A" }));
+      expect(await first).toBe(false);
+      expect(await call().startCall()).toBe(true);
+      expect(call().sessionId).toBe("C");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("waits for an outstanding global stop before starting a replacement", async () => {
+    let release!: () => void;
+    vi.mocked(api.voiceLiveStop).mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve({ stopped: true, session_id: "A" });
+    }));
+    vi.spyOn(api, "voiceLiveStart").mockResolvedValue(liveStatus({ session_id: "B" }));
+    const stopping = call().stopCall();
+    const second = call().startCall();
+    expect(api.voiceLiveStart).not.toHaveBeenCalled();
+    release();
+    await stopping;
+    expect(await second).toBe(true);
+    expect(call().sessionId).toBe("B");
+  });
+
+  it("does not let delayed status or old stream events revive a previous session", async () => {
+    let reply!: (status: LiveTalkerStatus) => void;
+    vi.spyOn(api, "voiceLiveStatus").mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+    vi.spyOn(api, "voiceLiveStart")
+      .mockResolvedValueOnce(liveStatus({ session_id: "A" }))
+      .mockResolvedValueOnce(liveStatus({ session_id: "B" }));
+    await call().startCall();
+    const refresh = call().refreshLiveStatus();
+    const old = vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]?.[0];
+    await call().stopCall();
+    await call().startCall();
+    old?.onEvent?.({ type: "closed" });
+    reply(liveStatus({ session_id: "A" }));
+    await refresh;
+    expect(call()).toMatchObject({ active: true, sessionId: "B", status: "listening" });
+  });
+});
