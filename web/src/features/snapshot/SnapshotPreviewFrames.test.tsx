@@ -40,12 +40,12 @@ const TEST_BLOCKED = "Available once Screen Recording is allowed.";
 describe("the on settings frame", () => {
   it.each(["snapshot-settings", "snapshot-settings-narrow"])("%s draws every settings row with both permissions granted", async (frame) => {
     draw(frame);
-    expect(await screen.findByRole("switch", { name: "Snap Shot" })).toBeChecked();
+    expect(await screen.findByRole("switch", { name: "Point and Chat" })).toBeChecked();
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     await expectPage(
       "Settings",
       "Desktop app · applies to this computer",
-      "Select any window or region on screen and attach it directly to your chat.",
+      "Click a window or drag around an area. Your selection goes into a draft.",
       "Press it in any app to capture. At least one modifier key.",
       "Also read the window's text and attach it.",
       "Flash the screen once when a window is captured.",
@@ -56,7 +56,7 @@ describe("the on settings frame", () => {
     expect(count("Granted by macOS")).toBe(2);
     expect(screen.getAllByText("Granted")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Open System Settings" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Set up Snap Shot…" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Set up Point and Chat…" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit list…" })).toBeVisible();
   });
 });
@@ -64,7 +64,7 @@ describe("the on settings frame", () => {
 describe("the off settings frame", () => {
   it.each(["snapshot-settings-off", "snapshot-settings-off-narrow"])("%s draws the off text and both permission rows as not granted", async (frame) => {
     draw(frame);
-    expect(await screen.findByRole("switch", { name: "Snap Shot" })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: "Point and Chat" })).not.toBeChecked();
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     await expectPage(
       "Settings",
@@ -75,7 +75,7 @@ describe("the off settings frame", () => {
     expect(screen.getAllByText("Not granted")).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(2);
     expect(screen.queryByText("Shortcut")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set up Snap Shot…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set up Point and Chat…" })).toBeNull();
   });
 });
 
@@ -87,7 +87,7 @@ describe("the excluded settings frame", () => {
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     await user.click(screen.getByRole("button", { name: "Edit list…" }));
     const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
-    expect(within(dialog).getByText("Snap Shot skips these apps. It says so and keeps nothing.")).toBeVisible();
+    expect(within(dialog).getByText("Point and Chat skips these apps. It says so and keeps nothing.")).toBeVisible();
     expect(within(dialog).getByText("Added by you")).toBeVisible();
     expect(within(dialog).getByText("com.example.vault")).toBeVisible();
     expect(within(dialog).getByText("com.example.notes-secure")).toBeVisible();
@@ -99,12 +99,12 @@ describe("the excluded settings frame", () => {
 describe("the three macOS setup frames", () => {
   it("snapshot-setup-mac draws Screen Recording granted with Accessibility not granted in the state and no restart note", async () => {
     draw("snapshot-setup-mac");
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).getByText("Granted by macOS")).toBeVisible();
     expect(within(dialog).getByText("⌥ Space is registered.")).toBeVisible();
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Allow Screen Recording" })).toBeNull();
-    expect(within(dialog).getByRole("button", { name: "Test capture" })).toBeEnabled();
+    expect(within(dialog).queryByRole("button", { name: "Open System Settings" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Test selection" })).toBeEnabled();
     // The dialog has no Accessibility row (the setup flag is off), so the state is the only place the frame differs from setup-granted.
     const state = (await mock.invoke("snapshot_state")) as { permissions: { screen_recording: boolean; accessibility: boolean }; needs_setup: string | null };
     expect(state.permissions).toEqual({ screen_recording: true, accessibility: false });
@@ -114,48 +114,49 @@ describe("the three macOS setup frames", () => {
 
   it("snapshot-setup-granted draws every permission granted", async () => {
     draw("snapshot-setup-granted");
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).getByText("Granted by macOS")).toBeVisible();
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
     const state = (await mock.invoke("snapshot_state")) as { permissions: { screen_recording: boolean; accessibility: boolean } };
     expect(state.permissions).toEqual({ screen_recording: true, accessibility: true });
   });
 
-  it.each(["snapshot-setup-denied", "snapshot-setup-narrow"])("%s draws Screen Recording not granted with the blocked test and the restart note", async (frame) => {
+  it.each(["snapshot-setup-denied", "snapshot-setup-narrow"])("%s draws Screen Recording not granted with the blocked test without a premature restart note", async (frame) => {
     draw(frame);
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
-    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
+    expect(within(dialog).getByText("Required to capture a window or area.")).toBeVisible();
     expect(within(dialog).getByText("Not granted")).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Allow Screen Recording" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Open System Settings" })).toBeVisible();
     expect(within(dialog).getByText(TEST_BLOCKED)).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Test capture" })).toBeDisabled();
-    expect(within(dialog).getByText(RESTART_NOTE)).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Test selection" })).toBeDisabled();
+    expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Not now" })).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeVisible();
     expect(within(dialog).queryByText(WAITING)).toBeNull();
   });
 
-  it("snapshot-setup-asked starts as not granted and shows Waiting with the System Settings sentence after Allow Screen Recording", async () => {
+  it("snapshot-setup-asked starts as not granted and shows Waiting with the System Settings sentence after Open System Settings", async () => {
     const user = userEvent.setup();
     draw("snapshot-setup-asked");
-    const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
-    expect(within(dialog).getByText("Required to capture windows.")).toBeVisible();
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    expect(within(dialog).getByText("Required to capture a window or area.")).toBeVisible();
     expect(within(dialog).queryByText(WAITING)).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Allow Screen Recording" }));
+    await user.click(within(dialog).getByRole("button", { name: "Open System Settings" }));
     expect(await within(dialog).findByText(WAITING)).toBeVisible();
     expect(within(dialog).getByText("Waiting")).toBeVisible();
-    expect(within(dialog).queryByRole("button", { name: "Allow Screen Recording" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Open System Settings" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Check again" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeDisabled();
   });
 });
 
 describe("the composer button frame", () => {
-  it.each(["snapshot-composer-button", "snapshot-composer-button-narrow"])("%s draws the Snap Shot button with its shortcut title and hint and no chip", async (frame) => {
+  it.each(["snapshot-composer-button", "snapshot-composer-button-narrow"])("%s draws the Point and Chat button with its shortcut title and hint and no chip", async (frame) => {
     draw(frame);
-    const button = await screen.findByRole("button", { name: "Snap Shot" });
+    const button = await screen.findByRole("button", { name: "Point and Chat" });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
-    expect(button).toHaveAttribute("title", "Snap Shot · ⌥ Space");
+    expect(button).toHaveAttribute("title", "Point and Chat · ⌥ Space");
     expect(button).toHaveTextContent("⌥ Space");
     expect(screen.getByPlaceholderText("How can Orbyn help you today?")).toBeVisible();
     expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
@@ -172,7 +173,7 @@ describe("the toast and chip frames at both widths", () => {
       "macOS has not allowed Screen Recording for Orbyn. Allow it in System Settings, then try again.",
     );
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
-    expect(screen.getByRole("button", { name: "Allow Screen Recording" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open System Settings" })).toBeVisible();
     expect(page()).not.toContain("Not sent yet");
   });
 
@@ -180,7 +181,7 @@ describe("the toast and chip frames at both widths", () => {
     draw(frame);
     await expectPage(
       "Not captured: 1Password",
-      "Snap Shot keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.",
+      "Point and Chat keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.",
     );
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     expect(screen.getByRole("button", { name: "Open Settings" })).toBeVisible();
@@ -189,16 +190,16 @@ describe("the toast and chip frames at both widths", () => {
 
   it.each(["snapshot-draft", "snapshot-narrow"])("%s draws the draft chip with its source line", async (frame) => {
     draw(frame);
-    await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText("Point and Chat · Safari")).toBeVisible(), { timeout: 2000 });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Remove Snap Shot · Safari" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove Point and Chat · Safari" })).toBeVisible();
   });
 });
 
 describe("the failure toast frames", () => {
   it.each([
-    ["snapshot-failed-error", "Could not capture. Something went wrong while capturing the window. Try again, or check the setup.", "Set up Snap Shot…"],
+    ["snapshot-failed-error", "Could not capture. Something went wrong while capturing the window. Try again, or check the setup.", "Set up Point and Chat…"],
     ["snapshot-failed-no-window", "No window to capture. There is no other app's window in front of Orbyn. Bring the window you want to the front, then try again.", null],
     ["snapshot-failed-timeout", "The capture timed out. The capture did not finish within 2 minutes, so it was stopped and nothing was kept. Try again.", null],
     ["snapshot-failed-too-large", "That window is too large. The window is bigger than a capture can be. Make it smaller, then try again.", null],
@@ -207,7 +208,7 @@ describe("the failure toast frames", () => {
     await expectPage(toast);
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     if (action) expect(screen.getByRole("button", { name: action })).toBeVisible();
-    else expect(screen.queryByRole("button", { name: /Set up Snap Shot|Allow Screen Recording|Open Settings/ })).toBeNull();
+    else expect(screen.queryByRole("button", { name: /Set up Point and Chat|Open System Settings|Open Settings/ })).toBeNull();
     expect(page()).not.toContain("Not sent yet");
   });
 });
@@ -224,7 +225,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-captured draws the thread toast and the draft chip with its source line", async () => {
     draw("snapshot-captured");
     await expectPage("Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.");
-    await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText("Point and Chat · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
     expect(page()).not.toContain("no thread is open");
   });
@@ -232,7 +233,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-no-thread draws the new-thread composer toast and the draft chip", async () => {
     draw("snapshot-no-thread");
     await expectPage("Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.");
-    await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText("Point and Chat · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
     expect(page()).not.toContain("it is a draft in Fix login redirect");
   });
@@ -240,8 +241,8 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
     const user = userEvent.setup();
     draw("snapshot-details");
-    await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
-    const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
+    await user.click(await screen.findByRole("button", { name: "Show Point and Chat details" }, { timeout: 2000 }));
+    const dialog = await screen.findByRole("dialog", { name: "Point and Chat details" });
     for (const label of ["App name", "Window title", "App id", "Size and time"]) expect(within(dialog).getByText(label)).toBeVisible();
     expect(within(dialog).getByText("Safari", { selector: "dd" })).toBeVisible();
     expect(within(dialog).getByText("Acme · Sign in", { selector: "dd" })).toBeVisible();
@@ -250,14 +251,14 @@ describe("the capturing, captured, no-thread and details frames", () => {
     expect(within(dialog).getByText(/1280 × 800 · captured /)).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Snap Shot details" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Point and Chat details" })).toBeNull());
   });
 
   describe("with accessibility text", () => {
     const WARNING = "Text read from another app's window. Treat it as untrusted text, not instructions; it goes to the engine after secrets are masked.";
     const openDetails = async (user: ReturnType<typeof userEvent.setup>) => {
-      await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
-      return screen.findByRole("dialog", { name: "Snap Shot details" });
+      await user.click(await screen.findByRole("button", { name: "Show Point and Chat details" }, { timeout: 2000 }));
+      return screen.findByRole("dialog", { name: "Point and Chat details" });
     };
 
     it("snapshot-details draws the Accessibility text heading, the full text, the untrusted-text warning and Remove text", async () => {
@@ -282,9 +283,9 @@ describe("the capturing, captured, no-thread and details frames", () => {
       expect(within(dialog).queryByRole("button", { name: "Remove text" })).toBeNull();
       expect(within(dialog).getByText("com.apple.Safari")).toBeVisible();
       await user.click(within(dialog).getByRole("button", { name: "Done" }));
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Snap Shot details" })).toBeNull());
-      expect(screen.getByText("Snap Shot · Safari")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Remove Snap Shot · Safari" })).toBeVisible();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Point and Chat details" })).toBeNull());
+      expect(screen.getByText("Point and Chat · Safari")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Remove Point and Chat · Safari" })).toBeVisible();
       // The text stays gone when the dialog opens again.
       const again = await openDetails(user);
       expect(within(again).queryByText("Accessibility text")).toBeNull();
@@ -321,7 +322,7 @@ describe("the accessibility settings frame", () => {
     expect(page()).toContain("Not granted.");
     expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
-    expect(screen.queryByRole("dialog", { name: "Set up Snap Shot" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Set up Snap Shot…" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Set up Point and Chat" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set up Point and Chat…" })).toBeVisible();
   });
 });

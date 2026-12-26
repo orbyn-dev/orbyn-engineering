@@ -28,6 +28,7 @@ export function SnapshotDraftChip({
   source,
   onRemove,
   onRemoveText,
+  disposable = false,
 }: {
   name: string;
   preview: string | null;
@@ -35,34 +36,35 @@ export function SnapshotDraftChip({
   onRemove(): void;
   /** Drops the accessible text from this capture while the image stays. */
   onRemoveText?(): void;
+  disposable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [textGone, setTextGone] = useState(false);
-  const title = `Snap Shot · ${source.app_name}`;
+  const title = `Point and Chat · ${source.app_name}`;
   const text = textGone ? undefined : source.accessible_text;
   return (
     <>
       <div className="pb-snap snapshot-chip" data-name={name}>
-        <button type="button" className="snapshot-thumb" aria-label="Show Snap Shot details" onClick={() => setOpen(true)}>
+        <button type="button" className="snapshot-thumb" aria-label="Show Point and Chat details" onClick={() => setOpen(true)}>
           {preview ? <img src={preview} alt="" width={56} height={38} /> : <span className="snapshot-thumb-empty" aria-hidden />}
         </button>
         <div className="snapshot-chip-text">
           <b>
             <button type="button" className="snapshot-chip-title" onClick={() => setOpen(true)}>{title}</button>
           </b>
-          <small>{smallLine(source)}</small>
+          <small>{disposable ? source.window_title : smallLine(source)}</small>
         </div>
         <NativeButton
           variant="ghost"
           size="sm"
-          className="snapshot-chip-remove"
-          aria-label={`Remove ${title}`}
-          icon={<X size={13} aria-hidden />}
+          className={disposable ? undefined : "snapshot-chip-remove"}
+          aria-label={disposable ? "Discard" : `Remove ${title}`}
+          icon={disposable ? undefined : <X size={13} aria-hidden />}
           onClick={onRemove}
-        />
+        >{disposable ? "Discard" : null}</NativeButton>
       </div>
       {open ? (
-        <Dialog title="Snap Shot details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
+        <Dialog title="Point and Chat details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
           <div className="snapshot-detail-head">
             <span className="snapshot-detail-thumb">{preview ? <img src={preview} alt="" width={120} height={78} /> : null}</span>
             <span>
@@ -99,7 +101,7 @@ export function SnapshotCapturingChip({ onCancel }: { onCancel(): void }) {
     <div className="pb-snap snapshot-chip snapshot-capturing" role="status">
       <span className="snapshot-thumb"><i className="spin snapshot-spin" aria-label="Working" /></span>
       <div className="snapshot-chip-text">
-        <b>Snap Shot</b>
+        <b>Point and Chat</b>
         <small>Capturing · gives up after 2 minutes</small>
       </div>
       <NativeButton

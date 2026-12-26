@@ -56,9 +56,9 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
   return (
     <PluginDetailChrome
       pluginId="snap_shot"
-      title={descriptor?.name ?? "Snap Shot"}
+      title={descriptor?.name ?? "Point and Chat"}
       description={
-        descriptor?.description ?? "Instant region & window screenshot capture into chat."
+        descriptor?.description ?? "Click a window or drag around an area. Your selection goes into a draft."
       }
       badge="Built-in"
       descriptor={descriptor}
@@ -74,7 +74,7 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
         <section className="plugins-detail-card" aria-label="Desktop app required">
           <h2>Available in the Orbyn desktop app</h2>
           <p className="plugins-subtitle">
-            Snap Shot desktop capture requires the Orbyn desktop app. Open this page in the desktop
+            Point and Chat desktop capture requires the Orbyn desktop app. Open this page in the desktop
             app to configure global shortcuts, region capture, and OS screen-recording permissions.
           </p>
         </section>

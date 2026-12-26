@@ -143,7 +143,7 @@ function ComposerFrame({ frame }: { frame: string }) {
             <div className="composer-bar">
               <span className="composer-left">
                 <button type="button" className="icon-btn" aria-label="Attach files"><Paperclip size={16} aria-hidden /></button>
-                {flow.button ?? <button type="button" className="icon-btn" aria-label="Snap Shot"><Scan size={16} aria-hidden /></button>}
+                {flow.button ?? <button type="button" className="icon-btn" aria-label="Point and Chat"><Scan size={16} aria-hidden /></button>}
               </span>
               <span className="composer-spacer" />
               <span className="composer-control">Opus 5.5</span>

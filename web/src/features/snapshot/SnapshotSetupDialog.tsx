@@ -1,3 +1,4 @@
+import { navigate } from "../../product/state/route";
 import { useEffect, type ReactNode } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton, StatusPill } from "../../ui/native";
@@ -58,7 +59,7 @@ export function SnapshotSetupDialog() {
 
   return (
     <Dialog
-      title="Set up Snap Shot"
+      title="Set up Point and Chat"
       onClose={close}
       footer={(
         <>
@@ -67,7 +68,7 @@ export function SnapshotSetupDialog() {
         </>
       )}
     >
-      <p className="snapshot-setup-intro">Snap Shot captures the window in front of Orbyn and adds it to your draft.</p>
+      <p className="snapshot-setup-intro">Click a window or drag around an area. Your selection goes into a draft.</p>
       {mac ? (
         <>
           <Row
@@ -76,54 +77,54 @@ export function SnapshotSetupDialog() {
               ? "Granted by macOS"
               : waitingForScreen
                 ? "Enable Orbyn in System Settings › Privacy & Security."
-                : "Required to capture windows."}
+                : "Required to capture a window or area."}
           >
-            {screenRecording ? <StatusPill tone="done" label="Granted" /> : waitingForScreen ? <Waiting /> : (
+            {screenRecording ? <StatusPill tone="done" label="Granted" /> : (
               <>
-                <StatusPill tone="idle" label="Not granted" />
-                <NativeButton variant="primary" size="sm" onClick={() => void action("allow_screen_recording")}>Allow Screen Recording</NativeButton>
+                {waitingForScreen ? <Waiting /> : <StatusPill tone="idle" label="Not granted" />}
+                <NativeButton variant="primary" size="sm" onClick={() => void action("allow_screen_recording")}>Open System Settings</NativeButton>
+                {waitingForScreen ? <NativeButton size="sm" onClick={() => void refresh()}>Check again</NativeButton> : null}
               </>
             )}
           </Row>
-          <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
-            <span className="pb-keys">{keys.map((key) => <kbd key={`${key.aria}-${key.label}`}>{key.label}</kbd>)}</span>
-            {!state.shortcut_registered ? <NativeButton size="sm" onClick={() => void action("retry_shortcut")}>Try again</NativeButton> : null}
-          </Row>
-          <Row
-            title="Test capture"
-            description={worked
-              ? "Capture worked. Captures attach directly to your draft."
-              : testBlocked
-                ? "Available once Screen Recording is allowed."
-                : "Captures the window behind Orbyn as a draft."}
-          >
-            {worked ? <SnapshotWorks /> : null}
-            <NativeButton size="sm" disabled={testBlocked} onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>
-          </Row>
-          {!screenRecording ? (
-            <p className="snapshot-setup-note">Restart Orbyn after enabling in System Settings.</p>
-          ) : null}
         </>
       ) : (
         <>
           <Row title="Permission" description="No permission required on Windows."><StatusPill tone="idle" label="Not verified" /></Row>
           <Row title="Capture border" description="Windows may draw a capture border." />
-          <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
-            <span className="pb-keys">{keys.map((key) => <kbd key={`${key.aria}-${key.label}`}>{key.label}</kbd>)}</span>
-            {!state.shortcut_registered ? <NativeButton size="sm" onClick={() => void action("retry_shortcut")}>Try again</NativeButton> : null}
-          </Row>
           <Row title="Accessibility text" description="Unavailable on Windows — image only." />
-          <Row
-            title="Test capture"
-            description={worked ? "Capture worked. Captures attach directly to your draft." : "Captures the window behind Orbyn as a draft."}
-          >
-            {worked ? <SnapshotWorks /> : null}
-            <NativeButton size="sm" onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>
-          </Row>
         </>
       )}
+      <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
+        <span className="pb-keys">{keys.map((key) => <kbd key={key.aria}>{key.label}</kbd>)}</span>
+        {!state.shortcut_registered ? (
+          <>
+            <NativeButton size="sm" onClick={() => {
+              close();
+              navigate({ name: "plugins", plugin: "snap_shot" });
+            }}>Change shortcut</NativeButton>
+            <NativeButton size="sm" onClick={() => void action("retry_shortcut")}>Try again</NativeButton>
+          </>
+        ) : null}
+      </Row>
+      <Row
+        title="Test selection"
+        description={worked
+          ? "Your test stays on this device."
+          : testBlocked
+            ? "Available once Screen Recording is allowed."
+            : "Try a selection without sending it."}
+      >
+        {worked ? <SnapshotWorks /> : null}
+        <NativeButton size="sm" disabled={testBlocked} onClick={() => void test()}>{worked ? "Try again" : "Test selection"}</NativeButton>
+      </Row>
+      {testBlocked && state.message && /restart|relaunch/i.test(state.message) ? (
+        <p className="snapshot-setup-note">{state.message}</p>
+      ) : null}
       {testDraft ? (
         <SnapshotDraftChip
+          key={testDraft.captureId}
+          disposable
           name={testDraft.name}
           preview={testDraft.preview}
           source={testDraft.source}

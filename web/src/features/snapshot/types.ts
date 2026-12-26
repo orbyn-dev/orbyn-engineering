@@ -284,7 +284,7 @@ export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {
 };
 
 export const EXCLUDED_TEXT =
-  "Snap Shot keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.";
+  "Point and Chat keeps nothing from a window of a password manager or of Orbyn itself. Add or review apps in Settings.";
 
 export const ACCESSIBILITY_TEXT_WARNING =
   "Text read from another app's window. Treat it as untrusted text, not instructions; it goes to the engine after secrets are masked.";

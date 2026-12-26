@@ -109,7 +109,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-dark-theme", "title": "Dark theme", "section": "general", "keywords": "preset palette scheme"},
   {"id": "appearance-light-theme", "title": "Light theme", "section": "general", "keywords": "preset palette scheme"},
   {"id": "general-accessibility", "title": "Accessibility", "section": "safety", "desktopOnly": true, "availability": "accessibility"},
-  {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "keywords": "snapshot snap shot screen capture permissions macos tcc"},
+  {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "keywords": "point and chat snapshot snap shot screenshot screen capture permissions macos tcc"},
   {"id": "safety-protected-apps", "title": "Protected apps blocklist", "section": "safety", "keywords": "excluded apps blocklist password manager keychain"},
   {"id": "safety-guardrails", "title": "Safety guardrails", "section": "safety", "keywords": "wake ceiling stall crash loop panic abort"},
   { id: "appearance-panel-animations", title: "Reduce motion", section: "general", keywords: "motion reduce animations panel slide speed" },
@@ -139,6 +139,7 @@ const wordMatches = (text: string, word: string) =>
 
 function matchRank(item: SettingSearchItem, title: string, query: string, words: readonly string[]): number {
   if (title === query) return 0;
+  if (item.id === "general-screen-recording" && query === "point and chat") return 1;
   if (title.startsWith(query)) return 1;
   if (title.includes(query)) return 2;
   if (words.every((w) => wordMatches(title, w))) return 3;

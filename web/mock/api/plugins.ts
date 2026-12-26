@@ -88,7 +88,7 @@ function defaultHistory(): ComputerHistoryEntry[] {
 
 const BUILTIN_PLUGINS: readonly [id: string, name: string, description: string, fallback: boolean][] = [
   ["streaming_voice", "Streaming Voice", "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.", true],
-  ["snap_shot", "Snap Shot", "Instant region & window screenshot capture into chat.", true],
+  ["snap_shot", "Point and Chat", "Click a window or drag around an area. Your selection goes into a draft.", true],
   ["browser", "Browser & Page Checks", "Governed browser profiles, CDP inspection, and page checks.", true],
   ["sem", "Semantic Code (sem)", "Structural code entity search, semantic diffs, and impact analysis.", true],
   ["code_mode", "Code Mode (PTC)", "Programmatic tool calling script execution sandbox.", false],
