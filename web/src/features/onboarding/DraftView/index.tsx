@@ -36,7 +36,7 @@ import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, withSnapshotUploads, type SnapShotSource } from "../../snapshot";
+import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraftFlow, withSnapshotUploads, type SnapShotSource, type SnapShotDraft } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
@@ -106,15 +106,17 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
   useDraftPreviewScope(checkoutLoading || checkoutError ? null : project?.id ?? null, worktree, reused);
+  const appendSnapshots = (drafts: SnapShotDraft[]) => {
+    setSnapShots([...useDraftStore.getState().snapShots, ...drafts.map((draft) => ({ ...draft, key: draft.captureId }))]);
+  };
   const snapshot = useSnapshotDraftFlow({
     kind: "draft",
     scopeKey: JSON.stringify([chosenProject ?? project?.id, worktree]),
     threadId: null,
     label: "new-thread composer",
     focus: () => field.current?.focus(),
-    receive: async (draft) => {
-      setSnapShots([...useDraftStore.getState().snapShots, { key: draft.captureId, file: draft.file, name: draft.name, preview: draft.preview, source: draft.source, captureId: draft.captureId }]);
-    },
+    receive: async (draft) => appendSnapshots([draft]),
+    batch: { field, draftKey: DRAFT_KEY, append: appendSnapshots },
   });
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);

@@ -97,6 +97,7 @@ export interface SnapShotTarget {
   label: string;
   /** Takes the taken PNG. A rejection reaches the person as the capture error and discards the capture. */
   receive(draft: SnapShotDraft): Promise<void>;
+  receiveBatch?(drafts: SnapShotDraft[], prompt: string): Promise<void>;
   /** Shows or clears the capturing chip. */
   phase(phase: "capturing" | null): void;
   /** Focuses the composer input after a capture attaches directly to the draft. */

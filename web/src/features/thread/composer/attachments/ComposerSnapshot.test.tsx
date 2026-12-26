@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
@@ -7,7 +7,7 @@ import { createSnapshotMock } from "../../../../../mock/snapshot";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useModelStore } from "../../../../product/state/modelStore";
-import { SnapshotRuntime } from "../../../snapshot";
+import { SnapshotRuntime, transferSnapshots } from "../../../snapshot";
 import { installSnapshotTransport } from "../../../snapshot/shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "../../../snapshot/runtime";
 import { macState, sourceOf, takeOf } from "../../../snapshot/snapshotFixture.test-support";
@@ -375,4 +375,30 @@ describe("test capture", () => {
     await user.click(screen.getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "snap-1" } }));
   });
+});
+
+it("transfers a panel batch locally after mount without replacing draft text or selection", async () => {
+  const upload = vi.spyOn(api, "uploadAttachment");
+  const start = vi.spyOn(api, "startRun");
+  const enqueue = vi.spyOn(api, "enqueue");
+  useUi.getState().setDraft("t1", "Keep this");
+  const drafts = ["Safari", "Finder"].map((name) => ({
+    captureId: name, file: new File([name], name), name, preview: "blob:panel-" + name, source: sourceOf({ app_name: name }),
+  }));
+  const pending = transferSnapshots("t1", drafts, "What changed?", () => true);
+  view();
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+  field.setSelectionRange(1, 4, "backward");
+  await act(async () => pending);
+  expect(field).toHaveValue("Keep this\nWhat changed?");
+  expect(field).toHaveFocus();
+  expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([1, 4, "backward"]);
+  expect(screen.getAllByText(/ · (Safari|Finder)$/).map((node) => node.textContent?.split(" · ").pop())).toEqual(["Safari", "Finder"]);
+  const extra = { ...drafts[0]!, captureId: "Terminal", source: sourceOf({ app_name: "Terminal" }) };
+  await act(async () => transferSnapshots("t1", [extra], "", () => true));
+  expect(screen.getAllByText(/ · (Safari|Finder|Terminal)$/)).toHaveLength(3);
+  expect(field).toHaveValue("Keep this\nWhat changed?");
+  expect(upload).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+  expect(enqueue).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -9,7 +9,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
 import { createSnapshotMock } from "../../../mock/snapshot";
-import { SnapshotRuntime } from "../snapshot";
+import { SnapshotRuntime, transferSnapshots } from "../snapshot";
 import { installSnapshotTransport } from "../snapshot/shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "../snapshot/runtime";
 import { macState, sourceOf, takeOf } from "../snapshot/snapshotFixture.test-support";
@@ -142,4 +142,20 @@ describe("the new-thread composer", () => {
     expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
     expect(uploads()).toHaveLength(0);
   });
+});
+
+it("adds to the exact unsent workspace draft without creating a thread or uploading", async () => {
+  view();
+  await waitFor(() => expect(useSnapshot.getState().target?.kind).toBe("draft"));
+  const scope = useSnapshot.getState().target!.scopeKey!;
+  const file = new File(["local"], "shot.png");
+  const shot = { captureId: "panel", source: sourceOf(), file, name: file.name, preview: "blob:panel" };
+  await act(async () => transferSnapshots(scope, [shot], "  ", () => true));
+  expect(screen.getByRole("textbox")).toHaveValue("Send this shot");
+  const stored = useDraftStore.getState().snapShots[0]!;
+  expect(stored.file).toBe(file);
+  expect(stored.preview).not.toBe(shot.preview);
+  expect(created()).toEqual([]);
+  expect(uploads()).toEqual([]);
+  expect(runs()).toEqual([]);
 });
