@@ -200,3 +200,51 @@ fn clean_retry_forgets_only_the_active_providers_session() {
         vec![other]
     );
 }
+
+#[test]
+fn native_rewind_keeps_the_rolled_back_session_but_forgets_discarded_provider_turns() {
+    for new_session in [None, Some("forked")] {
+        let f = fixture();
+        let other = seed_sessions(&f.store, &f.thread);
+        let through = f.store.latest_seq(&f.thread).unwrap();
+        let run = crate::tests::running(&f.store, &f.thread);
+        f.store.set_engine_session(&run, "old").unwrap();
+        f.store.finish_run(&run, RunState::Completed, None).unwrap();
+        // A cancelled turn may have reached the other provider without
+        // advancing its last completed watermark beyond the retained history.
+        assert_eq!(other.last_seen_seq, through);
+        assert!(f.store.latest_seq(&f.thread).unwrap() > through);
+        let moved = new_session.map(|new_session| crate::NativeSessionMove {
+            before_run_id: &run,
+            old_session: "old",
+            new_session,
+        });
+        f.store
+            .record_rewind(
+                &f.thread,
+                through,
+                None,
+                moved,
+                &crate::AuditRecord {
+                    actor: "tester".into(),
+                    action: "thread.rewind".into(),
+                    target: f.thread.clone(),
+                    decision: None,
+                    source: "user".into(),
+                    thread_id: Some(f.thread.clone()),
+                    run_id: Some(run.clone()),
+                    detail: serde_json::json!({}),
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            f.store.engine_session(&f.thread).unwrap().as_deref(),
+            Some(new_session.unwrap_or("old"))
+        );
+        assert_eq!(f.store.pending_handoff(&f.thread).unwrap(), None);
+        let remaining = f.store.list_provider_session_watermarks(&f.thread).unwrap();
+        assert!(remaining.iter().all(|wm| wm.engine != other.engine));
+        assert_eq!(remaining.len(), usize::from(new_session.is_none()));
+    }
+}

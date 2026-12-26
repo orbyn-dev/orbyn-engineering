@@ -1472,7 +1472,10 @@ that moves one repository and then fails on another writes the folders that did 
 names the one that could not, so a partial restore is never read as a whole one. A fork and an engine switch cannot carry an engine session, so each ends it
 and leaves a handoff of up to 16,000 characters, oldest text dropped first, for the
 next run. A rewind does the same unless the engine rolls its own session back. A fallback rewind clears the active session and every provider session watermark for the thread
-in the same transaction that saves the handoff. This keeps a later engine switch from resuming
+in the same transaction that saves the handoff. A native rewind retains the rolled-back session on the thread,
+removing other providers’ watermarks, any watermark beyond the rewind point and the old session ID
+when rollback forks a new session. Even a failed turn can reach a provider without advancing its watermark.
+This keeps a later engine switch from resuming
 a session that still holds discarded turns. The handoff stays until a run that carried it completes, so a failed start, a stop or a restart
 leaves it pending, and until then `/compact` and `/goal`, which reach an engine bare, are
 `422 unsupported`. The log stays whole; a rewind is logged as `CUSTOM

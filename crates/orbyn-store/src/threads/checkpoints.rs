@@ -419,12 +419,10 @@ impl Store {
     ) -> Result<()> {
         self.commit(|tx, appended| {
             insert_audit(tx, audit)?;
-            if let Some(handoff) = handoff {
-                // A fallback rewind cannot roll back the providers' saved sessions.
-                // Any of them may still contain discarded turns, so invalidate them
-                // with the handoff before an engine switch can resume one.
-                ledger::record_rewind_handoff(tx, thread_id, handoff)?;
-            } else if let Some(moved) = session_move {
+            ledger::rewind_sessions(tx, thread_id, through, handoff, session_move.as_ref())?;
+            if handoff.is_none()
+                && let Some(moved) = session_move
+            {
                 tx.execute(
                     "UPDATE threads SET engine_session = ?2 WHERE id = ?1",
                     params![thread_id, moved.new_session],
