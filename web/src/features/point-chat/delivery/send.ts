@@ -14,6 +14,7 @@ export interface Receipt {
   runId?: string;
   botId?: string;
   queued: boolean;
+  unconfirmed?: boolean;
   message?: string;
 }
 
@@ -104,7 +105,7 @@ async function submit({ target, prompt, ids, key, threadId, queued }: Admission)
       project_id: target.projectId, client_message_id: key, text: prompt, action: "send", attachment_ids: ids,
     });
     if (message.status === "declined") blocked(message.reason ?? "This bot declined the message.");
-    return { threadId, botId, queued: message.status === "queued", message: message.status === "uncertain"
+    return { threadId, botId, unconfirmed: message.status === "uncertain", queued: message.status === "queued", message: message.status === "uncertain"
       ? "Delivery is unconfirmed. Check the bot conversation." : "Open the bot conversation to follow the reply." };
   }
   if (queued) {

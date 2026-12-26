@@ -127,7 +127,7 @@ it("shows only the matching answer and never borrows one for a queue entry", asy
   useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { ours: { startedAt: "then", endedAt: "now", outcome: "success" } } } } });
   const signal = new AbortController().signal;
   await expect(watchDelivery({ threadId: "t", runId: "ours", queued: false }, signal)).resolves.toMatchObject({ message: "ours" });
-  await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ message: expect.stringMatching(/Queued/) });
+  await expect(watchDelivery({ threadId: "t", queued: true }, signal)).resolves.toMatchObject({ status: "Queued" });
 });
 
 it.each([401, 403, 409, 422, 408, 503])("does not interpret a replay error as refusal of the first attempt (%i)", async (retryStatus) => {
@@ -276,3 +276,37 @@ it("refuses offline, changed and cancelled handoffs and never opens a bot or new
   expect(modes).toHaveBeenCalledTimes(2);
   expect(getRememberedThreadMode("t")).toBeNull();
 });
+
+it.each([
+  ["failed", "context_length_exceeded", "Failed", true],
+  ["failed", "context_overflow", "Failed", true],
+  ["failed", null, "Failed", false],
+  ["cancelled", "context_length_exceeded", "Stopped", false],
+] as const)("reports %s with code %s without exposing provider text", async (outcome, code, error, overflow) => {
+  const items = ["ours", "other"].map((runId) => ({ kind: "notice" as const, tone: "error" as const,
+    runId, text: "private context overflow", code: runId === "ours" ? code : "context_length_exceeded", key: runId, ts: "now", seq: 1 }));
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { ours: { startedAt: "then", endedAt: "now", outcome } } } } });
+  const result = await watchDelivery({ threadId: "t", runId: "ours", queued: false }, new AbortController().signal);
+  expect(result).toMatchObject({ phase: "reply", status: error });
+  expect(result.message.includes("larger context window")).toBe(overflow);
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
+it("distinguishes a queued bot message and a completed run with no answer", async () => {
+  const signal = new AbortController().signal;
+  expect(await watchDelivery({ threadId: "t", botId: "b", queued: true }, signal)).toMatchObject({ status: "Queued" });
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, runs: { r: { startedAt: "then", endedAt: "now", outcome: "success" } } } } });
+  expect(await watchDelivery({ threadId: "t", runId: "r", queued: false }, signal)).toMatchObject({ status: "Completed" });
+});
+
+const overflowText = "Message and attachments (~8219 tokens) exceed this model's context window (8192 tokens). Shorten the message or choose a larger-context model.";
+it.each([overflowText, overflowText.replace("'", "’"), "private " + overflowText, overflowText + " private"])(
+  "only recognizes a complete Core context rejection (%#)", async (text) => {
+    const items = [{ kind: "notice" as const, tone: "error" as const, runId: "r", code: "engine_failed", text, key: "n", ts: "now", seq: 1 }];
+    useThreadLogs.setState({ logs: { t: { ...emptyLog, items, runs: { r: { startedAt: "then", endedAt: "now", outcome: "failed" } } } } });
+    const result = await watchDelivery({ threadId: "t", runId: "r", queued: false }, new AbortController().signal);
+    expect(result.status).toBe("Failed");
+    expect(result.message.includes("larger context window")).toBe(!text.includes("private"));
+    expect(result.message).not.toMatch(/8219|private/);
+  },
+);
