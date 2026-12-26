@@ -1,6 +1,7 @@
 //! Queued messages and attachment records. A queued message becomes a run in one
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
+mod attempt;
 mod enqueue;
 mod ownership;
 pub(crate) use ownership::require_attachment;
@@ -176,28 +177,6 @@ impl Store {
         selection: &ModelSelection,
     ) -> Result<QueuedMessage> {
         self.enqueue_asked(thread_id, prompt, attachments, selection, true)
-    }
-
-    fn enqueue_asked(
-        &self,
-        thread_id: &str,
-        prompt: &str,
-        attachments: &[String],
-        selection: &ModelSelection,
-        crew_note: bool,
-    ) -> Result<QueuedMessage> {
-        let id = self.commit(|tx, _| {
-            enqueue_in(
-                tx,
-                thread_id,
-                prompt,
-                attachments,
-                selection,
-                false,
-                crew_note,
-            )
-        })?;
-        self.queued(&id)
     }
 
     /// Keep a rejected in-flight prompt with the run that received it. A late

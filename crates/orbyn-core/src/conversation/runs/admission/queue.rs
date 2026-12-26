@@ -2,6 +2,7 @@ use super::super::*;
 
 enum QueueSource<'a> {
     Message,
+    Keyed(&'a crate::store::SendAttempt),
     CrewNote,
     Scheduled(
         &'a orbyn_contracts::ScheduledTask,
@@ -67,6 +68,24 @@ impl RunManager {
     ) -> Result<QueuedMessage> {
         check_person_thread(&self.store.thread(thread_id)?)?;
         self.enqueue_asked(thread_id, prompt, attachments, wanted, QueueSource::Message)
+    }
+
+    pub fn enqueue_once(
+        self: &Arc<Self>,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[String],
+        wanted: &ModelSelection,
+        attempt: &crate::store::SendAttempt,
+    ) -> Result<QueuedMessage> {
+        check_person_thread(&self.store.thread(thread_id)?)?;
+        self.enqueue_asked(
+            thread_id,
+            prompt,
+            attachments,
+            wanted,
+            QueueSource::Keyed(attempt),
+        )
     }
 
     /// Initial work, follow-ups and verification retries from the coordinator.
@@ -140,6 +159,7 @@ impl RunManager {
         self.attachment_files(thread_id, attachments)?;
         let chosen = selection::merged(&selection::of_thread(&thread), wanted);
         self.engines.check_selection(&thread.engine, &chosen)?;
+        let mut replayed = false;
         let message = self
             .workspace
             .with_thread_checkout(thread_id, || match source {
@@ -147,11 +167,21 @@ impl RunManager {
                     self.store
                         .enqueue_crew_note(thread_id, prompt, attachments, wanted)
                 }
+                QueueSource::Keyed(attempt) => {
+                    let (item, replay) =
+                        self.store
+                            .enqueue_once(thread_id, prompt, attachments, wanted, attempt)?;
+                    replayed = replay;
+                    Ok(item)
+                }
                 QueueSource::Message => self.store.enqueue(thread_id, prompt, attachments, wanted),
                 QueueSource::Scheduled(task, bound, prerequisite_state) => self
                     .store
                     .enqueue_task_with_prerequisite(task, bound, prompt, prerequisite_state),
             })?;
+        if replayed {
+            return Ok(message);
+        }
         if !matches!(source, QueueSource::CrewNote)
             && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
         {

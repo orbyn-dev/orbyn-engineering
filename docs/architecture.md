@@ -128,6 +128,13 @@ admitted -> starting -> running <-> awaiting_approval
 
 - `admitted` is durable before any process spawns. One active run per thread;
   a second admission returns `409 thread_busy`.
+- A client can supply an `Idempotency-Key` header on a thread's run or queue POST.
+  Each intentional send gets a fresh key of 1–128 ASCII letters, digits, dots,
+  underscores or hyphens. Retry a lost response with the same thread, route,
+  request and ordered attachment IDs. The admission transaction stores its receipt
+  until thread deletion. A replay returns the original acknowledgement even after
+  queue promotion or removal. A changed request under that key returns `409`.
+  Receipts keep no queue prompt or attachment bytes.
 - `interrupted` is assigned only by startup recovery, for runs a dead process
   owned. Recovery also moves pending approvals to `expired`.
 - A stop is saved before anything is signalled. Stop acceptance and terminal commit
