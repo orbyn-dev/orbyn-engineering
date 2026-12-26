@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
-import { profile } from "./smartFixture";
+import { useVoiceStore } from "../state/voiceStore";
+import { mockSmartCapability, profile } from "./smartFixture";
 import { useUi } from "../../../product/state/ui";
 import { useDictationStore } from "../state/dictationStore";
 import { saveSmartPrefs } from "../state/smartDictationPrefs";
@@ -15,7 +16,7 @@ function Editor({ id = "chat" }: { id?: string }) {
   const caret = useRef<number | null>(null);
   const value = useUi(state => state.drafts[id] ?? "");
   const { insertDictatedTranscript, speechReview } = useSmartDictation({
-    id, field, caret, project: "p", engine: "orbyn-harness", model: "local:editor", plain: vi.fn(),
+    id, field, caret, project: "p", engine: "orbyn-harness", model: "local:editor",
   });
   return <>
     <textarea ref={field} value={value} onChange={e => useUi.getState().setDraft(id, e.target.value)} />
@@ -25,6 +26,7 @@ function Editor({ id = "chat" }: { id?: string }) {
 }
 
 beforeEach(() => {
+  mockSmartCapability();
   useUi.setState({ drafts: { chat: "Keep old text" } });
   saveSmartPrefs("p", { enabled: true, level: "balanced", model: null, consent: null, glossary: [] });
   vi.spyOn(api, "listHarnessProfiles").mockResolvedValue({ profiles: [profile] });
@@ -34,9 +36,25 @@ beforeEach(() => {
 afterEach(() => {
   expect(api.startRun).not.toHaveBeenCalled();
   cleanup();
+  useVoiceStore.getState().reset();
   useDictationStore.getState().reset();
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it.each(["legacy", "disabled", "offline"])("keeps a plain draft when %s without probing with speech", async mode => {
+  const refine = vi.spyOn(api, "voiceRefine");
+  if (mode === "legacy") vi.mocked(api.voiceStatus).mockResolvedValue({
+    ready: true, engine: "os_native", listening: false, model_installed: true,
+  });
+  if (mode === "offline") vi.mocked(api.voiceStatus).mockRejectedValue(new Error("offline"));
+  if (mode === "disabled") useVoiceStore.setState({ voiceEnabled: false });
+  render(<Editor />);
+  await act(async () => { fireEvent.click(screen.getByText("Insert")); });
+  expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + raw);
+  expect(screen.queryByLabelText("Smart Dictation")).toBeNull();
+  expect(api.listHarnessProfiles).not.toHaveBeenCalled();
+  expect(refine).not.toHaveBeenCalled();
 });
 
 it("corrects a selection, compares and restores without touching surrounding text", async () => {

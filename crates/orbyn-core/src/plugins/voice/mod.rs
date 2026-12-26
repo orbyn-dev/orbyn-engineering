@@ -190,6 +190,11 @@ impl VoiceService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         VoiceStatus {
+            capabilities: Some(if config.enabled {
+                vec!["smart_dictation".into()]
+            } else {
+                vec![]
+            }),
             ready: config.enabled && model_installed && resolution.ready,
             engine: effective_engine,
             model_installed,

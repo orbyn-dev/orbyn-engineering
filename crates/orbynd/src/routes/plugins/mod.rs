@@ -191,7 +191,12 @@ async fn set_voice_config(
 }
 
 async fn voice_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.voice_status()?))
+    let mut status = state.core.voice_status()?;
+    if state.remote {
+        // A remote viewer cannot call local-only voice operations.
+        status.capabilities = None;
+    }
+    Ok(Json(status))
 }
 
 #[cfg(test)]

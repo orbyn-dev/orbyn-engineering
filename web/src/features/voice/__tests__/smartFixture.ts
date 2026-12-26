@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { api } from "../../../api/client";
 import type { ManagedProviderProfile } from "../../../api/endpoints/harness";
+import { useVoiceStore } from "../state/voiceStore";
 import { saveSmartPrefs } from "../state/smartDictationPrefs";
 
 export const profile: ManagedProviderProfile = {
@@ -17,7 +18,16 @@ export const profile: ManagedProviderProfile = {
   tools_permitted: false, revision: 2,
 };
 
+export function mockSmartCapability() {
+  useVoiceStore.setState({ voiceEnabled: true });
+  vi.spyOn(api, "voiceStatus").mockResolvedValue({
+    ready: false, engine: "os_native", listening: false, model_installed: false,
+    capabilities: ["smart_dictation"],
+  });
+}
+
 export function mockSmartDraft(projectId: string) {
+  mockSmartCapability();
   saveSmartPrefs(projectId, {
     enabled: true, level: "balanced", glossary: [], consent: null,
     model: { profileId: "local", modelId: "editor" },
