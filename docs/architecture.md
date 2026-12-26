@@ -4905,7 +4905,8 @@ the Chief or another bot. `send`/`queue` enqueue through the bot drain without a
 inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
 the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
 eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
-retries replay it and only a declined record may be retried. Its state moves from `queued` to
+retries replay it and only a declined record may be retried. A snapshot deliberately
+removed from the queue stays declined under that client ID, even after its bytes are deleted. Its state moves from `queued` to
 `accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
 `declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
 identity, target and state but never the message text; migration 139 adds the attachment

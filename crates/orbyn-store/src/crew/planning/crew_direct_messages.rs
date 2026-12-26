@@ -196,7 +196,12 @@ impl Store {
             let existing =
                 read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?;
             if let Some(message) = &existing
-                && message.status != DirectBotMessageStatus::Declined
+                && (message.status != DirectBotMessageStatus::Declined
+                    || tx.query_row(
+                        "SELECT removed_snapshot FROM crew_direct_messages WHERE id = ?1",
+                        [&message.id],
+                        |row| row.get::<_, bool>(0),
+                    )?)
             {
                 return Ok((message.clone(), true));
             }
@@ -304,15 +309,20 @@ impl Store {
                 "UPDATE crew_direct_messages
                  SET status = ?2, task_id = COALESCE(?3, task_id),
                      worker_thread_id = COALESCE(?4, worker_thread_id),
-                     reason = ?5, updated_at = ?6
-                 WHERE id = ?1",
+                     reason = ?5, updated_at = ?6,
+                     removed_snapshot = ?7 AND EXISTS (
+                         SELECT 1 FROM json_each(attachments) item
+                         JOIN attachment_sources source ON source.attachment_id = json_extract(item.value, '$.id')
+                     )
+                 WHERE id = ?1 AND removed_snapshot = 0",
                 params![
                     id,
                     status_name(status),
                     task_id,
                     worker_thread_id,
                     reason,
-                    now()
+                    now(),
+                    status == DirectBotMessageStatus::Declined && reason == Some(DIRECT_REMOVED_BEFORE_START_REASON)
                 ],
             )?;
             if changed != 1 {
