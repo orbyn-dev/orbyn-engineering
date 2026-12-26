@@ -204,6 +204,106 @@ describe("useVoiceStore disable lifecycle", () => {
     });
   });
 
+  it("keeps the pending start through a stale idle status, including continuous mode", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const response = { session_id: "vs-start", listening: true, engine: "builtin_sherpa" as const, ready: true, error: null };
+    let acknowledge!: () => void;
+    vi.spyOn(api, "voiceStart").mockImplementation(() => new Promise((resolve) => {
+      acknowledge = () => resolve(response);
+    }));
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true, voiceMode: "continuous" });
+    const starting = useVoiceStore.getState().startListening("t-start");
+    useVoiceStore.getState().handleStatusEvent({ listening: false, ready: true, model_installed: true, engine: "builtin_sherpa" });
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", sessionContinuous: true });
+    acknowledge();
+    expect(await starting).toBe(true);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", activeSessionId: "vs-start", sessionContinuous: true });
+  });
+
+  it("releases an idle pause so the next capture can be cancelled", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-after-idle", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+    });
+    const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true, session_id: "vs-after-idle", last_transcript: null,
+    });
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
+    await useVoiceStore.getState().pause();
+    expect(stop).not.toHaveBeenCalled();
+    expect(await useVoiceStore.getState().startListening("t-after-idle")).toBe(true);
+    expect(await useVoiceStore.getState().stopListening({ cancel: true })).toBe(true);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledWith({ cancel: true });
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null });
+  });
+
+  it.each(["pause", "closePill", "dismissTray"] as const)(
+    "%s cancels pending Stop and send without a second backend stop",
+    async (action) => {
+      const result = { stopped: true, session_id: "vs-send", last_transcript: "Do not send" };
+      let release!: () => void;
+      const stop = vi.spyOn(api, "voiceStop").mockImplementationOnce(() => new Promise((resolve) => {
+        release = () => resolve(result);
+      })).mockResolvedValue({ ...result, session_id: "vs-next", last_transcript: "Next turn" });
+      const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+      const final = vi.fn();
+      useVoiceStore.setState({
+        voiceEnabled: true, modelReady: true, phase: "listening", pillOpen: true,
+        activeSessionId: "vs-send", activeThreadId: "t-send", onTranscriptFinal: final,
+      });
+      const sending = useVoiceStore.getState().stopListening({ send: true });
+      const cancelling = useVoiceStore.getState()[action]();
+      expect(stop).toHaveBeenCalledWith({ cancel: false });
+      release();
+      await Promise.all([sending, cancelling]);
+      expect(run).not.toHaveBeenCalled();
+      expect(final).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(useVoiceStore.getState()).toMatchObject({
+        phase: "idle", paused: action === "pause", pillOpen: action !== "closePill", activeSessionId: null,
+      });
+
+      vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+      vi.spyOn(api, "voiceStart").mockResolvedValue({
+        session_id: "vs-next", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+      });
+      expect(await useVoiceStore.getState().startListening("t-next")).toBe(true);
+      await useVoiceStore.getState().stopListening({ send: true });
+      expect(run).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps Pause retryable until cancellation succeeds, including a concurrent close", async () => {
+    let rejectStop!: (error: Error) => void;
+    const stop = vi.spyOn(api, "voiceStop")
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectStop = reject; }))
+      .mockResolvedValue({ stopped: true, session_id: "vs-pause", last_transcript: null });
+    const start = vi.spyOn(api, "voiceStart");
+    useVoiceStore.setState({
+      voiceEnabled: true, modelReady: true, phase: "listening", pillOpen: true,
+      activeSessionId: "vs-pause", sessionContinuous: true,
+    });
+    const pause = useVoiceStore.getState().pause();
+    const close = useVoiceStore.getState().closePill();
+    useVoiceStore.getState().handleStatusEvent({ listening: false, ready: true, model_installed: true, engine: "builtin_sherpa" });
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-pause", is_final: true, text: "Stale final", vad_active: false,
+    });
+    expect(useVoiceStore.getState().finalText).toBe("");
+    const active = { phase: "listening", activeSessionId: "vs-pause", pillOpen: true, paused: false };
+    expect(useVoiceStore.getState()).toMatchObject(active);
+    expect(await useVoiceStore.getState().startListening("t-new")).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    rejectStop(new Error("Cancellation failed"));
+    await Promise.all([pause, close]);
+    expect(useVoiceStore.getState()).toMatchObject({ ...active, error: "Cancellation failed" });
+    expect(stop).toHaveBeenCalledTimes(1);
+    await useVoiceStore.getState().pause();
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", paused: true, activeSessionId: null, error: null });
+  });
+
   it("closePill and dismissTray do not clobber a new session started while stopListening is in flight", async () => {
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     let resolveStop!: (v: { stopped: boolean; session_id: string | null; last_transcript: string | null }) => void;
