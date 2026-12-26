@@ -212,12 +212,15 @@ fn apply_bound(
                         | "build the application"
                         | "run the build"
                         | "run a build"
-                ) || !core.store.list_queue(tid)?.is_empty()
+                ) || !core
+                    .runs
+                    .cancel_if_original_prompt(tid, &run.id, &receipt.prompt)?
                 {
                     return Ok(WHICH_BUILD);
                 }
+            } else {
+                core.runs.cancel(&run.id)?;
             }
-            core.runs.cancel(&run.id)?;
             Ok("I requested cancellation of that task.")
         }
         Action::Correct(_) if run.state == RunState::AwaitingApproval => {
@@ -356,6 +359,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_steer_disarms_named_build_cancellation_but_not_explicit_run_stop() {
+        let (mut build, _gate) = RunStep::gated("Built.");
+        build.steerable = true;
+        let (driver, _, _) = ArbitrationDriver::new(vec![build]);
+        let (_dir, core, _, tid) = live_test_core(driver).await;
+        let mut receipt = handoff::enqueue_build_for_test(&core, &tid, "session");
+        let id = receipt.run_id.clone().unwrap();
+        wait_for("active build", || {
+            core.store.run(&id).unwrap().state == RunState::Running
+        })
+        .await;
+        let result = core
+            .runs
+            .steer(&tid, Some("from-chat"), "Review auth instead")
+            .unwrap();
+        assert!(result.queued_message_id.is_none());
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::CancelBuild).unwrap(),
+            WHICH_BUILD
+        );
+        assert_eq!(core.store.run(&id).unwrap().state, RunState::Running);
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::Cancel).unwrap(),
+            "I requested cancellation of that task."
+        );
+        wait_idle(&core).await;
+        assert_eq!(core.store.run(&id).unwrap().state, RunState::Cancelled);
+    }
+
+    #[tokio::test]
     async fn controls_follow_one_promotion_and_never_target_its_successor() {
         let (mut first, release) = RunStep::gated("First finished.");
         let steers = Arc::new(Mutex::new(Vec::new()));
@@ -408,6 +441,11 @@ mod tests {
         );
         wait_for("one correction", || steers.lock().unwrap().len() == 1).await;
         assert_eq!(steers.lock().unwrap()[0], correction);
+        assert_eq!(
+            apply_bound(&core, &mut receipt, Action::CancelBuild).unwrap(),
+            WHICH_BUILD
+        );
+        assert_eq!(core.store.run(&original).unwrap().state, RunState::Running);
         release.notify_one();
         wait_idle(&core).await;
         let next = core.runs.admit(&tid, "Different task", "user").unwrap();
