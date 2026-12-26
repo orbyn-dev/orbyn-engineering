@@ -10,6 +10,7 @@ use orbyn_harness::{
     AdmittedProviderPlan, ModelChunk, ModelTransport, TurnInput, TurnLimits, is_loopback_route,
 };
 use regex::Regex;
+use serde::Deserialize;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
@@ -165,7 +166,8 @@ async fn suggest(
         if !complete {
             return Err(Outcome::Unavailable);
         }
-        let candidate = text.trim();
+        let edited = transcript(text.trim(), req)?;
+        let candidate = edited.trim();
         if !safe_edit(&req.text, candidate) {
             return Err(Outcome::Unsafe);
         }
@@ -173,6 +175,44 @@ async fn suggest(
     };
     let (_, candidate) = tokio::try_join!(send, receive)?;
     Ok(candidate)
+}
+
+// Some models echo the input envelope. Never insert the envelope itself or
+// trust an edited glossary. Missing hints and explicitly echoed null differ.
+fn transcript(reply: &str, req: &Request) -> Result<String, Outcome> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Envelope {
+        transcript: String,
+        #[serde(default, deserialize_with = "present")]
+        spelling_hints: Option<Option<Vec<String>>>,
+    }
+
+    fn present<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<Vec<String>>>, D::Error> {
+        Option::deserialize(deserializer).map(Some)
+    }
+
+    let text = if reply.starts_with('{') {
+        let envelope: Envelope = serde_json::from_str(reply).map_err(|_| Outcome::Unsafe)?;
+        if envelope
+            .spelling_hints
+            .is_some_and(|hints| hints != req.glossary)
+        {
+            return Err(Outcome::Unsafe);
+        }
+        envelope.transcript
+    } else {
+        reply.to_owned()
+    };
+    if text.contains(['{', '}'])
+        || text.trim_start().starts_with(['[', '"'])
+        || text.contains("```")
+    {
+        return Err(Outcome::Unsafe);
+    }
+    Ok(text)
 }
 
 // These checks reject observable changes, not every possible meaning change.
@@ -189,7 +229,9 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
         Regex::new(concat!(
             r"\b(?:not|no|never|without|only|maybe|perhaps|might|possibly|probably|may|could|",
             r"must|should|can|cannot|\w+n['’]t|push|merge|deploy|delete|remove|publish|fix|",
-            r"implement|test|approve|run|send|commit|cancel|stop)\b",
+            r"implement|test|approve|run|send|commit|cancel|stop|",
+            r"đừng|không|chưa|chẳng|cấm|chớ|chỉ|có thể|có lẽ|có vẻ|hình như|",
+            r"chắc|có khả năng|dường như|biết đâu|có khi|phải|nên|xóa|xoá|gửi|chạy|dừng)\b",
         ))
         .expect("intent pattern")
     });
@@ -214,7 +256,8 @@ fn safe_edit(original: &str, candidate: &str) -> bool {
             .map(|m| m.as_str())
             .eq(COMMAND.find_iter(candidate).map(|m| m.as_str()))
         && matches(&PROTECTED, original) == matches(&PROTECTED, candidate)
-        && matches(&INTENT, &original.to_lowercase()) == matches(&INTENT, &candidate.to_lowercase())
+        && matches(&INTENT, &original.to_lowercase().replace('’', "'"))
+            == matches(&INTENT, &candidate.to_lowercase().replace('’', "'"))
 }
 
 #[cfg(test)]
@@ -269,6 +312,59 @@ mod tests {
         assert!(safe_edit("check #32", "Check #32."));
         assert!(!safe_edit("use --quiet", "Use --force."));
         assert!(!safe_edit("visit https://a.test", "Visit https://b.test"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn validates_echoed_transcript_before_applying_intent_checks() {
+        let mut req = request();
+        req.text = "um check login in auth.ts maybe OAuth don’t push".into();
+        req.glossary = Some(vec![]);
+        let deadline = Instant::now() + BUDGET;
+        let edit = "check login in auth.ts maybe OAuth don't push";
+        for reply in [
+            serde_json::json!({"transcript":edit}),
+            serde_json::json!({"spelling_hints":[],"transcript":edit}),
+        ] {
+            let model =
+                ScriptedModel::new(vec![Chunk(TextDelta(reply.to_string())), Chunk(Complete)]);
+            assert_eq!(suggest(&model, &req, deadline).await.unwrap(), edit);
+        }
+        let unsafe_edit = r#"{"transcript":"check login in auth.ts maybe OAuth push"}"#;
+        let model = ScriptedModel::new(vec![Chunk(TextDelta(unsafe_edit.into())), Chunk(Complete)]);
+        assert_eq!(suggest(&model, &req, deadline).await, Err(Outcome::Unsafe));
+    }
+
+    #[test]
+    fn rejects_malformed_and_modified_envelopes() {
+        let mut req = request();
+        req.glossary = Some(vec![]);
+        for reply in [
+            r#"{"transcript":{"transcript":"hi"}}"#,
+            r#"{"transcript":"{}"}"#,
+            r#"{"transcript":"hi","comment":"done"}"#,
+            r#"{"transcript":"hi","transcript":"hi"}"#,
+            r#"{"transcript":"hi","spelling_hints":null}"#,
+            r#"{"transcript":"hi","spelling_hints":["new"]}"#,
+            r#"{"transcript":"hi"} done"#,
+            r#"Result: {"transcript":"hi"}"#,
+            r#"{"transcript":"hi""#,
+            r#"[{"transcript":"hi"}]"#,
+        ] {
+            assert_eq!(transcript(reply, &req), Err(Outcome::Unsafe), "{reply}");
+        }
+    }
+
+    #[test]
+    fn preserves_mixed_language_intent_and_literal_apostrophes() {
+        let original = "ừm kiểm tra OAuth trong auth.ts đừng push nhé";
+        let edit = "Kiểm tra OAuth trong auth.ts. Đừng push nhé.";
+        assert!(safe_edit(original, edit));
+        assert!(!safe_edit(original, &edit.replace("Đừng ", "")));
+        for word in ["không", "chưa", "có lẽ", "có thể", "hình như"] {
+            assert!(!safe_edit(&format!("{word} push"), "push"));
+        }
+        assert!(!safe_edit("git commit -m ’hi’", "git commit -m 'hi'"));
+        assert!(!safe_edit("use `don’t`", "use `don't`"));
     }
 
     #[tokio::test(start_paused = true)]
