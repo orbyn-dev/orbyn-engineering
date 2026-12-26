@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use orbyn_voice::VoiceEngineKind;
 use serde::{Deserialize, Serialize};
@@ -128,6 +129,21 @@ pub(super) fn should_emit_vad(last_active: &mut Option<bool>, vad_active: bool) 
     emit
 }
 
+/// CPAL and VoiceProcessingIO both return empty chunks on a short read timeout.
+/// Silence still contains samples. Only a continuous lack of samples is a stall.
+#[derive(Default)]
+pub(super) struct LiveInputWatchdog(Option<Instant>);
+
+impl LiveInputWatchdog {
+    pub(super) fn stalled(&mut self, empty: bool, now: Instant) -> bool {
+        if !empty {
+            self.0 = None;
+            return false;
+        }
+        now.duration_since(*self.0.get_or_insert(now)) >= Duration::from_secs(5)
+    }
+}
+
 pub(super) struct ActiveLiveCapture {
     pub(super) stop: Arc<StopSignal>,
     pub(super) muted: Arc<AtomicBool>,
@@ -197,5 +213,64 @@ impl LiveCaptureRuntime {
             finish_capture(old, true);
         }
         Ok(())
+    }
+}
+
+/// Independent of audio traffic, including while muted. A monitor only owns
+/// its worker's signal, so a late status reply cannot stop a replacement.
+pub(super) struct SessionMonitor(Arc<StopSignal>);
+
+impl SessionMonitor {
+    pub(super) fn start(
+        endpoint: super::live_transport::DaemonEndpoint,
+        session_id: String,
+        stop: Arc<StopSignal>,
+    ) -> Result<Self, String> {
+        let guard = Self(stop.clone());
+        std::thread::Builder::new()
+            .name("orbyn-live-status".into())
+            .spawn(move || {
+                let client = super::live_transport::HttpDaemonTransport::new(endpoint);
+                let mut misses = 0;
+                while !stop.wait_backoff(Duration::from_secs(10), false) {
+                    let status = client.session_active(&session_id);
+                    if Self::expired(&mut misses, status) {
+                        Self::stop_capture(&stop, status, &client, &session_id);
+                        break;
+                    }
+                }
+            })
+            .map_err(|err| format!("Cannot monitor voice session: {err}"))?;
+        Ok(guard)
+    }
+
+    pub(super) fn stop_capture(
+        stop: &StopSignal,
+        status: Option<bool>,
+        client: &dyn super::live_transport::LiveDaemonTransport,
+        session_id: &str,
+    ) {
+        if stop.signal_once() && status.is_none() {
+            client.stop_session(session_id);
+        }
+    }
+
+    pub(super) fn expired(misses: &mut u8, status: Option<bool>) -> bool {
+        match status {
+            Some(active) => {
+                *misses = 0;
+                !active
+            }
+            None => {
+                *misses += 1;
+                *misses >= 2
+            }
+        }
+    }
+}
+
+impl Drop for SessionMonitor {
+    fn drop(&mut self) {
+        self.0.signal();
     }
 }
