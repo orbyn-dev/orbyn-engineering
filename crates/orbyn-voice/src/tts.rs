@@ -47,6 +47,12 @@ pub trait TtsEngine: Send + Sync {
         self.speak(text, locale)
     }
 
+    /// True only after output begins for the active utterance. A submitted or
+    /// synthesizing utterance can be busy (`is_speaking`) before this is true.
+    fn playback_started(&self) -> bool {
+        false
+    }
+
     fn is_speaking(&self) -> bool {
         false
     }
@@ -101,6 +107,7 @@ mod macos_ffi {
         fn orbyn_macos_tts_pause(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_resume(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_is_paused(handle: *mut c_void) -> bool;
+        fn orbyn_macos_tts_playback_started(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_is_speaking(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_destroy(handle: *mut c_void);
     }
@@ -181,6 +188,9 @@ mod macos_ffi {
         }
         pub(super) fn is_paused(&self) -> bool {
             unsafe { orbyn_macos_tts_is_paused(self.ptr) }
+        }
+        pub(super) fn playback_started(&self) -> bool {
+            unsafe { orbyn_macos_tts_playback_started(self.ptr) }
         }
         pub(super) fn is_speaking(&self) -> bool {
             unsafe { orbyn_macos_tts_is_speaking(self.ptr) }
@@ -313,6 +323,16 @@ impl TtsEngine for OsNativeTts {
                 std::env::consts::OS
             )))
         }
+    }
+
+    fn playback_started(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Ok(g) = self.handle.lock() {
+            return g
+                .as_ref()
+                .is_some_and(macos_ffi::MacosTtsHandle::playback_started);
+        }
+        false
     }
 
     fn is_speaking(&self) -> bool {
@@ -491,6 +511,9 @@ impl TtsEngine for FakeTtsEngine {
         self.paused.store(false, Ordering::Release);
         self.speaking.store(true, Ordering::Release);
         Ok(())
+    }
+    fn playback_started(&self) -> bool {
+        self.is_speaking() && !self.is_paused()
     }
     fn is_speaking(&self) -> bool {
         self.speaking.load(Ordering::Acquire)

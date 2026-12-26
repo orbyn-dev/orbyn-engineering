@@ -380,13 +380,23 @@ impl LocalHybridRouter {
     ) -> Result<(), &'static str> {
         // Notifications are wakeups only. A delayed callback for an older
         // utterance cannot release the queue while the current one is active.
+        let mut announced = false;
         while !self.is_stale(gen_id, tok) && self.tts.is_speaking() {
             let paused = self.tts.is_paused();
             if !paused && remaining.is_zero() {
                 return Err("Speech completion timed out.");
             }
+            if !announced && !paused {
+                let _playback = self.cancel.playback_guard();
+                if !self.is_stale(gen_id, tok) && self.tts.playback_started() {
+                    let _ = self.events_tx.send(LiveTalkerEvent::Speaking);
+                    announced = true;
+                    tracing::debug!(turn = gen_id, "voice playback started");
+                }
+            }
             let started = tokio::time::Instant::now();
-            let tick = Duration::from_millis(250);
+            // Completion has a wakeup. Sample only the startup window at low latency.
+            let tick = Duration::from_millis(if announced || paused { 250 } else { 20 });
             tokio::select! {
                 biased;
                 () = tok.cancelled() => return Ok(()),
@@ -405,6 +415,10 @@ impl LocalHybridRouter {
             if !paused && !self.tts.is_paused() {
                 remaining = remaining.saturating_sub(started.elapsed());
             }
+        }
+        let _playback = self.cancel.playback_guard();
+        if !self.is_stale(gen_id, tok) {
+            let _ = self.events_tx.send(LiveTalkerEvent::Listening);
         }
         Ok(())
     }

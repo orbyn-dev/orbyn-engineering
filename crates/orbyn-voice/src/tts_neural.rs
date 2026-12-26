@@ -241,6 +241,9 @@ impl TtsEngine for LocalNeuralTtsEngine {
         let e = || VoiceError::Tts("neural TTS worker exited".into());
         rx.recv().unwrap_or_else(|_| Err(e()))
     }
+    fn playback_started(&self) -> bool {
+        self.st.sink.playback_started() && !self.st.comp.paused.load(Ordering::Acquire)
+    }
     fn is_speaking(&self) -> bool {
         self.st.comp.finish_if_idle(self.st.sink.is_playing())
     }
@@ -489,6 +492,9 @@ impl TtsEngine for FallbackTtsEngine {
             }
         }
         res
+    }
+    fn playback_started(&self) -> bool {
+        self.active().playback_started()
     }
     fn is_speaking(&self) -> bool {
         if !self.using_primary.load(Ordering::Acquire) {

@@ -28,6 +28,7 @@ fn parse_body<T: DeserializeOwned>(body: &Bytes, label: &str) -> Result<T, CoreE
 
 fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
     match event {
+        LiveTalkerEvent::Speaking => Some(("speaking", json!({ "type": "speaking" }))),
         LiveTalkerEvent::Listening => Some(("listening", json!({ "type": "listening" }))),
         LiveTalkerEvent::UserTranscript { text, is_final } => Some((
             "user_transcript",
@@ -306,6 +307,7 @@ mod tests {
             text: "All checks green.".into(),
             is_final: true,
         });
+        handle.emit(LiveTalkerEvent::Speaking);
         handle.emit(LiveTalkerEvent::TurnNotice {
             kind: VoiceTurnNoticeKind::Steered,
             message: "Added to the active turn.".into(),
@@ -379,6 +381,8 @@ mod tests {
 
         for expected in [
             "event: listening",
+            "event: speaking",
+            "\"type\":\"speaking\"",
             "event: user_transcript",
             "Check status",
             "event: assistant_text",

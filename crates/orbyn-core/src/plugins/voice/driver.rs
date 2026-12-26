@@ -58,6 +58,10 @@ impl TtsEngine for MuteAwareTts {
             .speak_with_options(text, locale, rate, voice_name)
     }
 
+    fn playback_started(&self) -> bool {
+        !self.muted.load(Ordering::Acquire) && self.inner.playback_started()
+    }
+
     fn is_speaking(&self) -> bool {
         self.inner.is_speaking()
     }

@@ -114,6 +114,7 @@ function isVoiceTurnNoticeKind(value: unknown): value is VoiceTurnNoticeKind {
 export type LiveTalkerStreamEvent =
   | { type: "status"; status: LiveTalkerStatus }
   | { type: "listening" }
+  | { type: "speaking" }
   | { type: "user_transcript"; text: string; is_final: boolean }
   | { type: "assistant_text"; text: string; is_final: boolean }
   | { type: "turn_notice"; kind: VoiceTurnNoticeKind; message: string }
@@ -286,7 +287,7 @@ function parseLiveVoiceFrame(frame: SseFrame): LiveTalkerStreamEvent | null {
     const status = parseLiveTalkerStatus(obj);
     return status ? { type: "status", status } : null;
   }
-  if (kind === "listening" || kind === "barged_in" || kind === "stopped_by_voice" || kind === "closed") return { type: kind };
+  if (kind === "speaking" || kind === "listening" || kind === "barged_in" || kind === "stopped_by_voice" || kind === "closed") return { type: kind };
   if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
     return { type: kind, text: obj.text, is_final: obj.is_final === true };
   }
