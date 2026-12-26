@@ -251,23 +251,29 @@ impl RunManager {
         } else {
             RunKind::parse(&sent_prompt)
         };
-        let (sent_prompt, plan) = if kind == RunKind::Turn
+        // Resolve asynchronous inputs before taking the lead plan guard.
+        let usage_context = self
+            .engines
+            .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
+            .await;
+        let forge_identity =
+            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
+                .await;
+        let attach_plan = kind == RunKind::Turn
             && sent_kind == RunKind::Turn
             && crew_task.is_none()
-            && !channel_bot
-        {
-            let (prompt, stamp) = self.with_session_plan(thread, descriptor.tier, sent_prompt)?;
-            (prompt, Some(stamp))
-        } else {
-            (sent_prompt, None)
-        };
-        if retry && first_plan.as_ref() != plan.as_ref() {
-            return Err(CoreError::Invalid(
-                "The session plan changed during recovery. Review the current plan and send again."
-                    .into(),
-            ));
-        }
-        *first_plan = plan;
+            && !channel_bot;
+        let plan_sync = crew
+            .as_ref()
+            .and_then(|core| core.guard_lead_plan(thread, attach_plan));
+        let sent_prompt = self.capture_turn_plan(
+            thread,
+            descriptor.tier,
+            sent_prompt,
+            attach_plan,
+            retry,
+            first_plan,
+        )?;
         // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
         // instruction out.
         let result_schema = if sent_kind == RunKind::Turn {
@@ -510,18 +516,10 @@ impl RunManager {
                 tracing::warn!(%error, "could not record the native compaction reconciliation");
             }
         }
-        // Capture resolved model and runtime identity now for accurate usage attribution.
-        let usage_context = self
-            .engines
-            .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
-            .await;
         let _ = self
             .store
             .record_run_usage_context(&scope.run_id, &usage_context)
             .map_err(|error| tracing::debug!(%error, "could not record run usage context"));
-        let forge_identity =
-            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
-                .await;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -565,6 +563,7 @@ impl RunManager {
                 retry,
             )?;
         }
+        drop(plan_sync);
         let started = match warm {
             Some(process) if matches => {
                 self.store.note_thread_event(

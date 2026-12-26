@@ -146,6 +146,68 @@ async fn cos_crew_delegate_auto_attaches_session_plan_and_emits_live_event() {
 }
 
 #[tokio::test]
+async fn worker_progress_waits_for_the_lead_plan_receipt() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = TempDir::new();
+    let (core, project_id, parent_id) = setup_team_thread(&dir);
+    let profile = test_profile(&project_id, test_bot(BotEffort::Default));
+    core.crew_save_project_profile(&project_id, profile)
+        .await
+        .unwrap();
+    let parent = core.store.thread(&parent_id).unwrap();
+    core.sync_session_plan_on_delegate(&parent, "task", None, "builder", "Fix export", false);
+    let run = core
+        .store
+        .admit_run(Admission {
+            thread_id: &parent_id,
+            prompt: "Review progress",
+            actor: "crew",
+        })
+        .unwrap();
+
+    std::thread::scope(|scope| {
+        let guard = core.guard_lead_plan(&parent, true).expect("Crew lead");
+        let state = core.store.session_plan(&parent_id).unwrap();
+        let stamp = crate::store::SoloPlanStamp {
+            plan_id: Some(state.plan.unwrap().id),
+            revision: state.revision,
+            constraints_masked: false,
+        };
+        let (started, waiting) = mpsc::sync_channel(0);
+        let (finished, done) = mpsc::channel();
+        let worker = core.clone();
+        let thread = parent_id.clone();
+        scope.spawn(move || {
+            started.send(()).unwrap();
+            worker.sync_session_plan_step_status(
+                &thread,
+                "task",
+                "builder",
+                "completed",
+                None,
+                false,
+            );
+            finished.send(()).unwrap();
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            done.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        core.store
+            .prepare_solo_plan(&run.id, &parent_id, &project_id, &stamp, false)
+            .unwrap();
+        drop(guard);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let updated = core.store.session_plan(&parent_id).unwrap();
+    assert_eq!(updated.revision, 2);
+    assert!(updated.plan.unwrap().steps[0].completed);
+}
+
+#[tokio::test]
 async fn delegated_bot_completion_failure_and_cancel_sync_step_status_and_bump_revision() {
     let dir = TempDir::new();
     let (core, project_id, parent_id) = setup_team_thread(&dir);
