@@ -217,6 +217,8 @@ pub(super) async fn drive_live_events(
     });
     loop {
         match rx.recv().await {
+            // Only core can issue a receipt. Ignore backend-supplied lookalikes.
+            Ok(LiveTalkerEvent::ChiefHandoff(_)) => continue,
             Ok(event) => {
                 // Never flood control/caption SSE subscribers with raw 24 kHz PCM frames;
                 // every other live event (including both UserTranscript and AssistantText) is
@@ -338,7 +340,8 @@ pub(super) async fn drive_live_events(
                         }
                     }
                     LiveTalkerEvent::Closed => break,
-                    LiveTalkerEvent::Listening
+                    LiveTalkerEvent::ChiefHandoff(_)
+                    | LiveTalkerEvent::Listening
                     | LiveTalkerEvent::Speaking
                     | LiveTalkerEvent::Muted { .. }
                     | LiveTalkerEvent::TurnNotice { .. } => {}

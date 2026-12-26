@@ -95,10 +95,12 @@ impl LocalHybridRouter {
             if mode != VoiceRoutingMode::ChiefChat || !voice_cfg.is_some_and(|cfg| cfg.enabled) {
                 return false;
             }
-            (
-                vec![],
-                super::super::fast_talker::resolve_chief_chat_client(core, tid),
-            )
+            let Some((tools, client)) =
+                super::super::fast_talker::resolve_chief_chat_client(core, tid)
+            else {
+                return false;
+            };
+            (tools, Some(client))
         } else {
             if mode != VoiceRoutingMode::FastCompanion {
                 return false;

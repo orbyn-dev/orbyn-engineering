@@ -2,6 +2,7 @@
 //! asynchronous Chief of Staff delegation via `delegate_task`, `steer_task`, `task_status`,
 //! and `stop_task`.
 
+mod handoff;
 mod prompt;
 mod resolve;
 #[cfg(test)]
@@ -222,9 +223,22 @@ impl FastTalkerBrain {
             return FastTalkerOutcome::Handled;
         }
         router.emit_notice(gen_id, tok, VoiceTurnNoticeKind::Thinking, "Thinking…");
-        let turn_id = format!("voice-fast-{}", new_id());
+        let session_id = if router.chief_chat {
+            let Some(session) = core.voice.inner.live.active_session_snapshot() else {
+                return FastTalkerOutcome::Handled;
+            };
+            Some(session.session_id)
+        } else {
+            None
+        };
+        let turn_id = session_id.as_ref().map_or_else(
+            || format!("voice-fast-{}", new_id()),
+            |session| format!("voice-{session}-{gen_id}"),
+        );
         let system_prompt = if tools.is_empty() {
             "You are Orbyn’s voice companion. Give short conversational answers. You cannot inspect a repository, run tasks or control the computer. Direct action requests to the Chief chat.".to_owned()
+        } else if router.chief_chat {
+            handoff::PROMPT.to_owned()
         } else {
             build_fast_talker_system_prompt(&build_fast_talker_context(
                 core,
@@ -275,6 +289,39 @@ impl FastTalkerBrain {
         {
             return FastTalkerOutcome::FallbackToDirectThread;
         }
+        if let Some(session_id) = session_id {
+            if err.is_some() {
+                return FastTalkerOutcome::FallbackToDirectThread;
+            }
+            if !calls.is_empty() {
+                let valid = matches!(calls.as_slice(), [call] if call.name == "delegate_task" && call.arguments.as_object().is_some_and(|args| args.is_empty()));
+                let summary =
+                    if !valid || !sink.full.is_empty() || handoff::task(&user_text).is_none() {
+                        "What specific task should I send to Chief?"
+                    } else if let Ok(receipt) =
+                        handoff::dispatch(core, tid, &session_id, &req, client.as_ref())
+                    {
+                        let status = match receipt.state.as_str() {
+                            "held" => "The task is on hold in the Chief chat.",
+                            "queued" => "The task is queued in the Chief chat.",
+                            "unavailable" => "Check the Chief chat for the status of that request.",
+                            _ => "Chief received that request.",
+                        };
+                        let _ = core
+                            .voice
+                            .inner
+                            .live
+                            .events_tx
+                            .send(orbyn_voice::live::LiveTalkerEvent::ChiefHandoff(receipt));
+                        status
+                    } else {
+                        "I couldn't confirm the handoff. Check the Chief chat before trying again."
+                    };
+                if !sink.emit_delta(summary).await {
+                    return FastTalkerOutcome::Handled;
+                }
+            }
+        }
         let mut save_to_memory = true;
         if let Some(err) = err {
             if sink.full.trim().is_empty() && calls.is_empty() {
@@ -285,7 +332,7 @@ impl FastTalkerBrain {
             save_to_memory = false;
         }
 
-        if !calls.is_empty() {
+        if !router.chief_chat && !calls.is_empty() {
             let (mut results, mut fallbacks) = (Vec::new(), Vec::new());
             for p in calls.into_iter().take(MAX_TOOL_CALLS_PER_TURN) {
                 if sink.is_stale() {

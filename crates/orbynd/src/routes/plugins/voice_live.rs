@@ -28,6 +28,7 @@ fn parse_body<T: DeserializeOwned>(body: &Bytes, label: &str) -> Result<T, CoreE
 
 fn map_live_event(event: LiveTalkerEvent) -> Option<(&'static str, Value)> {
     match event {
+        event @ LiveTalkerEvent::ChiefHandoff(_) => Some(("chief_handoff", json!(event))),
         LiveTalkerEvent::Speaking => Some(("speaking", json!({ "type": "speaking" }))),
         LiveTalkerEvent::Listening => Some(("listening", json!({ "type": "listening" }))),
         LiveTalkerEvent::UserTranscript { text, is_final } => Some((

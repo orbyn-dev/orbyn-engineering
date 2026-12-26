@@ -240,7 +240,7 @@ pub(super) struct LocalHybridRouter {
     tts: Arc<dyn TtsEngine>,
     tts_options: TtsSpeakOptions,
     memory: Arc<Mutex<VoiceMemory>>,
-    chief_chat: bool,
+    pub(in crate::plugins::voice) chief_chat: bool,
 }
 
 impl LocalHybridRouter {

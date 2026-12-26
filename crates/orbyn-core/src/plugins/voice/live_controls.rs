@@ -199,7 +199,9 @@ impl LiveTalkerController {
         }
         if stop_hit {
             let _ = self.events_tx.send(LiveTalkerEvent::StoppedByVoice);
-            if let (Some(tid), Some(core_ref)) = (snapshot.thread_id.as_deref(), core) {
+            if !snapshot.chief_chat
+                && let (Some(tid), Some(core_ref)) = (snapshot.thread_id.as_deref(), core)
+            {
                 cancel_active_runs(core_ref, tid);
             }
         }
