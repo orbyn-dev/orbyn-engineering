@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { Panel } from "./Panel";
 import { PointChatWindow } from "./PointChatWindow";
@@ -40,6 +41,76 @@ it("keeps the prompt while reviewing picks and changing the audience, then confi
   escape();
   fireEvent.click(screen.getByText("Send"));
   expect(send).toHaveBeenLastCalledWith({ kind: "send", prompt: "Why?" });
+});
+
+it("restores keyboard focus after the picker returns the same failure, so Escape still cancels", async () => {
+  const user = userEvent.setup();
+  const send = vi.fn();
+  const failed = { ...view, picks: [], error: "Couldn’t select that area." };
+  const { rerender } = render(<Panel view={failed} act={send} />);
+  await user.tab();
+  await user.tab();
+  const retry = screen.getByText("Try again");
+  expect(retry).toHaveFocus();
+  await user.keyboard(" ");
+  expect(send).toHaveBeenCalledWith({ kind: "add" });
+  expect(retry).toBeDisabled();
+  // Simulate WebKit dropping focus when the native picker hides the panel.
+  const panel = screen.getByRole("main");
+  panel.focus();
+  panel.blur();
+  expect(document.body).toHaveFocus();
+  rerender(<Panel view={{ ...failed }} act={send} />);
+  expect(retry).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(send).toHaveBeenLastCalledWith({ kind: "discard" });
+});
+
+it("closes an empty failed selection directly with Cancel", () => {
+  const send = vi.fn();
+  render(<Panel view={{ ...view, picks: [], error: "Couldn’t select that area." }} act={send} />);
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(send).toHaveBeenCalledWith({ kind: "discard" });
+});
+
+it("keeps a typed question through Cancel after a failed replacement, then focuses the recovered draft", () => {
+  const send = vi.fn();
+  const { rerender } = render(<Panel view={{ ...view, picks: [{ label: "CSV export" }] }} act={send} />);
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Why?" } });
+  fireEvent.click(screen.getByLabelText("Remove CSV export"));
+  expect(send).toHaveBeenLastCalledWith({ kind: "remove", index: 0 });
+  rerender(<Panel view={{ ...view, picks: [] }} act={send} />);
+  fireEvent.click(screen.getByText("Add another"));
+  expect(send).toHaveBeenLastCalledWith({ kind: "add" });
+  const failed = { ...view, picks: [], error: "Couldn’t select that area." };
+  rerender(<Panel view={failed} act={send} />);
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(send).not.toHaveBeenCalledWith({ kind: "discard" });
+  expect(screen.getByText("Keep editing")).toHaveFocus();
+  fireEvent.click(screen.getByText("Keep editing"));
+  fireEvent.click(screen.getByText("Try again"));
+  rerender(<Panel view={{ ...failed, busy: true }} act={send} />);
+  expect(screen.getByText("Try again")).toBeDisabled();
+  const panel = screen.getByRole("main");
+  panel.focus();
+  expect(panel).toHaveFocus();
+  rerender(<Panel view={view} act={send} />);
+  expect(screen.getByLabelText("Question")).toHaveFocus();
+  expect(screen.getByLabelText("Question")).toHaveValue("Why?");
+  screen.getByText("Add another").focus();
+  rerender(<Panel view={{ ...view, expiring: true }} act={send} />);
+  expect(screen.getByText("Add another")).toHaveFocus();
+});
+
+it("keeps focus on a control chosen while a retry was pending", () => {
+  const send = vi.fn();
+  const failed = { ...view, picks: [], error: "Couldn’t select that area." };
+  const { rerender } = render(<Panel view={failed} act={send} />);
+  fireEvent.click(screen.getByText("Try again"));
+  const setup = screen.getByText("Set up Point and Chat");
+  setup.focus();
+  rerender(<Panel view={{ ...failed }} act={send} />);
+  expect(setup).toHaveFocus();
 });
 
 it("blocks unavailable recipients and removes old preview content on expiry", () => {
