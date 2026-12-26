@@ -138,6 +138,14 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
         if model != "model-b" {
             pick(&format!("{account}:{model}"));
         }
+        let selection = core.voice_chief_model(&chat.id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&selection).unwrap(),
+            serde_json::json!({
+                "thread_id": chat.id, "profile_id": account, "model_id": model,
+                "tools_available": false,
+            })
+        );
         say(prompt).await.unwrap();
         let body = timeout(Duration::from_secs(5), receive_request(server, false))
             .await
@@ -167,6 +175,7 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
     for unsolicited in [true, false] {
         if !unsolicited {
             pick("missing:model-a");
+            assert!(core.voice_chief_model(&chat.id).is_none());
         }
         say("Hello there").await.unwrap();
         if unsolicited {
