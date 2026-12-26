@@ -327,7 +327,37 @@ describe("Live voice redial ownership", () => {
     expect(call().sessionId).toBe("B");
   });
 
-  it("does not let delayed status or old stream events revive a previous session", async () => {
+  it.each(["closed", "inactive"])("ignores late cloud refresh and mute after %s", async (end) => {
+    const cloud = liveStatus({ provider: "openai_realtime", session_id: "A" });
+    vi.spyOn(api, "voiceLiveStart").mockResolvedValue(cloud);
+    let reply!: (status: LiveTalkerStatus) => void;
+    vi.spyOn(api, "voiceLiveStatus").mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    vi.spyOn(api, "voiceLiveMute").mockResolvedValue({ ok: true, muted: true });
+    expect(await call().startCall({ provider: cloud.provider })).toBe(true);
+    const refresh = call().refreshLiveStatus();
+    const mute = call().toggleMute();
+    vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]?.[0]?.onEvent?.(end === "closed"
+      ? { type: "closed" } : { type: "status", status: { ...cloud, active: false } });
+    reply(cloud);
+    expect(await Promise.all([refresh, mute])).toEqual([null, false]);
+    expect(call()).toMatchObject({ active: false, sessionId: null, status: "idle", micMuted: false });
+    expect(api.voiceLiveStop).not.toHaveBeenCalled();
+  });
+
+  it("releases local capture when refresh discovers a missed call close", async () => {
+    const invoke = vi.fn<InvokeFn>(() => true);
+    setBridge(invoke);
+    vi.spyOn(api, "voiceLiveStart").mockResolvedValue(liveStatus({}));
+    vi.spyOn(api, "voiceLiveStatus").mockResolvedValue(liveStatus({ active: false, session_id: null, thread_id: null }));
+    expect(await call().startCall()).toBe(true);
+    invoke.mockClear();
+    await call().refreshLiveStatus();
+    expect(call()).toMatchObject({ active: false, sessionId: null, threadId: null, status: "idle" });
+    expect(invoke).toHaveBeenCalledWith("voice_live_capture_stop", undefined);
+    expect(api.voiceLiveStop).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("ignores delayed status (active %s) and old stream events after replacement", async (active) => {
     let reply!: (status: LiveTalkerStatus) => void;
     vi.spyOn(api, "voiceLiveStatus").mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
     vi.spyOn(api, "voiceLiveStart")
@@ -339,7 +369,7 @@ describe("Live voice redial ownership", () => {
     await call().stopCall();
     await call().startCall();
     old?.onEvent?.({ type: "closed" });
-    reply(liveStatus({ session_id: "A" }));
+    reply(liveStatus({ active, session_id: active ? "A" : null }));
     await refresh;
     expect(call()).toMatchObject({ active: true, sessionId: "B", status: "listening" });
   });

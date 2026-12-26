@@ -247,6 +247,15 @@ impl LiveTalkerController {
         let snapshot = self
             .active_session_snapshot()
             .ok_or_else(|| CoreError::Invalid("No active Live Talker session.".into()))?;
+        if req
+            .session_id
+            .as_ref()
+            .is_some_and(|id| id != &snapshot.session_id)
+        {
+            return Err(CoreError::Invalid(
+                "This audio belongs to a different voice session.".into(),
+            ));
+        }
         if self.muted.load(Ordering::Acquire) {
             return Ok(ingest_resp(false, true));
         }
