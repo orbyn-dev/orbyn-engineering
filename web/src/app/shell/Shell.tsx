@@ -69,6 +69,7 @@ import { useCommand } from "../../product/shell/shortcuts";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
+import { FileDrop } from "./fileDrop/FileDrop";
 import { useCloseOnEscape, useDrawerFocusTrap } from "./closeOnEscape";
 import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
@@ -425,6 +426,10 @@ export function Shell() {
         ) : (
           <Sidebar route={underneath} inert={docked && !showNav} />
         )
+      ) : null}
+      {/* Desktop owns native path drops. Code handles its own workspace and dock targets. */}
+      {!isDesktopTauri && !integratedIde ? (
+        <FileDrop route={route} draftShown={route.name === "new" || (route.name === "home" && !phone)} />
       ) : null}
       <BackgroundAnnouncer />
       {crewPreview && crewNotifications ? (
