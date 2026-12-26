@@ -207,7 +207,7 @@ impl Spawned {
         env: Vec<(String, String)>,
         defaults: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(binary.as_ref());
+        let mut command = local_forge::isolated_command(binary, data);
         command
             .args(["serve", "--data-dir"])
             .arg(data)
