@@ -181,12 +181,17 @@ impl Store {
     ) -> Result<(DirectBotMessage, bool)> {
         let attachments_raw = serde_json::to_string(attachments)?;
         self.commit(|tx, _| {
-            if let Some(existing) =
-                read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?
+            let existing =
+                read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?;
+            if let Some(message) = &existing
+                && message.status != DirectBotMessageStatus::Declined
             {
-                if existing.status != DirectBotMessageStatus::Declined {
-                    return Ok((existing, true));
-                }
+                return Ok((message.clone(), true));
+            }
+            for file in attachments {
+                crate::pulls::queue::require_attachment(tx, input.thread_id, &file.id)?;
+            }
+            if let Some(existing) = existing {
                 let stamp = now();
                 tx.execute(
                     "UPDATE crew_direct_messages

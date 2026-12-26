@@ -14,6 +14,7 @@ mod approvals_and_migrations;
 mod chief_comms;
 mod chief_comms_reply;
 mod corrupt_json;
+
 mod crew_batch_budgets;
 mod hydration;
 mod migration_checksums;
@@ -148,4 +149,15 @@ pub(super) fn delta() -> AgUiEvent {
         message_id: "m".into(),
         delta: "x".into(),
     }
+}
+
+pub(crate) fn seed_attachment(store: &crate::Store, thread: &str, id: &str) {
+    store
+        .writer()
+        .execute(
+            "INSERT INTO attachments (id,thread_id,name,mime,size,path,created_at)
+         VALUES (?1,?2,'shot.png','image/png',4,'test','now')",
+            [id, thread],
+        )
+        .unwrap();
 }
