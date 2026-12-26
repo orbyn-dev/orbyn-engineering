@@ -1,8 +1,10 @@
+import { api } from "../../../api/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
+import { clearInitialThreadModes, rememberInitialThreadMode } from "../../thread";
 import { createDelivery, listDestinations, watchDelivery, type Destination } from "./index";
 
 const target: Destination = { id: "test", kind: "solo", projectId: "p", threadId: "t", preferred: true,
@@ -20,6 +22,7 @@ function service({ busy = false, trusted = true, image = true, lost = false, hel
     const route = path.split("?")[0]!;
     if (init.method !== "GET") calls.push({ path: route, headers: new Headers(init.headers), body: String(init.body) });
     if (route === "/api/threads" && init.method === "GET") return Response.json(empty ? [] : [thread]);
+    if (route === "/api/projects/p/thread-modes") return Response.json({ t: "team" });
     if (route.endsWith("/profile")) return Response.json({ state: "ready", project_id: "p", default_thread_mode: "team",
       roster: removeBot && calls.some((c) => c.path.endsWith("/source")) ? [] : [{ id: "bot", enabled: true, name: "Builder", provider: "codex", model: "vision" }] });
     if (route.endsWith("/bots/bot/attachments")) return Response.json({ supported: true, kinds: ["image"],
@@ -44,6 +47,8 @@ function service({ busy = false, trusted = true, image = true, lost = false, hel
 }
 
 afterEach(() => {
+  clearInitialThreadModes();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkspace.setState(useWorkspace.getInitialState());
   useThreadLogs.setState({ logs: {} });
@@ -185,4 +190,46 @@ it("checks the reviewed model again before replay even after expiry", async () =
   await expect(detached.send()).rejects.toMatchObject({ status: 409 });
   expect(detached.uncertain).toBe(true);
   expect(changed).toEqual([]);
+});
+
+it("reads the saved mode again across windows and ignores a conflicting local choice or project default", async () => {
+  useConnection.setState({ crewPreview: true });
+  const calls = service();
+  const modes = vi.spyOn(api, "projectThreadModes").mockResolvedValueOnce({ t: "solo" }).mockResolvedValueOnce({ t: "team" });
+  rememberInitialThreadMode("t", "team");
+  expect((await listDestinations())[1]).toMatchObject({ kind: "solo", label: expect.stringMatching(/ · Solo$/) });
+  rememberInitialThreadMode("t", "solo");
+  expect((await listDestinations())[1]).toMatchObject({ kind: "channel", preferred: false, label: expect.stringMatching(/ · Crew$/) });
+  expect(modes.mock.calls).toEqual([["p", ["t"]], ["p", ["t"]]]);
+  expect(calls).toEqual([]);
+});
+
+it("blocks an unset mode under preview and only permits confirmed unset Solo when preview is off", async () => {
+  const calls = service();
+  useConnection.setState({ crewPreview: true });
+  const modes = vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t: null });
+  const [, unset] = await listDestinations();
+  expect(unset).toMatchObject({ reason: expect.stringContaining("set its mode"), preferred: false });
+  expect(unset!.label).not.toMatch(/Crew|Solo/);
+  await expect(attempt(unset).send()).rejects.toMatchObject({ status: 409 });
+  useConnection.setState({ crewPreview: false });
+  expect((await listDestinations())[1]).toMatchObject({ kind: "solo", reason: undefined });
+  modes.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("offline"));
+  for (let i = 0; i < 2; i++) {
+    const [, missing] = await listDestinations();
+    expect(missing!.reason).toMatch(/verify/);
+    await expect(attempt(missing).send()).rejects.toMatchObject({ status: 409 });
+  }
+  expect(calls).toEqual([]);
+});
+
+it("limits each lookup to 64 IDs and keeps later pages available when one fails", async () => {
+  service();
+  const threads = Array.from({ length: 65 }, (_, i) => ({ id: String(i), project_id: "p", engine: "codex", model: "vision" }));
+  vi.spyOn(api, "allThreads").mockResolvedValue(threads as Awaited<ReturnType<typeof api.allThreads>>);
+  const modes = vi.spyOn(api, "projectThreadModes").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ "64": "solo" });
+  const rows = await listDestinations();
+  expect(modes.mock.calls.map(([, ids]) => ids.length)).toEqual([64, 1]);
+  expect(rows[1]!.reason).toMatch(/verify/);
+  expect(rows.at(-1)).toMatchObject({ threadId: "64", kind: "solo", reason: undefined });
 });
