@@ -626,21 +626,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The browser suite, split by file across six runners (fewer, longer shards keep the run's
-  # hosted-job count low). web/scripts/e2e-shards.mjs
-  # gives each shard the files that balance the measured durations in
-  # web/e2e/shard-durations.json (refresh steps at the top of that script).
+  # Keep a single worker per runner. File weights come from web/e2e/shard-durations.json.
   e2e-shard:
-    name: E2E shard ${{ matrix.shard }}/6
+    name: E2E shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, lint, e2e-build]
     if: needs.changes.outputs.e2e == 'true'
-    # Running time only. A shard took 7-12 minutes in a measured run; the cap is over twice that.
+    # Bound the test step separately so a stuck shard can still upload progress.
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -689,17 +686,19 @@ jobs:
       # mirrors. If the headless shell ever lacks a library, it fails at launch.
       # The host is downloaded above, so it is here: the host-actions spec reads
       # ORBYN_REQUIRE_SEA_HOST and fails, never skips, when the binary is missing (#1588).
-      - shell: bash
+      - name: Run browser tests
+        shell: bash
+        timeout-minutes: 21
         env:
           ORBYN_REQUIRE_SEA_HOST: "1"
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/e2e-timing/shard-${{ matrix.shard }}.json
+          ORBYN_E2E_TIMING: ${{ github.workspace }}/e2e-timing/shard-${{ matrix.shard }}
         run: |
-          files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }} 6)
+          files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }})
           # An empty list would run the whole suite.
           [ -n "$files" ] || { echo "no spec files for this shard"; exit 1; }
-          echo "$files"
-          # shellcheck disable=SC2086
-          npm run test:e2e -- --reporter=dot,json $files
+          mapfile -t filters <<< "$files"
+          npm run test:e2e -- --reporter=./scripts/e2e-progress.mjs "${filters[@]}"
+          test -s "$ORBYN_E2E_TIMING.json"
         working-directory: web
       # Per-spec durations, the input for refreshing web/e2e/shard-durations.json.
       - name: Keep timings

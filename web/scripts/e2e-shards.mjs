@@ -9,7 +9,7 @@
  * per file live in e2e/shard-durations.json. A spec missing from it (a new file) counts as the
  * median, so it still runs; a listed file that no longer exists is ignored.
  *
- * Refresh the map when shards drift apart: every CI shard uploads its Playwright JSON report as the
+ * Refresh the map when shards drift apart: every CI shard uploads partial .jsonl and completed .json timings in the
  * `e2e-timing-N` artifact (7 days). Download them into one directory
  * (`gh run download <run> -p 'e2e-timing-*' -D <dir>`) and run `update <dir>`.
  */
@@ -63,11 +63,28 @@ function update(dir) {
   if (reports.length === 0) throw new Error(`no .json reports under ${dir}`);
   for (const name of reports) {
     const report = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    if (report.durationsMs) {
+      for (const [spec, ms] of Object.entries(report.durationsMs)) {
+        const file = posix(join("e2e", spec));
+        if (file in totals || !Number.isFinite(ms) || ms < 0) throw new Error("Duplicate or invalid spec timing");
+        totals[file] = ms / 1000;
+      }
+      continue;
+    }
+    // Existing artifacts use the original Playwright JSON format.
     for (const top of report.suites ?? []) {
       // A report names each file relative to its testDir, which is e2e/.
       const file = posix(join("e2e", top.file));
-      for (const ms of durations(top)) totals[file] = (totals[file] ?? 0) + ms / 1000;
+      if (file in totals) throw new Error("Duplicate spec timing");
+      for (const ms of durations(top)) {
+        if (!Number.isFinite(ms) || ms < 0) throw new Error("Invalid spec timing");
+        totals[file] = (totals[file] ?? 0) + ms / 1000;
+      }
     }
+  }
+  const expected = specs();
+  if (expected.length !== Object.keys(totals).length || expected.some(file => !(file in totals))) {
+    throw new Error("Timing reports must cover the complete current E2E suite");
   }
   const rounded = Object.fromEntries(Object.entries(totals).sort(([a], [b]) => a.localeCompare(b)).map(([file, s]) => [file, Math.round(s * 10) / 10]));
   writeFileSync(mapPath, `${JSON.stringify(rounded, null, 2)}\n`);
