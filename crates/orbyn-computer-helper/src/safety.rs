@@ -62,6 +62,7 @@ enum Phase {
 #[derive(Debug, Clone)]
 pub struct SafetyStateMachine {
     phase: Phase,
+    generation: u64,
     anchor: Option<PointerPos>,
     last_esc_ms: Option<u64>,
     pointer_pause: bool,
@@ -79,6 +80,7 @@ impl SafetyStateMachine {
     pub fn new() -> Self {
         Self {
             phase: Phase::Idle,
+            generation: 0,
             anchor: None,
             last_esc_ms: None,
             pointer_pause: true,
@@ -103,6 +105,7 @@ impl SafetyStateMachine {
         double_esc_abort: bool,
         initial_anchor: Option<PointerPos>,
     ) -> HelperSafetyStatus {
+        self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Running;
         self.pointer_pause = pointer_pause;
         self.double_esc_abort = double_esc_abort;
@@ -130,6 +133,7 @@ impl SafetyStateMachine {
     }
 
     pub fn stop(&mut self) -> HelperSafetyStatus {
+        self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;
         self.anchor = None;
         self.last_esc_ms = None;
@@ -195,6 +199,14 @@ impl SafetyStateMachine {
         None
     }
 
+    // A physical button press, drag or scroll is intentional even at zero displacement.
+    pub fn on_pointer_intent(&mut self) -> Option<HelperEvent> {
+        if !self.pointer_pause {
+            return None;
+        }
+        self.pause_for_human()
+    }
+
     pub fn on_escape_press(&mut self, at_ms: u64) -> Option<HelperEvent> {
         if !matches!(self.phase, Phase::Running | Phase::PausedByHuman) {
             return None;
@@ -224,6 +236,10 @@ impl SafetyStateMachine {
         if is_escape {
             return self.on_escape_press(at_ms);
         }
+        self.pause_for_human()
+    }
+
+    fn pause_for_human(&mut self) -> Option<HelperEvent> {
         if self.phase != Phase::Running {
             return None;
         }
@@ -261,15 +277,25 @@ pub trait SafetyBackend: Send + Sync {
     fn stop(&self) -> HelperSafetyStatus;
     fn panic_stop(&self) -> HelperSafetyStatus;
     fn status(&self) -> HelperSafetyStatus;
+    /// A ticket from before a takeover must not be valid in a later session.
+    fn input_ticket(&self) -> Option<u64> {
+        let status = self.status();
+        (!status.paused_by_human && !status.aborted_by_esc).then_some(0)
+    }
     fn subscribe(&self) -> broadcast::Receiver<HelperEvent>;
 }
 
 trait SafetyHookHandle: Send {
+    fn is_enabled(&self) -> bool;
     fn stop(&self);
 }
 
 #[cfg(target_os = "macos")]
 impl SafetyHookHandle for crate::safety_macos::MacInputHook {
+    fn is_enabled(&self) -> bool {
+        Self::is_enabled(self)
+    }
+
     fn stop(&self) {
         Self::stop(self);
     }
@@ -306,8 +332,9 @@ pub struct HelperSafetyController {
     hook_gen: Arc<AtomicU64>,
     #[cfg(target_os = "macos")]
     clock: Arc<Instant>,
-    #[cfg(target_os = "macos")]
     enable_native_hook: bool,
+    #[cfg(target_os = "macos")]
+    service_pid: Option<u32>,
 }
 
 impl Default for HelperSafetyController {
@@ -328,6 +355,21 @@ impl HelperSafetyController {
         Self::build(true)
     }
 
+    /// Associates the monitor with the service that launched this helper.
+    pub fn for_service(service_pid: Option<u32>) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let mut controller = Self::new();
+            controller.service_pid = service_pid;
+            controller
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = service_pid;
+            Self::new()
+        }
+    }
+
     /// Creates a pure state-machine safety controller without OS event hooks (ideal for tests).
     pub fn without_native_hook() -> Self {
         Self::build(false)
@@ -335,8 +377,6 @@ impl HelperSafetyController {
 
     fn build(enable_native_hook: bool) -> Self {
         let (events_tx, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
-        #[cfg(not(target_os = "macos"))]
-        let _ = enable_native_hook;
         Self {
             state: Arc::new(Mutex::new(SafetyStateMachine::new())),
             lifecycle_lock: Mutex::new(()),
@@ -345,8 +385,9 @@ impl HelperSafetyController {
             hook_gen: Arc::new(AtomicU64::new(0)),
             #[cfg(target_os = "macos")]
             clock: Arc::new(Instant::now()),
+            enable_native_hook: cfg!(target_os = "macos") && enable_native_hook,
             #[cfg(target_os = "macos")]
-            enable_native_hook,
+            service_pid: None,
         }
     }
 
@@ -365,10 +406,12 @@ impl HelperSafetyController {
             if !self.enable_native_hook {
                 return;
             }
-            let mut slot = self.hook.lock().unwrap_or_else(|p| p.into_inner());
-            if slot.is_some() {
+            if self.hook_ready() {
                 return;
             }
+            // Join any failed monitor outside the slot lock before retrying.
+            self.stop_native_hook();
+            let mut slot = self.hook.lock().unwrap_or_else(|p| p.into_inner());
             let run_gen = self.hook_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let (tx, hook_slot, hook_gen) = (
                 self.events_tx.clone(),
@@ -382,12 +425,29 @@ impl HelperSafetyController {
             match crate::safety_macos::MacInputHook::start(
                 Arc::clone(&self.state),
                 Arc::clone(&self.clock),
+                self.service_pid,
                 on_event,
             ) {
                 Ok(Some(hook)) => *slot = Some(Box::new(hook)),
                 Ok(None) => tracing::debug!("macOS CGEventTap skipped (Accessibility not granted)"),
                 Err(err) => tracing::warn!("failed to start macOS CGEventTap: {err}"),
             }
+        }
+    }
+
+    fn hook_ready(&self) -> bool {
+        !self.enable_native_hook
+            || self
+                .hook
+                .lock()
+                .is_ok_and(|slot| slot.as_ref().is_some_and(|hook| hook.is_enabled()))
+    }
+
+    fn finish_start(&self) -> HelperSafetyStatus {
+        if self.hook_ready() {
+            self.lock_state().status()
+        } else {
+            self.lock_state().stop()
         }
     }
 
@@ -450,10 +510,10 @@ impl SafetyBackend for HelperSafetyController {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let anchor = initial_anchor.map(|(x, y)| PointerPos { x, y });
-        let status = self
-            .lock_state()
+        self.lock_state()
             .start(pointer_pause, double_esc_abort, anchor);
         self.start_native_hook();
+        let status = self.finish_start();
         let _ = self
             .events_tx
             .send(HelperEvent::SafetyStatusChanged(status.clone()));
@@ -501,6 +561,18 @@ impl SafetyBackend for HelperSafetyController {
 
     fn status(&self) -> HelperSafetyStatus {
         self.lock_state().status()
+    }
+
+    fn input_ticket(&self) -> Option<u64> {
+        // Never queue input while an event tap is being installed or torn down.
+        let _lifecycle = self.lifecycle_lock.try_lock().ok()?;
+        if !self.hook_ready() {
+            return None;
+        }
+        let state = self.lock_state();
+        let initial_headless =
+            !self.enable_native_hook && state.phase == Phase::Idle && state.generation == 0;
+        (state.phase == Phase::Running || initial_headless).then_some(state.generation)
     }
 
     fn subscribe(&self) -> broadcast::Receiver<HelperEvent> {

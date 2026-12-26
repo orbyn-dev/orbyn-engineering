@@ -425,6 +425,10 @@ pub(super) fn classify(params: &Value) -> (ActionKind, String, String) {
         }
     }
 
+    let file = call.pointer("/rawInput/path").and_then(Value::as_str);
+    if let (Some("read"), "read", Some(path)) = (tool_kind, target.as_str(), file) {
+        return (kind, target, format!("Read {path}"));
+    }
     (kind, target, summary)
 }
 

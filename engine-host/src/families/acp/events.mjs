@@ -96,13 +96,21 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
   const dropCloudConfig = makeCloudConfigFilter();
   const kiroSteeringNotes = makeSteeringNoteFilter();
 
+  // A permission title can be a resource label. Only the original tool_call
+  // identifies the operation, and its ID is meaningful only during that run.
+  const toolOrigins = new WeakMap();
+
   const trackTool = (session, update) => {
     const id = update.toolCallId;
-    const previous = session.tools.get(id) ?? { toolCallId: id };
+    const previous = update.sessionUpdate === "tool_call" ? { toolCallId: id } : session.tools.get(id) ?? { toolCallId: id };
     const merged = { ...previous };
     for (const key of ["title", "kind", "status", "content", "locations", "rawInput", "rawOutput", "_meta"]) {
       if (update[key] !== undefined) merged[key] = update[key];
     }
+    const origin = update.sessionUpdate === "tool_call"
+      ? { sendId: session.run?.sendId, title: update.title, kind: update.kind, name: update.name }
+      : toolOrigins.get(previous);
+    if (origin && (update.name === undefined || update.name === origin.name)) toolOrigins.set(merged, origin);
     session.tools.set(id, merged);
     if (session.tools.size > MAX_TRACKED_TOOL_CALLS) session.tools.delete(session.tools.keys().next().value);
     return merged;
@@ -323,7 +331,10 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       }
     }
     const warned = session.hooks.permissionWarnings?.(params);
-    const presentation = session.hooks.presentPermission?.(params, toolCall);
+    const tracked = session.tools.get(rawCall.toolCallId);
+    const origin = toolOrigins.get(tracked);
+    const presentation = session.hooks.presentPermission?.(params, toolCall,
+      origin?.sendId !== undefined && origin.sendId === session.run?.sendId ? { origin, tracked, rawCall, cwd: session.cwd } : undefined);
     const presentedToolCall = presentation?.toolCall ?? toolCall;
     const baseInput = presentation?.input ?? { ...params, toolCall: presentedToolCall };
     const presentedInput = warned?.securityWarning !== undefined

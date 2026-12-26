@@ -225,6 +225,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const interimText = useDictationStore((s) => s.interimText);
   const dictationError = useDictationStore((s) => s.error);
   const usedVoiceStore = useDictationStore((s) => s.usedVoiceStore);
+  const starting = useDictationStore((s) => s.starting);
   const pauseDictation = useDictationStore((s) => s.pauseDictation);
   const resumeDictation = useDictationStore((s) => s.resumeDictation);
   const stopDictation = useDictationStore((s) => s.stopDictation);
@@ -246,7 +247,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const transcript = (threadMatches ? interimText.trim() : "") || liveVoiceText || (threadMatches ? committedPrefix.trim() : "");
   const levelState = displayError
     ? "error"
-    : !active || isPaused
+    : !active || isPaused || starting
       ? "paused"
       : (usedVoiceStore && vadActive) || Boolean(transcript)
         ? "true"
@@ -283,7 +284,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
             aria-live={displayError ? undefined : "polite"}
             data-testid="dictation-transcript"
           >
-            {transcript || hint}
+            {starting && !displayError ? "Starting microphone…" : transcript || hint}
           </span>
         ) : null}
         {displayError ? (
@@ -293,7 +294,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         ) : null}
       </span>
       <span className="dictate-inline-actions">
-        {active && !displayError ? (
+        {active && !starting && !displayError ? (
           <button
             type="button"
             className={isPaused ? "dictate-inline-action orbyn-dictation-resume" : "dictate-inline-action orbyn-dictation-pause"}

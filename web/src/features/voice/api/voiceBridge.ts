@@ -58,9 +58,33 @@ export {
 export type VoiceCaptureOwner = "http" | "native" | null;
 
 let activeCaptureOwner: VoiceCaptureOwner = null;
+let activeStartupId: number | undefined;
+let lastStartupId = 0;
+
+function nextStartupId(): number {
+  const key = "orbyn.voice.lastStartupId";
+  try {
+    const saved = Number(sessionStorage.getItem(key));
+    if (Number.isSafeInteger(saved) && saved < Number.MAX_SAFE_INTEGER) lastStartupId = Math.max(saved, lastStartupId);
+  } catch { /* Storage may be disabled. */ }
+  lastStartupId = Math.max(lastStartupId + 1, Date.now() * 1000);
+  try { sessionStorage.setItem(key, String(lastStartupId)); } catch { /* Keep the in-memory sequence. */ }
+  return lastStartupId;
+}
+
+type StartingDraft = { id: number; cancel?: Promise<VoiceStopResponse | null> };
+let startingDraft: StartingDraft | null = null;
+
+// Keep the serialized Start pending until both IPCs
+// settle so a delayed cancellation cannot reach the next recording.
+export function cancelStartingDraft(): void {
+  if (startingDraft) startingDraft.cancel ??= invokeNativeVoiceStop(true, startingDraft.id).catch(() => null);
+}
 
 /** Resets module-level voice bridge capture ownership state (used on store reset/tests). */
 export function resetVoiceBridgeState(): void {
+  startingDraft = null;
+  activeStartupId = undefined;
   activeCaptureOwner = null;
 }
 
@@ -134,10 +158,24 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   const payload = buildVoiceStartPayload(req);
   if (isNativeVoiceBridgeAvailable()) {
-    const parsed = await invokeNativeVoiceStart(payload);
+    const draft: StartingDraft | null = payload.manual_stop ? { id: nextStartupId() } : null;
+    startingDraft = draft;
+    let parsed: VoiceStartResponse | null;
+    let cancelled: VoiceStopResponse | null = null;
+    try {
+      parsed = await invokeNativeVoiceStart(payload, draft?.id);
+    } finally {
+      if (startingDraft === draft) startingDraft = null;
+      if (draft?.cancel) cancelled = await draft.cancel;
+    }
     if (!parsed) {
       throw new Error("Desktop voice bridge returned an invalid start response.");
     }
+    if (cancelled?.stopped && cancelled.session_id === parsed.session_id) {
+      activeCaptureOwner = null;
+      return { ...parsed, listening: false };
+    }
+    activeStartupId = parsed.listening ? draft?.id : undefined;
     activeCaptureOwner = parsed.listening ? "native" : null;
     if (parsed.listening) {
       void stopVoiceTts();
@@ -156,8 +194,9 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
 
   if (owner === "native" || (owner === null && isNativeVoiceBridgeAvailable())) {
     try {
-      const parsed = await invokeNativeVoiceStop(cancel);
+      const parsed = await invokeNativeVoiceStop(cancel, owner === "native" ? activeStartupId : undefined);
       if (parsed) {
+        activeStartupId = undefined;
         activeCaptureOwner = null;
         return parsed;
       }

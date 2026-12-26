@@ -465,12 +465,30 @@ async fn safety_live_push_events_deliver_paused_by_human_and_aborted_by_esc() {
         } if d >= 39.9
     ));
 
+    assert!(matches!(
+        client
+            .rpc(HelperRequest::ActivateWindow { window_id: 101 })
+            .await,
+        HelperResult::Err {
+            kind: HelperErrorKind::Unavailable,
+            ..
+        }
+    ));
     safety.inject_key_press(53, true, 1_000);
     safety.inject_key_press(53, true, 1_400);
     let aborted = client
         .wait_for_event(|ev| matches!(ev, HelperEvent::AbortedByEsc))
         .await;
     assert_eq!(aborted, HelperEvent::AbortedByEsc);
+    assert!(matches!(
+        client
+            .rpc(HelperRequest::ActivateWindow { window_id: 101 })
+            .await,
+        HelperResult::Err {
+            kind: HelperErrorKind::Unavailable,
+            ..
+        }
+    ));
 
     assert!(matches!(
         client.rpc(HelperRequest::SafetyStatus).await,
