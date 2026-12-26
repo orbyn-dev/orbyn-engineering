@@ -8,6 +8,7 @@ import {
   subscribeNativeVoiceHotkey,
 } from "../api/voiceBridge";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
+import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import {
   isNativeVoiceHotkeyRegistered,
@@ -100,7 +101,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     const stopStream = subscribeStream();
     const stopNativeHotkey = subscribeNativeVoiceHotkey((action) => {
       const state = useVoiceStore.getState();
-      if (!state.autoDeliver || !state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
+      if (useDictationStore.getState().active || !state.autoDeliver || !state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (action === "press") {
         if (state.phase !== "listening") {
           void state.startListening(threadIdRef.current).then((started) => {
@@ -129,7 +130,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || nativeHotkeyRegisteredRef.current) return;
       const state = useVoiceStore.getState();
-      if (!state.autoDeliver || !state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
+      if (useDictationStore.getState().active || !state.autoDeliver || !state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (!matchesVoiceHotkey(event, state.hotkey || DEFAULT_VOICE_HOTKEY)) return;
       event.preventDefault();
       void state.togglePill(threadIdRef.current);
