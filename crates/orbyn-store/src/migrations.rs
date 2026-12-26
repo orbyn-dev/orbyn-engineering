@@ -21,7 +21,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (16, LIMIT_STOPS),
     (17, VISITS_AND_RESUMES),
     (18, PROJECT_SETUP),
-    (19, PREPARATION_RETRY),
+    // A retry may only use captured code and input. Schema 18 captures stay unavailable.
+    (19, sql!("threads/composer/preparation_retry.sql")),
     (20, "SELECT 1;"), // Fence older cleanup writers that ignore project Off/Custom.
     (21, PROJECT_ICONS),
     (22, PROJECT_IMAGE_HISTORY),
@@ -193,6 +194,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (167, sql!("threads/composer/expected_mode.sql")),
     (168, sql!("threads/composer/run_mode.sql")),
     (169, sql!("crew_planning/direct/removed_snapshot.sql")),
+    (170, sql!("threads/composer/recovered_inputs.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -330,10 +332,6 @@ ALTER TABLE projects ADD COLUMN favicon_path TEXT;
 ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
 "#;
-
-// Captured project code and input belong to preparation, never to a retry request.
-// Null captures from schema 18 remain unavailable rather than guessing a command.
-const PREPARATION_RETRY: &str = sql!("threads/composer/preparation_retry.sql");
 
 // Thread creation and its first-turn setup fence commit together. Older cores
 // reject this schema before opening a writer, rather than ignoring that fence.
