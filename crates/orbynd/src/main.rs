@@ -42,6 +42,15 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(target_os = "linux")]
     orbyn_core::host::confine::linux::maybe_exec_confined_from_args();
+    #[cfg(target_os = "macos")]
+    {
+        macos::run(run_service)
+    }
+    #[cfg(not(target_os = "macos"))]
+    run_service()
+}
+
+fn run_service() -> std::process::ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -76,5 +85,81 @@ async fn async_main() -> std::process::ExitCode {
             eprintln!("{message}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+// AVSpeechSynthesizer delivers its delegate callbacks on the main queue. Keep
+// servicing it until the entire runtime has shut down, even without a desktop.
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::c_void;
+    use std::process::ExitCode;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFRunLoopDefaultMode: *const c_void;
+        fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(
+            queue: *const c_void,
+            ctx: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
+    }
+
+    static FINISHED: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn finished_on_main(_: *mut c_void) {
+        FINISHED.store(true, Ordering::Release);
+    }
+
+    struct WakeMain;
+
+    impl Drop for WakeMain {
+        fn drop(&mut self) {
+            // Queue a source even on unwind or immediate startup failure. A direct
+            // CFRunLoopStop before the main thread enters the loop would be lost.
+            // SAFETY: the global dispatch queue lives for the process and the
+            // callback takes no borrowed data.
+            unsafe {
+                dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), finished_on_main);
+            }
+        }
+    }
+
+    pub(super) fn run(service: fn() -> ExitCode) -> ExitCode {
+        let worker = std::thread::Builder::new()
+            .name("orbynd".into())
+            .stack_size(8 * 1024 * 1024) // Match the macOS main thread's stack.
+            .spawn(move || {
+                let _wake = WakeMain;
+                service()
+            });
+        let worker = match worker {
+            Ok(worker) => worker,
+            Err(error) => {
+                eprintln!("Failed to start service thread: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        while !FINISHED.load(Ordering::Acquire) {
+            // SAFETY: main calls this once on the process main thread. Each pool
+            // is drained on that same thread after handling a source.
+            unsafe {
+                let pool = objc_autoreleasePoolPush();
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, f64::MAX, 1);
+                objc_autoreleasePoolPop(pool);
+            }
+        }
+        worker
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }

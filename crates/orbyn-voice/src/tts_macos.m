@@ -171,7 +171,7 @@ bool orbyn_macos_tts_stop(void *handle) {
         holder.speakingActive = NO;
         holder.pausedActive = NO;
         holder.currentUtterance = nil;
-        holder.utteranceGeneration += 1;
+        // Cancellation belongs to the utterance that was stopped.
         gen = holder.utteranceGeneration;
         if (wasSpeaking && !holder.detached && holder.completionCallback != NULL) {
             cb = holder.completionCallback;
