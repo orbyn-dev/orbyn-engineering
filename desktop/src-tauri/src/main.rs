@@ -575,6 +575,7 @@ fn main() {
         .manage(voice::DesktopVoiceState::default())
         .manage(live_pill::LivePill::default())
         .manage(desktop_coord::ShortcutCoordinator::default())
+        .manage(desktop_coord::point_chat::PanelOwner::default())
         .manage(desktop_coord::AudioArbiter::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)

@@ -2,10 +2,10 @@
 //! It has no service URL, workspace token, capture command or general navigation.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow};
 use url::Url;
 
 const PANEL: &str = "point-chat";
@@ -26,6 +26,9 @@ pub enum Operation {
 pub enum Action {
     Ready,
     Add,
+    Replace { index: usize },
+    Text { enabled: bool },
+    Discard,
     Remove { index: usize },
     Preview { index: usize },
     Choose { index: usize },
@@ -38,6 +41,51 @@ pub enum Action {
     Collapse,
     Expand,
     Resize { height: u32 },
+}
+
+struct Session {
+    id: Arc<str>,
+    actions: Channel<Value>,
+    views: Option<Channel<Value>>,
+}
+
+#[derive(Default)]
+pub struct PanelOwner(Mutex<Option<Session>>);
+
+impl PanelOwner {
+    fn bind(&self, session: &str, actions: Channel<Value>) -> Result<Arc<str>, &'static str> {
+        let id = Arc::<str>::from(session);
+        *self.0.lock().map_err(|_| UNAVAILABLE)? = Some(Session {
+            id: id.clone(),
+            actions,
+            views: None,
+        });
+        Ok(id)
+    }
+
+    fn with<T>(&self, session: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, &'static str> {
+        let mut owner = self.0.lock().map_err(|_| UNAVAILABLE)?;
+        owner
+            .as_mut()
+            .filter(|current| &*current.id == session)
+            .map(f)
+            .ok_or(FORBIDDEN)
+    }
+
+    fn allows_action(&self, label: &str, url: &Url, session: &str) -> bool {
+        self.with(session, |_| ()).is_ok() && matches_panel(label, url, session)
+    }
+
+    fn release(&self, id: &Arc<str>) {
+        // A delayed Destroyed can arrive after a retry with the same session.
+        if let Ok(mut owner) = self.0.lock()
+            && owner
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(&current.id, id))
+        {
+            *owner = None;
+        }
+    }
 }
 
 fn valid_session(session: &str) -> bool {
@@ -112,8 +160,15 @@ fn position(window: &WebviewWindow, height: u32, initial: bool) -> Result<(), &'
         .map_err(|_| UNAVAILABLE)
 }
 
-fn create(app: &AppHandle, session: &str) -> Result<WebviewWindow, &'static str> {
+fn create(
+    app: &AppHandle,
+    session: &str,
+    actions: Channel<Value>,
+) -> Result<WebviewWindow, &'static str> {
     let target = WebviewUrl::App(format!("index.html#/point-chat/{session}").into());
+    let owner = app.state::<PanelOwner>();
+    let id = owner.bind(session, actions)?;
+    let route = id.clone();
     let panel = WebviewWindowBuilder::new(app, PANEL, target)
         .title("Point and Chat")
         .inner_size(540., 228.)
@@ -125,15 +180,19 @@ fn create(app: &AppHandle, session: &str) -> Result<WebviewWindow, &'static str>
         .skip_taskbar(true)
         .visible(false)
         .focused(false)
-        .on_navigation(|url| crate::desktop_origin::is_application(url) && url.query().is_none())
+        .on_navigation(move |url| matches_panel(PANEL, url, &route))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
-        .map_err(|_| UNAVAILABLE)?;
+        .map_err(|_| {
+            owner.release(&id);
+            UNAVAILABLE
+        })?;
     crate::quick_launcher::window_placement::configure_window(&panel);
     let main = app.clone();
-    let id = session.to_owned();
     panel.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            main.state::<PanelOwner>().release(&id);
+        } else if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             let _ = forward(&main, &id, Action::Cancel);
         }
@@ -141,37 +200,56 @@ fn create(app: &AppHandle, session: &str) -> Result<WebviewWindow, &'static str>
     Ok(panel)
 }
 
-fn apply(app: &AppHandle, session: &str, operation: Operation) -> Result<(), &'static str> {
+fn show(panel: &WebviewWindow) -> Result<(), &'static str> {
+    if !panel.is_visible().map_err(|_| UNAVAILABLE)? {
+        position(panel, 228, true)?;
+        panel.show().map_err(|_| UNAVAILABLE)?;
+    }
+    panel.set_focus().map_err(|_| UNAVAILABLE)
+}
+
+fn apply(
+    app: &AppHandle,
+    session: &str,
+    operation: Operation,
+    actions: impl FnOnce() -> Option<Channel<Value>>,
+) -> Result<(), &'static str> {
     if !valid_session(session) {
         return Err(FORBIDDEN);
     }
     let existing = app.get_webview_window(PANEL);
-    if let Some(window) = &existing
-        && !matches_panel(
-            window.label(),
-            &window.url().map_err(|_| FORBIDDEN)?,
-            session,
-        )
-    {
-        return Err(FORBIDDEN);
+    if let Some(window) = &existing {
+        app.state::<PanelOwner>().with(session, |_| ())?;
+        // Main must be able to tear down a loading or misrouted document.
+        if !matches!(operation, Operation::Close { .. } | Operation::Hide)
+            && !matches_panel(
+                window.label(),
+                &window.url().map_err(|_| FORBIDDEN)?,
+                session,
+            )
+        {
+            return Err(FORBIDDEN);
+        }
     }
     match operation {
         Operation::Show => {
             let panel = match existing {
                 Some(panel) => panel,
-                None => create(app, session)?,
+                None => create(app, session, actions().ok_or(UNAVAILABLE)?)?,
             };
-            if !panel.is_visible().unwrap_or(false) {
-                position(&panel, 228, true)?;
-                panel.show().map_err(|_| UNAVAILABLE)?;
-            }
-            panel.set_focus().map_err(|_| UNAVAILABLE)
+            show(&panel).inspect_err(|_| {
+                let _ = panel.destroy();
+            })
         }
         Operation::Hide => existing.ok_or(UNAVAILABLE)?.hide().map_err(|_| UNAVAILABLE),
-        Operation::Update { view } => existing
-            .ok_or(UNAVAILABLE)?
-            .emit_to(PANEL, "point-chat://view", view)
-            .map_err(|_| UNAVAILABLE),
+        Operation::Update { view } => {
+            existing.ok_or(UNAVAILABLE)?;
+            app.state::<PanelOwner>()
+                .with(session, |owner| owner.views.clone())?
+                .ok_or(UNAVAILABLE)?
+                .send(view)
+                .map_err(|_| UNAVAILABLE)
+        }
         Operation::Close { reveal } => {
             if let Some(panel) = existing {
                 panel.destroy().map_err(|_| UNAVAILABLE)?;
@@ -190,12 +268,14 @@ pub async fn point_chat_panel(
     window: WebviewWindow,
     session: String,
     operation: Operation,
+    actions: Option<JavaScriptChannelId>,
 ) -> Result<(), &'static str> {
     crate::presence::require_product_caller(&window)?;
+    let actions = move || actions.map(|id| id.channel_on(window.as_ref().clone()));
     let handle = app.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     app.run_on_main_thread(move || {
-        let _ = tx.send(apply(&handle, &session, operation));
+        let _ = tx.send(apply(&handle, &session, operation, actions));
     })
     .map_err(|_| UNAVAILABLE)?;
     tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| UNAVAILABLE))
@@ -204,12 +284,10 @@ pub async fn point_chat_panel(
 }
 
 fn forward(app: &AppHandle, session: &str, action: Action) -> Result<(), &'static str> {
-    app.emit_to(
-        "main",
-        "point-chat://action",
-        serde_json::json!({"session":session, "action":action}),
-    )
-    .map_err(|_| UNAVAILABLE)
+    app.state::<PanelOwner>()
+        .with(session, |owner| owner.actions.clone())?
+        .send(serde_json::json!({"session":session, "action":action}))
+        .map_err(|_| UNAVAILABLE)
 }
 
 #[tauri::command]
@@ -218,8 +296,9 @@ pub fn point_chat_action(
     window: WebviewWindow,
     session: String,
     action: Action,
+    views: Option<JavaScriptChannelId>,
 ) -> Result<(), &'static str> {
-    if !matches_panel(
+    if !app.state::<PanelOwner>().allows_action(
         window.label(),
         &window.url().map_err(|_| FORBIDDEN)?,
         &session,
@@ -227,6 +306,23 @@ pub fn point_chat_action(
         return Err(FORBIDDEN);
     }
     match action {
+        Action::Ready => {
+            let views = views
+                .ok_or(UNAVAILABLE)?
+                .channel_on(window.as_ref().clone());
+            app.state::<PanelOwner>()
+                .with(&session, |owner| owner.views = Some(views))?;
+            forward(&app, &session, action)
+        }
+        Action::Discard => {
+            if app.get_webview_window("main").is_some() {
+                match forward(&app, &session, action) {
+                    Err(UNAVAILABLE) => (),
+                    result => return result,
+                }
+            }
+            window.destroy().map_err(|_| UNAVAILABLE)
+        }
         Action::Resize { height } => position(&window, height, false),
         Action::Draft { ref prompt } | Action::Send { ref prompt }
             if prompt.chars().count() > 120_000 =>
@@ -277,13 +373,55 @@ mod tests {
         assert_eq!(
             cap["permissions"],
             serde_json::json!([
-                "core:event:allow-listen",
-                "core:event:allow-unlisten",
                 "core:window:allow-start-dragging",
                 "allow-point-chat-action"
             ])
         );
     }
+    #[test]
+    fn native_owner_survives_fragment_changes_and_late_destruction() {
+        let owner = PanelOwner::default();
+        let original = owner
+            .bind("f849ed4c-0537-4dda-9be9", Channel::new(|_| Ok(())))
+            .unwrap();
+        let other = "5ff8ac21-baf3-4bb0-912b";
+        let mut url =
+            crate::desktop_origin::application(&Url::parse("http://127.0.0.1:9000/").unwrap());
+        url.set_query(None);
+        url.set_fragment(Some(&format!("/point-chat/{other}")));
+        assert!(matches_panel(PANEL, &url, other));
+        assert!(!owner.allows_action(PANEL, &url, other));
+        assert!(!owner.allows_action(PANEL, &url, &original));
+        url.set_fragment(Some(&format!("/point-chat/{original}")));
+        assert!(owner.allows_action(PANEL, &url, &original));
+
+        assert!(
+            owner
+                .with(other, |s| s.views = Some(Channel::new(|_| Ok(()))))
+                .is_err()
+        );
+        assert!(owner.with(&original, |s| s.views.is_none()).unwrap());
+        let retry = owner.bind(&original, Channel::new(|_| Ok(()))).unwrap();
+        owner.release(&original);
+        assert!(owner.allows_action(PANEL, &url, &retry));
+        owner.release(&retry);
+        assert!(!owner.allows_action(PANEL, &url, &retry));
+    }
+
+    #[test]
+    fn accepts_only_typed_edit_actions() {
+        for value in [
+            serde_json::json!({"kind":"replace","index":1}),
+            serde_json::json!({"kind":"text","enabled":false}),
+            serde_json::json!({"kind":"discard"}),
+        ] {
+            let action = serde_json::from_value::<Action>(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(action).unwrap(), value);
+        }
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"replace","index":-1}"#).is_err());
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"text","enabled":1}"#).is_err());
+    }
+
     #[test]
     fn flips_and_clamps_to_the_active_display() {
         assert_eq!(placement(-1440., 1440., -10., 540., 12.), (-562., 540.));
