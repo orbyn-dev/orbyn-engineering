@@ -15,6 +15,22 @@ ORBYN_NO_ENGINE_HOST=1 npm run dev
 
 On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the dev command.
 
+## Computer Use on macOS
+
+The local installer places `Orbyn Computer Use.app` beside Orbyn Engineering in
+`/Applications`. Opening the helper from Finder opens Orbyn Engineering. Choose
+Guide Only or Controlled in Orbyn Engineering. If macOS asks for Accessibility or
+Screen Recording access, select **Orbyn Computer Use** in Applications.
+
+To check permissions without starting a session or capturing the screen, run
+
+```sh
+"/Applications/Orbyn Computer Use.app/Contents/MacOS/orbyn-computer-use" --self-check
+```
+
+macOS can attribute a command-line check to Terminal. For the helper’s own
+grants, use the Computer Use permissions panel in Orbyn Engineering.
+
 ## Contract
 
 - It runs `orbynd` with `--parent-stdin` and talks to it over that process's

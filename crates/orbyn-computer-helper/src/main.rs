@@ -84,7 +84,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
 
 fn usage() {
     eprintln!(
-        "Usage: orbyn-computer-use --socket <path> --token-file <path> [--parent-pid <pid>] [--headless]"
+        "Usage: orbyn-computer-use --self-check\n       orbyn-computer-use --socket <path> --token-file <path> [--parent-pid <pid>] [--headless]"
     );
 }
 
@@ -342,7 +342,49 @@ mod macos_app {
     }
 }
 
+/// Reports preflight checks only. Never starts monitoring, captures a frame,
+/// opens a settings pane or creates the authenticated service.
+fn self_check() -> ExitCode {
+    use orbyn_computer_helper::{PermissionBackend, PlatformPermissionBackend};
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() else {
+        eprintln!("Unable to start the permission probe");
+        return ExitCode::FAILURE;
+    };
+    let permissions =
+        PlatformPermissionBackend::new(std::sync::Arc::from(orbyn_computer::native_driver()));
+    let status = runtime.block_on(permissions.status());
+    println!(
+        "{}",
+        serde_json::json!({
+            "protocol_version": orbyn_computer::HELPER_PROTOCOL_VERSION,
+            "permissions": status,
+            "takeover": {
+                "monitoring": false,
+                "native_hook_supported": cfg!(target_os = "macos"),
+                "pointer_threshold_px": orbyn_computer_helper::POINTER_TAKEOVER_THRESHOLD_PX,
+                "double_escape_ms": orbyn_computer_helper::DOUBLE_ESC_WINDOW_MS,
+            }
+        })
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    let mut cli = std::env::args_os().skip(1);
+    match (cli.next(), cli.next()) {
+        (Some(flag), None) if flag == "--self-check" => return self_check(),
+        #[cfg(target_os = "macos")]
+        (None, None) => {
+            // Finder is a shortcut to the host, never an unauthenticated session.
+            let mut command = std::process::Command::new("/usr/bin/open");
+            orbyn_host::child_env::for_tool(&mut command);
+            return match command.arg("/Applications/Orbyn Engineering.app").status() {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                _ => ExitCode::FAILURE,
+            };
+        }
+        _ => {}
+    }
     init_tracing();
     let args = match parse_args() {
         Ok(Some(args)) => args,
