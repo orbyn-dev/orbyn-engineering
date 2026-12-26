@@ -42,6 +42,23 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it.each([2999, 3000, 3013])("checks the whole deadline before applying a ready response at %i ms", async elapsed => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.mocked(api.voiceStatus).mockImplementation(async () => {
+    now += 800;
+    return { ready: true, engine: "os_native", listening: false, model_installed: true, capabilities: ["smart_dictation"] };
+  });
+  vi.spyOn(api, "voiceRefine").mockImplementation(async () => {
+    now += elapsed - 800;
+    return ok;
+  });
+  render(<Editor />);
+  await act(async () => { fireEvent.click(screen.getByText("Insert")); });
+  expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + (elapsed < 3000 ? ok.text : raw));
+  if (elapsed >= 3000) expect(screen.getByText(/Correction timed out/)).toBeVisible();
+});
+
 it.each(["legacy", "disabled", "offline"])("keeps a plain draft when %s without probing with speech", async mode => {
   const refine = vi.spyOn(api, "voiceRefine");
   if (mode === "legacy") vi.mocked(api.voiceStatus).mockResolvedValue({

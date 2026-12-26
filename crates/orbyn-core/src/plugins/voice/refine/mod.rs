@@ -12,7 +12,7 @@ use orbyn_harness::{
 use regex::Regex;
 use serde::Deserialize;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::credentials::resolve_for_dispatch;
@@ -26,7 +26,7 @@ const MAX_BYTES: usize = 16_384;
 impl Core {
     pub async fn refine_dictation(self: &Arc<Self>, req: Request) -> VoiceRefineResponse {
         let start = Instant::now();
-        let result = within_budget(async {
+        let work = async {
             if !valid_request(&req) {
                 return Err(Outcome::Unsafe);
             }
@@ -68,8 +68,8 @@ impl Core {
                 RoutedTransport::from_plan(&plan, pinned, vec![], &plan.normalized_route)
                     .map_err(|_| Outcome::Unavailable)?;
             suggest(&transport, &req, start + BUDGET).await
-        })
-        .await;
+        };
+        let (result, elapsed) = within_budget(start, work).await;
         let (text, outcome) = match result {
             Ok(text) if text != req.text => (text, Outcome::Refined),
             Ok(_) => (req.text, Outcome::Unchanged),
@@ -78,15 +78,22 @@ impl Core {
         VoiceRefineResponse {
             text,
             outcome,
-            elapsed_ms: start.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            elapsed_ms: elapsed.as_millis().min(u32::MAX as u128) as u32,
         }
     }
 }
 
 async fn within_budget(
+    start: Instant,
     work: impl Future<Output = Result<String, Outcome>>,
-) -> Result<String, Outcome> {
-    timeout(BUDGET, work).await.unwrap_or(Err(Outcome::Timeout))
+) -> (Result<String, Outcome>, Duration) {
+    // A ready future can win the poll even when the timer is overdue.
+    let result = timeout_at(start + BUDGET, work).await;
+    let elapsed = start.elapsed();
+    match result {
+        Ok(result) if elapsed < BUDGET => (result, elapsed),
+        _ => (Err(Outcome::Timeout), elapsed),
+    }
 }
 
 fn route_allowed(route: &str, consent: bool) -> bool {
@@ -406,6 +413,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn checks_elapsed_time_even_when_the_result_is_ready() {
+        for ms in [2999, 3000, 3013] {
+            let start = Instant::now();
+            let elapsed = Duration::from_millis(ms);
+            tokio::time::advance(elapsed).await;
+            let ready = Ok("edited".to_owned());
+            let expected = if elapsed < BUDGET {
+                ready.clone()
+            } else {
+                Err(Outcome::Timeout)
+            };
+            assert_eq!(
+                within_budget(start, std::future::ready(ready)).await,
+                (expected, elapsed)
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn only_complete_bounded_text_is_accepted() {
         let deadline = Instant::now() + BUDGET;
         let mut req = request();
@@ -441,7 +467,9 @@ mod tests {
         );
         let slow = ScriptedModel::new(vec![Delay(Duration::from_secs(4)), Chunk(Complete)]);
         assert_eq!(
-            within_budget(suggest(&slow, &req, deadline)).await,
+            within_budget(Instant::now(), suggest(&slow, &req, deadline))
+                .await
+                .0,
             Err(Outcome::Timeout)
         );
     }
