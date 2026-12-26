@@ -263,6 +263,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/start-session",
+        "opening a Chief microphone session with an explicit owner",
+    ),
+    (
+        "POST",
         "/api/voice/live/stop",
         "stopping an active full-duplex live talker session",
     ),

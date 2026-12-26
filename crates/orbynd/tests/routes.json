@@ -874,6 +874,7 @@
     ["POST","/api/voice/live/interrupt","person"],
     ["POST","/api/voice/live/mute","person"],
     ["POST","/api/voice/live/start","person"],
+    ["POST","/api/voice/live/start-session","person"],
     ["POST","/api/voice/live/stop","person"],
     ["POST","/api/voice/live/stop-session","person"],
     ["POST","/api/voice/live/transcript","person"],

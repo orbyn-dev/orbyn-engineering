@@ -49,6 +49,7 @@ function syncDesktopSpeaking(speaking: boolean): void {
 }
 // Both stop commands are global. Never let a replacement start overtake one.
 let pendingRelease: Promise<void> | null = null;
+let pendingChiefId: string | null = null;
 let pendingStart: Promise<void> | null = null;
 function stopDesktopCaptureSafe(stopService = false): Promise<void> {
   desktopCaptureActive = false;
@@ -304,6 +305,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       set({ active: true, status: "error", sessionId: null, error: "Live voice endpoint is unavailable." });
       return false;
     }
+    let callId: string | null = null;
     let endStart: (() => void) | undefined;
     try {
       const desktopCapture = isDesktopLiveCaptureAvailable();
@@ -326,11 +328,14 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         const binding = await readChiefBinding(config, threadId);
         if (seq !== callSeq) return false;
         set(binding);
+        callId = "voice-" + crypto.randomUUID().replaceAll("-", "");
+        pendingChiefId = callId;
       }
       pendingStart = new Promise<void>((resolve) => { endStart = resolve; });
-      const res = await api.voiceLiveStart({ expected_routing_mode: route, ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
+      const res = await api.voiceLiveStart({ ...(callId ? { call_id: callId } : {}), expected_routing_mode: route, ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
+      if (callId && res.session_id !== callId) throw new Error("The service did not confirm this call.");
       if (seq !== callSeq) {
-        if (res.active) await releaseLateStart(chiefChat, res);
+        if (res.active && !chiefChat) await releaseLateStart(false, res);
         return false;
       }
       if (chiefChat && res.active && (!res.session_id || res.provider !== "local_hybrid" || res.thread_id !== threadId)) {
@@ -375,12 +380,19 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       // Start can take effect even when its reply is lost. Register cleanup
       // before releasing the start barrier, including after a local hangup.
       if (endStart && !chiefChat) void stopDesktopCaptureSafe(true);
+      // A rejected request never acquired a session. Transport failures may have
+      // lost the reply after admission, so cancel only our preallocated ID.
+      if (callId && seq === callSeq && !(failure instanceof ApiFailure && failure.status >= 400 && failure.status < 500)) {
+        const confirmed = await stopChiefSession(callId);
+        if (seq !== callSeq) return false;
+        if (!confirmed) { set(unconfirmedStop(callId)); return false; }
+      }
       if (seq !== callSeq) return false;
       teardownLiveStream();
       set({ active: true, status: "error", sessionId: null, missingChief: failure instanceof MissingChiefChat, error: errorText(failure) });
       return false;
     } finally {
-      if (endStart) { pendingStart = null; endStart(); }
+      if (endStart) { pendingChiefId = null; pendingStart = null; endStart(); }
     }
   },
 
@@ -427,7 +439,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async stopCall() {
-    const owner = get().chiefChat ? get().sessionId : null;
+    const owner = get().chiefChat ? get().sessionId ?? pendingChiefId : null;
     const stopService = !get().chiefChat && !detachedChief;
     if (owner) detachedChief = true;
     set({ chiefChat: false, changingModel: false, missingChief: false, chiefTools: false, chiefModel: null, resumeChief: false });

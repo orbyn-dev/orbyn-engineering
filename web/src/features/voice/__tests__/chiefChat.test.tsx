@@ -9,6 +9,7 @@ import { useVoiceStore } from "../state/voiceStore";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoiceRuntime } from "../ui/VoiceRuntime";
 
+const callId = "voice-12345678123441238123123456789012";
 const config: VoiceConfig = {
   enabled: true, engine: "os_native", hotkey: "Option+Shift+Space", floating_pill: false,
   tts_replies: true, include_active_window_default: false, mode: "dictation",
@@ -21,6 +22,7 @@ const thread: Thread = {
 };
 
 beforeEach(() => {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("12345678-1234-4123-8123-123456789012");
   requireChiefChat(true);
   vi.spyOn(api, "voiceConfig").mockResolvedValue(config);
   vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t: "team" });
@@ -29,12 +31,12 @@ beforeEach(() => {
     thread_id: "t", profile_id: "atlas", model_id: "mini", tools_available: true,
   });
   vi.spyOn(api, "voiceLiveStart").mockResolvedValue({
-    active: true, session_id: "call", provider: "local_hybrid", thread_id: "t", locale: "en",
+    active: true, session_id: callId, provider: "local_hybrid", thread_id: "t", locale: "en",
     tools: [], screen_frames_enabled: false, key_configured: true, muted: false, last_announcement: null, error: null,
   });
   vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
-  vi.spyOn(api, "voiceLiveStopSession").mockResolvedValue({ stopped: true, session_id: "call" });
-  vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "call" });
+  vi.spyOn(api, "voiceLiveStopSession").mockResolvedValue({ stopped: true, session_id: callId });
+  vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: callId });
 });
 
 afterEach(() => {
@@ -72,7 +74,7 @@ it("clears the call on navigation and waits for explicit resume", async () => {
   expect(screen.getByRole("button", { name: "Change model in chat" })).toBeVisible();
   view.rerender(frame("other"));
   expect(await screen.findByRole("button", { name: "Resume in this chat" })).toBeVisible();
-  expect(api.voiceLiveStopSession).toHaveBeenCalledWith("call");
+  expect(api.voiceLiveStopSession).toHaveBeenCalledWith(callId);
   expect(api.voiceLiveStart).toHaveBeenCalledTimes(1);
   expect(live.getState()).toMatchObject({ active: false, chiefModel: null, sessionId: null, userCaption: "" });
 });
@@ -125,7 +127,7 @@ it("holds input through a picker write without replacing the active session", as
   await release(true);
   expect(mute.mock.calls).toEqual([[{ muted: true }], [{ muted: false }]]);
   expect(live.getState()).toMatchObject({ status: "speaking", assistantCaption: "Still speaking",
-    sessionId: "call", micMuted: false, chiefModel: "atlas:pro" });
+    sessionId: callId, micMuted: false, chiefModel: "atlas:pro" });
   expect(api.voiceLiveStop).not.toHaveBeenCalled();
 });
 
@@ -139,7 +141,7 @@ it("discovers Chief from the service before local bootstrap and pins the route",
 it("follows only the latest validated Chief receipt through approval and completion", async () => {
   await live.getState().startCall({ threadId: "t" });
   const emit = vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]![0].onEvent!;
-  const queued = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+  const queued = { type: "chief_handoff", session_id: callId, thread_id: "t", request_id: "a",
     queued_message_id: "q", prompt: "Review authentication", run_id: null, state: "queued" } as const;
   emit({ ...queued, session_id: "elsewhere" });
   emit({ ...queued, thread_id: "other" });
@@ -171,7 +173,7 @@ it("uses opt-in local alerts, interrupts without cancelling, and silences on dis
   try {
     await live.getState().startCall({ threadId: "t" });
     const stream = vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]![0];
-    const receipt = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+    const receipt = { type: "chief_handoff", session_id: callId, thread_id: "t", request_id: "a",
       queued_message_id: "q", prompt: "Private request", run_id: "r", state: "awaiting_approval" } as const;
     render(<LiveVoiceCallOverlay threadId="t" projectId="p" />);
     act(() => stream.onEvent!(receipt));
@@ -213,7 +215,7 @@ it.each(["error", "eof"])("reconnects a verified Chief stream after %s, ignoring
     vi.spyOn(api, "voiceLiveStatus").mockResolvedValue(status);
     const streams = vi.mocked(api.subscribeVoiceLiveStream).mock.calls;
     const first = streams[0]![0];
-    const receipt = { type: "chief_handoff", session_id: "call", thread_id: "t", request_id: "a",
+    const receipt = { type: "chief_handoff", session_id: callId, thread_id: "t", request_id: "a",
       queued_message_id: "q", prompt: "Check tests", run_id: "run", state: "running" } as const;
     first.onEvent!(receipt);
     if (cause === "eof") first.onClose!();
@@ -265,7 +267,7 @@ it("rechecks ownership on repeated EOF and stops only the still-matching session
       await vi.advanceTimersByTimeAsync(350 * 2 ** i);
     }
     expect(api.voiceLiveStatus).toHaveBeenCalledTimes(3);
-    expect(api.voiceLiveStopSession).toHaveBeenCalledWith("call");
+    expect(api.voiceLiveStopSession).toHaveBeenCalledWith(callId);
     expect(api.voiceLiveStop).not.toHaveBeenCalled();
     expect(live.getState()).toMatchObject({ active: false, resumeChief: true });
   } finally { vi.useRealTimers(); }
@@ -291,7 +293,7 @@ it("keeps the microphone warning after both status and scoped stop fail", async 
     vi.mocked(api.voiceLiveStopSession).mockRejectedValue(new Error("offline"));
     vi.mocked(api.subscribeVoiceLiveStream).mock.calls[0]![0].onError!(new Error("offline"));
     await vi.advanceTimersByTimeAsync(350);
-    expect(live.getState()).toMatchObject({ active: true, resumeChief: false, sessionId: "call", status: "error" });
+    expect(live.getState()).toMatchObject({ active: true, resumeChief: false, sessionId: callId, status: "error" });
     expect(api.voiceLiveStop).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
@@ -328,4 +330,31 @@ it("keeps input closed when the new selection cannot be verified", async () => {
   await release(true);
   expect(mute.mock.calls).toEqual([[{ muted: true }]]);
   expect(live.getState()).toMatchObject({ active: false, resumeChief: true, chiefModel: null });
+});
+
+it.each([true, false])("cancels a lost start reply by preallocated ID (hangup=%s)", async hangup => {
+  let reject!: (error: Error) => void;
+  vi.mocked(api.voiceLiveStart).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const pending = live.getState().startCall({ threadId: "t" });
+  await vi.waitFor(() => expect(api.voiceLiveStart).toHaveBeenCalledWith(expect.objectContaining({ call_id: callId })));
+  if (hangup) {
+    await live.getState().stopCall();
+    expect(api.voiceLiveStopSession).toHaveBeenCalledWith(callId);
+  }
+  reject(new Error("Lost reply"));
+  expect(await pending).toBe(false);
+  expect(api.voiceLiveStopSession).toHaveBeenCalledTimes(1);
+  expect(api.voiceLiveStopSession).toHaveBeenCalledWith(callId);
+  expect(api.voiceLiveStop).not.toHaveBeenCalled();
+  if (hangup) expect(live.getState().active).toBe(false);
+});
+
+it("retains the owner and microphone warning if admission and cleanup replies are both lost", async () => {
+  vi.mocked(api.voiceLiveStart).mockRejectedValueOnce(new Error("Lost reply"));
+  vi.mocked(api.voiceLiveStopSession).mockRejectedValueOnce(new Error("Offline"));
+  expect(await live.getState().startCall({ threadId: "t" })).toBe(false);
+  expect(live.getState()).toMatchObject({ active: true, sessionId: callId, threadId: null, status: "error" });
+  await live.getState().stopCall();
+  expect(api.voiceLiveStopSession).toHaveBeenLastCalledWith(callId);
+  expect(api.voiceLiveStop).not.toHaveBeenCalled();
 });

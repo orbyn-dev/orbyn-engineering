@@ -129,6 +129,16 @@ pub(super) async fn voice_live_start(
     Ok(Json(state.core.start_live_talker(req).await?))
 }
 
+pub(super) async fn voice_live_start_session(
+    State(state): State<AppState>,
+    Json(req): Json<LiveTalkerStartRequest>,
+) -> ApiResult<impl IntoResponse> {
+    if req.call_id.is_none() {
+        return Err(CoreError::Invalid("Missing call ID.".into()).into());
+    }
+    Ok(Json(state.core.start_live_talker(req).await?))
+}
+
 pub(super) async fn voice_live_stop(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.stop_live_talker().await))
 }

@@ -16,6 +16,9 @@ const MAX_SPOKEN_SUMMARY_CHARS: usize = 180;
 /// Optional request payload for `POST /api/voice/live/start`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LiveTalkerStartRequest {
+    /// Optional, one-use Chief call ID for fenced cleanup even if the reply is lost.
+    #[serde(default)]
+    pub call_id: Option<String>,
     /// Reject the start if routing changed after the caller checked its settings.
     #[serde(default)]
     pub expected_routing_mode: Option<orbyn_contracts::VoiceRoutingMode>,
