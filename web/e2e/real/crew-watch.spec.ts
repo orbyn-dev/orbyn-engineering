@@ -31,7 +31,7 @@ let service: Service;
 let projectId: string;
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60 }));
+  ({ service, projectId } = await startProject({ crewPreview: true, env: { ORBYN_HARNESS_BETA: "0" }, backgroundWatchIntervalSecs: 60 }));
 });
 
 test.afterAll(async () => {
@@ -42,7 +42,7 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
   test.setTimeout(240_000);
   await page.setViewportSize(WINDOW);
 
-  // The default service start has no engine installed: the watch's command still runs.
+  // With Harness disabled and no external engines, the watch command still runs.
   const engines = await service.api<EngineStatus[]>("GET", "/api/engines");
   expect(engines.every((engine) => engine.installed === false)).toBe(true);
 

@@ -86,6 +86,7 @@ test.describe("watch recovery with needs_you", () => {
   test.beforeAll(async () => {
     ({ service, projectId } = await startProject({
       crewPreview: true,
+      env: { ORBYN_HARNESS_BETA: "0" },
       watchWindowSecs: WATCH_WINDOW_SECS,
       devBackgroundWatchIntervalMs: DEV_WATCH_INTERVAL_MS,
     }));
