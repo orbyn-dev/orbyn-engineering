@@ -22,12 +22,12 @@ pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
 pub(crate) mod read_pool;
 pub(crate) mod revisions;
+mod security_review;
 pub(crate) mod tool_call_hygiene;
 #[cfg(test)]
 mod tool_call_hygiene_tests;
 #[cfg(test)]
 mod write_batch_tests;
-
 pub use read_pool::ReadGuard;
 pub use tool_call_hygiene::{
     MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ToolCallHygieneReport,

@@ -7,7 +7,7 @@ use orbyn_contracts::{
     SecurityReviewOmittedFile, SecurityReviewPreview, SecurityReviewReport, SecurityReviewStatus,
     SecurityReviewSummary,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -29,69 +29,68 @@ pub(super) fn insert_report_if_absent(
     let reviewed_files_json = serde_json::to_string(reviewed_files)?;
     let omitted_files_json = serde_json::to_string(&preview.omitted_files)?;
 
-    let mut conn = core.store.reader();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // Re-check idempotency inside the write transaction in case of concurrent submission.
-    let existing_id: Option<String> = tx
-        .query_row(
-            "SELECT id FROM private_security_reviews WHERE project_id = ?1 AND idempotency_key = ?2",
-            params![&project.id, idempotency_key],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(existing_id) = existing_id {
-        return Ok(Some(existing_id));
-    }
+    core.store.commit_security_review(|tx| {
+        // Re-check idempotency inside the write transaction in case of concurrent submission.
+        let existing_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM private_security_reviews WHERE project_id = ?1 AND idempotency_key = ?2",
+                params![&project.id, idempotency_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(existing_id) = existing_id {
+            return Ok(Some(existing_id));
+        }
 
-    tx.execute(
-        "INSERT INTO private_security_reviews (
-            id, project_id, project_name, reviewed_head_sha,
-            provider_name, model_name, created_at, retention_days,
-            status, reviewed_files_json, omitted_files_json,
-            summary, snapshot_digest, idempotency_key
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        params![
-            report_id,
-            &project.id,
-            &project.name,
-            &preview.head_sha,
-            &preview.provider_name,
-            &preview.model_name,
-            created_at,
-            i64::from(DEFAULT_RETENTION_DAYS),
-            status_to_str(SecurityReviewStatus::Completed),
-            &reviewed_files_json,
-            &omitted_files_json,
-            summary,
-            &preview.snapshot_digest,
-            idempotency_key,
-        ],
-    )?;
-
-    for finding in findings {
         tx.execute(
-            "INSERT INTO private_security_findings (
-                id, report_id, severity, title, impact, path, line,
-                redacted_evidence, confidence, suggested_fix, source, disposition
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO private_security_reviews (
+                id, project_id, project_name, reviewed_head_sha,
+                provider_name, model_name, created_at, retention_days,
+                status, reviewed_files_json, omitted_files_json,
+                summary, snapshot_digest, idempotency_key
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
-                &finding.id,
                 report_id,
-                severity_to_str(finding.severity),
-                &finding.title,
-                &finding.impact,
-                &finding.path,
-                finding.line.map(i64::from),
-                &finding.redacted_evidence,
-                &finding.confidence,
-                &finding.suggested_fix,
-                &finding.source,
-                disposition_to_str(finding.disposition),
+                &project.id,
+                &project.name,
+                &preview.head_sha,
+                &preview.provider_name,
+                &preview.model_name,
+                created_at,
+                i64::from(DEFAULT_RETENTION_DAYS),
+                status_to_str(SecurityReviewStatus::Completed),
+                &reviewed_files_json,
+                &omitted_files_json,
+                summary,
+                &preview.snapshot_digest,
+                idempotency_key,
             ],
         )?;
-    }
-    tx.commit()?;
-    Ok(None)
+
+        for finding in findings {
+            tx.execute(
+                "INSERT INTO private_security_findings (
+                    id, report_id, severity, title, impact, path, line,
+                    redacted_evidence, confidence, suggested_fix, source, disposition
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    &finding.id,
+                    report_id,
+                    severity_to_str(finding.severity),
+                    &finding.title,
+                    &finding.impact,
+                    &finding.path,
+                    finding.line.map(i64::from),
+                    &finding.redacted_evidence,
+                    &finding.confidence,
+                    &finding.suggested_fix,
+                    &finding.source,
+                    disposition_to_str(finding.disposition),
+                ],
+            )?;
+        }
+        Ok(None)
+    })
 }
 
 /// Lists private security review summaries scoped strictly to `project_id`.
@@ -158,56 +157,53 @@ pub fn update_finding_disposition(
     disposition: SecurityFindingDisposition,
 ) -> Result<SecurityReviewFinding> {
     let project = require_trusted_project(core, project_id)?;
-    let mut conn = core.store.reader();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    core.store.commit_security_review(|tx| {
+        let owns_report: Option<String> = tx
+            .query_row(
+                "SELECT id FROM private_security_reviews WHERE id = ?1 AND project_id = ?2",
+                params![report_id, &project.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owns_report.is_none() {
+            return Err(CoreError::NotFound("security review report".to_owned()));
+        }
 
-    let owns_report: Option<String> = tx
-        .query_row(
-            "SELECT id FROM private_security_reviews WHERE id = ?1 AND project_id = ?2",
-            params![report_id, &project.id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if owns_report.is_none() {
-        return Err(CoreError::NotFound("security review report".to_owned()));
-    }
-
-    let updated = tx.execute(
-        "UPDATE private_security_findings
+        let updated = tx.execute(
+            "UPDATE private_security_findings
          SET disposition = ?1
          WHERE id = ?2 AND report_id = ?3",
-        params![disposition_to_str(disposition), finding_id, report_id],
-    )?;
-    if updated == 0 {
-        return Err(CoreError::NotFound("security review finding".to_owned()));
-    }
+            params![disposition_to_str(disposition), finding_id, report_id],
+        )?;
+        if updated == 0 {
+            return Err(CoreError::NotFound("security review finding".to_owned()));
+        }
 
-    let finding = tx.query_row(
-        "SELECT id, severity, title, impact, path, line,
+        let finding = tx.query_row(
+            "SELECT id, severity, title, impact, path, line,
                 redacted_evidence, confidence, suggested_fix, source, disposition
          FROM private_security_findings
          WHERE id = ?1 AND report_id = ?2",
-        params![finding_id, report_id],
-        read_finding_row,
-    )?;
-    tx.commit()?;
-    parse_finding_row(finding)
+            params![finding_id, report_id],
+            read_finding_row,
+        )?;
+        parse_finding_row(finding)
+    })
 }
 
 /// Permanently deletes a private security review report and its findings from local storage.
 pub fn delete_report(core: &Core, project_id: &str, report_id: &str) -> Result<()> {
     let project = require_trusted_project(core, project_id)?;
-    let mut conn = core.store.reader();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let deleted = tx.execute(
-        "DELETE FROM private_security_reviews WHERE id = ?1 AND project_id = ?2",
-        params![report_id, &project.id],
-    )?;
-    if deleted == 0 {
-        return Err(CoreError::NotFound("security review report".to_owned()));
-    }
-    tx.commit()?;
-    Ok(())
+    core.store.commit_security_review(|tx| {
+        let deleted = tx.execute(
+            "DELETE FROM private_security_reviews WHERE id = ?1 AND project_id = ?2",
+            params![report_id, &project.id],
+        )?;
+        if deleted == 0 {
+            return Err(CoreError::NotFound("security review report".to_owned()));
+        }
+        Ok(())
+    })
 }
 
 type RawFindingRow = (
