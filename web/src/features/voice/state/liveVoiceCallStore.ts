@@ -58,11 +58,36 @@ function syncDesktopSpeaking(speaking: boolean): void {
   lastDesktopSpeaking = next;
   if (isDesktopLiveCaptureAvailable()) void setDesktopLiveCaptureSpeaking(next).catch(() => undefined);
 }
-function stopDesktopCaptureSafe(): Promise<void> {
+// Both stop commands are global. Never let a replacement start overtake one.
+let pendingRelease: Promise<void> | null = null;
+let pendingStart: Promise<void> | null = null;
+function stopDesktopCaptureSafe(stopService = false): Promise<void> {
   desktopCaptureActive = false;
   lastDesktopSpeaking = false;
-  return isDesktopLiveCaptureAvailable() ? stopDesktopLiveCapture().then(() => undefined).catch(() => undefined) : Promise.resolve();
+  if (!stopService && !isDesktopLiveCaptureAvailable()) return pendingRelease ?? Promise.resolve();
+  const release = Promise.all([
+    pendingRelease,
+    isDesktopLiveCaptureAvailable() ? stopDesktopLiveCapture().catch(() => undefined) : null,
+    stopService && typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : null,
+  ]).then(() => { if (pendingRelease === release) pendingRelease = null; });
+  pendingRelease = release;
+  return release;
 }
+
+// Both Start commands replace the current owner. An old request can execute
+// after hangup, so a redial must wait through its completion and cleanup.
+// Bound the UI wait without granting ownership to an overlapping operation.
+async function waitForPreviousCall(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), 15_000); });
+  try {
+    while (pendingStart || pendingRelease) {
+      if (await Promise.race([pendingStart ?? pendingRelease, timeout]) === false) return false;
+    }
+    return true;
+  } finally { clearTimeout(timer); }
+}
+
 async function resolvePersistedCapturePrefs(): Promise<{ engine: VoiceEngineKind | null; locale: string | null; turnEndSilenceMs: number | null }> {
   let { voiceEngine: engine, voiceLocale: locale, turnEndSilenceMs } = useVoiceStore.getState();
   if ((engine === null || turnEndSilenceMs === null) && typeof api.voiceConfig === "function") {
@@ -230,7 +255,7 @@ function attachLiveStream(
   liveStreamAbort = controller;
   stopLiveStreamFn = api.subscribeVoiceLiveStream(
     {
-      onEvent: (event) => { if (seq === callSeq) applyLiveStreamEvent(event, set, get); },
+      onEvent: (event) => { if (seq === callSeq && liveStreamAbort === controller) applyLiveStreamEvent(event, set, get); },
       onError: (failure) => { if (seq === callSeq && !controller.signal.aborted) set((s) => (s.active ? { status: "error", error: errorText(failure), turnNotice: null } : s)); },
       onClose: () => {
         if (seq !== callSeq || controller.signal.aborted) return;
@@ -270,7 +295,10 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   },
 
   async refreshLiveStatus(expectedProvider) {
+    if (get().status === "connecting" || pendingStart) return null;
     const seq = ++liveStatusSeq;
+    if (pendingRelease) await pendingRelease;
+    if (seq !== liveStatusSeq) return null;
     if (typeof api.voiceLiveStatus !== "function") {
       if (typeof api.voiceConfig === "function") {
         try {
@@ -312,35 +340,41 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
 
   async startCall(opts) {
     const seq = ++callSeq;
+    liveStatusSeq += 1;
     muteSeq += 1;
     teardownLiveStream();
     const s = get();
     const explicitProvider = opts?.provider ?? (s.providerExplicit ? s.provider : undefined);
     const threadId = opts?.threadId?.trim() || undefined;
     const locale = localeForLanguage(s.language);
-    set({ active: true, status: "connecting", threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
+    set({ active: true, status: "connecting", sessionId: null, threadId: threadId ?? null, ...(explicitProvider ? { provider: explicitProvider } : {}), micMuted: false, turnNotice: null, error: null, startedAt: s.startedAt ?? Date.now(), userCaption: "", assistantCaption: "" });
     const voice = useVoiceStore.getState();
     if (voice.phase !== "idle" || voice.activeSessionId !== null || voice.paused || voice.error || voice.pillOpen) {
       await voice.closePill().catch(() => undefined);
-      if (seq !== callSeq) return false;
     }
+    if (seq !== callSeq) return false;
     if (typeof api.voiceLiveStart !== "function") {
-      if (seq !== callSeq) return false;
       set({ active: true, status: "error", sessionId: null, error: "Live voice endpoint is unavailable." });
       return false;
     }
+    let endStart: (() => void) | undefined;
     try {
       const desktopCapture = isDesktopLiveCaptureAvailable();
       const persisted = desktopCapture ? await resolvePersistedCapturePrefs() : null;
       if (seq !== callSeq) return false;
+      if ((pendingStart || pendingRelease) && !await waitForPreviousCall()) {
+        if (seq === callSeq) set({ status: "error", error: "The previous call is still closing. Try again shortly." });
+        return false;
+      }
+      if (seq !== callSeq) return false;
+      pendingStart = new Promise<void>((resolve) => { endStart = resolve; });
       const res = await api.voiceLiveStart({ ...(explicitProvider ? { provider: explicitProvider } : {}), ...(threadId ? { thread_id: threadId } : {}), ...(locale ? { locale } : {}), voice_name: s.voiceId, tts_rate: s.speed, ...(desktopCapture ? { external_audio: true } : {}) });
       if (seq !== callSeq) {
-        if (res.active && typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
-        void stopDesktopCaptureSafe();
+        if (res.active) void stopDesktopCaptureSafe(true);
         return false;
       }
       if (!res.active || res.error) {
-        void stopDesktopCaptureSafe();
+        void stopDesktopCaptureSafe(res.active);
         set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: res.error ?? "Live voice session could not be started." });
         return false;
       }
@@ -351,16 +385,13 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
           lastDesktopSpeaking = false;
           await startDesktopLiveCapture({ sessionId, provider: res.provider, engine: persisted?.engine ?? null, locale: locale ?? res.locale ?? persisted?.locale ?? null, turnEndSilenceMs: persisted?.turnEndSilenceMs ?? null });
         } catch (captureErr: unknown) {
-          desktopCaptureActive = false;
-          if (typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
-          void stopDesktopCaptureSafe();
+          void stopDesktopCaptureSafe(true);
           if (seq !== callSeq) return false;
           set({ active: true, status: "error", sessionId: null, provider: res.provider, keyConfigured: res.key_configured, micMuted: false, error: errorText(captureErr) });
           return false;
         }
         if (seq !== callSeq) {
-          if (typeof api.voiceLiveStop === "function") void api.voiceLiveStop().catch(() => undefined);
-          void stopDesktopCaptureSafe();
+          void stopDesktopCaptureSafe(true);
           return false;
         }
       }
@@ -373,24 +404,30 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       attachLiveStream(seq, set, get);
       return true;
     } catch (failure: unknown) {
+      // Start can take effect even when its reply is lost. Register cleanup
+      // before releasing the start barrier, including after a local hangup.
+      if (endStart) void stopDesktopCaptureSafe(true);
       if (seq !== callSeq) return false;
       teardownLiveStream();
-      void stopDesktopCaptureSafe();
       set({ active: true, status: "error", sessionId: null, error: errorText(failure) });
       return false;
+    } finally {
+      if (endStart) { pendingStart = null; endStart(); }
     }
   },
 
   async stopCall() {
     callSeq += 1;
+    liveStatusSeq += 1;
     muteSeq += 1;
     teardownLiveStream();
     stopPreviewPlayback();
     useLiveVoiceUiStore.getState().clearSession();
     const closeLegacy = useVoiceStore.getState().closePill().catch(() => undefined);
     clearLegacyVoiceArtifacts();
+    const release = stopDesktopCaptureSafe(true);
     set({ active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, error: null, pickerOpen: false, previewingVoiceId: null });
-    await Promise.all([closeLegacy, stopDesktopCaptureSafe(), typeof api.voiceLiveStop === "function" ? api.voiceLiveStop().catch(() => undefined) : Promise.resolve()]);
+    await Promise.all([closeLegacy, release]);
   },
 
   async toggleMute() {
@@ -450,7 +487,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
   registerOverlayMount() {
     mountedOverlays += 1;
     const cur = get();
-    if (cur.active && cur.status !== "error" && !liveStreamAbort) attachLiveStream(callSeq, set, get);
+    if (cur.active && cur.status !== "connecting" && cur.status !== "error" && !liveStreamAbort) attachLiveStream(callSeq, set, get);
     return () => {
       mountedOverlays = Math.max(0, mountedOverlays - 1);
       if (mountedOverlays === 0) teardownLiveStream();
