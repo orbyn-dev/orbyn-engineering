@@ -165,6 +165,21 @@ pub(super) async fn voice_catalog(State(state): State<AppState>) -> ApiResult<im
     Ok(Json(state.core.voice_catalog()))
 }
 
+pub(super) async fn voice_refine(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Refine dictation on the computer running the app.",
+        ));
+    }
+    let req = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("Invalid dictation request.".into()))?;
+    Ok(Json(state.core.refine_dictation(req).await))
+}
+
 pub(super) async fn voice_preview(
     State(state): State<AppState>,
     body: Bytes,
@@ -197,6 +212,24 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
     .unwrap();
     let access = Arc::new(crate::Access::new("token", vec![], None));
     let mut state = AppState::new(Arc::new(core), access, true, None);
+    let mut config = state.core.voice_config().unwrap();
+    config.enabled = true;
+    state.core.set_voice_config(config).unwrap();
+    async fn status(state: &AppState) -> Value {
+        let response = super::voice_status(State(state.clone()))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    assert!(status(&state).await.get("capabilities").is_none());
+    let refine = voice_refine(State(state.clone()), Bytes::new())
+        .await
+        .into_response();
+    assert_eq!(refine.status(), StatusCode::FORBIDDEN);
     let denied = voice_stream(State(state.clone())).await.into_response();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let body = axum::body::to_bytes(denied.into_body(), 4096)
@@ -208,6 +241,13 @@ async fn standalone_voice_stream_refuses_remote_and_sends_local_status() {
     );
 
     state.remote = false;
+    assert!(
+        status(&state).await["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|feature| feature == "smart_dictation")
+    );
     let accepted = voice_stream(State(state)).await.into_response();
     assert_eq!(accepted.status(), StatusCode::OK);
     let mut frames = accepted.into_body().into_data_stream();

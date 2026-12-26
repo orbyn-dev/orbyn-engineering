@@ -1,3 +1,5 @@
+import { supportsVoiceFeature } from "../../voice";
+import { SmartDictationSettings } from "./SmartDictationSettings";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import type {
@@ -404,6 +406,9 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </div>
         ) : null}
       </section>
+
+      {voice.enabled && !voiceStatusError && supportsVoiceFeature(voiceStatus, "smart_dictation")
+        ? <SmartDictationSettings /> : null}
 
       <section className="plugins-detail-card" aria-label="Full-duplex live voice and voice picker">
         <div className="plugins-card-head">

@@ -288,6 +288,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/refine",
+        "refining dictation can send speech text to a selected provider",
+    ),
+    (
+        "POST",
         "/api/voice/preview",
         "previewing a voice plays a spoken sample through local speakers",
     ),

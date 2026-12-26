@@ -55,6 +55,7 @@ const loadLauncherRuntime = () => import("../features/launcher").then((m) => m.L
 const LauncherWindowHost = lazy(() => import("../features/launcher").then((module) => ({ default: module.LauncherWindowHost })));
 const DesktopOverlayView = lazy(() => import("../features/computer").then((module) => ({ default: module.DesktopOverlayView })));
 const LivePillView = lazy(() => import("../features/live-pill").then((module) => ({ default: module.LivePillView })));
+const PointChatWindow = lazy(() => import("../features/point-chat"));
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -186,6 +187,11 @@ export function App() {
   const auxiliary = isAuxiliaryRoute(hash);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp auxiliary={auxiliary} />} />;
+  }
+  if (hash.startsWith("#/point-chat/")) {
+    const session = hash.slice("#/point-chat/".length);
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(session)) return null;
+    return <Suspense fallback={null}><PointChatWindow key={session} session={session} /></Suspense>;
   }
   if (isLivePillRoute(hash)) {
     return <LivePillHost />;

@@ -93,6 +93,7 @@ export function createVoicePluginMock(
   function voiceSnapshot(): VoiceStatus {
     const voice = getVoiceConfig();
     return {
+      capabilities: voice.enabled ? ["smart_dictation"] : [],
       ready: false,
       engine: voice.engine,
       model_installed: false,

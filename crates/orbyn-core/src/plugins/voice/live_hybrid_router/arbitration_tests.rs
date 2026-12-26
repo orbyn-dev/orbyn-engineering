@@ -34,6 +34,7 @@ async fn say(core: &Core, text: &str) {
     let req = LiveTalkerTranscriptRequest {
         text: text.into(),
         is_final: true,
+        ..Default::default()
     };
     core.ingest_live_transcript(req).await.unwrap();
 }

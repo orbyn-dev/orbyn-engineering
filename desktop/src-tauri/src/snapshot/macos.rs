@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "macos")]
 
+mod region;
+
 use std::ffi::{c_char, c_int, c_void};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +21,7 @@ use screencapturekit::screenshot_manager::{CGImage, CGImageExt, SCScreenshotMana
 use screencapturekit::shareable_content::SCShareableContentInfo;
 use tauri::AppHandle;
 
-use super::flow::{Captured, Capturer, Failure};
+use super::flow::{Captured, Capturer, Failure, RegionFailure};
 use super::overlay::{
     self, Rect, SelectionOutcome, backing_pixel_dimensions, crop_rgba, diagnose_capture_error,
     region_to_backing_pixel_rect, select_display_for_region,
@@ -208,24 +210,22 @@ impl MacCapturer {
         if self.stop.load(Ordering::SeqCst) {
             return Err(Failure::Cancelled);
         }
-        match outcome {
+        let selection = super::selection::Selection::from_outcome(&outcome);
+        let mut capture = match outcome {
+            SelectionOutcome::Excluded { app_name } => Err(Failure::Excluded { app_name }),
+            SelectionOutcome::UnverifiedRegion => Err(Failure::Region(RegionFailure::Unverified)),
             SelectionOutcome::Cancelled => Err(Failure::Cancelled),
-            SelectionOutcome::Window {
-                window_id,
-                app_id,
-                app_name,
-                title,
+            SelectionOutcome::Window(window, _) => {
+                self.capture_selected_window(window, None, own_pid, is_excluded)
+            }
+            SelectionOutcome::Element {
+                window,
+                point,
                 rect,
-            } => self.capture_selected_window(
-                window_id,
-                own_pid,
-                app_id,
-                app_name,
-                title,
-                rect,
-                is_excluded,
-            ),
+                ..
+            } => self.capture_selected_window(window, Some((point, rect)), own_pid, is_excluded),
             SelectionOutcome::Region {
+                pinned,
                 display_x,
                 display_y,
                 width,
@@ -234,23 +234,23 @@ impl MacCapturer {
             } => self.capture_selected_region(
                 Rect::new(display_x, display_y, width, height),
                 monitor_scale,
+                &pinned,
                 own_pid,
                 is_excluded,
             ),
-        }
+        }?;
+        capture.selection = selection;
+        Ok(capture)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn capture_selected_window(
         &self,
-        window_id: u32,
+        selected: overlay::WindowCandidate,
+        element: Option<(overlay::Point, Rect)>,
         own_pid: i32,
-        fallback_app_id: String,
-        fallback_app_name: String,
-        fallback_title: String,
-        selected_rect: Rect,
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
+        let window_id = selected.window_id;
         let content = SCShareableContent::get()
             .map_err(|e| fail_sc("SCShareableContent::get", &e.to_string()))?;
         let Some(live) = content
@@ -262,24 +262,32 @@ impl MacCapturer {
             return Err(Failure::NoWindow);
         };
 
-        let application = live.owning_application();
-        let app_id = application
-            .as_ref()
-            .map(|a| a.bundle_identifier())
-            .filter(|id| !id.is_empty())
-            .unwrap_or(fallback_app_id);
-        let app_name = application
-            .as_ref()
-            .map(|a| a.application_name())
-            .filter(|n| !n.is_empty())
-            .or_else(|| (!fallback_app_name.is_empty()).then_some(fallback_app_name))
-            .unwrap_or_else(|| "Window".to_owned());
-        let window_title = live.title().unwrap_or(fallback_title);
-        if application
-            .as_ref()
-            .is_some_and(|a| a.process_id() == own_pid)
-            || is_excluded(&app_id, &app_name)
+        let application = live.owning_application().ok_or(Failure::NoWindow)?;
+        let app_id = application.bundle_identifier();
+        let frame = live.frame();
+        let bounds = Rect::new(
+            frame.origin.x,
+            frame.origin.y,
+            frame.size.width,
+            frame.size.height,
+        );
+        if !live.is_on_screen()
+            || live.window_layer() != selected.layer
+            || !selected.matches_live(window_id, application.process_id(), &app_id, bounds)
         {
+            return Err(Failure::NoWindow);
+        }
+        if let Some((point, rect)) = element
+            && super::ax::geometry::hit_test(point, &selected) != Some(rect)
+        {
+            return Err(Failure::NoWindow);
+        }
+        let mut app_name = application.application_name();
+        if app_name.is_empty() {
+            app_name = selected.app_name.clone();
+        }
+
+        if application.process_id() == own_pid || is_excluded(&app_id, &app_name) {
             return Err(Failure::Excluded { app_name });
         }
 
@@ -287,18 +295,7 @@ impl MacCapturer {
             .with_window(&live)
             .build()
             .map_err(|e| fail_sc("SCContentFilter::with_window", &e.to_string()))?;
-        let frame = live.frame();
-        let fw = if frame.size.width >= 1.0 {
-            frame.size.width
-        } else {
-            selected_rect.width
-        };
-        let fh = if frame.size.height >= 1.0 {
-            frame.size.height
-        } else {
-            selected_rect.height
-        };
-        let (width, height) = resolve_filter_backing_size(&filter, fw, fh, 1.0).ok_or_else(|| {
+        let (width, height) = resolve_filter_backing_size(&filter, bounds.width, bounds.height, 1.0).ok_or_else(|| {
             tracing::warn!(target: "snapshot::macos", window_id, "Selected window has empty bounds");
             Failure::NoWindow
         })?;
@@ -307,23 +304,50 @@ impl MacCapturer {
             .with_width(width)
             .with_height(height)
             .with_shows_cursor(false);
+        let config = if element.is_some() {
+            config
+                .with_ignores_shadows_single_window(true)
+                .map_err(|_| Failure::NoWindow)?
+        } else {
+            config
+        };
         let image = SCScreenshotManager::capture_image(&filter, &config)
             .map_err(|e| fail_sc("SCScreenshotManager::capture_image", &e.to_string()))?;
+        if let Some((point, rect)) = element {
+            // Crop the isolated window, never the desktop behind the highlighted control.
+            if super::ax::geometry::hit_test(point, &selected) != Some(rect) {
+                return Err(Failure::NoWindow);
+            }
+            let (w, h) = cg_size(&image)?;
+            let crop = region_to_backing_pixel_rect(rect, bounds, w, h).ok_or(Failure::NoWindow)?;
+            let rgba = image.rgba_data().map_err(|_| Failure::NoWindow)?;
+            let mut pixels = crop_rgba(&rgba, w, h, crop).ok_or(Failure::NoWindow)?;
+            return Ok(Captured {
+                selection: None,
+                png: encode_rgba_to_png(&mut pixels, crop.width, crop.height)?,
+                app_name,
+                app_id,
+                window_title: format!("{} × {}", crop.width, crop.height),
+                width: Some(crop.width),
+                height: Some(crop.height),
+                accessible_text: None,
+            });
+        }
+        let window_title = live.title().unwrap_or(selected.title);
         let (png, actual_w, actual_h) = encode_cgimage_png(&image)?;
 
         let accessible_text = if self.include_accessibility && !self.stop.load(Ordering::SeqCst) {
-            application.as_ref().and_then(|app| {
-                let id = super::accessible::WindowIdentity {
-                    number: Some(i64::from(window_id)),
-                    title: window_title.clone(),
-                };
-                super::ax::read_window_text(app.process_id(), &id, &self.stop)
-            })
+            let id = super::accessible::WindowIdentity {
+                number: Some(i64::from(window_id)),
+                title: window_title.clone(),
+            };
+            super::ax::read_window_text(application.process_id(), &id, &self.stop)
         } else {
             None
         };
 
         Ok(Captured {
+            selection: None,
             png,
             app_name,
             window_title,
@@ -338,11 +362,17 @@ impl MacCapturer {
         &self,
         region_cg: Rect,
         monitor_scale: f64,
+        pinned: &[overlay::WindowCandidate],
         own_pid: i32,
         is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
-        let content = SCShareableContent::get()
-            .map_err(|e| fail_sc("SCShareableContent::get", &e.to_string()))?;
+        // Match the picker's on-screen, non-desktop Quartz inventory. An unowned
+        // wallpaper layer must not veto a crop of a known application window.
+        let content = SCShareableContent::create()
+            .with_exclude_desktop_windows(true)
+            .with_on_screen_windows_only(true)
+            .get()
+            .map_err(|_| region::capture_failure())?;
         let displays = content.displays();
         let frames: Vec<Rect> = displays
             .iter()
@@ -351,71 +381,67 @@ impl MacCapturer {
                 Rect::new(f.origin.x, f.origin.y, f.size.width, f.size.height)
             })
             .collect();
-        let Some(idx) = select_display_for_region(region_cg, &frames) else {
-            return Err(warn_err(
-                "select_display_for_region",
-                "No shareable macOS display matched the selected region.",
-            ));
-        };
+        let idx = select_display_for_region(region_cg, &frames)
+            .ok_or(Failure::Region(RegionFailure::Display))?;
         let (target_display, display_cg) = (&displays[idx], frames[idx]);
-        let display_id = target_display.display_id();
 
         let all_windows = content.windows();
-        let excluded: Vec<&SCWindow> = all_windows
-            .iter()
-            .filter(|w| {
-                let Some(app) = w.owning_application() else {
-                    return false;
-                };
-                let (bundle, name) = (app.bundle_identifier(), app.application_name());
-                app.process_id() == own_pid
-                    || (!self.own_bundle_id.is_empty()
-                        && bundle.eq_ignore_ascii_case(&self.own_bundle_id))
-                    || is_excluded(&bundle, &name)
-            })
-            .collect();
-
-        let filter = SCContentFilter::create()
-            .with_display(target_display)
-            .with_excluding_windows(&excluded)
-            .build()
-            .map_err(|e| fail_sc("SCContentFilter::with_display", &e.to_string()))?;
-        let (cap_w, cap_h) = resolve_filter_backing_size(
-            &filter,
-            display_cg.width,
-            display_cg.height,
+        let excluded = |id: &str, name: &str| {
+            id.eq_ignore_ascii_case(&self.own_bundle_id) || is_excluded(id, name)
+        };
+        let allowed = region::allowed_windows(&all_windows, pinned, &excluded)?;
+        let isolated = pinned.len() == 1 && overlay::region::covers(&pinned[0], region_cg);
+        let (filter, source) = if isolated {
+            (
+                SCContentFilter::create().with_window(allowed[0]).build(),
+                pinned[0].bounds,
+            )
+        } else {
+            (
+                SCContentFilter::create()
+                    .with_display(target_display)
+                    .with_including_windows(&allowed)
+                    .build(),
+                display_cg,
+            )
+        };
+        let filter = filter.map_err(|_| Failure::Region(RegionFailure::Display))?;
+        let (cap_w, cap_h) = backing_pixel_dimensions(
+            source.width,
+            source.height,
+            f64::from(filter.point_pixel_scale()),
             monitor_scale,
         )
-        .ok_or_else(|| {
-            warn_err(
-                "resolve_filter_backing_size",
-                &format!("Display {display_id} reported invalid backing dimensions."),
-            )
-        })?;
+        .ok_or(Failure::Region(RegionFailure::Display))?;
 
         let config = SCStreamConfiguration::new()
             .with_width(cap_w)
             .with_height(cap_h)
             .with_shows_cursor(false);
+        let config = if isolated {
+            config
+                .with_ignores_shadows_single_window(true)
+                .map_err(|_| region::capture_failure())?
+        } else {
+            config
+        };
+        region::verify(pinned, region_cg, own_pid, &excluded)?;
         let image = SCScreenshotManager::capture_image(&filter, &config)
-            .map_err(|e| fail_sc("SCScreenshotManager::capture_image", &e.to_string()))?;
-        let (img_w, img_h) = cg_size(&image)?;
+            .map_err(|_| region::capture_failure())?;
+        region::verify(pinned, region_cg, own_pid, &excluded)?;
+        let (img_w, img_h) = cg_size(&image).map_err(|_| Failure::Region(RegionFailure::Crop))?;
         let rgba = image
             .rgba_data()
-            .map_err(|e| fail_sc("CGImage::rgba_data", &e.to_string()))?;
-
-        let crop =
-            region_to_backing_pixel_rect(region_cg, display_cg, img_w, img_h).ok_or_else(|| {
-                warn_err(
-                    "region_to_backing_pixel_rect",
-                    "Selected region fell outside the captured display bounds.",
-                )
-            })?;
-        let mut cropped = crop_rgba(&rgba, img_w, img_h, crop)
-            .ok_or_else(|| warn_err("crop_rgba", "Failed to crop captured display pixels."))?;
-        let png = encode_rgba_to_png(&mut cropped, crop.width, crop.height)?;
+            .map_err(|_| Failure::Region(RegionFailure::Crop))?;
+        let crop = region_to_backing_pixel_rect(region_cg, source, img_w, img_h)
+            .ok_or(Failure::Region(RegionFailure::Crop))?;
+        let mut cropped =
+            crop_rgba(&rgba, img_w, img_h, crop).ok_or(Failure::Region(RegionFailure::Crop))?;
+        let png = encode_rgba_to_png(&mut cropped, crop.width, crop.height)
+            .map_err(|_| Failure::Region(RegionFailure::Crop))?;
 
         Ok(Captured {
+            selection: None,
             png,
             app_name: "Screen Region".to_owned(),
             window_title: format!("{} × {}", crop.width, crop.height),

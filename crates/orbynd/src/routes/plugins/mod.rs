@@ -50,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/status", get(voice_status))
         .route("/api/voice/catalog", get(voice::voice_catalog))
         .route("/api/voice/preview", post(voice::voice_preview))
+        .route("/api/voice/refine", post(voice::voice_refine))
         .route("/api/voice/models", get(voice_models::voice_models))
         .route(
             "/api/voice/models/download",
@@ -191,7 +192,12 @@ async fn set_voice_config(
 }
 
 async fn voice_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.voice_status()?))
+    let mut status = state.core.voice_status()?;
+    if state.remote {
+        // A remote viewer cannot call local-only voice operations.
+        status.capabilities = None;
+    }
+    Ok(Json(status))
 }
 
 #[cfg(test)]

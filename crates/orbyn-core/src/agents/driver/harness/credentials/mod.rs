@@ -7,12 +7,14 @@
 //! - Keyed credentials are released ONLY when `(credential_ref, normalized_route,
 //!   profile_revision)` matches and the credential is not revoked.
 
+mod dispatch;
 mod memory;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::RwLock;
 
+pub use dispatch::resolve_for_dispatch;
 pub use memory::MemoryHarnessCredentialResolver;
 
 use orbyn_harness::{AdmittedProviderPlan, AuthMode, is_loopback_route};

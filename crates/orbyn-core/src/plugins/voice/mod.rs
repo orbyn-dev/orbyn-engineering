@@ -17,10 +17,12 @@ mod live_security_tests;
 mod live_tests;
 mod live_tools;
 mod model_packs;
+mod refine;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
 mod tests;
+mod transcript_ingress;
 mod turn_arbitration;
 mod types;
 
@@ -189,6 +191,11 @@ impl VoiceService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         VoiceStatus {
+            capabilities: Some(if config.enabled {
+                vec!["smart_dictation".into()]
+            } else {
+                vec![]
+            }),
             ready: config.enabled && model_installed && resolution.ready,
             engine: effective_engine,
             model_installed,

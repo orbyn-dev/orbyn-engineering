@@ -1,5 +1,7 @@
 import type { LiveTalkerProvider } from "../../generated/LiveTalkerProvider";
 import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
+import type { VoiceRefineRequest } from "../../generated/VoiceRefineRequest";
+import type { VoiceRefineResponse } from "../../generated/VoiceRefineResponse";
 import type { VoiceStatus } from "../../generated/VoiceStatus";
 import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
 import { serviceUrl } from "../origin.ts";
@@ -86,7 +88,7 @@ export interface LiveTalkerStopResponse {
 export interface LiveTalkerMuteRequest { muted: boolean; }
 export interface LiveTalkerMuteResponse { ok: boolean; muted: boolean; }
 export interface LiveTalkerInterruptResponse { ok: boolean; }
-export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; }
+export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; session_id?: string; request_id?: string; }
 export interface LiveTalkerAudioRequest { pcm16_base64: string; sample_rate_hz: number; }
 export interface LiveTalkerIngestResponse { ok: boolean; accepted: boolean; muted: boolean; }
 
@@ -416,6 +418,9 @@ export function subscribeVoiceLiveStream(
 }
 
 export const voiceEndpoints = {
+  voiceRefine: (body: VoiceRefineRequest, signal: AbortSignal) =>
+    request<VoiceRefineResponse>("POST", "/api/voice/refine", body, signal),
+
   /** Starts a live Streaming Voice capture session. */
   voiceStart: (body: VoiceStartRequest = {}) =>
     request<VoiceStartResponse>("POST", "/api/voice/start", body),

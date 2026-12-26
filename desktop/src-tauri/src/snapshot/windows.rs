@@ -94,6 +94,7 @@ impl Capturer for WindowsCapturer {
         }
         let png = capture_png(hwnd, width as u32, height as u32)?;
         Ok(Captured {
+            selection: None,
             png,
             app_name,
             window_title: title,

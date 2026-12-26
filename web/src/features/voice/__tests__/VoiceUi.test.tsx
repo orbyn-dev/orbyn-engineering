@@ -5,7 +5,7 @@ import { api } from "../../../api/client";
 import { matchesVoiceHotkey } from "../api/voiceBridge";
 import { validateVoiceHotkey } from "../api/voiceHotkey";
 import { useVoiceStore } from "../state/voiceStore";
-import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/ComposerVoiceControls";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../ui/composer/ComposerVoiceControls";
 import { FloatingVoicePill } from "../ui/FloatingVoicePill";
 import { VoiceRuntime } from "../ui/VoiceRuntime";
 

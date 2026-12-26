@@ -109,8 +109,12 @@ pub struct LiveTalkerTtsResumeResponse {
 }
 
 /// Request payload for `POST /api/voice/live/transcript`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerTranscriptRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     pub text: String,
     #[serde(default)]
     pub is_final: bool,

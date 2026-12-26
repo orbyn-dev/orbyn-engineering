@@ -11,6 +11,7 @@ import {
   type BotRole,
   type CrewThreadMode,
 } from "../../crew";
+import { verifySnapshotMode } from "../../snapshot";
 import { isHistoricalRecord } from "./AskChief";
 import { ThreadModeToggle } from "./mode/ThreadModeToggle";
 import { SetupTeamBanner } from "./SetupTeamBanner";
@@ -234,12 +235,21 @@ export function useComposerCrew(
     </>
   ) : null;
 
-  // The channel checks admission only. The parent composer starts exactly one run with the original prompt and attachments.
-  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
+  // Posting changes the saved mode. Existing captures must check their audience without writing it.
+  const routeChannelPost = async (text: string, capture?: { mode: CrewThreadMode; pinned: boolean }): Promise<ChannelRouteOutcome> => {
     if (isHistoricalRecord(thread)) return "blocked";
     if (side) return thread.lifecycle?.relation === "side_chat" ? "admit" : "blocked";
-    if (!crewEnabled || !thread.project_id || thread.scratch) return "admit";
+    if (!thread.project_id || thread.scratch) return "admit";
     try {
+      if (capture && (crewEnabled || capture.pinned)) {
+        if (capture.mode === "team" && !teamReady) {
+          setError("Check Crew setup before sending this capture. Your draft is kept.");
+          return "blocked";
+        }
+        await verifySnapshotMode(thread.project_id, thread.id, capture.mode, capture.pinned);
+        return "admit";
+      }
+      if (!crewEnabled) return "admit";
       const decision = await postThreadChannel(thread.id, {
         project_id: thread.project_id, text, mode, run_solo_once: false, requires_new_test: false,
       });

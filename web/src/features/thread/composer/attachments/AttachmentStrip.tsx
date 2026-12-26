@@ -2,7 +2,7 @@ import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { attachmentKindOf, attachmentMetaText } from "./attachmentMeta";
 import type { ConversionKind } from "./photoConversion";
-import { SnapshotDraftChip, useSnapshot, type SnapShotSource } from "../../../snapshot";
+import { SnapshotDraftChip, useSnapshot, type SnapShotDraft } from "../../../snapshot";
 
 /** A photo the service is converting or shrinking (parity B8, hidden until core does it): what it is doing and the line to say so. */
 export interface PhotoConversion {
@@ -23,7 +23,7 @@ export interface ShownAttachment {
   failure: string | null;
   conversion?: PhotoConversion;
   /** A Snap Shot draft: where it came from, and the shell's id for a discard when the person removes it. */
-  snapshot?: { source: SnapShotSource; captureId: string };
+  snapshot?: Pick<SnapShotDraft, "source" | "captureId" | "recipient">;
 }
 
 function PhotoChip({
@@ -92,12 +92,12 @@ export function AttachmentStrip({
   startUpload(entry: ShownAttachment): void;
   /** Ends a conversion in flight and drops its chip. Without it a converting chip can only be removed. */
   cancel?(entry: ShownAttachment): void;
-  /** Drops the accessible text from a capture, on the service when it is already kept. */
+  /** Drops accessible text from the local capture before submission. */
   onRemoveSnapshotText?(entry: ShownAttachment): void;
   /** Direct composer: name · size · kind with an image glyph when no thumbnail survived a reload. */
   showMeta?: boolean;
 }) {
-  const remove = (key: string) => setAttachments(attachments.filter((entry) => entry.key !== key));
+  const remove = (key: string) => setAttachments((current) => current.filter((entry) => entry.key !== key));
   return (
     <ul className="attachment-strip" aria-label="Attachments">
       {attachments.map((file) =>

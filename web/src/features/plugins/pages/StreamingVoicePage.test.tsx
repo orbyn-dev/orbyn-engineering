@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
@@ -89,6 +89,29 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     await waitFor(() =>
       expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined(),
     );
+  });
+
+  it("requires an enabled service advertising Smart Dictation, independent of microphone readiness", async () => {
+    render(<PluginsPage plugin="streaming_voice" />);
+    await screen.findByRole("heading", { name: "Streaming Voice" });
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+    const overview = usePluginsStore.getState().overview!;
+    const status = { ready: false, engine: "os_native" as const, model_installed: false, listening: false };
+    const update = (enabled: boolean, capabilities?: string[]) => {
+      act(() => usePluginsStore.setState({
+        overview: { ...overview, voice: { ...overview.voice, enabled } },
+        voiceStatus: { ...status, capabilities },
+      }));
+    };
+    const section = () => screen.queryByRole("region", { name: "Smart Dictation" });
+    update(true);
+    expect(section()).toBeNull();
+    update(true, ["chief_chat"]);
+    expect(section()).toBeNull();
+    update(true, ["smart_dictation"]);
+    expect(section()).toBeVisible();
+    update(false, ["smart_dictation"]);
+    expect(section()).toBeNull();
   });
 
   it("shows honest Local · Unavailable when enabled without a ready recognizer and Local · Ready only when ready", async () => {
