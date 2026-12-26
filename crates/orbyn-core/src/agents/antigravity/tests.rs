@@ -226,13 +226,14 @@ fn spawn_env_strips_all_18_ambient_vars_and_injects_isolated_env_and_keychain_se
     );
     assert!(!launch_env.contains_key("GEMINI_API_KEY"));
 
-    // Linux CA bundle resolution when SSL_CERT_FILE/DIR are absent.
-    let ca = resolve_ca_bundle_for(true, Some(Path::new("/nix/store/ca.crt")), |p| {
-        p == Path::new("/nix/store/ca.crt")
-    });
-    assert_eq!(ca.as_deref(), Some(Path::new("/nix/store/ca.crt")));
+    // The Linux simulation still uses the host's absolute-path rules.
+    let bundle = dir.path().join("nix/store/ca.crt");
+    let ca = resolve_ca_bundle_for(true, Some(&bundle), |p| p == bundle);
+    assert_eq!(ca.as_ref(), Some(&bundle));
+    assert_eq!(resolve_ca_bundle_for(false, Some(&bundle), |_| true), None);
+    let relative = Path::new("nix/store/ca.crt");
     assert_eq!(
-        resolve_ca_bundle_for(false, Some(Path::new("/nix/store/ca.crt")), |_| true),
+        resolve_ca_bundle_for(true, Some(relative), |p| p == relative),
         None
     );
 }
