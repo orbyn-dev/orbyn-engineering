@@ -2,7 +2,7 @@ import { lazy } from "react";
 import "../../styles/pages.css";
 
 export { transferSnapshots } from "./submission/transfer";
-export { withSnapshotUploads } from "./submission/uploads";
+export { removeSnapshotUploads, snapshotRefused, withSnapshotUploads } from "./submission/uploads";
 export { SnapshotRuntime } from "./SnapshotRuntime";
 export { SnapshotSettingsSection } from "./SnapshotSettingsSection";
 export { SnapshotDraftChip, SnapshotCapturingChip } from "./SnapshotChip";

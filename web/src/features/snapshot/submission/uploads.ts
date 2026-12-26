@@ -57,15 +57,23 @@ export async function withSnapshotUploads<T>(
   } catch (failure) {
     // A lost run/queue response may already own these files. Never delete
     // an attachment after an uncertain admission.
-    if (!submitted || (failure instanceof ApiFailure && failure.status >= 400 && failure.status < 500 && failure.status !== 408)) {
-      const removed = await Promise.allSettled(ids.map((id) => api.removeAttachment(id)));
-      if (removed.some((result) => result.status === "rejected")) {
-        useUi.getState().pushToast("Couldn’t remove all uploaded snapshots from the service.", "failed");
-      }
-    }
+    if (!submitted || snapshotRefused(failure)) await removeSnapshotUploads(ids);
     throw failure;
   } finally {
     if (stop) stop();
     for (const shot of batch) sending.delete(shot.file);
+  }
+}
+
+export function snapshotRefused(error: unknown) {
+  return error instanceof ApiFailure && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
+/** DELETE checks ownership atomically. A missing or already-owned file is no longer ours to remove. */
+export async function removeSnapshotUploads(ids: readonly string[]) {
+  const removed = await Promise.allSettled(ids.map((id) => api.removeAttachment(id)));
+  if (removed.some((result) => result.status === "rejected" &&
+    !(result.reason instanceof ApiFailure && result.reason.status === 404))) {
+    useUi.getState().pushToast("Couldn’t remove all uploaded snapshots from the service.", "failed");
   }
 }

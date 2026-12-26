@@ -2,6 +2,7 @@ import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./
 import { sha256Hex } from "./sha256.ts";
 import { serviceUrl } from "../origin.ts";
 import type { EditQueuedMessage } from "../../generated/EditQueuedMessage";
+import type { CrewThreadMode } from "../../generated/CrewThreadMode";
 import type { CreateBranch } from "../../generated/CreateBranch";
 import type { JjStatus } from "../../generated/JjStatus";
 import type { McpAppToolInfo } from "../../generated/McpAppToolInfo";
@@ -199,6 +200,9 @@ export const threadEndpoints = {
   attachmentSource: (id: string, source: AttachmentSource) =>
     request<void>("PUT", `/api/attachments/${q(id)}/source`, source),
 
+  projectThreadModes: (projectId: string, threadIds: readonly string[]) =>
+    request<Record<string, CrewThreadMode | null>>("GET",
+      `/api/projects/${q(projectId)}/thread-modes?ids=${threadIds.map(q).join(",")}`),
   threads: (projectId: string, signal?: AbortSignal) =>
     request<Thread[]>("GET", `/api/threads?project_id=${q(projectId)}`, undefined, signal, { share: true }),
   openInEditor: (threadId: string, body: { path: string; editor: string; line?: number; column?: number; repo_id?: string }) =>
