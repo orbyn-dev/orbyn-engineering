@@ -24,6 +24,7 @@ pub struct DesktopVoiceStatus {
 /// Optional parameters accepted by `voice_start`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct DesktopVoiceStartOptions {
+    pub startup_id: Option<u64>,
     pub engine: Option<VoiceEngineKind>,
     pub locale: Option<String>,
     pub model_dir: Option<String>,
@@ -48,7 +49,7 @@ pub struct DesktopVoiceStartResult {
 }
 
 /// Result returned by `voice_stop` and `voice_cancel`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DesktopVoiceStopResult {
     pub stopped: bool,
     pub session_id: Option<String>,
@@ -162,6 +163,14 @@ impl LiveCaptureRuntime {
             a.assistant_speaking.store(eff, Ordering::Release);
             eff
         })
+    }
+    // Signal now, but join on the dictation worker so the startup deadline
+    // and cancellation also cover a slow live-capture shutdown.
+    pub(super) fn stop_for_dictation(&self) -> Option<std::thread::JoinHandle<()>> {
+        let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        let worker = active.worker.take();
+        finish_capture(active, false);
+        worker
     }
     pub(super) fn stop(&self, join: bool) -> bool {
         let Some(a) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
