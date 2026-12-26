@@ -47,7 +47,7 @@ pub fn encode_rgba_jpeg(
     }
 
     let mut rgb = Vec::with_capacity(pixel_count * 3);
-    for px in rgba[..expected].chunks_exact(4) {
+    for px in rgba[..expected].as_chunks::<4>().0 {
         rgb.extend_from_slice(&px[..3]);
     }
 
@@ -104,7 +104,7 @@ pub fn encode_bgra_jpeg(
     for row in 0..h {
         let start = row * stride_bytes;
         let row_slice = &bgra[start..start + row_bytes];
-        for px in row_slice.chunks_exact(4) {
+        for px in row_slice.as_chunks::<4>().0 {
             rgb.push(px[2]); // R
             rgb.push(px[1]); // G
             rgb.push(px[0]); // B

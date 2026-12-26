@@ -63,8 +63,8 @@ pub(crate) fn list_running_apps() -> Result<Vec<NativeApp>, ComputerError> {
         if win.pid == 0 {
             continue;
         }
-        if !seen.contains_key(&win.pid) {
-            seen.insert(win.pid, (win.hwnd, win.title));
+        if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry(win.pid) {
+            entry.insert((win.hwnd, win.title));
             ordered_pids.push(win.pid);
         }
     }
@@ -442,8 +442,8 @@ fn extract_window_icon_png(hwnd: HWND) -> Option<Vec<u8>> {
         return None;
     }
 
-    let has_alpha = pixels.chunks_exact(4).any(|px| px[3] != 0);
-    for px in pixels.chunks_exact_mut(4) {
+    let has_alpha = pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    for px in pixels.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
         if !has_alpha {
             px[3] = 255;
