@@ -541,28 +541,6 @@ impl LiveTalkerController {
             guard.last_error = Some(message);
         }
     }
-
-    pub(super) fn finish_session(&self, session_id: &str) -> Option<CaptureHandles> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.session_id.as_deref() == Some(session_id) {
-            guard.active = false;
-            guard.progress = None;
-            guard.transcripts = Default::default();
-            guard.session_id = None;
-            guard.tts = None;
-            guard.screen_frames_enabled = false;
-            guard.backend = None;
-            guard.output_sink = None;
-            guard.driver_task = None;
-            self.muted.store(false, Ordering::Release);
-            guard.capture.take()
-        } else {
-            None
-        }
-    }
 }
 
 impl VoiceService {

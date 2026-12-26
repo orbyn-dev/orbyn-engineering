@@ -352,10 +352,6 @@ pub(super) async fn drive_live_events(
         }
     }
 
-    if let Some(ref router) = hybrid_router {
-        router.cancel_active_turn();
-    }
-    output_sink.stop();
     if let Some(controller) = controller_weak.upgrade()
         && let Some(capture) = controller.finish_session(&session_id)
     {
