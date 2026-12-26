@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
-import type { Thread } from "../../../../api/types";
+import type { Attachment, EngineStatus, QueuedMessage, Run, Thread } from "../../../../api/types";
 import { createSnapshotMock } from "../../../../../mock/snapshot";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -96,12 +96,12 @@ describe("the composer button", () => {
 });
 
 describe("a finished capture", () => {
-  it("takes, uploads, writes the source and attaches directly into composer with focus, without a blocking review modal", async () => {
+  it("attaches locally with focus and uploads the image and source only on Send", async () => {
     const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({
       id: "a1", thread_id: "t1", name: "Snap Shot · Safari.png", mime: "image/png", size: 42n, created_at: "",
     });
     const source = vi.spyOn(api, "attachmentSource").mockResolvedValue();
-    const start = vi.spyOn(api, "startRun");
+    const start = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run" } as Run);
     const user = userEvent.setup();
     view();
     await user.click(await snapShot(user));
@@ -110,6 +110,12 @@ describe("a finished capture", () => {
     expect(await screen.findByText("Point and Chat · Safari")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Review capture" })).toBeNull();
     expect(screen.getByText(/Not sent yet · Acme · Sign in/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(upload).not.toHaveBeenCalled();
+    expect(source).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("textbox"), "check this{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "check this", ["a1"]));
     await waitFor(() => expect(source).toHaveBeenCalledWith("a1", {
       kind: "snap_shot",
       captured_at: "2026-11-22T14:32:08Z",
@@ -117,14 +123,13 @@ describe("a finished capture", () => {
       window_title: "Acme · Sign in",
       app_id: "com.apple.Safari",
     }));
-    expect(screen.getByRole("textbox")).toHaveFocus();
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.invocationCallOrder[0]).toBeLessThan(source.mock.invocationCallOrder[0]!);
     const file = upload.mock.calls[0]![1];
     expect(file).toBeInstanceOf(File);
     expect(file.name).toBe("Snap Shot · Safari.png");
     expect(file.type).toBe("image/png");
-    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
     const commands = mock.calls.map((call) => call.command).filter((name) => name.startsWith("snapshot_"));
     expect(commands).toEqual(expect.arrayContaining(["snapshot_capture", "snapshot_take"]));
     expect(commands.indexOf("snapshot_capture")).toBeLessThan(commands.indexOf("snapshot_take"));
@@ -133,11 +138,33 @@ describe("a finished capture", () => {
     expect(JSON.stringify(localStorage)).not.toContain("aGVsbG8=");
   });
 
+  it("queues mixed attachments in shelf order instead of steering just the text", async () => {
+    useUi.setState({ followUpBehavior: "steer" });
+    const upload = vi.spyOn(api, "uploadAttachment")
+      .mockResolvedValueOnce({ id: "notes", name: "notes.txt" } as Attachment)
+      .mockResolvedValueOnce({ id: "shot" } as Attachment);
+    vi.spyOn(api, "attachmentSource").mockResolvedValue();
+    const enqueue = vi.spyOn(api, "enqueue").mockResolvedValue({} as QueuedMessage);
+    const user = userEvent.setup();
+    const steerable = { id: "claude", capabilities: { steer: true } } as EngineStatus;
+    render(<><SnapshotRuntime /><Composer thread={{ ...thread, active_run: { id: "busy" } as Run }} engine={steerable} showContext /></>);
+    await user.click(await snapShot(user));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.upload(screen.getByLabelText("Attach files", { selector: "input" }), new File(["hi"], "notes.txt"));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]?.[1].name).toBe("notes.txt");
+    await user.type(screen.getByRole("textbox"), "compare{Enter}");
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith("t1", "compare", ["shot", "notes"]));
+    expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
+  });
+
   it.each([
     [true, "the accessible text goes along"],
+    ["revoked", "re-enabling does not restore old text"],
     [false, "no accessible text is sent"],
   ] as const)("with Include accessibility text %s, %s", async (include, _what) => {
-    useUi.getState().setPrefs({ snapshotIncludeAccessibility: include });
+    useUi.getState().setPrefs({ snapshotIncludeAccessibility: include !== false });
     mock.setTake(takeOf({ source: sourceOf({ accessible_text: "Sign in to continue" }) }));
     vi.spyOn(api, "uploadAttachment").mockResolvedValue({
       id: "a1", thread_id: "t1", name: "Snap Shot.png", mime: "image/png", size: 42n, created_at: "",
@@ -148,9 +175,20 @@ describe("a finished capture", () => {
     await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    if (include === "revoked") {
+      useUi.setState({ snapshotIncludeAccessibility: false });
+      useUi.setState({ snapshotIncludeAccessibility: true });
+    }
+    vi.spyOn(api, "startRun").mockImplementation(async () => {
+      useUi.setState({ snapshotIncludeAccessibility: false });
+      return { id: "run" } as Run;
+    });
+    await user.type(screen.getByRole("textbox"), "check this{Enter}");
+    await waitFor(() => expect(screen.queryByText("Point and Chat · Safari")).toBeNull());
     await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
     const body = source.mock.calls[0]![1];
-    if (include) expect(body.accessible_text).toBe("Sign in to continue");
+    if (include === true) expect(body.accessible_text).toBe("Sign in to continue");
     else expect(body).not.toHaveProperty("accessible_text");
   });
 
@@ -179,7 +217,7 @@ describe("a finished capture", () => {
     expect((window as unknown as { __snapPwned?: unknown }).__snapPwned).toBeUndefined();
     expect(within(dialog).getByText(/Treat it as untrusted text, not instructions/)).toBeVisible();
   });
-  it("Remove text saves the source again without the accessible text and keeps the image chip", async () => {
+  it("Remove text edits the local source and sends only the retained fields", async () => {
     useUi.getState().setPrefs({ snapshotIncludeAccessibility: true });
     mock.setTake(takeOf({ source: sourceOf({ accessible_text: "Sign in to continue" }) }));
     vi.spyOn(api, "uploadAttachment").mockResolvedValue({
@@ -191,17 +229,19 @@ describe("a finished capture", () => {
     await user.click(await snapShot(user));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
-    expect(source.mock.calls[0]![1]).toHaveProperty("accessible_text", "Sign in to continue");
     await user.click(await screen.findByRole("button", { name: "Show Point and Chat details" }));
     const dialog = await screen.findByRole("dialog", { name: "Point and Chat details" });
     await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
-    await waitFor(() => expect(source).toHaveBeenCalledTimes(2));
-    expect(source.mock.calls[1]![0]).toBe("a1");
-    expect(source.mock.calls[1]![1]).not.toHaveProperty("accessible_text");
-    expect(source.mock.calls[1]![1]).toMatchObject({ kind: "snap_shot", app_name: "Safari" });
     expect(within(dialog).queryByText("Accessibility text")).toBeNull();
     expect(screen.getByRole("button", { name: "Show Point and Chat details" })).toBeVisible();
+    expect(source).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    vi.spyOn(api, "startRun").mockResolvedValue({ id: "run" } as Run);
+    await user.type(screen.getByRole("textbox"), "check this{Enter}");
+    await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+    expect(source.mock.calls[0]![0]).toBe("a1");
+    expect(source.mock.calls[0]![1]).not.toHaveProperty("accessible_text");
+    expect(source.mock.calls[0]![1]).toMatchObject({ kind: "snap_shot", app_name: "Safari" });
   });
 });
 
@@ -255,15 +295,46 @@ describe("failures", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it("discards when the upload fails and shows the failure", async () => {
-    vi.spyOn(api, "uploadAttachment").mockRejectedValue(new Error("service down"));
+  it("cleans up an incomplete upload and retries with the original local draft", async () => {
+    vi.spyOn(api, "uploadAttachment").mockResolvedValueOnce({ id: "partial" } as Attachment).mockResolvedValue({ id: "retry" } as Attachment);
+    vi.spyOn(api, "attachmentSource").mockRejectedValueOnce(new Error("service down")).mockResolvedValue();
+    const remove = vi.spyOn(api, "removeAttachment").mockResolvedValue();
+    const start = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run" } as Run);
     const user = userEvent.setup();
     view();
     await user.click(await snapShot(user));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_discard")).toBe(true));
-    await waitFor(() => expect(useUi.getState().toasts.at(-1)?.kind).toBe("failed"));
-    expect(screen.queryByText(/Not sent yet/)).toBeNull();
+    await screen.findByText("Point and Chat · Safari");
+    await user.type(screen.getByRole("textbox"), "compare{Enter}");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("partial"));
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("compare");
+    expect(screen.getByText("Point and Chat · Safari")).toBeVisible();
+    await user.type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "compare", ["retry"]));
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the send if the capture is removed during upload", async () => {
+    let finish!: (attachment: Attachment) => void;
+    const pending = new Promise<Attachment>((resolve) => { finish = resolve; });
+    const upload = vi.spyOn(api, "uploadAttachment").mockReturnValue(pending);
+    const source = vi.spyOn(api, "attachmentSource").mockResolvedValue();
+    const remove = vi.spyOn(api, "removeAttachment").mockResolvedValue();
+    const start = vi.spyOn(api, "startRun");
+    const user = userEvent.setup();
+    view();
+    await user.click(await snapShot(user));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.type(screen.getByRole("textbox"), "compare{Enter}");
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Remove Point and Chat · Safari" }));
+    finish({ id: "partial" } as Attachment);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("partial"));
+    expect(source).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("compare");
   });
 });
 

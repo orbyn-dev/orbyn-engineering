@@ -24,11 +24,11 @@ const doneNote = (done: Pick<ConvertedPhoto, "action" | "size" | "original_size"
       ? `Shrunk from ${formatBytes(done.original_size)} to ${formatBytes(done.size)}`
       : `Ready · ${formatBytes(done.size)}`;
 
-/** The files on the shelf, each uploaded on its own. */
+/** Ordinary files upload independently. Snapshots stay local until Send. */
 export function useAttachments(thread: Thread, setError: (message: string | null) => void, session?: string) {
-  const [attachments, setAttachments] = useAttachmentShelf(session);
+  const [attachments, setAttachments, getAttachments] = useAttachmentShelf(session);
   const filePicker = useRef<HTMLInputElement>(null);
-  const uploading = attachments.some((file) => file.id === null);
+  const uploading = attachments.some((file) => !file.snapshot && file.id === null);
   /** The conversions in flight, so a cancel (or leaving the thread) ends the request. */
   const running = useRef(new Map<string, AbortController>());
   useEffect(() => {
@@ -110,5 +110,5 @@ export function useAttachments(thread: Thread, setError: (message: string | null
     if (filePicker.current) filePicker.current.value = "";
   };
 
-  return { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel };
+  return { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel };
 }

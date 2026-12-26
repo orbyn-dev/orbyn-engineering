@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineStatus, Project } from "../../api/types";
+import { api } from "../../api/client";
+import type { Attachment, EngineStatus, Project } from "../../api/types";
 import { installMockFetch } from "../../test-support";
 import { wire, wireWrites } from "../../wire.test-support";
 import { useUi } from "../../product/state/ui";
@@ -11,7 +12,7 @@ import { createSnapshotMock } from "../../../mock/snapshot";
 import { SnapshotRuntime } from "../snapshot";
 import { installSnapshotTransport } from "../snapshot/shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "../snapshot/runtime";
-import { macState } from "../snapshot/snapshotFixture.test-support";
+import { macState, sourceOf, takeOf } from "../snapshot/snapshotFixture.test-support";
 import { DraftView } from "./DraftView";
 
 const created = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/threads");
@@ -38,12 +39,13 @@ beforeEach(() => {
     drafts: { [DRAFT_KEY]: "Send this shot" },
   });
   useUi.getState().setPrefs({ snapshotEnabled: true });
-  useDraftStore.setState({ files: [], snapShots: [] });
+  useDraftStore.setState({ files: [], snapShots: [], launch: null });
 });
 
 afterEach(() => {
   resetSnapshotRuntimeForTests();
   installSnapshotTransport(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -51,6 +53,8 @@ const view = () => render(<><SnapshotRuntime /><DraftView projectId="p-app" /></
 
 describe("the new-thread composer", () => {
   it("holds a capture as a draft chip and uploads and sources it only when the person sends", async () => {
+    useUi.setState({ snapshotIncludeAccessibility: true });
+    mock.setTake(takeOf({ source: sourceOf({ accessible_text: "private" }) }));
     const user = userEvent.setup();
     view();
     await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
@@ -63,6 +67,8 @@ describe("the new-thread composer", () => {
     expect(uploads()).toHaveLength(0);
     expect(runs()).toHaveLength(0);
 
+    useUi.setState({ snapshotIncludeAccessibility: false });
+    useUi.setState({ snapshotIncludeAccessibility: true });
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(runs()).toHaveLength(1));
     const thread = runs()[0]?.path.split("/")[3];
@@ -80,6 +86,49 @@ describe("the new-thread composer", () => {
     const attachmentId = sources()[0]?.path.split("/")[3];
     expect(runs()[0]?.path).toBe(`/api/threads/${thread}/runs`);
     expect((runs()[0]?.body as { attachment_ids?: string[] }).attachment_ids).toEqual([attachmentId]);
+  });
+
+  it("consumes an accepted capture if text is revoked before acknowledgement", async () => {
+    useUi.setState({ snapshotIncludeAccessibility: true });
+    mock.setTake(takeOf({ source: sourceOf({ accessible_text: "private" }) }));
+    const start = api.startRun;
+    vi.spyOn(api, "startRun").mockImplementation(async (...args) => {
+      const pending = start(...args);
+      useUi.setState({ snapshotIncludeAccessibility: false });
+      return pending;
+    });
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(useDraftStore.getState().snapShots).toHaveLength(0));
+    expect(runs()).toHaveLength(1);
+  });
+
+  it("stops a stale upload after removal and keeps the draft for a deliberate retry", async () => {
+    let finish!: (attachment: Attachment) => void;
+    const pending = new Promise<Attachment>((resolve) => { finish = resolve; });
+    const upload = vi.spyOn(api, "uploadAttachment").mockReturnValue(pending);
+    const remove = vi.spyOn(api, "removeAttachment").mockResolvedValue();
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Point and Chat" }));
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await screen.findByText("Point and Chat · Safari");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Remove Point and Chat · Safari" }));
+    finish({ id: "partial" } as Attachment);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("partial"));
+    expect(runs()).toHaveLength(0);
+    expect(sources()).toHaveLength(0);
+    expect(screen.getByRole("textbox")).toHaveValue("Send this shot");
+    await user.click(await screen.findByRole("button", { name: "Allow a new thread" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(runs()).toHaveLength(1));
+    expect(upload).toHaveBeenCalledTimes(1);
   });
 
   it("discards a held capture when its chip is removed before sending", async () => {
