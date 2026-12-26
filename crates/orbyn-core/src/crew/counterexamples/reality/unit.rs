@@ -90,12 +90,20 @@ fn gate_profile_validates_placeholders_and_cwd() {
     let mut bad = good.clone();
     bad.tests.args = vec!["{unknown}".into()];
     assert!(bad.validate().is_err());
-    let mut bad = good.clone();
-    bad.tests.cwd = Some("../outside".into());
-    assert!(bad.validate().is_err());
-    let mut bad = good.clone();
-    bad.tests.cwd = Some("/tmp".into());
-    assert!(bad.validate().is_err());
+    for cwd in [
+        "../outside",
+        "/tmp",
+        #[cfg(windows)]
+        r"\tmp",
+        #[cfg(windows)]
+        r"C:tmp",
+        #[cfg(windows)]
+        r"C:\tmp",
+    ] {
+        let mut bad = good.clone();
+        bad.tests.cwd = Some(cwd.into());
+        assert!(bad.validate().is_err(), "accepted cwd {cwd:?}");
+    }
     let mut bad = good.clone();
     bad.security.args = vec!["sk-abcdefghijklmnopqrstuvwxyz1234567890".into()];
     assert!(bad.validate().is_err());

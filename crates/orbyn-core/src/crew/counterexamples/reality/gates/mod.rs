@@ -7,7 +7,7 @@
 //! Raw command output is never stored: receipts keep the command, exit code, duration and output
 //! SHA-256/size. The pass is independent of the runner and of the repair owner's claims.
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -136,8 +136,12 @@ fn validate_common(
     }
     if let Some(cwd) = cwd {
         safe_text(cwd, 256, &format!("{field}.cwd"))?;
-        let path = Path::new(cwd);
-        if path.is_absolute() || cwd.split(['/', '\\']).any(|segment| segment == "..") {
+        // On Windows a root or drive prefix alone can replace the workspace on join.
+        if matches!(
+            Path::new(cwd).components().next(),
+            Some(Component::RootDir | Component::Prefix(_))
+        ) || cwd.split(['/', '\\']).any(|segment| segment == "..")
+        {
             return Err(CoreError::Invalid(format!(
                 "{field}.cwd must be a relative directory inside the candidate workspace."
             )));
