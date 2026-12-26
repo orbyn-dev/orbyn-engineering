@@ -11,36 +11,6 @@ enum Expected<'a> {
     Revisions(&'a BTreeMap<String, String>),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn image_history_is_bounded_saturating_and_cascades_with_its_project() {
-        let root = crate::testing::TempDir::new();
-        let store = Store::open(&root.path().join("test.sqlite3"), "test").unwrap();
-        let project = store
-            .add_project(crate::NewProject {
-                path: "/history",
-                name: "History",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        store.commit(|tx,_| {
-            for n in 0..260 { remember_image(tx,&project.id,&format!("{n}.png"))?; }
-            tx.execute("UPDATE project_image_history SET selection_count=9223372036854775807 WHERE project_id=?1 AND path='259.png'", [&project.id])?;
-            remember_image(tx,&project.id,"259.png")?;
-            Ok(())
-        }).unwrap();
-        let history = store.project_image_history(&project.id).unwrap();
-        assert_eq!(history.len(), 256);
-        assert!(!history.contains_key("0.png"));
-        assert_eq!(history["259.png"].0, i64::MAX);
-        store.delete_project(&project.id).unwrap();
-        assert!(store.project_image_history(&project.id).unwrap().is_empty());
-    }
-}
 #[derive(Clone, Copy)]
 enum Edit<'a> {
     Name(&'a str),
@@ -195,5 +165,36 @@ impl Store {
                 )?))
                 .collect()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn image_history_is_bounded_saturating_and_cascades_with_its_project() {
+        let root = crate::testing::TempDir::new();
+        let store = Store::open(&root.path().join("test.sqlite3"), "test").unwrap();
+        let project = store
+            .add_project(crate::NewProject {
+                path: "/history",
+                name: "History",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.commit(|tx,_| {
+            for n in 0..260 { remember_image(tx,&project.id,&format!("{n}.png"))?; }
+            tx.execute("UPDATE project_image_history SET selection_count=9223372036854775807 WHERE project_id=?1 AND path='259.png'", [&project.id])?;
+            remember_image(tx,&project.id,"259.png")?;
+            Ok(())
+        }).unwrap();
+        let history = store.project_image_history(&project.id).unwrap();
+        assert_eq!(history.len(), 256);
+        assert!(!history.contains_key("0.png"));
+        assert_eq!(history["259.png"].0, i64::MAX);
+        store.delete_project(&project.id).unwrap();
+        assert!(store.project_image_history(&project.id).unwrap().is_empty());
     }
 }
