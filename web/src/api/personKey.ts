@@ -483,6 +483,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/voice/live/tts-resume"],
   ["POST", "/api/voice/models/download"],
   ["POST", "/api/voice/preview"],
+  ["POST", "/api/voice/refine"],
   ["POST", "/api/voice/start"],
   ["POST", "/api/voice/stop"],
   ["POST", "/api/voice/tts/stop"],

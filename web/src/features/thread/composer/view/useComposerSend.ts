@@ -9,6 +9,7 @@ import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { cursorThreadApi, overrideRun } from "../../../cursorthread";
+import { snapshotSubmission, withSnapshotUploads } from "../../../snapshot";
 import { recordUserPrompt } from "../../../workspace";
 import { api } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
@@ -31,7 +32,9 @@ export function useComposerSend({
   pendingHere,
   attachments,
   setAttachments,
+  getAttachments,
   transcripts,
+  snapshotMode,
   routeChannelPost,
   gate,
   openGoal,
@@ -57,8 +60,10 @@ export function useComposerSend({
   hostSendBlocked: boolean;
   pendingHere: readonly Approval[];
   attachments: readonly ShownAttachment[];
+  getAttachments: () => readonly ShownAttachment[];
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
   transcripts: { ids: readonly string[]; consume: () => void };
+  snapshotMode?: "solo" | "team";
   routeChannelPost: (prompt: string) => Promise<ChannelRouteOutcome>;
   gate: { clear: () => void; onSendFailure: (failure: unknown) => boolean };
   openGoal: () => void;
@@ -82,6 +87,7 @@ export function useComposerSend({
   const contextName = hasTerminalContext ? "terminal context" : "review comments";
 
   const forkingRef = useRef(false);
+  const sendingRef = useRef(false);
 
   const forkFromLatestTurn = async (typed: string, title: string | null) => {
     if (forkingRef.current) return;
@@ -161,7 +167,7 @@ export function useComposerSend({
   };
 
   const send = async (followUp: "default" | "opposite" = "default", noticeAnswered = false, withoutApprovals = false) => {
-    if (hostSendBlocked || !(noticeAnswered ? ready : canSend)) return false;
+    if (sendingRef.current || hostSendBlocked || !(noticeAnswered ? ready : canSend)) return false;
     const typed = draft;
     const prompt = promptWithChips(draft, chips);
     const serviceCommand = /^\/(compact|goal)(?:\s|$)/.exec(typed.trim());
@@ -182,15 +188,29 @@ export function useComposerSend({
       setError("Review the pending requests individually before sending. Your message is kept.");
       return false;
     }
+    const includeText = useUi.getState().snapshotIncludeAccessibility;
+    const snapshots = attachments.filter((entry) => entry.snapshot);
+    if (snapshots.length && pendingHere.length > 0) {
+      setError("Review the pending request before sending your snapshot. Your draft is kept.");
+      return false;
+    }
     const queued = followUpBehavior === "queue";
-    const steering = busy && canSteer && (followUp === "default" ? !queued : queued);
+    const steering = !snapshots.length && busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);
     setError(null);
+    sendingRef.current = true;
     if (!withoutApprovals) gate.clear();
     try {
-      const routeOutcome = await routeChannelPost(prompt.trim());
+      const shots = snapshots.map(({ file, snapshot }) => ({ file, source: snapshot!.source }));
+      const stillCurrent = () => attachments.every((file) => getAttachments().includes(file));
+      const submission = shots.length ? snapshotSubmission(
+        shots, prompt.trim(), snapshotMode,
+        [thread.id, thread.project_id, thread.engine, thread.model, attachments.map((file) => file.id), transcripts.ids],
+        attachments.map((entry) => entry.file), stillCurrent, includeText,
+      ) : null;
+      const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim());
       if (routeOutcome === "blocked") return false;
-      await beforeSend?.();
+      if (!submission?.replay) await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {
         await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false, typed.trim())));
@@ -200,20 +220,40 @@ export function useComposerSend({
         return true;
       }
       await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false)));
-      const ids = [...attachments.flatMap((file) => file.id ?? []), ...transcripts.ids];
-      const start = () =>
-        withoutApprovals
-          ? cursorThreadApi().sendWithoutApprovals(thread.id, { prompt: prompt.trim(), attachment_ids: ids }).then(overrideRun)
-          : api.startRun(thread.id, prompt.trim(), ids);
-      const run = busy ? null : await start();
-      if (steering) {
-        const steered = await steerWithMark(thread.id, prompt.trim());
-        if (steered.state === "queued") useUi.getState().pushToast("This engine reads it on its next turn");
-      } else if (busy) await api.enqueue(thread.id, prompt.trim(), ids);
+      const run = submission?.replay ? await submission.replay.send() : await withSnapshotUploads(
+        thread.id,
+        shots,
+        async (shotIds) => {
+          let next = 0;
+          const ids = [...attachments.flatMap((file) => file.snapshot ? shotIds[next++]! : file.id ?? []), ...transcripts.ids];
+          if (submission) {
+            const override = !busy && withoutApprovals;
+            return submission.submit(
+              { thread, ids, route: busy ? "queue" : override ? "override" : "run" },
+              override ? () => cursorThreadApi().sendWithoutApprovals(thread.id, { prompt: prompt.trim(), attachment_ids: ids }).then(overrideRun) : undefined,
+            );
+          }
+          if (!busy) {
+            return withoutApprovals
+              ? cursorThreadApi().sendWithoutApprovals(thread.id, { prompt: prompt.trim(), attachment_ids: ids }).then(overrideRun)
+              : api.startRun(thread.id, prompt.trim(), ids);
+          }
+          if (steering) {
+            const steered = await steerWithMark(thread.id, prompt.trim());
+            if (steered.state === "queued") useUi.getState().pushToast("This engine reads it on its next turn");
+          } else await api.enqueue(thread.id, prompt.trim(), ids);
+          return null;
+        },
+        stillCurrent,
+        includeText,
+      );
       // Steering carries text only. A late acknowledgement must not consume the next draft.
       if (!steering) {
-        const sentKeys = new Set(attachments.map((file) => file.key));
-        setAttachments((current) => current.filter((file) => !sentKeys.has(file.key)));
+        setAttachments((current) => current.filter((file) => !attachments.includes(file) &&
+          !snapshots.some((sent) => sent.file === file.file && sent.snapshot!.captureId === file.snapshot?.captureId)));
+        for (const shot of snapshots) {
+          if (shot.preview && !getAttachments().some((file) => file.preview === shot.preview)) URL.revokeObjectURL(shot.preview);
+        }
         transcripts.consume();
       }
       consumeChips(thread.id, chips);
@@ -244,6 +284,7 @@ export function useComposerSend({
       void refreshThread(thread.id);
       return false;
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };

@@ -116,8 +116,8 @@ export function Composer({
   const mirror = useRef<HTMLDivElement>(null);
 
   const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
-  const { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
-  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, setError, field);
+  const { attachments, setAttachments, getAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
+  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, field, side);
   const { transcripts, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
     field.current?.focus();
@@ -129,7 +129,7 @@ export function Composer({
   const history = useMemo(() => promptHistory(log?.items ?? []), [log]);
   const { stopping, stoppedRun, stop } = useStopRun(thread, setError);
   const busy = thread.active_run !== null;
-  const canSteer = engine?.capabilities.steer === true;
+  const canSteer = engine?.capabilities.steer === true && !attachments.some((file) => file.snapshot);
   const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
@@ -244,7 +244,8 @@ export function Composer({
 
   const { runLocal, send } = useComposerSend({
     thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
-    pendingHere, attachments, setAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
+    pendingHere, attachments, setAttachments, getAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
+    snapshotMode: side || thread.scratch || !thread.project_id ? undefined : crew.crewEnabled ? crew.mode : "solo",
     openGoal: goal.open, beforeSend, onSendFailed, reloadQueue, setSending, setError, setRecall, setLimitsOpen,
   });
 

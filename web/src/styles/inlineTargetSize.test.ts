@@ -136,7 +136,7 @@ describe("standalone controls' 24px hit target minimum", () => {
 
     const composerCss = read("styles/composer.css");
     expect(composerCss).toMatch(/\.attachment-strip \.photo-retry\s*\{[^}]*width:\s*24px;\s*height:\s*24px;/s);
-    expect(composerCss).toMatch(/\.attachment-strip button\s*\{[^}]*width:\s*24px;\s*height:\s*24px;/s);
+    expect(composerCss).toMatch(/\.attachment-strip li > button\s*\{[^}]*width:\s*24px;\s*height:\s*24px;/s);
     expect(composerCss).toMatch(/\.context-chips button\s*\{[^}]*min-width:\s*24px;\s*min-height:\s*24px;/s);
     expect(composerCss).toMatch(/\.composer-codebar select\s*\{[^}]*min-height:\s*24px;/s);
     const composerCssCoarse = composerCss.slice(composerCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));

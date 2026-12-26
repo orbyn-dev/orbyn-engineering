@@ -71,6 +71,7 @@ impl Capturer for Fake {
 
 fn sample(accessible_text: Option<&str>) -> Result<Captured, Failure> {
     Ok(Captured {
+        selection: None,
         png: b"png bytes".to_vec(),
         app_name: "Notes".to_owned(),
         window_title: "Weekly plan".to_owned(),
@@ -101,6 +102,7 @@ fn cancelled_by_user() -> Result<Captured, Failure> {
 
 fn oversized() -> Result<Captured, Failure> {
     Ok(Captured {
+        selection: None,
         png: vec![0; MAX_PNG_BYTES + 1],
         app_name: String::new(),
         window_title: String::new(),
@@ -219,7 +221,24 @@ fn accessible_text_reaches_the_pending_capture() {
 
 #[test]
 fn every_failure_reports_its_reason() {
-    let cases: [Case; 4] = [
+    let cases: [Case; 9] = [
+        (
+            || Err(Failure::Region(RegionFailure::Empty)),
+            "region_empty",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Unverified)),
+            "region_unverified",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Display)),
+            "region_display",
+        ),
+        (
+            || Err(Failure::Region(RegionFailure::Capture)),
+            "region_capture",
+        ),
+        (|| Err(Failure::Region(RegionFailure::Crop)), "region_crop"),
         (|| failure(0), "permission"),
         (|| failure(1), "no_window"),
         (oversized, "too_large"),
