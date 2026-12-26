@@ -250,3 +250,46 @@ impl Core {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::error::CoreError;
+    use crate::testing::TempDir;
+
+    fn drop_tables(core: &Core, tables: &[&str]) {
+        for table in tables {
+            core.store
+                .writer_for_test()
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn pending_chief_work_propagates_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_goals"]);
+        assert!(matches!(
+            core.has_pending_goal_or_ci_work("thread"),
+            Err(CoreError::Store(_))
+        ));
+    }
+
+    #[test]
+    fn pending_chief_work_surfaces_task_list_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_tasks"]);
+        assert!(matches!(
+            core.has_pending_goal_or_ci_work("thread"),
+            Err(CoreError::Store(_))
+        ));
+    }
+}
