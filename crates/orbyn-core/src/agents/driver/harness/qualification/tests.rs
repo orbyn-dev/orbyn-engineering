@@ -160,15 +160,27 @@ async fn end_to_end_coding_flow_read_edit_verify_review_and_resume() {
             CancellationToken::new(),
         )
         .await;
-    match verify_out {
+    let transcript = match verify_out {
         VerificationOutcome::Passed {
             exit_code, stdout, ..
-        } => {
+        } if !cfg!(windows) => {
             assert_eq!(exit_code, 0);
             assert!(stdout.contains("VERIFIED_OK"), "stdout: {stdout}");
+            "Patched add() and verified."
         }
-        other => panic!("expected VerificationOutcome::Passed, got {other:?}"),
-    }
+        VerificationOutcome::Denied { reason } if cfg!(windows) => {
+            // Even an advertised capability cannot bypass the unsupported native wrapper.
+            assert_eq!(
+                reason,
+                format!(
+                    "confinement wrap failed: {}",
+                    crate::host::confine::UNSUPPORTED_PLATFORM
+                )
+            );
+            "Patched add(). Verification denied because confinement is unavailable."
+        }
+        other => panic!("unexpected verification outcome: {other:?}"),
+    };
 
     // 4. CrewDelegationCoordinator dependent review seeing current revision.
     let policy = CrewDelegationPolicy {
@@ -243,7 +255,7 @@ async fn end_to_end_coding_flow_read_edit_verify_review_and_resume() {
         },
         AgUiEvent::TextMessageContent {
             message_id: "msg-1".into(),
-            delta: "Patched add() and verified.".into(),
+            delta: transcript.into(),
         },
         AgUiEvent::TextMessageEnd {
             message_id: "msg-1".into(),
@@ -270,7 +282,7 @@ async fn end_to_end_coding_flow_read_edit_verify_review_and_resume() {
         .join("\n");
     assert!(joined.contains("Fix add() and verify"));
     assert!(joined.contains(&new_rev));
-    assert!(joined.contains("Patched add() and verified."));
+    assert!(joined.contains(transcript));
 }
 
 #[tokio::test]
