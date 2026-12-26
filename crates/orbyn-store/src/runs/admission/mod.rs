@@ -28,6 +28,9 @@ impl Store {
             {
                 return Ok((run, true));
             }
+            if let Some(key) = attempt {
+                key.check_mode(tx, admission.thread_id)?;
+            }
             let run = crate::runs::admit_in(tx, appended, &self.epoch, &admission)?;
             capture_input(tx, &run, admission.prompt, attachments)?;
             if let Some((goal, expected)) = goal {

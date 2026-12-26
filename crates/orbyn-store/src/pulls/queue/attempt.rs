@@ -37,7 +37,14 @@ impl Store {
             if let Some(message) = attempt.read_queue(tx, thread, prompt)? {
                 return Ok((message, true));
             }
+            attempt.check_mode(tx, thread)?;
             let id = enqueue_in(tx, thread, prompt, attachments, selection, false, false)?;
+            if let Some(expected) = attempt.expected {
+                tx.execute(
+                    "UPDATE queued_messages SET expected_mode = ?2 WHERE id = ?1",
+                    [&id, &serde_json::to_string(&expected)?],
+                )?;
+            }
             let message = tx.query_row(
                 "SELECT * FROM queued_messages WHERE id = ?1",
                 [id],

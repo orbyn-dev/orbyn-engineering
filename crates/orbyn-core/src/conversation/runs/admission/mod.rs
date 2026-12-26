@@ -24,6 +24,16 @@ pub(crate) fn check_person_thread(thread: &Thread) -> Result<()> {
 }
 
 impl RunManager {
+    pub fn channel_mode(&self, thread: &str) -> crate::store::ChannelMode {
+        let Some(core) = self.crew.get().and_then(Weak::upgrade) else {
+            return crate::store::ChannelMode::default();
+        };
+        crate::store::ChannelMode {
+            enabled: core.crew_enabled(),
+            live: core.crew.channels.thread_mode(thread),
+        }
+    }
+
     pub fn replay_run(&self, thread: &str, key: &crate::SendAttempt) -> Result<Option<Run>> {
         key.replay_run(&self.store, thread)
     }

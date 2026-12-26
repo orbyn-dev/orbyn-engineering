@@ -138,6 +138,7 @@ fn rewind_to_131(conn: &rusqlite::Connection) {
     conn.execute_batch(
         "ALTER TABLE attachments DROP COLUMN admitted;
          DROP TABLE send_attempts;
+         ALTER TABLE queued_messages DROP COLUMN expected_mode;
          DELETE FROM schema_migrations WHERE version >= 132;",
     )
     .unwrap();

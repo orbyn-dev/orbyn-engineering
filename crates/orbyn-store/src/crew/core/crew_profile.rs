@@ -189,15 +189,24 @@ impl Store {
 
     /// Reads the last Crew thread mode persisted for `thread_id`, if any.
     pub fn crew_thread_mode(&self, thread_id: &str) -> Result<Option<CrewThreadMode>> {
+        Self::crew_thread_mode_in(&self.reader(), thread_id)
+    }
+
+    pub(crate) fn crew_thread_mode_in(
+        db: &rusqlite::Connection,
+        thread_id: &str,
+    ) -> Result<Option<CrewThreadMode>> {
         let key = format!("{THREAD_MODE_PREFIX}{thread_id}");
-        let Some(raw) = self.setting(&key)? else {
-            return Ok(None);
-        };
-        serde_json::from_str(&raw).map(Some).map_err(|err| {
-            CoreError::StoredDataDamaged(format!(
-                "corrupted crew thread mode JSON for '{thread_id}': {err}"
-            ))
-        })
+        let sql = "SELECT value FROM settings WHERE key = ?1";
+        let raw: Option<String> = db.query_row(sql, [key], |row| row.get(0)).optional()?;
+        raw.as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|err| {
+                CoreError::StoredDataDamaged(format!(
+                    "corrupted crew thread mode JSON for '{thread_id}': {err}"
+                ))
+            })
     }
 
     /// Persists the last Crew thread mode for `thread_id` so an explicit Solo choice
