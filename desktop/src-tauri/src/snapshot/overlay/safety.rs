@@ -1,8 +1,5 @@
 //! Selection checks shared by the picker and capture-time validation.
-use super::{MIN_WINDOW_ALPHA, MIN_WINDOW_DIM_PT, Point, Rect, WindowCandidate};
-
-#[cfg(test)]
-use super::SelectionOutcome;
+use super::{MIN_WINDOW_ALPHA, MIN_WINDOW_DIM_PT, Point, Rect, SelectionOutcome, WindowCandidate};
 
 impl WindowCandidate {
     pub fn matches_live(&self, id: u32, pid: i32, bundle: &str, bounds: Rect) -> bool {
@@ -15,7 +12,6 @@ impl WindowCandidate {
     }
 }
 
-#[cfg(test)]
 pub fn protected_overlap(
     region: Rect,
     windows: &[WindowCandidate],

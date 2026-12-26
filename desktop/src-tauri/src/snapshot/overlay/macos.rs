@@ -31,10 +31,11 @@ use super::macos_windows::{
     all_screens_for_overlay, clamp_rect, draw_pill_clamped, frontmost_other_app, ns_rect, rgba,
     snapshot_window_candidates,
 };
+use super::region::Drag;
 use super::{
     Point, Rect, SelectionOutcome, WindowCandidate, appkit_point_to_cg, cg_rect_to_view_local,
-    format_dimensions_badge, format_hover_pill, normalize_marquee, pick_hovered_window,
-    recv_outcome_with_stop, view_local_rect_to_cg,
+    format_dimensions_badge, format_hover_pill, pick_hovered_window, recv_outcome_with_stop,
+    view_local_rect_to_cg,
 };
 
 pub const OVERLAY_WINDOW_LEVEL: isize = crate::desktop_coord::window_levels::POINT_AND_CHAT;
@@ -120,7 +121,7 @@ struct SelectionIvars {
     screen_frame: Rect,
     monitor_scale: f64,
     shared: Rc<SessionShared>,
-    drag: RefCell<Option<(Point, Point)>>,
+    drag: Cell<Option<Drag>>,
 }
 
 define_class!(
@@ -172,29 +173,38 @@ define_class!(
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let pt = Point::new(p.x, p.y);
             self.update_hover(pt);
-            *self.ivars().drag.borrow_mut() = Some((pt, pt));
+            self.ivars().drag.set(Some(Drag::new(pt)));
             self.setNeedsDisplay(true);
         }
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let cur = Point::new(p.x, p.y);
-            let mut drag = self.ivars().drag.borrow_mut();
-            *drag = Some((drag.map_or(cur, |(s, _)| s), cur));
-            drop(drag);
+            let drag = &self.ivars().drag;
+            drag.set(drag.get().map(|d| d.moved(cur)));
             self.setNeedsDisplay(true);
         }
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let end = Point::new(p.x, p.y);
-            let start = self.ivars().drag.borrow_mut().take().map_or(end, |(s, _)| s);
+            let Some(drag) = self.ivars().drag.take() else { return };
+            let drag = drag.moved(end);
             let shared = &self.ivars().shared;
-            if let Some(vr) = normalize_marquee(start, end) {
+            if let Some(vr) = drag.marquee() {
                 let cg = view_local_rect_to_cg(vr, self.ivars().screen_frame, shared.primary_height);
+                if let Some(blocked) = super::protected_overlap(cg, &shared.candidates, shared.self_pid, &shared.excluded_apps) {
+                    return finish_session(shared, blocked);
+                }
+                let pinned = match super::region::pin(cg, &precision::inventory(shared), shared.self_pid,
+                    &|id, name| orbyn_contracts::is_protected_app(id, name, &shared.excluded_apps)) {
+                    Ok(pinned) => pinned,
+                    Err(blocked) => return finish_session(shared, blocked),
+                };
                 finish_session(
                     shared,
                     SelectionOutcome::Region {
+                        pinned,
                         display_x: cg.x,
                         display_y: cg.y,
                         width: cg.width,
@@ -202,6 +212,10 @@ define_class!(
                         monitor_scale: self.ivars().monitor_scale,
                     },
                 );
+                return;
+            }
+            if !drag.is_click() {
+                self.setNeedsDisplay(true);
                 return;
             }
             self.update_hover(end);
@@ -281,13 +295,10 @@ impl OrbynSelectionView {
         let vr = Rect::new(0.0, 0.0, bounds.size.width, bounds.size.height);
         let shared = &self.ivars().shared;
         let is_active_screen = shared.active_screen.get() == self.ivars().screen_index;
-        let marquee = self
-            .ivars()
-            .drag
-            .borrow()
-            .and_then(|(s, c)| normalize_marquee(s, c));
+        let drag = self.ivars().drag.get();
+        let marquee = drag.and_then(Drag::marquee);
         let highlight = marquee.map(|r| (r, true)).or_else(|| {
-            if !is_active_screen {
+            if !is_active_screen || drag.is_some_and(|d| !d.is_click()) {
                 return None;
             }
             shared.hovered.borrow().as_ref().map(|w| {
@@ -359,7 +370,9 @@ fn finish_session(shared: &Rc<SessionShared>, outcome: SelectionOutcome) {
     };
     let restore_prev = matches!(
         outcome,
-        SelectionOutcome::Cancelled | SelectionOutcome::Excluded { .. }
+        SelectionOutcome::Cancelled
+            | SelectionOutcome::UnverifiedRegion
+            | SelectionOutcome::Excluded { .. }
     );
     // Keep `_entry` alive on stack until after `finish_session` returns so calling views stay valid.
     let _entry = LIVE_OVERLAYS.with(|m| m.borrow_mut().remove(&shared.session_id));
@@ -465,7 +478,7 @@ pub fn run_selection(
                     screen_frame: screen.frame,
                     monitor_scale: screen.scale,
                     shared: Rc::clone(&shared),
-                    drag: RefCell::new(None),
+                    drag: Cell::new(None),
                 },
             );
             panel.setContentView(Some(&view));

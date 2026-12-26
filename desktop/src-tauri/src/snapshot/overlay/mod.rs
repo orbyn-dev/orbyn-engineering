@@ -8,7 +8,6 @@ mod compositor;
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_windows;
-#[cfg(test)]
 pub(crate) mod region;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,13 +125,12 @@ pub enum SelectionOutcome {
         width: f64,
         height: f64,
         monitor_scale: f64,
+        pinned: Vec<WindowCandidate>,
     },
     Window(WindowCandidate),
-    #[cfg_attr(not(test), allow(dead_code))]
     Excluded {
         app_name: String,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     UnverifiedRegion,
     Cancelled,
 }
@@ -157,7 +155,7 @@ pub fn recv_outcome_with_stop(
     }
 }
 
-/// Normalizes a drag from `start` to `current`. Drags `< 8pt` return `None` (treated as Click).
+/// A marquee needs both edges to reach the threshold. A missing marquee alone does not imply a click.
 pub fn normalize_marquee(start: Point, current: Point) -> Option<Rect> {
     if !start.is_finite() || !current.is_finite() {
         return None;
@@ -168,9 +166,7 @@ pub fn normalize_marquee(start: Point, current: Point) -> Option<Rect> {
 }
 
 mod safety;
-pub use safety::pick_hovered_window;
-#[cfg(test)]
-pub use safety::protected_overlap;
+pub use safety::{pick_hovered_window, protected_overlap};
 
 pub fn appkit_point_to_cg(p: Point, primary_h: f64) -> Point {
     Point::new(p.x, primary_h - p.y)
@@ -538,6 +534,7 @@ mod tests {
             width: 300.0,
             height: 200.0,
             monitor_scale: 2.0,
+            pinned: vec![],
         };
         tx.send(region.clone()).unwrap();
         assert_eq!(
