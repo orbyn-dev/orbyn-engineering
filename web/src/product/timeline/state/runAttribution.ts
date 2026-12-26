@@ -6,14 +6,11 @@ function record(value: JsonValue | undefined): { [key in string]?: JsonValue } |
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 
-const isBundledEngineId = (id: string | null | undefined): boolean =>
-  Boolean(id && (id === "deepseek" || id.startsWith("deepseek:")));
-
 export function parseSignInRequirement(value: JsonValue): SignInRequirement {
   const body = record(value);
   const command = typeof body?.command === "string" ? body.command : null;
   const engine = typeof body?.engine === "string" && body.engine.trim() ? body.engine.trim() : null;
-  return { command, engine, bundled: body?.bundled === true || isBundledEngineId(engine) };
+  return { command, engine, bundled: body?.bundled === true };
 }
 
 export const readEventEngine = (event: AgUiEvent): string | null => {
