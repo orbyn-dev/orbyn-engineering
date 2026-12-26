@@ -217,6 +217,9 @@ mod crew_capacity_tests;
 #[path = "crew_ops/crew_channel_tests.rs"]
 mod crew_channel_tests;
 #[cfg(test)]
+#[path = "crew_tasks/fixture.rs"]
+mod crew_check_fixture;
+#[cfg(test)]
 #[path = "crew_ops/chief_comms/tests.rs"]
 mod crew_chief_comms_tests;
 #[cfg(test)]

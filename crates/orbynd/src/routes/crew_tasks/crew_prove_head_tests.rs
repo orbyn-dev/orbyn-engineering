@@ -5,7 +5,7 @@
 use orbyn_core::crew::rerun::fixtures::task_in;
 use serde_json::Value;
 
-use super::crew_rerun_tests::{Served, serve};
+use super::crew_check_fixture::{Served, serve};
 
 async fn prove(app: &Served, id: &str) -> (u16, Value) {
     app.post(&format!("/api/crew/tasks/{id}/prove-head")).await
