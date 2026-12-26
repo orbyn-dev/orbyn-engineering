@@ -1,5 +1,11 @@
+use super::helper_bundle::{
+    HELPER_BINARY_REL_PATH, HELPER_INFO_PLIST_REL_PATH, is_intact_app_bundle,
+    resolve_helper_bundle_path_from,
+};
 use super::*;
 use crate::computer_safety::commands;
+use crate::computer_safety::commands::helper_bundle_candidates;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn tall_system_settings_clamps_above_dock_and_centers_horizontally() {
@@ -84,7 +90,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
 
     std::fs::create_dir_all(&staged).unwrap();
     assert_eq!(
-        resolve_helper_bundle_path_from(None, None, None, Some(&home), None),
+        resolve_helper_bundle_path_from(None, None, None, None, Some(&home), None),
         None
     );
     assert!(helper_bundle_candidates(Some(Path::new("r")), Some(Path::new("r/b"))).is_empty());
@@ -97,7 +103,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&exp, &link).unwrap();
         assert_eq!(
-            resolve_helper_bundle_path_from(Some(&s(&link)), None, None, None, None),
+            resolve_helper_bundle_path_from(None, Some(&s(&link)), None, None, None, None),
             None
         );
     }
@@ -117,7 +123,7 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"").unwrap();
     let pick = |x: Option<&str>, e: Option<&str>, st: Option<&str>| {
-        resolve_helper_bundle_path_from(x, e, st, Some(&home), Some(&exe))
+        resolve_helper_bundle_path_from(None, x, e, st, Some(&home), Some(&exe))
     };
     // Untrusted explicit paths are rejected; trusted env/stage-dir/staged/bundled locations are accepted.
     assert_eq!(pick(Some(&s(&exp)), Some(&s(&env)), None), None);
@@ -145,6 +151,62 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     assert_eq!(pick(Some(&s(&bundled)), None, None), Some(s(&bundled)));
     assert_eq!(pick(None, Some(&s(&env)), None), Some(s(&env)));
     assert_eq!(pick(None, None, None), Some(s(&staged)));
+    let applications = p("Applications");
+    let installed = applications.join(HELPER_APP_NAME);
+    write_bundle(&installed, true);
+    let resolve = |explicit: Option<&str>| {
+        resolve_helper_bundle_path_from(
+            Some(&applications),
+            explicit,
+            None,
+            None,
+            Some(&home),
+            Some(&exe),
+        )
+    };
+    assert_eq!(resolve(Some(&s(&installed))), None);
+    for path in [&installed, &bundled] {
+        let seal = path.join("Contents/_CodeSignature/CodeResources");
+        std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+        std::fs::write(seal, b"seal").unwrap();
+    }
+    assert_eq!(resolve(None), Some(s(&installed)));
+    assert_eq!(resolve(Some(&s(&installed))), Some(s(&installed)));
+    std::fs::write(installed.join(HELPER_BINARY_REL_PATH), b"other").unwrap();
+    assert_eq!(resolve(Some(&s(&installed))), None);
+    assert_eq!(resolve(None), None);
+    for rejected in [&staged, &legacy, &outer, &bundled] {
+        assert_eq!(resolve(Some(&s(rejected))), None);
+    }
+    assert_eq!(
+        resolve_helper_bundle_path_from(
+            Some(&applications),
+            None,
+            Some(&s(&env)),
+            None,
+            Some(&home),
+            Some(&exe)
+        ),
+        Some(s(&env))
+    );
+    std::fs::remove_dir_all(&installed).unwrap();
+    assert_eq!(
+        probe_then_resolve(|_| Some((true, true)), || resolve(None)),
+        (None, (false, false))
+    );
+    assert_eq!(
+        probe_then_resolve(
+            |_| {
+                write_bundle(&installed, true);
+                let seal = installed.join("Contents/_CodeSignature/CodeResources");
+                std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+                std::fs::write(seal, b"seal").unwrap();
+                Some((true, false))
+            },
+            || resolve(None)
+        ),
+        (Some(s(&installed)), (true, false))
+    );
     std::fs::remove_dir_all(&staged).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&legacy)));
     std::fs::remove_dir_all(&legacy).unwrap();
