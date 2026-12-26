@@ -31,6 +31,29 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     vi.restoreAllMocks();
   });
 
+  it("announces a timeout and lets the user insert the retained text once", () => {
+    vi.useFakeTimers();
+    try {
+      const recs = installFakeSpeechRec({ delayed: true });
+      const insert = vi.fn();
+      render(<ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />);
+      act(() => {
+        useDictationStore.getState().startDictation(THREAD_ID);
+        recs[0]!.onresult?.({ results: [{ 0: { transcript: "keep this" } }] });
+      });
+      act(() => screen.getByRole("button", { name: "Insert dictation" }).click());
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
+      expect(screen.getByText("keep this")).toBeVisible();
+      expect(insert).not.toHaveBeenCalled();
+      act(() => screen.getByRole("button", { name: "Insert dictation" }).click());
+      expect(insert).toHaveBeenCalledExactlyOnceWith("keep this");
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows live transcript with Pause, Done, and Cancel, gates browser vadActive, and pauses/resumes without losing text", async () => {
     const user = userEvent.setup();
     const recs = installFakeSpeechRec();

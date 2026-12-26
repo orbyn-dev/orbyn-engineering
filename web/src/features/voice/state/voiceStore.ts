@@ -23,6 +23,7 @@ import {
 import {
   DISABLED_VOICE_RESET,
   INITIAL_VOICE_DATA,
+  draftFinal,
   reduceStatusEvent,
   reduceTranscriptEvent,
   reduceWindowSharing,
@@ -236,7 +237,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         paused: false,
         vadActive: false,
         partialText: "",
-        finalText: "",
+        finalText: "", finalUtteranceSeq: null,
         routedByServerSessionId: null,
         error: null,
         pillOpen: autoDeliver ? current.floatingPillEnabled : false,
@@ -309,6 +310,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     async stopListening(opts) {
+      if (opts?.send && !get().autoDeliver) return false;
       if (inFlightStopPromise) {
         return inFlightStopPromise;
       }
@@ -318,7 +320,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const myStopSeq = ++stopSeq;
       const before = get();
       const shouldSend = opts?.send === true;
-      const shouldCancel = opts?.cancel === true || !shouldSend;
+      const draft = !before.autoDeliver && !shouldSend && !opts?.cancel ? opts?.onDraftFinal : undefined;
+      const shouldCancel = !draft && (opts?.cancel === true || !shouldSend);
 
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
@@ -350,13 +353,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           const sessionId = stopped.session_id ?? latest.activeSessionId ?? before.activeSessionId;
 
           if (!shouldSend || !transcript) {
+            draft?.(draftFinal(stopped, latest, before));
             set({
-              phase: "idle",
-              paused: false,
-              vadActive: false,
-              activeSessionId: null, sessionContinuous: false,
-              autoDeliver: true,
-              ...(shouldSend || shouldCancel ? { partialText: "", finalText: "" } : {}),
+              phase: "idle", paused: false, vadActive: false,
+              activeSessionId: null, sessionContinuous: false, autoDeliver: true,
+              partialText: "", finalText: "",
             });
             return true;
           }
@@ -451,7 +452,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     async togglePill(threadId) {
       const state = get();
-      if (!state.voiceEnabled || !canSendPersonKey()) return false;
+      if (!state.autoDeliver || !state.voiceEnabled || !canSendPersonKey()) return false;
       if (state.pillOpen && state.phase === "listening") {
         await get().pause();
         return false;

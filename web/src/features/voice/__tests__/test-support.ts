@@ -11,7 +11,7 @@ export type FakeSpeechRec = {
   abort: ReturnType<typeof vi.fn>;
 };
 
-export function installFakeSpeechRec(options?: { throwOnStart?: () => Error | null }): FakeSpeechRec[] {
+export function installFakeSpeechRec(options?: { delayed?: boolean; throwOnStart?: () => Error | null }): FakeSpeechRec[] {
   const recs: FakeSpeechRec[] = [];
   class MockSpeechRecognition {
     continuous = false;
@@ -23,7 +23,7 @@ export function installFakeSpeechRec(options?: { throwOnStart?: () => Error | nu
       const err = options?.throwOnStart?.();
       if (err) throw err;
     });
-    stop = vi.fn();
+    stop = vi.fn(() => { if (!options?.delayed) this.onend?.(); });
     abort = vi.fn();
     constructor() {
       recs.push(this as unknown as FakeSpeechRec);
