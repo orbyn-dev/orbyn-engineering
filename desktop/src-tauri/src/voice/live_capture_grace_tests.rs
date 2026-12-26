@@ -259,7 +259,9 @@ fn semantic_eot_and_adaptive_barge_in_flow() {
         "Oh so I'm thinking about upgrading the database",
     );
     let mut held = burst(160, 1_200);
-    held.extend(burst(160, 700));
+    // The fake repeats the incomplete partial until finish. Supply silence
+    // through its semantic deadline instead of relying on device EOF to submit.
+    held.extend(burst(160, 2_600));
     assert_eq!(
         finals(&run_hybrid(held, &[(half, full), ("", "Unused")], false, None).0),
         vec![full]
@@ -391,4 +393,146 @@ fn natural_pause_after_find_submits_one_request_and_keeps_explicit_interrupts() 
     let (stop, _, speaking) = run_hybrid(burst(96, 0), &[("Stop", "Stop")], true, None);
     assert_eq!(stop.at("/api/voice/live/interrupt").len(), 1);
     assert!(!speaking);
+}
+
+#[test]
+fn microphone_eof_discards_partial_speech_and_stops_only_its_session() {
+    let (tr, _, _) = run_hybrid(burst(160, 0), &[("Can you", "Can you")], false, None);
+    assert!(
+        !tr.at("/api/voice/live/transcript")
+            .iter()
+            .any(|v| v["is_final"] == true)
+    );
+    assert_eq!(
+        tr.at("/api/voice/live/stop-session"),
+        vec![serde_json::json!({"expected_session_id":"lv-v2a"})]
+    );
+    assert!(tr.at("/api/voice/live/stop").is_empty());
+}
+
+#[test]
+fn stalled_input_recovers_on_silent_samples_and_status_tolerates_one_miss() {
+    use super::super::types::{LiveInputWatchdog, SessionMonitor};
+    use std::time::{Duration, Instant};
+    let mut input = LiveInputWatchdog::default();
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    assert!(!input.stalled(true, start));
+    assert!(!input.stalled(false, at(4)));
+    assert!(!input.stalled(true, at(5)));
+    assert!(!input.stalled(true, at(9)));
+    assert!(input.stalled(true, at(10)));
+    let mut misses = 0;
+    assert!(!SessionMonitor::expired(&mut misses, None));
+    assert!(!SessionMonitor::expired(&mut misses, Some(true)));
+    assert!(!SessionMonitor::expired(&mut misses, None));
+    assert!(SessionMonitor::expired(&mut misses, None));
+    assert!(SessionMonitor::expired(&mut misses, Some(false)));
+}
+
+#[test]
+fn failed_read_releases_muted_input_and_respects_intentional_stop() {
+    struct Broken(Arc<AtomicBool>, Option<Arc<StopSignal>>);
+    impl AudioSource for Broken {
+        fn sample_rate_hz(&self) -> u32 {
+            16_000
+        }
+        fn read_chunk(&mut self, _: usize) -> VoiceResult<Option<AudioFrame>> {
+            if let Some(stop) = &self.1 {
+                stop.signal();
+            }
+            Err(orbyn_voice::VoiceError::Audio("device lost".into()))
+        }
+        fn stop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    for intentional in [false, true] {
+        let released = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(StopSignal::default());
+        let tr = Arc::new(FakeTransport::default());
+        run_live_capture_loop(LiveCaptureLoopParams {
+            session_id: "lost".into(),
+            provider: LiveTalkerProvider::OpenAiRealtime,
+            locale: "en-US".into(),
+            turn_end_silence_ms: 450,
+            turn_eagerness: LiveTurnEagerness::Auto,
+            grace_ms: 0,
+            source: Box::new(Broken(released.clone(), intentional.then(|| stop.clone()))),
+            asr: None,
+            transport: tr.clone(),
+            stop,
+            muted: Arc::new(AtomicBool::new(true)),
+            assistant_speaking: Arc::new(AtomicBool::new(false)),
+            app_resources_dir: None,
+            fast_for_test: true,
+        });
+        assert!(released.load(Ordering::Acquire));
+        assert_eq!(
+            tr.at("/api/voice/live/stop-session").len(),
+            usize::from(!intentional)
+        );
+        assert!(tr.at("/api/voice/live/stop").is_empty());
+    }
+}
+
+#[test]
+fn status_probe_authenticates_and_rejects_inactive_or_replaced_session() {
+    use super::{DaemonEndpoint, HttpDaemonTransport};
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!(
+        "http://{}/?token=demo",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let endpoint =
+        DaemonEndpoint::from_url_and_person_key(&url, Some("test-person".into())).unwrap();
+    let transport = HttpDaemonTransport::new(endpoint);
+    let server = std::thread::spawn(move || {
+        for body in [
+            r#"{"active":true,"session_id":"old","provider":"local_hybrid","locale":"en-US","tools":[],"screen_frames_enabled":false,"key_configured":true,"muted":true}"#,
+            r#"{"active":true,"session_id":"new"}"#,
+            r#"{"active":false}"#,
+            "{}",
+        ] {
+            let (mut conn, _) = listener.accept().unwrap();
+            let lines: Vec<_> = BufReader::new(&conn)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .collect();
+            assert_eq!(lines[0], "GET /api/voice/live/status HTTP/1.1");
+            assert!(lines.iter().any(|s| s == "Authorization: Bearer demo"));
+            assert!(lines.iter().any(|s| s == "x-orbyn-person: test-person"));
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    for value in [Some(true), Some(false), Some(false), None] {
+        assert_eq!(transport.session_active("old"), value);
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn monitor_only_requests_matching_stop_on_unreachable_status() {
+    use super::super::types::SessionMonitor;
+    let tr = FakeTransport::default();
+    let replaced = StopSignal::default();
+    SessionMonitor::stop_capture(&replaced, Some(false), &tr, "old");
+    assert!(replaced.wait_backoff(std::time::Duration::ZERO, true));
+    assert!(tr.at("/api/voice/live/stop-session").is_empty());
+    let lost = StopSignal::default();
+    SessionMonitor::stop_capture(&lost, None, &tr, "lost");
+    assert!(lost.wait_backoff(std::time::Duration::ZERO, true));
+    SessionMonitor::stop_capture(&lost, None, &tr, "lost");
+    assert_eq!(
+        tr.at("/api/voice/live/stop-session"),
+        vec![serde_json::json!({"expected_session_id":"lost"})]
+    );
 }

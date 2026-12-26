@@ -59,14 +59,21 @@ impl StopSignal {
     }
 
     pub(super) fn signal(&self) {
-        self.0.store(true, Ordering::Release);
+        self.signal_once();
+    }
+
+    pub(super) fn signal_once(&self) -> bool {
+        if self.0.swap(true, Ordering::AcqRel) {
+            return false;
+        }
         if let Ok(mut g) = self.1.lock() {
             *g = true;
             self.2.notify_all();
         }
+        true
     }
 
-    fn wait_backoff(&self, cd: Duration, fast: bool) -> bool {
+    pub(super) fn wait_backoff(&self, cd: Duration, fast: bool) -> bool {
         if self.stopped() || fast || cd.is_zero() {
             return self.stopped();
         }
@@ -214,11 +221,17 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
     let ended =
         |path, v: Value| p.transport.post_json(path, &v.to_string()) == PostOutcome::SessionEnded;
 
+    let mut input = super::types::LiveInputWatchdog::default();
     while !p.stop.stopped() {
         let Ok(Some(frame)) = p.source.read_chunk(LIVE_MIC_FRAME_SAMPLES) else {
+            fatal = true;
             break;
         };
         if p.stop.stopped() {
+            break;
+        }
+        if input.stalled(frame.samples.is_empty(), Instant::now()) {
+            fatal = true;
             break;
         }
         if p.muted.load(Ordering::Acquire) {
@@ -307,7 +320,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             if pcm16.is_empty() {
                 continue;
             }
-            let body = json!({ "pcm16_base64": BASE64_STANDARD.encode(pcm16), "sample_rate_hz": out_rate_hz });
+            let body = json!({ "session_id": p.session_id, "pcm16_base64": BASE64_STANDARD.encode(pcm16), "sample_rate_hz": out_rate_hz });
             if ended("/api/voice/live/audio", body) {
                 break;
             }
@@ -420,28 +433,14 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         }
     }
 
-    if fatal {
-        if let Some(mut active) = stream.take() {
-            active.cancel();
-        }
-        let _ = p.transport.post_json("/api/voice/live/stop", "{}");
-    } else if p.provider == LiveTalkerProvider::LocalHybrid
-        && !p.stop.stopped()
-        && !p.muted.load(Ordering::Acquire)
-        && tb.0
-        && !gate.is_tentatively_paused()
-    {
-        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref(), &p.session_id) {
-            tracing::warn!(
-                target: "voice::live_capture",
-                error = %err,
-                "ASR stream finish failed on capture exit"
-            );
-        }
-    } else if let Some(mut active) = stream.take() {
+    // A failed input may leave an incomplete phrase. Cancel before IPC.
+    p.source.stop();
+    if let Some(mut active) = stream.take() {
         active.cancel();
     }
-    p.source.stop();
+    if fatal && p.stop.signal_once() {
+        p.transport.stop_session(&p.session_id);
+    }
 }
 
 fn reopen_stream(
@@ -546,23 +545,23 @@ pub(super) fn start_live_capture_blocking(
     let muted = Arc::new(AtomicBool::new(false));
     let assistant_speaking = Arc::new(AtomicBool::new(false));
     let mut source_slot = Some(source);
-    let mut lease_slot = lease_guard;
-    let params_sid = session_id.clone();
-
     let installed =
         voice_state
             .live_capture
             .install_checked(arbiter.as_deref(), lease_check.as_ref(), || {
-                let source = source_slot.take().ok_or("Live microphone missing.")?;
-                let guard = lease_slot.take();
+                let monitor = super::types::SessionMonitor::start(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    stop.clone(),
+                )?;
                 let params = LiveCaptureLoopParams {
-                    session_id: params_sid,
+                    session_id: session_id.clone(),
                     provider: options.provider,
                     locale,
                     turn_end_silence_ms,
                     turn_eagerness,
                     grace_ms: DEFAULT_LIVE_GRACE_MS,
-                    source,
+                    source: source_slot.take().ok_or("Live microphone missing.")?,
                     asr,
                     transport: Arc::new(HttpDaemonTransport::new(endpoint)),
                     stop: Arc::clone(&stop),
@@ -574,7 +573,8 @@ pub(super) fn start_live_capture_blocking(
                 let worker = std::thread::Builder::new()
                     .name("orbyn-live-voice-capture".into())
                     .spawn(move || {
-                        let _lease = guard;
+                        let _lease = lease_guard;
+                        let _monitor = monitor;
                         run_live_capture_loop(params);
                     })
                     .map_err(|e| format!("Failed to start live voice capture thread: {e}"))?;
@@ -591,7 +591,6 @@ pub(super) fn start_live_capture_blocking(
         }
         return Err(err);
     }
-
     Ok(DesktopLiveCaptureStartResult {
         active: true,
         session_id,
