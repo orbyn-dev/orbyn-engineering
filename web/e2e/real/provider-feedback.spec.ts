@@ -21,6 +21,7 @@ const feedbackResponse = (page: Page) => page.waitForResponse((response) =>
 async function openFeedback(page: Page) {
   await page.goto(`${service.page}#/settings/providers`);
   await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Codex", exact: true }).click();
+  await page.getByRole("tab", { name: "Advanced", exact: true }).click();
   await page.getByRole("button", { name: "Open send feedback", exact: true }).click();
   return page.getByRole("dialog", { name: "Send feedback to Codex?", exact: true });
 }

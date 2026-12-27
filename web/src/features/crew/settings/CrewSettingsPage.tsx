@@ -89,8 +89,8 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
 
   const storedProjectProfile = isProjectScope ? projects[selectedProject.id] : undefined;
   const hasProjectOverride = Boolean(storedProjectProfile && !storedProjectProfile.useGlobalDefaults);
-  const globalRoleIdsKey = useMemo(() => global.roles.map((role) => role.id).join(","), [global.roles]);
-  const selection = useCrewSelection("global", globalRoleIdsKey, (id) =>
+  const savedRoleIds = useCrewProfiles((state) => state.savedGlobalRoleIds);
+  const selection = useCrewSelection("global", reads.globalReady ? savedRoleIds.join(",") : "", (id) =>
     loadBotSelection("global", id),
   );
   useLegacySelectionMigration(

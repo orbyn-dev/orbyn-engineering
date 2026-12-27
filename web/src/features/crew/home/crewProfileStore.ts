@@ -140,6 +140,8 @@ const safeStorage: PersistStorage<PersistedCrewProfiles> = {
 type ProfileRead = "allow-cache" | "require-fresh";
 
 export interface CrewProfileStoreState {
+  // Seed roles are editable before a default roster exists on the service.
+  savedGlobalRoleIds: string[];
   global: CrewGlobalDefaults;
   projects: Record<string, ProjectCrewProfile>;
   hydrateGlobal(signal?: AbortSignal, read?: ProfileRead): Promise<void>;
@@ -217,7 +219,7 @@ export function enqueueProjectWrite(projectId: string, task: () => Promise<void>
 
 function syncGlobal(
   next: CrewGlobalDefaults,
-  reconcile: (wire: CrewGlobalDefaults) => void,
+  reconcile: (state: Pick<CrewProfileStoreState, "global" | "savedGlobalRoleIds">) => void,
 ): void {
   const seq = ++globalSeq;
   const payload = toWireGlobalSettings(next);
@@ -227,7 +229,9 @@ function syncGlobal(
     try {
       const wire = await putCrewSettings(payload);
       if (seq !== globalSeq) return;
-      reconcile(fromWireGlobalSettings(wire, next));
+      const global = fromWireGlobalSettings(wire, next);
+      syncUiCrewPrefs(global);
+      reconcile({ global, savedGlobalRoleIds: wire.default_roster.map((bot) => bot.id) });
       reportWrite(null, { state: "saved" });
     } catch {
       if (seq === globalSeq) reportWrite(null, { state: "failed", retry: () => syncGlobal(next, reconcile) });
@@ -310,10 +314,8 @@ function syncUiCrewPrefs(global: CrewGlobalDefaults): void {
 export const useCrewProfiles = create<CrewProfileStoreState>()(
   persist(
     (set, get) => ({
-      global: {
-        ...DEFAULT_CREW_GLOBAL,
-        roles: cloneRoles(DEFAULT_CREW_GLOBAL.roles),
-      },
+      global: { ...DEFAULT_CREW_GLOBAL, roles: cloneRoles(DEFAULT_CREW_GLOBAL.roles) },
+      savedGlobalRoleIds: [],
       projects: {},
 
       async hydrateGlobal(signal, read = "allow-cache") {
@@ -336,7 +338,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           // whole-profile edit or deletion against newly loaded settings.
           reportWrite(null, null);
           const next = fromWireGlobalSettings(wire, get().global);
-          set({ global: next });
+          set({ global: next, savedGlobalRoleIds: wire.default_roster.map((bot) => bot.id) });
           syncUiCrewPrefs(next);
         } catch (error) {
           if (read === "require-fresh") throw error;
@@ -380,10 +382,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         const next: CrewGlobalDefaults = { ...prev, ...patch, roles, ...(explicit !== undefined ? { defaultFaceStyleExplicit: explicit } : {}) };
         set({ global: next });
         syncUiCrewPrefs(next);
-        syncGlobal(next, (reconciled) => {
-          syncUiCrewPrefs(reconciled);
-          set({ global: reconciled });
-        });
+        syncGlobal(next, set);
       },
 
       updateGlobalRole(id, patch) {
@@ -397,7 +396,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       addGlobalRole(role = "build", initial) {
@@ -416,7 +415,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       removeGlobalRole(id) {
@@ -428,7 +427,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, set); }
       },
 
       getProjectProfile(projectId) {

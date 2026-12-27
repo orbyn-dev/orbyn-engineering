@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
@@ -476,6 +476,24 @@ describe("Crew settings global default-roster selection", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads seed bot selections only after the default roster is saved", async () => {
+    const previous = useCrewProfiles.getState();
+    const settings = await channel.getCrewSettings();
+    vi.spyOn(channel, "getCrewSettings").mockResolvedValue({ ...settings, default_roster: [] });
+    const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    try {
+      useCrewProfiles.setState({ savedGlobalRoleIds: ["chief"] });
+      render(<CrewSettingsPage />);
+      await waitFor(() => expect(useCrewProfiles.getState().savedGlobalRoleIds).toEqual([]));
+      expect(read).not.toHaveBeenCalled();
+      act(() => useCrewProfiles.getState().setGlobal({}));
+      await waitFor(() => expect(read).toHaveBeenCalledWith("chief"));
+    } finally {
+      cleanup();
+      useCrewProfiles.setState(previous, true);
+    }
+  });
+
   it("only migrates a legacy global selection after leaving an unavailable project for All projects", async () => {
     const previous = useCrewProfiles.getState();
     const user = userEvent.setup();
@@ -483,6 +501,7 @@ describe("Crew settings global default-roster selection", () => {
     const legacy: CrewRoleConfig = { ...role, effort: "Medium" };
     useCrewProfiles.setState({
       global: { ...previous.global, roles: [legacy] },
+      savedGlobalRoleIds: ["chief"],
       hydrateGlobal: async () => {},
     });
     const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
@@ -495,6 +514,7 @@ describe("Crew settings global default-roster selection", () => {
       await user.click(screen.getByRole("button", { name: "Open All projects" }));
       await waitFor(() => expect(write).toHaveBeenCalledWith("chief", expect.objectContaining({ provider: "claude", model: "sonnet-4.6" })));
     } finally {
+      cleanup();
       useCrewProfiles.setState(previous, true);
       read.mockRestore();
       write.mockRestore();
