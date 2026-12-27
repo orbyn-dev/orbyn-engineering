@@ -1,10 +1,13 @@
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 
 use super::fixture;
 
 const TOKEN: &str = "token";
 const KEY: &str = "the-key";
 const BASE: &str = "/api/engines/codex/codex-auth";
+#[cfg(unix)]
 const SECRET_SK: &str = "sk-live-0123456789abcdef";
 
 fn serve(name: &str, remote: bool, codex_program: String) -> fixture::Served {

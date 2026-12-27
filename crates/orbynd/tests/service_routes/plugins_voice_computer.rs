@@ -4,7 +4,9 @@ use crate::support;
 
 use reqwest::Method;
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, setup};
+#[cfg(unix)]
+use support::setup;
+use support::{Options, Service, TempDir};
 
 async fn send_json(service: &Service, method: Method, path: &str, body: Value) -> (u16, Value) {
     let mut request = service

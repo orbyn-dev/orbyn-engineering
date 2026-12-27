@@ -26,7 +26,7 @@ pub(crate) use mcp::McpListed;
 pub(crate) use protocol::prompt_uuid;
 #[cfg(test)]
 pub(crate) use session::pending_resume_at_for_test;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use workflows::has_live_task_for_test as protocol_has_live_task_for_test;
 pub(crate) use workflows::stop_background_task;
 
@@ -143,7 +143,7 @@ impl ClaudeDriver {
     }
 
     /// Routes MCP elicitations from one-shot control sessions to `ask` instead of cancelling them.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_control_ask(mut self, ask: Arc<dyn ElicitationAsk>) -> Self {
         self.control_ask = Some(ask);
         self

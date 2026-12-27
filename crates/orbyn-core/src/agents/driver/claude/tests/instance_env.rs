@@ -1,7 +1,9 @@
 use super::*;
 use std::time::Duration;
 
+#[cfg(unix)]
 use crate::agents::driver::codex::tests::instance_env::{env_for, wait_for};
+#[cfg(unix)]
 use crate::credentials::{InstanceSecrets, MemoryBackend};
 use orbyn_contracts::ProviderInstance;
 
