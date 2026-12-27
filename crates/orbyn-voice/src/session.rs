@@ -116,8 +116,6 @@ impl VoiceSession {
             });
         }
 
-        self.cancelled.store(false, Ordering::SeqCst);
-        self.finish_requested.store(false, Ordering::SeqCst);
         self.speech_seen = false;
 
         match engine.start_stream(&self.session_id, &self.config.locale) {
@@ -306,6 +304,13 @@ impl VoiceSession {
         audio: &mut dyn AudioSource,
         vad: &mut dyn VadDetector,
     ) -> VoiceResult<Option<FinalTranscript>> {
+        // Cancellation can arrive while opening the source. Stop it without
+        // starting recognition or announcing a listening session.
+        if self.state == VoiceSessionState::Idle && self.cancelled.load(Ordering::SeqCst) {
+            audio.stop();
+            self.reset();
+            return Ok(None);
+        }
         self.start(engine)?;
         let mut last_final: Option<FinalTranscript> = None;
 
@@ -338,6 +343,12 @@ impl VoiceSession {
     }
 
     fn set_state(&mut self, next: VoiceSessionState) {
+        // The driver publishes the handles before its blocking worker starts.
+        // Retire requests here so start cannot erase a pending cancel or finish.
+        if next == VoiceSessionState::Idle {
+            self.cancelled.store(false, Ordering::SeqCst);
+            self.finish_requested.store(false, Ordering::SeqCst);
+        }
         self.state = next;
         self.emit(VoiceEvent::StateChanged { state: next });
     }
