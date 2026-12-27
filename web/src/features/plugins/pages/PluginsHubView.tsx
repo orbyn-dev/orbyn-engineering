@@ -53,9 +53,16 @@ function PluginCard({
   const snapshotUnavailable =
     plugin.id === "snap_shot" &&
     (snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported));
+  const statusNoteId = useId();
+  const statusNote = snapshotUnavailable
+    ? { state: "unavailable" as const, text: "Desktop app required" }
+    : saving
+      ? { state: "saving" as const, text: "Saving…" }
+      : null;
   const Icon = iconForPlugin(plugin.id, plugin.source);
   const target = detailRouteFor(plugin);
   const href = routeHref(target);
+  const actionLabel = plugin.configurable ? "Configure" : "Open";
   const badge = plugin.status_badge?.trim().toLowerCase();
   const showBadge =
     !(groupedSection === "builtin" && badge === "built-in") &&
@@ -84,25 +91,37 @@ function PluginCard({
             className="plugin-card-toggle"
             hideLabel
             label={`Enable ${plugin.name}`}
+            ariaDescribedBy={statusNote ? statusNoteId : undefined}
             checked={snapshotUnavailable ? false : plugin.enabled}
             disabled={saving || snapshotUnavailable}
             onChange={(next) => {
               void togglePlugin(plugin.id, next);
             }}
           />
+          {statusNote ? (
+            <span
+              id={statusNoteId}
+              className="plugin-card-status-note"
+              role={statusNote.state === "saving" ? "status" : undefined}
+              data-plugin-switch-state={statusNote.state}
+            >
+              {statusNote.text}
+            </span>
+          ) : null}
         </div>
 
         <LinkButton
           small
           tone="quiet"
           href={href}
+          aria-label={`${actionLabel} ${plugin.name}`}
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             navigate(target);
           }}
         >
-          {plugin.configurable ? "Configure" : "Open"}
+          {actionLabel}
         </LinkButton>
       </div>
     </article>

@@ -6,6 +6,9 @@ import type { ExplorerWorktree } from "../../../../generated/ExplorerWorktree";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import { startDataRefresh } from "../../../../lib/dataRefresh";
 import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { api as globalApi } from "../../../../api/client";
+import type { Thread } from "../../../../api/types";
 import { Workbench } from "../../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../../session/codeSession";
 import { ConflictResolverPane } from "./ConflictResolverPane";
@@ -516,5 +519,37 @@ describe("SourceControl Round-2 hardening regressions", () => {
       fireEvent.click(nextBtn);
     }
     expect(document.querySelector(".ide-conflict-rows")).toHaveFocus();
+  });
+
+  it("UX-428: retires an open Source Control Push/PR draft when checkout branch changes or thread disappears", async () => {
+    const projectId = `scm-dialog-${++seq}`;
+    const thread = { id: "t-1", project_id: projectId, title: "Session", engine: "codex" } as Thread;
+    useWorkspace.setState({ threads: { "t-1": thread } });
+    vi.spyOn(globalApi, "branches").mockResolvedValue([]);
+    vi.spyOn(globalApi, "projectForgeIdentity").mockResolvedValue({
+      provider: "github", host: "github.com", repository: "team/a", account: "red",
+      rule_scope: "repository", rule_target: "team/a", rule_label: "repo", status: "ready",
+      available_accounts: ["red"], problem: null, origin_id: "origin-1",
+    });
+
+    const session = sessionFor({ projectId, worktreeId: "wt-main", revision: "rev" });
+    session.store.setState({ tool: "Source Control" });
+    const { rerender } = render(<Workbench session={session} row={baseRow} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(await screen.findByText("Working tree clean")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Push / PR" }));
+    expect(await screen.findByRole("dialog", { name: "Commit, push and create pull request" })).toBeVisible();
+
+    // Branch change under the open draft retires the dialog cleanly.
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other" }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull());
+
+    // Reopen, then switch to a threadless checkout and back: dialog must not resurrect stale.
+    fireEvent.click(screen.getByRole("button", { name: "Push / PR" }));
+    expect(await screen.findByRole("dialog", { name: "Commit, push and create pull request" })).toBeVisible();
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other", threads: [] }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull();
+    rerender(<Workbench session={session} row={{ ...baseRow, branch: "feat/other" }} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(screen.queryByRole("dialog", { name: "Commit, push and create pull request" })).toBeNull();
   });
 });

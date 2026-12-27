@@ -22,6 +22,7 @@ import {
   restoreKindLabel,
   restoreSelectionErrors,
   restoreSourceLabel,
+  restoreStateBody,
   restoreStateDetail,
   restoreStateNote,
   restoreStateTitle,
@@ -267,7 +268,7 @@ export function RestoreContextDialog({
         <h3 ref={stateHeadingRef} tabIndex={-1} className="crew-restore-state-title">{restoreStateTitle(current.state)}</h3>
         <small>Compaction episode <code>{current.episode}</code></small>
       </div>
-      <p id={stateDetailId} className="crew-restore-state-detail">{restoreStateDetail(current)}</p>
+      <p id={stateDetailId} className="crew-restore-state-detail">{restoreStateBody(current)}</p>
       {current.reason ? <small className="crew-restore-reason" data-restore-reason={current.reason}>Recorded reason: {current.reason}</small> : null}
       <small>
         {current.itemCount} item{current.itemCount === 1 ? "" : "s"} · {restoreBytesText(current.bytes)}

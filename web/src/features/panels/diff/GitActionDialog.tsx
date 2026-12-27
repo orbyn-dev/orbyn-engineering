@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { GitActionResult, GitPhase, Thread } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -45,7 +45,23 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
   const [body, setBody] = useState("");
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
-  const [identityBlocked, setIdentityBlocked] = useState(false);
+  const needsRemoteWrite = plan.push || plan.pull;
+  const identityTarget = JSON.stringify([thread.project_id ?? null, repo?.id ?? null]);
+  // Fail closed for remote writes until ForgeIdentityBanner verifies the active (project, repo).
+  const [identityGuard, setIdentityGuard] = useState<{ target: string; blocked: boolean }>(() => ({
+    target: identityTarget,
+    blocked: true,
+  }));
+  const identityBlocked =
+    needsRemoteWrite &&
+    Boolean(thread.project_id) &&
+    (identityGuard.target !== identityTarget || identityGuard.blocked);
+  const handleBlockedChange = useCallback(
+    (blocked: boolean) => {
+      setIdentityGuard({ target: identityTarget, blocked });
+    },
+    [identityTarget],
+  );
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GitActionResult | null>(null);
   // A refresh can change the checkout under an open draft. Retire that
@@ -71,10 +87,10 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
     }
     close.focus();
   }, [result]);
-  const needsRemoteWrite = plan.push || plan.pull;
   const branches = useAsync(`git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`, (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)));
   const bases = (branches.data ?? []).filter((branch) => !branch.remote && !branch.current);
   const run = async () => {
+    if (busy || identityBlocked) return;
     setBusy(true);
     setError(null);
     try {
@@ -127,7 +143,7 @@ export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTit
         <ForgeIdentityBanner
           projectId={thread.project_id}
           repoId={repo?.id}
-          onBlockedChange={setIdentityBlocked}
+          onBlockedChange={handleBlockedChange}
           onManageAccounts={onClose}
         />
       ) : null}
