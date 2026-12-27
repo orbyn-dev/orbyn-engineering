@@ -158,15 +158,23 @@ it("shows a plain raised empty-scan message (not an alert) and disabled Add 0 re
   expect(btn).toHaveAttribute("aria-disabled", "true");
 });
 
-it("offers Browse… in the desktop app and fills the field without scanning or writing", async () => {
+it.each(["folder", "workspace"] as const)("browses for a %s without scanning or writing and keeps the path on cancel", async (mode) => {
   shell.attached = true;
-  bridgeWith(() => "/Users/me/workspace");
-  const { mock, dialog } = open();
+  const path = mode === "workspace" ? "D:\\work\\demo.code-workspace" : "/Users/me/workspace";
+  const invoke = vi.fn().mockResolvedValueOnce(path).mockResolvedValueOnce(null);
+  bridgeWith(invoke);
+  const { mock, dialog } = open(mode);
   const user = userEvent.setup();
-  await user.click(within(dialog).getByRole("button", { name: "Browse…" }));
-  await waitFor(() =>
-    expect(within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" })).toHaveValue("/Users/me/workspace"),
-  );
+  const browse = within(dialog).getByRole("button", { name: "Browse…" });
+  const field = within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" });
+  await user.click(browse);
+  if (mode === "workspace") expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder", { workspaceFile: true });
+  else expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder");
+  await waitFor(() => expect(field).toHaveValue(path));
+  await user.click(browse);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(field).toHaveValue(path);
+  expect(within(dialog).queryByRole("alert")).toBeNull();
   expect(mock.scans).toEqual([]);
   expect(mock.writes).toEqual([]);
 });

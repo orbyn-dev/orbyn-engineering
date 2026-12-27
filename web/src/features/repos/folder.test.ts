@@ -4,7 +4,7 @@ const shell = vi.hoisted(() => ({ attached: true }));
 vi.mock("../../api/shell", () => ({ inDesktopApp: () => shell.attached }));
 
 import { withTauriBridge as bridgeWith } from "../../test-support";
-import { canPickFolder, FolderPickFailure, pickFolder } from "./folder";
+import { canPickFolder, FolderPickFailure, pickFolder, pickWorkspaceFile } from "./folder";
 
 afterEach(() => { bridgeWith(); shell.attached = true; });
 
@@ -45,4 +45,11 @@ it("passes the optional initial directory without changing no-argument callers",
   bridgeWith(invoke);
   expect(await pickFolder("D:\\work\\")).toBe("D:\\picked");
   expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder", { initialPath: "D:\\work\\" });
+});
+
+it("rejects a non-workspace result from a shell that ignores the file option", async () => {
+  bridgeWith(() => "/work/app.code-workspace.txt");
+  await expect(pickWorkspaceFile()).rejects.toThrow("Choose a .code-workspace file");
+  bridgeWith(() => { throw "unavailable"; });
+  await expect(pickWorkspaceFile()).rejects.toThrow("workspace file dialog");
 });

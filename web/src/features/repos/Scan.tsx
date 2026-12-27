@@ -7,7 +7,7 @@ import { NativeButton, StatusPill } from "../../ui/native";
 import { reposApi } from "./api";
 import type { RepoRow, RepoScan, ScannedFolder } from "./contract";
 import { TrustDialog } from "./Dialogs";
-import { canPickFolder, pickFolder } from "./folder";
+import { canPickFolder, pickFolder, pickWorkspaceFile } from "./folder";
 import { plain } from "./model";
 import { addReposLabel, canAddScanned, defaultSelectedScanPaths, REFUSED_TEXT } from "./scanModel";
 
@@ -140,7 +140,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
     setPicking(true);
     setError(null);
     try {
-      const chosen = await pickFolder();
+      const chosen = await (mode === "workspace" ? pickWorkspaceFile() : pickFolder());
       if (chosen !== null) setPath(chosen);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The folder dialog did not open. Type the path instead.");

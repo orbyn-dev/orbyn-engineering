@@ -1,7 +1,7 @@
 import { bridge } from "../../api/bridge";
 import { inDesktopApp } from "../../api/shell";
 
-/** The desktop shell command that opens the native folder dialog and answers the chosen path, or `null` when it was cancelled. */
+/** The desktop shell command that opens the native folder or workspace dialog and answers the chosen path, or `null` when it was cancelled. */
 export const PICK_FOLDER_COMMAND = "pick_folder";
 
 /** Why a folder could not be chosen, in words that send the person to the path field. */
@@ -21,15 +21,30 @@ export const canPickFolder = (): boolean => inDesktopApp() && typeof bridge()?.i
  * Resolves `null` when the person cancelled.
  */
 export async function pickFolder(initialPath?: string | null): Promise<string | null> {
+  return pickPath(initialPath ? { initialPath } : undefined);
+}
+
+export async function pickWorkspaceFile(): Promise<string | null> {
+  const path = await pickPath({ workspaceFile: true });
+  if (path !== null && !path.endsWith(".code-workspace")) {
+    throw new FolderPickFailure("Choose a .code-workspace file or type its path instead.");
+  }
+  return path;
+}
+
+async function pickPath(options?: { initialPath: string } | { workspaceFile: true }): Promise<string | null> {
   const invoke = bridge()?.invoke;
-  if (!inDesktopApp() || typeof invoke !== "function") throw new FolderPickFailure();
+  const unavailable = options && "workspaceFile" in options
+    ? "This version of the app cannot open the workspace file dialog. Type the path instead."
+    : undefined;
+  if (!inDesktopApp() || typeof invoke !== "function") throw new FolderPickFailure(unavailable);
   let answer: unknown;
   try {
-    answer = initialPath
-      ? await invoke.call(bridge(), PICK_FOLDER_COMMAND, { initialPath })
+    answer = options
+      ? await invoke.call(bridge(), PICK_FOLDER_COMMAND, options)
       : await invoke.call(bridge(), PICK_FOLDER_COMMAND);
   } catch {
-    throw new FolderPickFailure();
+    throw new FolderPickFailure(unavailable);
   }
   if (answer === null || answer === undefined) return null;
   // eslint-disable-next-line no-control-regex
