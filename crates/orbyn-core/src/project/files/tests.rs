@@ -331,7 +331,10 @@ fn keybindings_write_rules_failure_cleans_up_partial_temp_file() {
 async fn list_files_survives_dangling_symlink_and_nul_files_are_binary() {
     let dir = crate::testing::TempDir::new();
     let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
-    std::fs::write(project_dir.join("nul.bin"), b"utf8\0with-nul").unwrap();
+    // Windows reserves the device name NUL even with an extension.
+    let name = "contains-nul.bin";
+    let bytes = b"utf8\0with-nul";
+    std::fs::write(project_dir.join(name), bytes).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("missing-target", project_dir.join("dangling")).unwrap();
 
@@ -344,7 +347,12 @@ async fn list_files_survives_dangling_symlink_and_nul_files_are_binary() {
         assert_eq!(link.size, 0);
     }
 
-    let read = core.read_file(&thread_id, "nul.bin").await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.name == name && e.size == bytes.len() as u64)
+    );
+    let read = core.read_file(&thread_id, name).await.unwrap();
     assert!(read.binary);
     assert!(read.content.is_empty());
 
