@@ -42,7 +42,10 @@ Declarations cannot authorize tools. A probe publishes only against the route an
 capability revision it tested. Catalog and admission resolve the same per-model effort
 choices and context ceiling. Only the probed model can use verified tools.
 An explicit connection test can name an enabled model. Omitting the ID tests the
-primary model. Core records the result by exact ID, preserving the primary profile
+primary model. Settings includes the revision, credential generation and
+capability version shown at confirmation. Core checks that binding on the
+snapshot it will probe before any provider contact. Older callers may omit it.
+Core records the result by exact ID, preserving the primary profile
 summary for legacy clients. Replacing credentials, headers or destination clears
 prior proof. A stale or competing probe cannot publish into a newer generation.
 Removing a model or changing its tool permissions drops its proof. A failed or

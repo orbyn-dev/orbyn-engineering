@@ -2,7 +2,7 @@
 //! session revision pinning, and effective inherited model resolution.
 
 mod evidence;
-pub use evidence::ModelEvidence;
+pub use evidence::{ModelEvidence, ProbeBinding};
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
 mod revision;
@@ -336,14 +336,20 @@ impl HarnessConnectionsManager {
         Ok(updated)
     }
 
-    pub async fn test_model_connection(
+    pub async fn test_bound_model_connection(
         &self,
         profile_id: &str,
         model_id: Option<&str>,
+        expected: Option<ProbeBinding>,
         policy: ProbePolicy,
         cancel: CancellationToken,
     ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
         let profile = self.get_profile(profile_id)?;
+        if expected.is_some_and(|binding| !binding.matches(&profile)) {
+            return Err(HarnessConnectionError::InvalidScope(
+                "Connection changed. Refresh and test again.".into(),
+            ));
+        }
         let model_id = model_id.unwrap_or(&profile.model_id).to_owned();
         if !profile.allows_model(&model_id) {
             return Err(HarnessConnectionError::InvalidModelId(
