@@ -522,4 +522,69 @@ describe("unmanaged-thread frames", () => {
     expect(disconnect.mock.calls.length).toBeGreaterThan(before);
     disconnect.mockRestore();
   });
+
+  it("focuses the first-run notice primary action on open, restores opener focus on continue, and never steals external focus", async () => {
+    transport.failOnce("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
+    setCursorThreadApi(createCursorThreadMock());
+    const user = userEvent.setup();
+    setup();
+
+    field().focus();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const continueButton = await screen.findByRole("button", { name: "Continue" });
+    expect(document.activeElement).toBe(continueButton);
+
+    // Continuing closes the notice and restores focus to the composer textbox rather than document.body.
+    await user.click(continueButton);
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Before the first Cursor run" })).toBeNull());
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("focuses the refusal card primary action on open and does not steal external focus if the engine changes while focus is elsewhere", async () => {
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_mode_refused");
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <>
+        <button type="button">Outside control</button>
+        <Composer thread={supervisedThread} engine={cursor} showContext />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const runWithoutButton = await screen.findByRole("button", { name: "Run this thread without approvals" });
+    expect(document.activeElement).toBe(runWithoutButton);
+
+    // Move focus deliberately outside the composer before closing via engine switch.
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    rerender(
+      <>
+        <button type="button">Outside control</button>
+        <Composer thread={{ ...supervisedThread, engine: "kiro" }} engine={kiro} showContext />
+      </>,
+    );
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Cursor can’t start in Supervised mode" })).toBeNull());
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("does not steal focus when NoticeCard or ModeRefusedCard mounts while an external control is focused", async () => {
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
+    const { unmount } = render(<><button type="button">Outside</button><Composer thread={thread} engine={cursor} showContext /></>);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    outside.focus();
+    await screen.findByRole("group", { name: "Before the first Cursor run" });
+    expect(document.activeElement).toBe(outside);
+    unmount();
+
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_mode_refused");
+    render(<><button type="button">Outside 2</button><Composer thread={supervisedThread} engine={cursor} showContext /></>);
+    const outside2 = screen.getByRole("button", { name: "Outside 2" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    outside2.focus();
+    await screen.findByRole("group", { name: "Cursor can’t start in Supervised mode" });
+    expect(document.activeElement).toBe(outside2);
+  });
 });
