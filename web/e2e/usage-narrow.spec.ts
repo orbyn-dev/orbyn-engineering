@@ -392,3 +392,40 @@ for (const width of [640, 390, 320]) {
     }
   });
 }
+
+for (const width of [320, 1280]) {
+  test("USD budget excludes other currencies at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const base = denseReport();
+    const provider = base.engines[0]!;
+    const daily = { date: day(0), tokens: 200, estimated_cost: 48, cost_currency: "EUR", reported_cost: 4, reported_currency: "USD" };
+    const model = {
+      ...provider.models[0], model: "mixed-rates", input_tokens: 100, output_tokens: 100, cache_read_tokens: 0,
+      estimated_cost: 48, cost_currency: "EUR", reported_cost: 4, reported_currency: "USD",
+      costs_by_currency: [
+        { currency: "EUR", tokens: 100, estimated_cost: 48, reported_cost: null },
+        { currency: "USD", tokens: 100, estimated_cost: null, reported_cost: 4 },
+      ],
+      cost_split: { input: 48, output: 0, cache_read: 0, cache_write: 0 },
+      tiers: [{ tier: "standard", tokens: 200, estimated_cost: 48, reported_cost: 4 }],
+      days: [daily],
+    };
+    await page.route("**/api/usage?**", (route) => route.fulfill({
+      json: { ...base, engines: [{ ...provider, days: [daily], models: [model] }] },
+    }));
+    await page.goto("/__mock/scenario/default?to=/%23/usage");
+    await expect(page.getByRole("tab", { name: "Cost" })).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("tab", { name: "Cost" }).click();
+    const meter = page.getByRole("progressbar", { name: /Spend budget usage/ });
+    await expect(meter).toBeVisible();
+    await expect(page.getByRole("region", { name: "Totals" })).toContainText("$4.00");
+    await expect(page.getByRole("img", { name: "Daily USD cost by engine" })).toBeVisible();
+    await expect(meter).toHaveAttribute("aria-valuenow", "8");
+    await expect(page.getByText("Cap reached", { exact: true })).toHaveCount(0);
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Set price for mixed-rates" }) });
+    await expect(row).toContainText("€48.00");
+    await expect(row).toContainText("$4.00");
+    await expect(page.locator(".usage-data")).not.toContainText("$52.00");
+    expectNoSidewaysScroll(await usageFrames(page));
+  });
+}

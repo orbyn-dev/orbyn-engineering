@@ -5,11 +5,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { createFakeUsageServer } from "../../support/fakeUsageServer";
+import { engine, model, usageReport } from "../../support/usageTestData";
 import { UsagePage } from "../../UsagePage";
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  createFakeUsageServer();
+  const priced = model({ estimated_cost: 12, unpriced_tokens: 0 });
+  createFakeUsageServer().setUsage(usageReport([engine({ models: [priced] })]));
   Element.prototype.scrollIntoView = vi.fn();
   useUi.setState({ spendCaps: { monthlyCapUsd: 100, dailyCapUsd: null, alertAtPercent: 80, pauseCrewAtLimit: false } });
 });
@@ -41,6 +43,7 @@ describe("Usage narrow 320px layout regressions (UX-121)", () => {
     const spend = document.querySelector("[data-usage-spend-caps='true']")!;
     expect(spend.querySelector(".usage-spend-figure")).not.toBeNull();
     expect(spend.querySelector(".usage-spend-track")).not.toBeNull();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "12");
     expect(spend.querySelector(".usage-spend-actions")).not.toBeNull();
   });
 
