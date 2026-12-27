@@ -9,12 +9,24 @@ async function open(page: Page, scenario: string, hash = "#/settings") {
 }
 
 test("with the gate off there is no Account in Settings and the footer is the plain Settings row", async ({ page }) => {
-  await open(page, "default");
-  await expect(page.getByRole("link", { name: "General" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Account & Sync", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Account and sync/ })).toHaveCount(0);
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  const workspace = page.getByRole("navigation", { name: "Workspace", exact: true });
+  const settings = workspace.getByRole("link", { name: "Settings", exact: true });
+  await settings.click();
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(sections.getByRole("link", { name: "General", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(sections.getByRole("link", { name: "Account & Sync", exact: true })).toHaveCount(0);
+
+  // The legacy Account address opens System even when its account block is gated off.
   await page.goto("/#/settings/account");
-  await expect(page.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+  await expect(sections.getByRole("link", { name: "System", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Storage & retention" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Account & sync", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Sign in to sync settings" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Return to workspace", exact: true }).click();
+  await expect(settings).toBeVisible();
+  await expect(page.getByRole("button", { name: /Account and sync/ })).toHaveCount(0);
 });
 
 test("creates an account in five steps: invite, email, password, emailed code, done, then pauses and resumes sync", async ({ page }) => {
