@@ -466,3 +466,59 @@ async fn cancelled_or_repeated_cursor_discards_partial_results() {
     assert!(repeated.discovered_models.is_empty());
     assert_eq!(srv.recorded().len(), 4);
 }
+
+#[test]
+fn only_trusted_local_ollama_library_qwen_gets_a_non_thinking_ping() {
+    let mut spec = spec_for(OpenAiChatCompletions, "http://127.0.0.1:11434/v1".into());
+    spec.model_id = "qwen3:0.6b".into();
+    let route = "http://127.0.0.1:11434/v1/chat/completions";
+    let page = super::listing::parse_page(
+        r#"{"data":[{"id":"qwen3:0.6b","object":"model","owned_by":"library"}]}"#,
+        None,
+    )
+    .unwrap();
+    let payload = super::tool_probe_for_endpoint(&spec, route, page.library_qwen);
+    assert_eq!(payload["reasoning_effort"], "none");
+    assert_eq!(payload["max_tokens"], 64);
+    spec.model_id = "  qwen3:0.6b  ".into();
+    assert_eq!(super::tool_probe_for_endpoint(&spec, route, true), payload);
+    spec.model_id = "qwen3:0.6b".into();
+    let unchanged = |s: &CustomEndpointSpec, url, listed| {
+        assert_eq!(
+            super::tool_probe_for_endpoint(s, url, listed),
+            super::build_synthetic_tool_probe_payload(s.protocol, &s.model_id)
+        );
+    };
+    unchanged(&spec, route, false);
+    unchanged(&spec, "https://gateway.example/v1/chat/completions", true);
+    unchanged(&spec, "http://localhost:8000/v1/chat/completions", true);
+    spec.model_id = "qwen3:8b".into();
+    unchanged(&spec, route, true);
+    spec.model_id = "qwen3:0.6b".into();
+    spec.auth_mode = AuthMode::BearerKey;
+    unchanged(&spec, route, true);
+}
+
+#[tokio::test]
+async fn exhausted_tool_probe_is_inconclusive_and_never_retried() {
+    let srv = MockSrv::start(|req| match req.method.as_str() {
+        "GET" => Reply::Json(200, json!({"data":[{"id":"test-model"}]})),
+        _ => Reply::Json(
+            200,
+            json!({"choices":[{"finish_reason":"length","message":{"content":""}}]}),
+        ),
+    })
+    .await;
+    let spec = spec_for(OpenAiChatCompletions, srv.url("/v1"));
+    let out = probe_custom_endpoint(
+        &spec,
+        &MemoryHarnessCredentialResolver::new(),
+        &ProbePolicy::metered_tools(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(out.status,ProbeStatus::Failed(ref msg) if msg.contains("token limit")));
+    assert_eq!(out.capabilities.tools, CapabilitySupport::Unverified);
+    assert_eq!(srv.recorded().len(), 2);
+}

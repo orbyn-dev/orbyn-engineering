@@ -192,6 +192,7 @@ pub async fn probe_custom_endpoint_at_revision(
 
     let run_metered = policy.allow_metered_text_probe || policy.allow_metered_tool_probe;
 
+    let mut library_qwen = false;
     if let Some(models_url) = state.models_probe_url.clone() {
         let listing = discover::ModelListing {
             client: &client,
@@ -202,7 +203,8 @@ pub async fn probe_custom_endpoint_at_revision(
             url: &models_url,
         };
         match listing.fetch(timeout).await {
-            Ok(Some(models)) => {
+            Ok(Some((models, listed_qwen))) => {
+                library_qwen = listed_qwen;
                 state.model_details = models;
                 state.discovered_models =
                     state.model_details.iter().map(|m| m.id.clone()).collect();
@@ -250,7 +252,7 @@ pub async fn probe_custom_endpoint_at_revision(
     }
 
     let payload = if policy.allow_metered_tool_probe {
-        build_synthetic_tool_probe_payload(profile.protocol, &profile.model_id)
+        tool_probe_for_endpoint(spec, &state.final_request_url, library_qwen)
     } else {
         build_synthetic_text_probe_payload(profile.protocol, &profile.model_id)
     };
@@ -308,6 +310,17 @@ pub async fn probe_custom_endpoint_at_revision(
     }
     drop(secret);
     if policy.allow_metered_tool_probe {
+        if profile.protocol == ProviderProtocol::OpenAiChatCompletions
+            && parsed
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                == Some("length")
+        {
+            return Ok(state.failed(
+                true,
+                "The test reached its token limit before tool use could be verified.".into(),
+            ));
+        }
         if response_contains_valid_tool_call(profile.protocol, &parsed) {
             state.capabilities.tools = CapabilitySupport::Verified;
             Ok(state.finish(
@@ -350,6 +363,29 @@ fn build_synthetic_text_probe_payload(protocol: ProviderProtocol, model_id: &str
             "stream": false
         }),
     }
+}
+
+fn tool_probe_for_endpoint(spec: &CustomEndpointSpec, route: &str, library_qwen: bool) -> Value {
+    let model_id = spec.model_id.trim();
+    let mut payload = build_synthetic_tool_probe_payload(spec.protocol, model_id);
+    // Only the qualified local Ollama model spends the entire ping budget thinking.
+    // Listing metadata tunes the synthetic request only, never admission.
+    if library_qwen
+        && model_id == "qwen3:0.6b"
+        && spec.protocol == ProviderProtocol::OpenAiChatCompletions
+        && spec.auth_mode == AuthMode::NoneLocalTrusted
+        && spec.explicit_local_trust
+        && spec.extra_headers.is_empty()
+        && matches!(
+            route,
+            "http://127.0.0.1:11434/v1/chat/completions"
+                | "http://localhost:11434/v1/chat/completions"
+                | "http://[::1]:11434/v1/chat/completions"
+        )
+    {
+        payload["reasoning_effort"] = json!("none");
+    }
+    payload
 }
 
 fn build_synthetic_tool_probe_payload(protocol: ProviderProtocol, model_id: &str) -> Value {
