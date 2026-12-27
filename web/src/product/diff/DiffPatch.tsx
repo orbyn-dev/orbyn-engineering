@@ -404,11 +404,11 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           <Text text={body || " "} needle={needle} currentAt={current?.row === row.at ? current.start : null} />
         </code>
         {editable(row) && side === "new" ? (
-          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} aria-label="Edit this line" title="Edit this line" onClick={() => edit(row)}>
+          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} aria-label={`Edit line ${row.newNo}`} title={`Edit line ${row.newNo}`} onClick={() => edit(row)}>
             <SquarePen size={12} aria-hidden />
           </button>
         ) : stagedLineDisabled(row) && side === "new" ? (
-          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} disabled aria-label="Edit this line" title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
+          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} disabled aria-label={`Edit line ${row.newNo}`} title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
             <SquarePen size={12} aria-hidden />
           </button>
         ) : null}

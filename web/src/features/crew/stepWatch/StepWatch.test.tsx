@@ -188,6 +188,8 @@ it("shows recovered and superseded history only for the selected project", async
   expect(await screen.findByText("Checks passed")).toBeVisible();
   expect(screen.getByText("Watch superseded")).toBeVisible();
   expect(screen.getByText(/Recovered/)).toBeVisible();
+  expect(screen.getByRole("article", { name: "Watched checks for PR #184" })).toHaveAttribute("data-status", "passing");
+  expect(screen.getByRole("article", { name: "Superseded watched checks for PR #184 (7a3fe42)" })).toHaveAttribute("data-status", "superseded");
   expect(screen.getAllByRole("button", { name: "Stop watching" })).toHaveLength(1);
   rerender(<StepWatchHistory project="elsewhere" />);
   expect(screen.queryByText("Checks passed")).toBeNull();

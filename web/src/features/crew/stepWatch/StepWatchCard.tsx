@@ -121,7 +121,10 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
       refreshNeedsYou();
     }
   };
-  return <article className="sw-box" aria-label={`Watched checks for PR #${watch.number}`} data-status={watch.status} data-coverage={watch.coverage}>
+  const watchLabel = watch.status === "superseded"
+    ? `Superseded watched checks for PR #${watch.number}${watch.coverage !== "revoked" && watch.head ? ` (${watch.head.slice(0, 7)})` : ""}`
+    : `Watched checks for PR #${watch.number}`;
+  return <article className="sw-box" aria-label={watchLabel} data-status={watch.status} data-coverage={watch.coverage}>
     <header>
       <strong>{note || statuses[watch.status] || "Check details unavailable"}</strong>
       <span>{watch.repo_id === watch.project_id ? project?.name ?? "Primary repository" :
