@@ -384,14 +384,30 @@ fn pi_wrapper_recognizes_quoted_and_bare_executables_without_resolving_relative_
         r"C:\tools\pi.exe",
         #[cfg(windows)]
         "C:/tools/pi.exe",
+        #[cfg(windows)]
+        r"\\?\C:\tools\pi.exe",
     ] {
         for quote in ["", "'", "\""] {
             let script = format!("#!/bin/sh\nexec {quote}{target}{quote} \"$@\"");
             assert_eq!(extract_exec_target(&script), Some(target));
         }
     }
-    for target in ["pi", "./pi", r"C:pi", r"\\server\share\pi.exe"] {
-        assert_eq!(extract_exec_target(&format!("exec {target}")), None);
+    for target in [
+        "pi",
+        "./pi",
+        r"C:pi",
+        r"\\server\share\pi.exe",
+        #[cfg(windows)]
+        "//server/share/pi.exe",
+        #[cfg(windows)]
+        r"\\?\UNC\server\share\pi.exe",
+        #[cfg(windows)]
+        r"\\.\pipe\pi",
+    ] {
+        for quote in ["", "'", "\""] {
+            let script = format!("exec {quote}{target}{quote}");
+            assert_eq!(extract_exec_target(&script), None, "{script}");
+        }
     }
 }
 

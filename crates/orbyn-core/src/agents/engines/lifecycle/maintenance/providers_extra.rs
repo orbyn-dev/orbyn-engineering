@@ -151,13 +151,15 @@ pub(super) fn extract_exec_target(script: &str) -> Option<&str> {
         };
         // Extend Unix wrappers to drive paths without adding network or device probes.
         let path = Path::new(target);
-        let drive = match path.components().next() {
+        let local = match path.components().next() {
             Some(Component::Prefix(prefix)) => {
                 matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+                    && path.is_absolute()
             }
-            _ => false,
+            // Windows also parses forward-slash UNC paths as prefixes.
+            _ => target.starts_with('/'),
         };
-        if target.starts_with('/') || (drive && path.is_absolute()) {
+        if local {
             return Some(target);
         }
     }
