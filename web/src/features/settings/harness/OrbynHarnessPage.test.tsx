@@ -179,6 +179,11 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
     expect(within(inlineForm).getByText("Saved in OS Keychain")).toBeVisible();
 
+    // A probe advances the saved capability version and would invalidate the open editor's detected facts.
+    for (const name of ["Test connection", "Verify coding tools"]) {
+      expect(within(card).getByRole("button", { name })).toBeDisabled();
+    }
+
     // HARNESS-007: Editing model_id does NOT warn about revision bump; changing endpoint URL DOES.
     const modelInput = within(inlineForm).getByLabelText("Default model ID");
     await user.clear(modelInput);
@@ -206,6 +211,10 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.type(within(inlineForm).getByRole("textbox", { name: "Header value 1" }), "core");
     await user.click(within(inlineForm).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(within(card).queryByRole("form", { name: "Edit Anthropic" })).toBeNull());
+
+    for (const name of ["Test connection", "Verify coding tools"]) {
+      expect(within(card).getByRole("button", { name })).toBeEnabled();
+    }
 
     // 6. Revoke key -> card shows Revoked & Restricted, top readiness reverts to Not configured.
     await user.click(within(card).getByRole("button", { name: "Revoke key" }));
