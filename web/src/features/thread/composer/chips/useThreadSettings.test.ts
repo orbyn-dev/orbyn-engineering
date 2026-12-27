@@ -5,6 +5,7 @@ import { ApiFailure } from "../../../../api/client";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useLiveVoiceCallStore } from "../../../voice";
 import { api } from "../../api";
 import { useThreadSettings } from "./useThreadSettings";
 
@@ -124,6 +125,7 @@ it("exposes the workspace's putThread", () => {
 
 it("asks before resetting a hidden legacy effort and clears both keys in the model patch", async () => {
   const original = { ...thread, engine: "orbyn-harness", model: "one:A", options: { "config:reasoning_effort": "high" } };
+  useWorkspace.setState({ threads: { t: original } });
   const next = { engine: original.engine, model: "two:B" };
   const patch = vi.spyOn(api, "patchThread").mockResolvedValue({ ...original, ...next, options: {} });
   useModelStore.setState({ byEngine: { [next.engine]: {
@@ -138,4 +140,73 @@ it("asks before resetting a hidden legacy effort and clears both keys in the mod
   await act(async () => result.current.pickModel(next));
   await act(async () => result.current.effortReset!.onConfirm());
   expect(patch).toHaveBeenCalledWith("t", { model: "two:B", effort: "", options: { "config:reasoning_effort": "" } });
+});
+
+function harnessPicker() {
+  const engine = "orbyn-harness";
+  const initial: Thread = { ...thread, engine, model: "one:A", effort: "high" };
+  useWorkspace.setState({ threads: { t: initial } });
+  const catalog = (levels: string[]) => useModelStore.setState({ byEngine: { [engine]: {
+    engine, favorites: [], checked_at: "", error: null, source: "engine",
+    models: ["one:A", "two:A", "one:plain"].map((id) => ({
+      id, label: id, custom: false, description: null, is_default: false,
+      options: id === "one:plain" ? [] : [{ id: "effort", label: "Effort",
+        values: levels.map((value) => ({ id: value, label: value, default: value === "low" })) }],
+    })),
+  } } });
+  catalog(["low", "high"]);
+  const patch = vi.spyOn(api, "patchThread").mockImplementation(async (id, body) => ({
+    ...useWorkspace.getState().threads[id]!, model: body.model ?? useWorkspace.getState().threads[id]!.model,
+    effort: body.effort || undefined,
+  }));
+  const setError = vi.fn();
+  const { result, rerender } = renderHook((t: Thread) => useThreadSettings(t, setError), { initialProps: initial });
+  const pick = async (model: string) => {
+    await act(async () => result.current.pickModel({ engine, model }));
+    if (result.current.effortReset) await act(async () => result.current.effortReset!.onConfirm());
+    rerender(useWorkspace.getState().threads.t);
+  };
+  return { result, rerender, pick, patch, catalog, setError, initial };
+}
+
+it("restores the exact model override after a text-only model but never copies it to another profile", async () => {
+  const { pick, patch, result, rerender } = harnessPicker();
+  await pick("one:plain");
+  await pick("one:A");
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "one:A", effort: "high" });
+  await pick("two:A");
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "two:A", effort: "" });
+  await pick("one:A");
+  await act(async () => result.current.setEffort(""));
+  rerender(useWorkspace.getState().threads.t);
+  await pick("one:plain");
+  await pick("one:A");
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "one:A", effort: "" });
+});
+
+it("discards revoked effort choices and isolates another thread", async () => {
+  const { pick, patch, catalog, initial, rerender, result } = harnessPicker();
+  await pick("one:plain");
+  const other = { ...initial, id: "other", model: "one:plain", effort: undefined };
+  useWorkspace.setState({ threads: { ...useWorkspace.getState().threads, other } });
+  rerender(other);
+  await act(async () => result.current.pickModel({ engine: initial.engine, model: "one:A" }));
+  expect(patch).toHaveBeenLastCalledWith("other", { model: "one:A", effort: "" });
+  rerender(useWorkspace.getState().threads.t);
+  catalog(["low"]);
+  await pick("one:A");
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "one:A", effort: "" });
+});
+
+it("rechecks the original model after holding Chief input and fails closed on a stale choice", async () => {
+  const { pick, patch, initial, setError } = harnessPicker();
+  const release = vi.fn(async () => {});
+  vi.spyOn(useLiveVoiceCallStore.getState(), "holdChiefInput").mockImplementationOnce(async () => {
+    useWorkspace.setState({ threads: { t: { ...initial, model: "two:A" } } });
+    return release;
+  });
+  await pick("one:plain");
+  expect(patch).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledWith(false);
+  expect(setError).toHaveBeenLastCalledWith(expect.stringContaining("selection changed"));
 });

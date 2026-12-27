@@ -22,11 +22,11 @@ it("offers only the engine's modes and shows a missing saved mode as Supervised"
   expect(offeredModes(null)).toHaveLength(4);
 });
 
-function Menu({ modes }: { modes: PermissionMode[] }) {
+function Menu({ modes, model = null }: { modes: PermissionMode[]; model?: ModelInfo | null }) {
   const traits = useTraitsMenu({
-    model: null,
+    model,
     effort: null,
-    extras: {},
+    extras: model ? { "config:reasoning_effort": "low" } : {},
     access: "supervised",
     modes,
     onEffort: () => {},
@@ -214,4 +214,11 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
 
   await user.click(screen.getByRole("button", { name: "Effort: High" }));
   expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+});
+
+it("checks the saved legacy effort when the model now reports a standard effort control", () => {
+  const model = withEffort([{ id: "low", label: "Low" }, { id: "high", label: "High", default: true }]);
+  render(<Menu model={model} modes={["supervised"]} />);
+  fireEvent.click(screen.getByRole("button", { name: "open" }));
+  expect(screen.getByRole("menuitemradio", { name: "Low" })).toHaveAttribute("aria-checked", "true");
 });

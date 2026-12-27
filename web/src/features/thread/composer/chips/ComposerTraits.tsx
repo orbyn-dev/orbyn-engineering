@@ -2,7 +2,7 @@ import { toolbarEffort } from "../composerConstants";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelInfo, ModelOption, PermissionMode } from "../../../../api/types";
 import { ACCESS, MODES, oneModeLabel, oneModeReason, refusalModeName } from "../../../../product/composer/access";
-import { effortOption, effortSelectedValue, effortValue } from "../../../../product/state/modelStore";
+import { effortOption, effortSelectedValue } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { Presence } from "../../../../ui/Presence";
 import { usePopover } from "../../../../ui/usePopover";
@@ -64,7 +64,7 @@ function TraitsMenu({
   const options = model?.options ?? [];
   const chosen = (option: ModelOption) =>
     option.id === "effort"
-      ? effortValue(model, effort)?.id
+      ? effortSelectedValue(model, effort, extras)?.id
       : (extras[option.id] ?? option.values.find((value) => value.default)?.id);
   const accessSection = useRef<HTMLDivElement>(null);
   const effortSection = useRef<HTMLDivElement>(null);
