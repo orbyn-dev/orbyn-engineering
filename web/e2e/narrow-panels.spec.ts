@@ -9,7 +9,7 @@ import { boxOf, type Box } from "./support/layout";
  *   Collapse (`@container cb (width < 480px)` in commandBlocks.css); a wider list shows them on hover only. The list is drawn
  *   by the dev-only page `#/preview/command-blocks`, which runs the real CommandBlocks over the mock blocks client, because the
  *   mock service keeps no shell and its terminals carry no blocks.
- * - textgen-project-own-narrow: Settings > Threads > Text generators, a row the project sets for itself.
+ * - chat-threads-project-narrow: the legacy Chat link opens General. New-thread access lives in Permissions & Safety.
  */
 
 const WIDTH = 640;
@@ -122,13 +122,13 @@ test("block-narrow: a command block list under 480 px shows its actions, drops C
   await expect.poll(() => opacityOf(wideActs)).toBe(1);
 });
 
-test("chat-threads-project-narrow: merged Chat & Threads keeps rows and controls inside a 640 px window without sideways scroll", async ({ page }) => {
+test("chat-threads-project-narrow: General and Permissions & Safety keep thread controls inside a 640 px window without sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: WIDTH, height: HEIGHT });
   await page.goto("/__mock/scenario/default", { waitUntil: "domcontentloaded" });
   await page.goto("/#/settings/chat?project=mock:p-app&checkout=p-app", { waitUntil: "domcontentloaded" });
 
   await expect(page.getByRole("heading", { name: "Composer & reading (this device)" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "New threads & access" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Thread lifecycle" })).toBeVisible();
   await expectNoPageScroll(page);
   expect(await page.locator(".settings-main").evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -143,4 +143,14 @@ test("chat-threads-project-narrow: merged Chat & Threads keeps rows and controls
   await expectNoPageScroll(page);
   await page.keyboard.press("Escape");
   await expect(choices).toBeHidden();
+
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Permissions & Safety" }).click();
+  await expect(page.getByRole("heading", { name: "Access and workspace for new threads" })).toBeVisible();
+  for (const name of ["Default access mode", "New threads start in"]) {
+    const control = page.getByRole("button", { name });
+    await control.scrollIntoViewIfNeeded();
+    expectInsideWindow(await boxOf(control), name);
+  }
+  await expectNoPageScroll(page);
+  expect(await page.locator(".settings-main").evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
