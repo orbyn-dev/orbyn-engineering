@@ -212,6 +212,7 @@ async fn identical_fixture_task_qualified_across_deepseek_chat_and_messages_rout
         AnthropicMessagesTransport::new(msg_plan.clone(), creds(&msg_plan), vec![read_file_tool()])
             .expect("msg init")
             .with_deepseek_options(DeepSeekMessagesOptions {
+                thinking: Default::default(),
                 base: AnthropicRequestOptions::default(),
                 tool_choice: Some(DeepSeekToolChoice::Auto),
             }),
@@ -359,6 +360,7 @@ async fn unsupported_params_cache_control_rejection_and_feature_matrix() {
         AnthropicMessagesTransport::new(msg_plan.clone(), creds(&msg_plan), vec![read_file_tool()])
             .expect("msg init")
             .with_deepseek_options(DeepSeekMessagesOptions {
+                thinking: Default::default(),
                 base: AnthropicRequestOptions {
                     enable_cache_control: true,
                     ..Default::default()

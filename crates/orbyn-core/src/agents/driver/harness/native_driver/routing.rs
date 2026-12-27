@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use orbyn_harness::protocol::deepseek::DeepSeekThinking;
 use orbyn_harness::{
     AdmittedProviderPlan, AnthropicRequestOptions, CacheInputAccounting, ChatRequestOptions,
     DeepSeekChatOptions, DeepSeekMessagesOptions, ModelChunk, ModelTransport, NormalizedUsage,
@@ -108,6 +109,24 @@ impl RoutedTransport {
         raw_url: &str,
         effort: Option<&str>,
     ) -> Result<Self> {
+        Self::from_plan_for_route(
+            plan,
+            credentials,
+            tools,
+            raw_url,
+            effort,
+            is_deepseek_route(plan.protocol, &plan.normalized_route),
+        )
+    }
+
+    pub(super) fn from_plan_for_route(
+        plan: &AdmittedProviderPlan,
+        credentials: Arc<dyn HarnessCredentialResolver>,
+        tools: Vec<ToolDefinition>,
+        raw_url: &str,
+        effort: Option<&str>,
+        direct_deepseek: bool,
+    ) -> Result<Self> {
         let map_err = |msg: String| {
             CoreError::Invalid(scrub_endpoint_text(&msg, &plan.normalized_route, raw_url))
         };
@@ -116,8 +135,12 @@ impl RoutedTransport {
             ProviderProtocol::OpenAiChatCompletions => {
                 let mut t = OpenAiChatTransport::new(plan.clone(), credentials, tools)
                     .map_err(|e| map_err(e.to_string()))?;
-                if is_deepseek_chat_route(plan) {
-                    t = t.with_deepseek_options(DeepSeekChatOptions::default());
+                if direct_deepseek {
+                    t = t.with_deepseek_options(DeepSeekChatOptions {
+                        thinking: DeepSeekThinking::from_effort(effort)
+                            .map_err(|msg| CoreError::Invalid(msg.into()))?,
+                        ..Default::default()
+                    });
                 } else if let Some(effort_val) = normalized_effort {
                     t = t.with_request_options(ChatRequestOptions {
                         reasoning_effort: Some(effort_val),
@@ -144,8 +167,12 @@ impl RoutedTransport {
             ProviderProtocol::AnthropicMessages => {
                 let mut t = AnthropicMessagesTransport::new(plan.clone(), credentials, tools)
                     .map_err(|e| map_err(e.to_string()))?;
-                if is_deepseek_messages_route(plan) {
-                    t = t.with_deepseek_options(DeepSeekMessagesOptions::default());
+                if direct_deepseek {
+                    t = t.with_deepseek_options(DeepSeekMessagesOptions {
+                        thinking: DeepSeekThinking::from_effort(effort)
+                            .map_err(|msg| CoreError::Invalid(msg.into()))?,
+                        ..Default::default()
+                    });
                 } else if let Some(budget) = normalized_effort
                     .as_deref()
                     .and_then(anthropic_thinking_budget_for_effort)
@@ -528,40 +555,37 @@ pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &
     }
 }
 
-fn is_deepseek_chat_route(plan: &AdmittedProviderPlan) -> bool {
-    plan.protocol == ProviderProtocol::OpenAiChatCompletions
-        && (route_has_deepseek_host(&plan.normalized_route)
-            || plan
-                .requested_model
-                .to_ascii_lowercase()
-                .starts_with("deepseek-")
-            || route_path(&plan.normalized_route) == "/chat/completions")
+/// Shared by the picker and both native adapters. A compatible gateway may
+/// expose a DeepSeek model name without implementing DeepSeek's wire format.
+pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool {
+    protocol != ProviderProtocol::OpenAiResponses
+        && reqwest::Url::parse(route).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str() == Some("api.deepseek.com")
+                && url.port().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
 }
 
-fn is_deepseek_messages_route(plan: &AdmittedProviderPlan) -> bool {
-    plan.protocol == ProviderProtocol::AnthropicMessages
-        && (route_has_deepseek_host(&plan.normalized_route)
-            || plan
-                .requested_model
-                .to_ascii_lowercase()
-                .starts_with("deepseek-")
-            || route_path(&plan.normalized_route).ends_with("/anthropic/v1/messages"))
-}
-
-fn route_has_deepseek_host(route: &str) -> bool {
-    let authority = route
-        .split_once("://")
-        .map_or(route, |(_, rest)| rest)
-        .split('/')
-        .next()
-        .unwrap_or("");
-    let host = authority.split(':').next().unwrap_or("");
-    host.eq_ignore_ascii_case("api.deepseek.com")
-        || host.to_ascii_lowercase().ends_with(".deepseek.com")
-}
-
-fn route_path(route: &str) -> &str {
-    let no_q = route.split_once('?').map_or(route, |(p, _)| p);
-    let rest = no_q.split_once("://").map_or(no_q, |(_, r)| r);
-    rest.find('/').map_or("", |i| &rest[i..])
+#[test]
+fn compatible_gateway_paths_do_not_select_deepseek() {
+    for (protocol, path) in [
+        (ProviderProtocol::OpenAiChatCompletions, "chat/completions"),
+        (ProviderProtocol::AnthropicMessages, "anthropic/v1/messages"),
+    ] {
+        for origin in [
+            "https://gateway.example",
+            "https://other.deepseek.com",
+            "https://api.deepseek.com.example",
+            "https://api.deepseek.com@other.example",
+            "http://api.deepseek.com",
+        ] {
+            assert!(!is_deepseek_route(protocol, &format!("{origin}/{path}")));
+        }
+        assert!(is_deepseek_route(
+            protocol,
+            &format!("https://api.deepseek.com/{path}")
+        ));
+    }
 }

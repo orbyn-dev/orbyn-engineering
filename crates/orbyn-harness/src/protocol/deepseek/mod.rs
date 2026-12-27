@@ -3,6 +3,8 @@
 
 #[cfg(test)]
 mod tests;
+mod thinking;
+pub use thinking::DeepSeekThinking;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -281,6 +283,7 @@ impl DeepSeekToolChoice {
 /// Request options for DeepSeek direct Chat Completions profiles.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeepSeekChatOptions {
+    pub thinking: DeepSeekThinking,
     pub base: ChatRequestOptions,
     pub thinking_enabled: bool,
     pub tool_choice: Option<DeepSeekToolChoice>,
@@ -293,6 +296,7 @@ pub struct DeepSeekChatOptions {
 /// Request options for DeepSeek direct Anthropic Messages profiles.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeepSeekMessagesOptions {
+    pub thinking: DeepSeekThinking,
     pub base: AnthropicRequestOptions,
     pub tool_choice: Option<DeepSeekToolChoice>,
 }
@@ -313,8 +317,12 @@ pub fn build_deepseek_chat_request(
     continuation: &DeepSeekReasoningContinuation,
 ) -> Result<Value, DeepSeekError> {
     DeepSeekRouteKind::ChatCompletions.validate_plan(plan)?;
-    let thinking_active =
-        options.thinking_enabled || is_deepseek_thinking_model(&plan.requested_model);
+    let prior = continuation.get_for(&plan.normalized_route, &plan.requested_model, &input.run_id);
+    let thinking_active = options.thinking.active(
+        options.thinking_enabled
+            || is_deepseek_thinking_model(&plan.requested_model)
+            || prior.is_some(),
+    );
 
     validate_sampling_params(options, thinking_active)?;
     if let Some(tc) = &options.tool_choice {
@@ -324,18 +332,16 @@ pub fn build_deepseek_chat_request(
     let mut payload = build_chat_request_with_options(plan, input, tools, &options.base)?;
 
     if thinking_active && !input.tool_results.is_empty() {
-        let reasoning = continuation
-            .get_for(&plan.normalized_route, &plan.requested_model, &input.run_id)
-            .ok_or_else(|| DeepSeekError::MissingReasoningContinuation {
-                route: plan.normalized_route.clone(),
-                model: plan.requested_model.clone(),
-                turn_id: input.run_id.clone(),
-                reason: continuation.diagnose_missing(
-                    &plan.normalized_route,
-                    &plan.requested_model,
-                    &input.run_id,
-                ),
-            })?;
+        let reasoning = prior.ok_or_else(|| DeepSeekError::MissingReasoningContinuation {
+            route: plan.normalized_route.clone(),
+            model: plan.requested_model.clone(),
+            turn_id: input.run_id.clone(),
+            reason: continuation.diagnose_missing(
+                &plan.normalized_route,
+                &plan.requested_model,
+                &input.run_id,
+            ),
+        })?;
 
         if let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) {
             for msg in messages {
@@ -372,6 +378,9 @@ pub fn build_deepseek_chat_request(
         }
     }
 
+    options
+        .thinking
+        .apply(&mut payload, DeepSeekRouteKind::ChatCompletions);
     Ok(payload)
 }
 
@@ -432,6 +441,9 @@ pub fn build_deepseek_messages_request(
     {
         obj.insert("tool_choice".into(), tc.encode_anthropic());
     }
+    options
+        .thinking
+        .apply(&mut payload, DeepSeekRouteKind::AnthropicMessages);
     Ok(payload)
 }
 

@@ -243,6 +243,7 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
     assert!(cat1.models[0].is_default);
     assert_eq!(cat1.models[1].id, "ollama:deepseek-r1:14b");
     assert!(!cat1.models[1].is_default);
+    assert_eq!(cat1.models[1].options[0].values[1].id, "medium");
 
     // Once a key is saved on the keyed profile, it becomes usable and appears in the catalog.
     mgr.save_profile_secret(
@@ -401,11 +402,30 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             "anth-msg",
             Some("low"),
         ),
+        (
+            ProviderProtocol::OpenAiChatCompletions,
+            format!("http://127.0.0.1:{port}/chat/completions"),
+            AuthMode::BearerKey,
+            "ds-chat",
+            None,
+        ),
+        (
+            ProviderProtocol::AnthropicMessages,
+            format!("http://127.0.0.1:{port}/anthropic/v1/messages"),
+            AuthMode::AnthropicApiKey,
+            "ds-msg",
+            None,
+        ),
     ];
 
     for (protocol, route, auth_mode, id, effort) in cases {
         let cred_ref = format!("harness:{id}/API_KEY");
         creds.put_bound(&cred_ref, &route, 1, "sk-real-token");
+        let model = if id.starts_with("ds-") {
+            "deepseek-flash"
+        } else {
+            "test-model"
+        };
         let profile = ProviderProfile {
             profile_id: id.into(),
             revision: 1,
@@ -415,44 +435,67 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             normalized_route: route.clone(),
             auth_mode,
             credential_ref: Some(cred_ref),
-            model_id: "test-model".into(),
+            model_id: model.into(),
             capabilities: CapabilitySnapshot::default(),
             verification: VerificationState::TextVerified,
             explicit_local_trust: true,
             extra_headers: extra.clone(),
         };
-        let mut plan = AdmittedProviderPlan::from_profile(&profile, "test-model", 0).unwrap();
+        let mut plan = AdmittedProviderPlan::from_profile(&profile, model, 0).unwrap();
         // Also defensively test smuggling a forbidden header directly onto the plan.
         plan.extra_headers
             .insert("authorization".into(), "Bearer smuggled".into());
-        let transport = RoutedTransport::from_plan_with_effort(
-            &plan,
-            creds.clone(),
-            Vec::new(),
-            &route,
-            effort,
-        )
-        .unwrap();
-        let (tx, mut rx) = mpsc::channel(16);
-        let input = TurnInput {
-            images: Vec::new(),
-            run_id: format!("run-{id}"),
-            thread_id: "t1".into(),
-            user_prompt: "hi".into(),
-            context: String::new(),
-            model: Some("test-model".into()),
-            limits: TurnLimits::default(),
-            tool_results: Vec::new(),
+        let options = if id.starts_with("ds-") {
+            for invalid in ["medium", "xhigh", "bad value"] {
+                assert!(
+                    RoutedTransport::from_plan_for_route(
+                        &plan,
+                        creds.clone(),
+                        Vec::new(),
+                        &route,
+                        Some(invalid),
+                        true
+                    )
+                    .is_err()
+                );
+            }
+            std::iter::once(None)
+                .chain(["off", "on", "low", "high", "max"].map(Some))
+                .collect::<Vec<_>>()
+        } else {
+            vec![effort]
         };
-        transport
-            .stream_turn(&input, tx, CancellationToken::new())
-            .await
-            .expect("stream ok");
-        while rx.recv().await.is_some() {}
+        for effort in options {
+            let transport = RoutedTransport::from_plan_for_route(
+                &plan,
+                creds.clone(),
+                Vec::new(),
+                &route,
+                effort,
+                id.starts_with("ds-"),
+            )
+            .unwrap();
+            let (tx, mut rx) = mpsc::channel(16);
+            let input = TurnInput {
+                images: Vec::new(),
+                run_id: format!("run-{id}"),
+                thread_id: "t1".into(),
+                user_prompt: "hi".into(),
+                context: String::new(),
+                model: Some(model.into()),
+                limits: TurnLimits::default(),
+                tool_results: Vec::new(),
+            };
+            transport
+                .stream_turn(&input, tx, CancellationToken::new())
+                .await
+                .expect("stream ok");
+            while rx.recv().await.is_some() {}
+        }
     }
 
     let captured = seen.lock().unwrap().clone();
-    assert_eq!(captured.len(), 3);
+    assert_eq!(captured.len(), 15);
     for req in &captured {
         assert_eq!(
             req.headers.get("http-referer").map(String::as_str),
@@ -463,7 +506,6 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             Some("Orbyn")
         );
     }
-    // Real auth headers preserved (smuggled extra_header was skipped).
     assert_eq!(
         captured[0].headers.get("authorization").map(String::as_str),
         Some("Bearer sk-real-token")
@@ -478,7 +520,6 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     );
     assert!(!captured[2].headers.contains_key("authorization"));
 
-    // Reasoning effort serialized cleanly per protocol.
     assert_eq!(captured[0].body["reasoning_effort"], "high");
     assert_eq!(captured[1].body["reasoning"], json!({ "effort": "medium" }));
     assert_eq!(
@@ -487,6 +528,69 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     );
     assert_eq!(captured[2].body["max_tokens"], 5120);
 
+    for (rows, is_chat) in [(&captured[3..9], true), (&captured[9..], false)] {
+        assert!(rows[0].body.get("thinking").is_none());
+        assert_eq!(rows[1].body["thinking"], json!({"type":"disabled"}));
+        for row in &rows[..3] {
+            assert!(row.body.get("reasoning_effort").is_none());
+            assert!(row.body.get("output_config").is_none());
+        }
+        for row in &rows[2..] {
+            assert_eq!(row.body["thinking"], json!({"type":"enabled"}));
+        }
+        for (row, level) in rows[3..].iter().zip(["low", "high", "max"]) {
+            if is_chat {
+                assert_eq!(row.body["reasoning_effort"], level);
+                assert!(row.body.get("output_config").is_none());
+            } else {
+                assert_eq!(row.body["output_config"], json!({"effort":level}));
+                assert!(row.body.get("reasoning_effort").is_none());
+            }
+        }
+    }
     stop.cancel();
     task.abort();
+}
+
+#[test]
+fn direct_deepseek_catalog_defaults_to_provider_on_both_routes() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
+    let creds = Arc::new(MemoryHarnessCredentialResolver::new());
+    let mgr = HarnessConnectionsManager::new(store, creds);
+    for (id, protocol, url) in [
+        (
+            "chat",
+            ProviderProtocol::OpenAiChatCompletions,
+            "https://api.deepseek.com",
+        ),
+        (
+            "messages",
+            ProviderProtocol::AnthropicMessages,
+            "https://api.deepseek.com/anthropic",
+        ),
+    ] {
+        let mut spec = upsert_spec(
+            id,
+            id,
+            url,
+            AuthMode::BearerKey,
+            Some("sk-fixture-deepseek"),
+            "deepseek-flash",
+            None,
+        );
+        spec.protocol = protocol;
+        mgr.upsert_profile(spec).unwrap();
+    }
+    let catalog = catalog_from_connections(Some(&mgr), None);
+    assert_eq!(catalog.models.len(), 2);
+    for model in catalog.models {
+        let levels = &model.options[0].values;
+        assert_eq!(
+            levels.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            ["default", "off", "on", "low", "high", "max"]
+        );
+        assert!(levels[0].default);
+        assert!(levels.iter().skip(1).all(|v| !v.default));
+    }
 }

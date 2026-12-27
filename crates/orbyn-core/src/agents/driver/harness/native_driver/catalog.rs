@@ -68,10 +68,17 @@ pub(crate) fn catalog_from_connections(
                     description: Some(p.name.clone()),
                     is_default,
                     custom: false,
-                    options: vec![crate::agents::driver::effort_option(
-                        ["low", "medium", "high"],
-                        None,
-                    )],
+                    options: vec![if super::routing::is_deepseek_route(
+                        p.protocol,
+                        &p.normalized_route,
+                    ) {
+                        crate::agents::driver::effort_option(
+                            ["default", "off", "on", "low", "high", "max"],
+                            Some("default"),
+                        )
+                    } else {
+                        crate::agents::driver::effort_option(["low", "medium", "high"], None)
+                    }],
                     input_modalities: vec!["text".into()],
                     context_window: p.capabilities.max_context_tokens,
                     supports_tools: Some(p.tools_permitted),

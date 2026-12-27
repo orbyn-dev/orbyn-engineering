@@ -1,5 +1,5 @@
 //! Real-service `orbynd` integration tests for unified single-admission harness
-//! routing across all supported provider protocols, DeepSeek variants, custom
+//! routing across all supported provider protocols, DeepSeek-compatible gateways, custom
 //! prefixed gateways, tool pairing, usage emission, cancellation, HTTP 429
 //! throttling, destination-change rebind rejection, local read-only fallback,
 //! SSE reconnect model preservation, and external engine coexistence.
@@ -330,7 +330,11 @@ async fn routes_all_six_provider_protocols_with_tools_and_usage() {
                 "{follow_up}"
             );
             if profile_id == "p-ds-chat" {
-                assert!(follow_up.contains("plan-read-fixture-4399"), "{follow_up}");
+                // A matching path and model name do not authorize returning private
+                // reasoning to a gateway. The direct adapter has separate wire tests.
+                assert!(!follow_up.contains("plan-read-fixture-4399"));
+                assert!(!follow_up.contains("reasoning_content"));
+                assert!(reqs.iter().all(|r| r.body.get("thinking").is_none()));
             }
         } else {
             assert!(
