@@ -42,6 +42,8 @@ for (const row of ROWS) {
     await expect.poll(async () => pref(row.key, projectId)).toMatchObject({ value: !row.initial, source: "project" });
     expect(await pref(row.key)).toEqual(environment);
 
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-checked", String(!row.initial));
     await page.getByRole("button", { name: `Use inherited value for ${row.title}`, exact: true }).click();
     await expect.poll(async () => (await pref(row.key, projectId))?.source).not.toBe("project");
     expect((await pref(row.key, projectId))?.value).toBe(row.initial);
@@ -50,8 +52,27 @@ for (const row of ROWS) {
   });
 }
 
-test("default access mode and new threads start in are set for the environment on the Chat & Threads page", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/chat`);
+test("a missing checkout never widens thread edits and clearing the scope preserves the linked row", async ({ page }) => {
+  const target = "#/settings/general/name-new-threads";
+  const environment = await pref("auto_thread_titles");
+  const toggle = page.getByRole("switch", { name: "Name new threads automatically" });
+  await page.goto(`${service.page}${target}?project=missing&checkout=removed`);
+  await expect(page.getByText("This selection is no longer available. Choose a project or checkout to continue.")).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Word wrap", exact: true })).toBeEnabled();
+
+  const advanced = page.locator("#chat-advanced").getByRole("button", { name: "Advanced" });
+  await advanced.click();
+  await page.getByRole("button", { name: "Project scope: Unavailable project" }).click();
+  await page.getByRole("menuitemradio", { name: "All projects" }).click();
+  await expect(page).toHaveURL((url) => url.hash === target);
+  await expect(advanced).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toBeEnabled();
+  expect(await pref("auto_thread_titles")).toEqual(environment);
+});
+
+test("default access mode and new threads start in are set for the environment on Permissions & Safety", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/safety`);
   for (const [key, title, value, label] of [
     ["default_permission_mode", "Default access mode", "auto", "Auto"],
     ["default_thread_env_mode", "New threads start in", "worktree", "A new worktree"],
