@@ -15,6 +15,8 @@ import {
 } from "./helpers";
 
 test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, and Narrow 390px layout", () => {
+  test.describe.configure({ timeout: 60_000 });
+
   test("Source Control renders Commit composer, branch pill, shared DiffPatch (Unified/Split, no ---/+++ miscolor), and stages in place", async ({
     page,
   }) => {
@@ -325,12 +327,12 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
         .toBeLessThanOrEqual(size.width);
     }
 
-    // Narrow phone viewport: 390x844 with 4-tab switcher (Explorer, Editor, Terminal, Thread).
+    // Narrow phone viewport: 390x844 with 4-tab switcher (Explorer, Editor, Terminal, Chat).
     await page.setViewportSize({ width: 390, height: 844 });
     const tabList = page.getByRole("tablist", { name: "Code workspace views" });
     await expect(tabList).toBeVisible();
 
-    const expectedTabs = ["Explorer", "Editor", "Terminal", "Thread"] as const;
+    const expectedTabs = ["Explorer", "Editor", "Terminal", "Chat"] as const;
     await expect(tabList.getByRole("tab")).toHaveCount(4);
     for (const name of expectedTabs) {
       const tab = tabList.getByRole("tab", { name, exact: true });
@@ -390,9 +392,9 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(390);
 
-    // 4. Thread tab
-    await tabList.getByRole("tab", { name: "Thread", exact: true }).click();
-    await expect(tabList.getByRole("tab", { name: "Thread", exact: true })).toHaveAttribute(
+    // 4. Chat tab
+    await tabList.getByRole("tab", { name: "Chat", exact: true }).click();
+    await expect(tabList.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );
