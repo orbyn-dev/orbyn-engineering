@@ -6,6 +6,7 @@ pub use evidence::{ModelEvidence, ProbeBinding};
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
 mod revision;
+mod scheduled;
 mod secrets;
 mod types;
 

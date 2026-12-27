@@ -192,6 +192,99 @@ async fn removed_harness_model_cannot_dispatch_to_the_global_fallback() {
 }
 
 #[tokio::test]
+async fn scheduled_harness_jobs_use_the_task_profile_unless_a_model_was_saved() {
+    let dir = TempDir::new();
+    let (svc, server, project, mut profile) = setup(&dir).await;
+    let mut inherited = String::new();
+    for (index, saved) in [None, Some("media:plain")].into_iter().enumerate() {
+        let (status, task) = svc
+            .send(
+                "/api/tasks",
+                json!({
+                    "project_id":project,"name":format!("Job {index}"),"prompt":"Summarize",
+                    "engine":"orbyn-harness","model":saved,"schedule":{"kind":"webhook"}
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{task}");
+        let id = task["id"].as_str().unwrap();
+        let response = svc.client.put(format!("{}/api/harness/effective-model", svc.url))
+            .bearer_auth(&svc.token)
+            .json(&json!({"project_id":project,"schedule_id":id,"profile_id":"media","model_override":"visual"}))
+            .send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let (status, started) = svc.send(&format!("/api/tasks/{id}/run"), json!({})).await;
+        assert_eq!(status, 202, "{started}");
+        let thread = started["thread_id"].as_str().unwrap();
+        let expected = saved.unwrap_or("media:visual");
+        // Wait for actual admission, not merely an empty queue before the drain starts.
+        crate::support::poll_until(std::time::Duration::from_secs(120), || async {
+            (server.post_requests().len() > index).then_some(())
+        })
+        .await
+        .expect("manual task never reached the model");
+        assert_eq!(svc.finished(thread).await, "completed");
+        let stored = svc.json(&format!("/api/threads/{thread}")).await;
+        assert_eq!(stored["model"], expected);
+        let calls = server.post_requests();
+        assert_eq!(calls.len(), index + 1);
+        let wire = &calls[index].body;
+        assert_eq!(wire["model"], expected.strip_prefix("media:").unwrap());
+        if saved.is_none() {
+            inherited = id.to_owned();
+            assert_eq!(wire["reasoning_effort"], "low");
+            assert_eq!(wire["max_completion_tokens"], 512);
+        } else {
+            assert!(wire.get("reasoning_effort").is_none());
+            assert_eq!(wire["max_completion_tokens"], 128);
+        }
+    }
+
+    // An automatic trigger after a different model ran must still use its own scope.
+    let (status, hook) = svc
+        .send(&format!("/api/tasks/{inherited}/webhook"), json!({}))
+        .await;
+    assert_eq!(status, 200);
+    let url = format!("{}{}", svc.url, hook["path"].as_str().unwrap());
+    let response = reqwest::Client::new()
+        .post(url)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    crate::support::poll_until(std::time::Duration::from_secs(120), || async {
+        (server.post_requests().len() >= 3).then_some(())
+    })
+    .await
+    .expect("webhook never reached the model");
+    let deliveries = svc
+        .json(&format!("/api/tasks/{inherited}/deliveries"))
+        .await;
+    assert_eq!(
+        svc.finished(deliveries[0]["thread_id"].as_str().unwrap())
+            .await,
+        "completed"
+    );
+    assert_eq!(server.post_requests()[2].body["model"], "visual");
+
+    // Removing the scoped override from the allowlist must not reroute to plain.
+    profile["allowed_models"] = json!(["plain"]);
+    profile["model_settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("visual");
+    let (status, result) = svc.send("/api/harness/profiles", profile).await;
+    assert_eq!(status, 200, "{result}");
+    let (status, result) = svc
+        .send(&format!("/api/tasks/{inherited}/run"), json!({}))
+        .await;
+    assert_eq!(status, 400, "{result}");
+    assert_eq!(server.post_requests().len(), 3);
+    svc.stop().await;
+}
+
+#[tokio::test]
 async fn explicit_provider_default_on_creation_suppresses_saved_high_on_the_wire() {
     let dir = TempDir::new();
     let (svc, server, project, mut profile) = setup(&dir).await;
