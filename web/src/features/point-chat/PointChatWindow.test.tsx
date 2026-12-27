@@ -203,3 +203,102 @@ it.each(["Failed", "Stopped", "Queued", "Completed", "Sent", "Unconfirmed"] as c
   rerender(<Panel view={{ ...result, collapsed: true }} act={vi.fn()} />);
   expect(screen.getByRole("button")).toHaveTextContent(status);
 });
+
+it("moves focus to Done after Remove text unmounts the button without stealing external focus", () => {
+  const send = vi.fn();
+  const { rerender } = render(<>
+    <button type="button">Outside control</button>
+    <Panel view={view} act={send} />
+  </>);
+  fireEvent.click(screen.getByLabelText("Mapping"));
+  const removeText = screen.getByRole("button", { name: "Remove text" });
+  removeText.focus();
+  fireEvent.click(removeText);
+  rerender(<>
+    <button type="button">Outside control</button>
+    <Panel view={{ ...view, includeText: false }} act={send} />
+  </>);
+  expect(screen.queryByRole("button", { name: "Remove text" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+
+  // Do not steal focus when the user moved focus outside the panel before the update landed.
+  rerender(<>
+    <button type="button">Outside control</button>
+    <Panel view={{ ...view, includeText: true }} act={send} />
+  </>);
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  fireEvent.click(screen.getByRole("button", { name: "Remove text" }));
+  outside.focus();
+  rerender(<>
+    <button type="button">Outside control</button>
+    <Panel view={{ ...view, includeText: false }} act={send} />
+  </>);
+  expect(outside).toHaveFocus();
+});
+
+it("returns focus to the active editor when adding another selection drops focus or disables Add another", () => {
+  const send = vi.fn();
+  const single = { ...view, picks: [{ label: "CSV export" }] };
+  const { rerender } = render(<Panel view={single} act={send} />);
+  const addAnother = screen.getByRole("button", { name: "Add another" });
+  addAnother.focus();
+  fireEvent.click(addAnother);
+  expect(send).toHaveBeenCalledWith({ kind: "add" });
+  // Simulate native picker hiding the panel and dropping focus to document.body.
+  const panel = screen.getByRole("main");
+  panel.focus();
+  panel.blur();
+  expect(document.body).toHaveFocus();
+  rerender(<Panel view={{ ...view, picks: [...single.picks, { label: "Mapping" }] }} act={send} />);
+  expect(screen.getByLabelText("Question")).toHaveFocus();
+
+  // Also restore focus to the editor if Add another stays disabled (canAdd: false) after completing.
+  const addAgain = screen.getByRole("button", { name: "Add another" });
+  addAgain.focus();
+  fireEvent.click(addAgain);
+  rerender(<Panel view={{ ...view, canAdd: false }} act={send} />);
+  expect(screen.getByLabelText("Question")).toHaveFocus();
+});
+
+it("restores focus across send retry and connection recovery transitions when focus drops to body", async () => {
+  const send = vi.fn();
+  const result = { ...view, picks: [] };
+  const { rerender, unmount } = render(<Panel view={{ ...result, phase: "retry" }} act={send} />);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(retry).toHaveFocus();
+  fireEvent.click(retry);
+  expect(send).toHaveBeenCalledWith({ kind: "retry" });
+  const panel = screen.getByRole("main");
+  panel.focus();
+  panel.blur();
+  expect(document.body).toHaveFocus();
+  rerender(<Panel view={{ ...result, phase: "retry", error: "Still offline." }} act={send} />);
+  expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+  unmount();
+
+  vi.useFakeTimers();
+  let receive!: (event: unknown) => void;
+  const invoke = vi.fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("disconnected"))
+    .mockResolvedValueOnce(undefined);
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke,
+    unregisterCallback: vi.fn(),
+    transformCallback(handler: typeof receive) { receive = handler; return 1; },
+  });
+  render(<PointChatWindow session="capture-session-recovery" />);
+  act(() => receive({ index: 0, message: view }));
+  expect(screen.getByLabelText("Question")).toHaveFocus();
+  // Trigger a send that fails over the bridge, showing the connection alert.
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Why?" } });
+  const sendBtn = screen.getByRole("button", { name: "Send" });
+  sendBtn.focus();
+  await act(async () => { fireEvent.click(sendBtn); });
+  const connectRetry = screen.getByRole("button", { name: "Try again" });
+  expect(connectRetry).toHaveFocus();
+  // Clicking Try again unmounts the alert and should restore focus to the panel editor instead of body.
+  fireEvent.click(connectRetry);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByLabelText("Question")).toHaveFocus();
+});

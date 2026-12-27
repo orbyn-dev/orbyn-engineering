@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton } from "../../ui/native";
 import { ACCESSIBILITY_TEXT_WARNING, type SnapShotSource } from "./types";
@@ -47,11 +47,19 @@ export function SnapshotDraftChip({
 }) {
   const [open, setOpen] = useState(false);
   const [textGone, setTextGone] = useState(false);
+  const doneRef = useRef<HTMLButtonElement>(null);
   const title = `Point and Chat · ${source.app_name}`;
   const size = sizeOf(source);
   const windowTitle = source.window_title === size ? "" : source.window_title;
   const summary = ["Not sent yet", windowTitle, size, timeOf(source.captured_at)].filter(Boolean).join(" · ");
   const text = textGone ? undefined : source.accessible_text;
+  useEffect(() => {
+    if (!open || text) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) {
+      doneRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, text]);
   return (
     <>
       <div className="pb-snap snapshot-chip" data-name={name}>
@@ -74,7 +82,7 @@ export function SnapshotDraftChip({
         >{disposable ? "Discard" : null}</NativeButton>
       </div>
       {open ? (
-        <Dialog className="snapshot-details" title="Point and Chat details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
+        <Dialog className="snapshot-details" title="Point and Chat details" onClose={() => setOpen(false)} footer={<NativeButton ref={doneRef} onClick={() => setOpen(false)}>Done</NativeButton>}>
           {preview && <SelectionPreview preview={preview} />}
           <div className="snapshot-detail-head">
             <span>
