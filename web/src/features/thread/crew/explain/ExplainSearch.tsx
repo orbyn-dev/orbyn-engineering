@@ -8,6 +8,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
+import { radioKeys } from "../../../../ui/tabKeys";
 import {
   allChatsHitContext,
   allChatsHitKey,
@@ -92,12 +93,18 @@ export function ExplainSearch({ items, botName, entries }: ExplainSearchProps) {
 
   return (
     <>
-      <div className="crew-explain-scope" role="radiogroup" aria-label="Search scope">
+      <div
+        className="crew-explain-scope"
+        role="radiogroup"
+        aria-label="Search scope"
+        onKeyDown={(event) => radioKeys(event, (index) => setScope(index === 0 ? "worker" : "all"))}
+      >
         <span className="crew-explain-scope-label">Scope</span>
         <button
           type="button"
           role="radio"
           aria-checked={scope === "worker"}
+          tabIndex={scope === "worker" ? 0 : -1}
           className={"crew-explain-scope-option" + (scope === "worker" ? " active" : "")}
           onClick={() => setScope("worker")}
         >
@@ -107,6 +114,7 @@ export function ExplainSearch({ items, botName, entries }: ExplainSearchProps) {
           type="button"
           role="radio"
           aria-checked={scope === "all"}
+          tabIndex={scope === "all" ? 0 : -1}
           className={"crew-explain-scope-option" + (scope === "all" ? " active" : "")}
           onClick={() => setScope("all")}
         >
