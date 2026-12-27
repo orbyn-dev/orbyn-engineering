@@ -283,6 +283,49 @@ describe("Crew setup selection save", () => {
     expect(window.location.hash).toContain("/crew/setup");
   });
 
+  it.each(["before", "after"])("protects rollback when a profile read finishes %s restoration", async (order) => {
+    const base = await channel.getProjectCrewProfile("p-app");
+    const previous = await channel.putProjectCrewProfile("p-app", { ...base, state: "ready", chief_wake_ceiling: 31 });
+    const store = useCrewProfiles.getState();
+    const initial = await store.hydrateProject("p-app");
+    const saved = await saveTeamSetup({ ...initial, useGlobalDefaults: false, chiefWakeCeiling: 32 });
+    const snapshot = await channel.getProjectCrewProfile("p-app");
+    expect(snapshot.chief_wake_ceiling).toBe(32);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const get = vi.spyOn(channel, "getProjectCrewProfile").mockImplementationOnce(async () => {
+      await held;
+      return snapshot;
+    });
+    const read = store.hydrateProject("p-app");
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    if (order === "before") {
+      release();
+      await read;
+    }
+    const result = await rollbackSetupSelections("p-app", [], {}, previous, saved!);
+    release();
+    await read;
+    expect(result.profileState).toContain("was restored");
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(31);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(31);
+  });
+
+  it("keeps a changed profile read instead of rolling it back as the previous setup", async () => {
+    const store = useCrewProfiles.getState();
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const initial = await store.hydrateProject("p-app");
+    const saved = await saveTeamSetup({ ...initial, status: "ready", useGlobalDefaults: false, chiefWakeCeiling: 32 });
+    const latest = await channel.getProjectCrewProfile("p-app");
+    await channel.putProjectCrewProfile("p-app", { ...latest, chief_wake_ceiling: 44 });
+    const fresh = await store.hydrateProject("p-app");
+    expect(fresh.chiefWakeCeiling).toBe(44);
+    const result = await rollbackSetupSelections("p-app", [], {}, previous, saved!);
+    expect(result.profileState).not.toContain("was restored");
+    expect(useCrewProfiles.getState().projects["p-app"]).toBe(fresh);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+  });
+
   it.each(["ready", "unconfigured"] as const)("skips a delayed %s rollback after a newer setup was saved", async (state) => {
     const previous = await channel.getProjectCrewProfile("p-app");
     const saved = await useCrewProfiles.getState().hydrateProject("p-app");

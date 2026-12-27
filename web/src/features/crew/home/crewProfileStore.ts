@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels } from "../../../api/types";
+import { sameJson } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { syncBotSunglasses } from "../bot-faces/BotFace";
 import { toCanonicalBotRole, type CustomBotRole } from "./botRole";
 import {
+  type WireProjectCrewProfile,
   deleteProjectCrewProfile,
   getCrewSettings,
   getProjectCrewProfile,
@@ -185,6 +187,8 @@ let globalSeq = 0;
 let globalWriteChain: Promise<void> = Promise.resolve();
 const projectSeq = new Map<string, number>();
 const projectWriteChains = new Map<string, Promise<void>>();
+// A read of the same confirmed setup must not transfer ownership away from its pending selection.
+const setupResponses = new WeakMap<ProjectCrewProfile, WireProjectCrewProfile>();
 
 const nextProjectSeq = (projectId: string): number => {
   const seq = (projectSeq.get(projectId) ?? 0) + 1;
@@ -234,7 +238,7 @@ function syncGlobal(
 function syncProject(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
-  reconcile: (next: ProjectCrewProfile) => void,
+  reconcile: (next: ProjectCrewProfile, wire: WireProjectCrewProfile) => void,
   allowRetry = true,
 ): Promise<void> {
   const seq = nextProjectSeq(profile.projectId);
@@ -245,7 +249,7 @@ function syncProject(
     try {
       const wire = await putProjectCrewProfile(profile.projectId, payload);
       if (isLatestProjectSeq(profile.projectId, seq)) {
-        reconcile(fromWireProjectProfile(wire, global, profile, true));
+        reconcile(fromWireProjectProfile(wire, global, profile, true), wire);
         reportWrite(profile.projectId, { state: "saved" });
       }
     } catch {
@@ -259,7 +263,8 @@ function syncProject(
 /** Setup keeps a private draft until the service accepts it. Retry from the edited form. */
 export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<ProjectCrewProfile | undefined> {
   let saved: ProjectCrewProfile | undefined;
-  await syncProject(profile, useCrewProfiles.getState().global, (next) => {
+  await syncProject(profile, useCrewProfiles.getState().global, (next, wire) => {
+    setupResponses.set(next, wire);
     useCrewProfiles.setState((state) => ({
       projects: { ...state.projects, [profile.projectId]: next },
     }));
@@ -347,14 +352,15 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         await (projectWriteChains.get(projectId) ?? Promise.resolve());
         if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return fallback();
         const seq = nextProjectSeq(projectId);
+        const existing = get().projects[projectId];
         try {
           const wire = await getProjectCrewProfile(projectId, signal, read === "require-fresh");
-          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) return fallback();
+          if (signal?.aborted || !isLatestProjectSeq(projectId, seq) || projectWriteChains.has(projectId)
+            || get().projects[projectId] !== existing) return fallback();
           reportWrite(projectId, null);
-          const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);
-          set((state) => ({
-            projects: { ...state.projects, [projectId]: next },
-          }));
+          if (existing && sameJson(setupResponses.get(existing), wire)) return existing;
+          const next = fromWireProjectProfile(wire, get().global, existing, false);
+          set((state) => ({ projects: { ...state.projects, [projectId]: next } }));
           return next;
         } catch (error) {
           if (read === "require-fresh") throw error;
