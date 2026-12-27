@@ -96,9 +96,9 @@ test("the list shows the tracker's issues with counts, state tabs and the filter
   await page.goto(`${service.page}#/issues`);
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
   // The counts are the tracker's own totals (two gh api search reads); the tabs are Open, Closed and All.
-  const tabs = page.getByRole("group", { name: "State" }).first();
-  await expect(tabs.getByRole("button", { name: "Open · 2" })).toBeVisible();
-  await expect(tabs.getByRole("button", { name: "Closed · 1" })).toBeVisible();
+  const tabs = page.getByRole("group", { name: "State", exact: true });
+  await expect(tabs.getByRole("button", { name: "Open 2", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("button", { name: "Closed 1", exact: true })).toBeVisible();
   await expect(tabs.getByRole("button", { name: "All", exact: true })).toBeVisible();
   // The default list is the open issues, newest update first, with the tracker's own fields. GitHub issues no cursor, so no
   // Load more row is drawn; paging beyond the first page is not exercised.
@@ -162,7 +162,7 @@ test("the list shows the tracker's issues with counts, state tabs and the filter
   await expect(rows(page)).toHaveCount(2);
 
   // Closed issues: the tracker date, the Closed word and the closed count.
-  await tabs.getByRole("button", { name: "Closed · 1" }).click();
+  await tabs.getByRole("button", { name: "Closed 1", exact: true }).click();
   await expect(rows(page)).toHaveCount(1);
   const old = rows(page).first();
   await expect(old).toContainText("Old cache bug");
