@@ -487,23 +487,25 @@ export function ModelPopover({
                     onClick={() => pick(entry)}
                   >
                     {isHarness ? (
-                      <HarnessModelOptionContent model={entry.row.model} reasoningEffortLabel={reasoningEffortLabel} />
+                      <HarnessModelOptionContent model={entry.row.model} reasoningEffortLabel={reasoningEffortLabel} selected={on} />
                     ) : (
-                      <span className="model-row-text">
-                        <span className="model-option-top">
-                          <b>{entry.row.model.label}</b>
-                          {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
-                          {viaOllama ? (
-                            <span className="model-via-pill">
-                              <ProviderLogo provider="ollama" size={12} decorative />
-                              <span>via Ollama</span>
-                            </span>
-                          ) : null}
+                      <>
+                        <span className="model-row-text">
+                          <span className="model-option-top">
+                            <b>{entry.row.model.label}</b>
+                            {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
+                            {viaOllama ? (
+                              <span className="model-via-pill">
+                                <ProviderLogo provider="ollama" size={12} decorative />
+                                <span>via Ollama</span>
+                              </span>
+                            ) : null}
+                          </span>
+                          {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
                         </span>
-                        {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
-                      </span>
+                        {on ? <Check size={14} className="model-check" aria-hidden /> : null}
+                      </>
                     )}
-                    {on ? <Check size={14} className="model-check" aria-hidden /> : null}
                   </div>
                 );
               })}
