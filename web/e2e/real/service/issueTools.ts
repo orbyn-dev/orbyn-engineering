@@ -1,5 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { settled, type Service } from "../service";
+
+export const scopedAccount = "octo";
+export const accountLookup = ["auth", "token", "--hostname", "github.com", "--user", scopedAccount];
+
+// Scoped writes and tracker discovery require a supported remote. The stand-in
+// gh serves this origin locally, without contacting GitHub.
+export function useGitHubOrigin(service: Service): void {
+  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/o/r.git"], { cwd: service.repo });
+}
 
 interface ThreadMessage {
   role: string;
@@ -8,6 +18,16 @@ interface ThreadMessage {
 
 export const mcpToolPrompt = (tool: string, args: Record<string, unknown>) =>
   `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
+
+// The service checks CLI readiness and the signed-in viewer independently of
+// repository tools. Only these exact argument lists are unrelated to tool effects.
+export function repositoryCallsSince(service: Pick<Service, "ghCalls">, offset: number): string[][] {
+  return service.ghCalls().slice(offset).filter((args) => {
+    if (args.length === 1 && args[0] === "--version") return false;
+    if (args.length !== 2) return true;
+    return !(args[0] === "auth" && args[1] === "status") && !(args[0] === "api" && args[1] === "user");
+  });
+}
 
 export const forgeWrites = (service: Service) =>
   service.ghCalls().filter((call) => call.includes("POST") || call.includes("PATCH"));
@@ -53,7 +73,7 @@ export async function runIssueTool(
   return assistantReplySince(service, threadId, before);
 }
 
-/** Runs a supervised effect tool call: verifies it is held without calling the forge, then decides it. */
+/** Check that the supervised operation waits for approval without making a repository call. */
 export async function runDecidedIssueTool(
   service: Service,
   threadId: string,
@@ -75,7 +95,7 @@ export async function runDecidedIssueTool(
       { timeout: 30_000 },
     )
     .not.toBe("");
-  expect(service.ghCalls().slice(calls)).toHaveLength(0);
+  expect(repositoryCallsSince(service, calls)).toHaveLength(0);
   await service.api("POST", `/api/approvals/${approvalId}/decide`, { allow, remember: false });
   await settled(service, threadId);
   return assistantReplySince(service, threadId, before);
