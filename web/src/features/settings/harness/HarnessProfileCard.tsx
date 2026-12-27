@@ -154,7 +154,7 @@ export function HarnessProfileCard({
               <NativeButton
                 size="sm"
                 type="button"
-                disabled={offline || isBusy || anyProbing || !usable}
+                disabled={offline || isBusy || anyProbing || isEditing || !usable}
                 icon={<Zap size={13} aria-hidden />}
                 onClick={() => void onTestConnection(profile)}
               >
@@ -164,7 +164,7 @@ export function HarnessProfileCard({
                 size="sm"
                 variant={usable && !profile.tools_permitted ? "primary" : "secondary"}
                 type="button"
-                disabled={offline || isBusy || anyProbing || !usable}
+                disabled={offline || isBusy || anyProbing || isEditing || !usable}
                 icon={<Wrench size={13} aria-hidden />}
                 onClick={() => void onVerifyTools(profile)}
               >

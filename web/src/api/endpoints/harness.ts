@@ -21,6 +21,31 @@ export interface CustomEndpointCapabilities {
   model_listing: CapabilitySupport;
 }
 
+export interface HarnessModelDetails {
+  id: string;
+  name?: string;
+  context_window?: number;
+  max_input_tokens?: number;
+  max_output_tokens?: number;
+  input_modalities?: string[];
+  output_modalities?: string[];
+  effort_levels?: string[];
+  default_effort?: string;
+  supports_tools?: boolean;
+  supports_parallel_tools?: boolean;
+  supports_streaming?: boolean;
+  supports_structured_output?: boolean;
+  supports_thinking?: boolean;
+  messages_system_prompt_update?: string;
+  messages_tool_update?: string;
+}
+
+export interface HarnessModelSettings {
+  detected?: HarnessModelDetails;
+  overrides?: HarnessModelDetails;
+  preferred_effort?: string;
+}
+
 export interface UpsertProfileSpec {
   profile_id: string;
   name: string;
@@ -32,6 +57,8 @@ export interface UpsertProfileSpec {
   /** Write-only API key stored atomically into OS Keychain under `harness:{profile_id}/API_KEY`. Never echoed back. */
   api_key?: string;
   model_id: string;
+  model_settings?: Record<string, HarnessModelSettings>;
+  clear_context_limit?: boolean;
   allowed_models?: string[];
   explicit_local_trust: boolean;
   extra_headers?: Record<string, string>;
@@ -53,6 +80,7 @@ export interface ManagedProviderProfile {
   /** Safe read-only boolean indicating whether a credential is stored in OS Keychain. Never exposes raw secrets. */
   has_credential?: boolean;
   model_id: string;
+  model_settings?: Record<string, HarnessModelSettings>;
   allowed_models: string[];
   extra_headers: Record<string, string>;
   verification: VerificationState;
@@ -124,6 +152,7 @@ export interface DiscoverHarnessModelsPayload {
 }
 
 export interface DiscoverHarnessModelsResult {
+  model_details?: HarnessModelDetails[];
   discovered_models: string[];
   models_probe_url: string | null;
   error: string | null;
