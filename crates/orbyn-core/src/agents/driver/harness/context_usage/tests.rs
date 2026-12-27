@@ -323,3 +323,38 @@ fn build_context_paginates_thread_events_and_records_omission_when_scan_cap_hit(
             .any(|o| o.reason.contains("thread event scan reached cap"))
     );
 }
+
+#[test]
+fn tool_continuations_bill_all_steps_but_only_the_last_occupies_context() {
+    use orbyn_harness::CacheInputAccounting::{ExclusiveOfInput, InclusiveOfInput};
+    let mut meter = super::TurnMeter::default();
+    let delta = UsageDelta {
+        input_tokens: Some(100),
+        output_tokens: Some(20),
+        cached_read_tokens: Some(30),
+        ..Default::default()
+    };
+    meter.record(Some((delta.clone(), InclusiveOfInput)));
+    meter.record(Some((delta, ExclusiveOfInput)));
+    let usage = meter.finish(Some(512));
+    assert_eq!(usage.total_tokens, Some(270));
+    assert_eq!(usage.raw["context_used_tokens"], 150);
+    assert_eq!(usage.context_window, Some(512));
+}
+
+#[test]
+fn missing_final_usage_clears_occupancy_without_discarding_billed_steps() {
+    let mut meter = super::TurnMeter::default();
+    meter.record(Some((
+        UsageDelta {
+            total_tokens: Some(100),
+            ..Default::default()
+        },
+        Default::default(),
+    )));
+    meter.record(None);
+    let usage = meter.finish(None);
+    assert_eq!(usage.total_tokens, Some(100));
+    assert_eq!(usage.context_window, None);
+    assert!(usage.raw["context_used_tokens"].is_null());
+}

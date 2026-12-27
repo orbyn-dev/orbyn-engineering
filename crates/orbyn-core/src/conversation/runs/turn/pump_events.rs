@@ -288,9 +288,7 @@ impl PumpState {
         mut usage: ThreadUsage,
     ) -> Option<EngineOutcome> {
         let prev_window = self.last_context_window;
-        if let Some(w) = usage.context_window {
-            self.last_context_window = Some(w);
-        }
+        self.last_context_window = next_window(&usage, prev_window);
         let window_changed = usage.context_window.is_some() && usage.context_window != prev_window;
         if usage.raw.get("compacted").and_then(Value::as_bool) == Some(true) {
             if usage.context_window.is_none() && self.last_context_window.is_some() {
@@ -536,4 +534,24 @@ impl PumpState {
             outcome
         }
     }
+}
+
+fn next_window(usage: &ThreadUsage, previous: Option<u64>) -> Option<u64> {
+    if usage.raw["schema"] == "orbyn-harness-usage-v1" {
+        usage.context_window
+    } else {
+        usage.context_window.or(previous)
+    }
+}
+
+#[test]
+fn unknown_harness_window_forgets_previous_model() {
+    let mut usage = ThreadUsage {
+        total_tokens: Some(17),
+        context_window: None,
+        raw: json!({"schema":"orbyn-harness-usage-v1"}),
+    };
+    assert_eq!(next_window(&usage, Some(8192)), None);
+    usage.raw = json!({});
+    assert_eq!(next_window(&usage, Some(8192)), Some(8192));
 }

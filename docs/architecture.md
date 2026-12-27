@@ -38,6 +38,11 @@ On leaves effort to the provider, and Low, High and Max set the Chat
 `reasoning_effort` or Messages `output_config.effort` field. A Chat tool
 continuation reuses reasoning only for the same route, model and run.
 
+Harness usage totals sum all provider requests in a turn for accounting.
+Context meters use only the final request's reported occupancy in
+`raw.context_used_tokens`. Missing occupancy or model capacity hides the
+percentage, including after a model change or a continuation without usage.
+
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
 A nonempty map replaces only named entries. Send an empty entry for one ID

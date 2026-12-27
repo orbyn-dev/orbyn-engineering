@@ -27,6 +27,7 @@ use crate::agents::driver::RunSpec;
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
 };
+use crate::agents::driver::harness::context_usage::TurnMeter;
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
 use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
@@ -91,7 +92,7 @@ enum TransportKind {
 /// Protocol-specific `ModelTransport` wrapper accumulating observed usage across steps.
 pub(crate) struct RoutedTransport {
     inner: TransportKind,
-    usage: Mutex<Option<NormalizedUsage>>,
+    usage: Mutex<TurnMeter>,
 }
 
 impl RoutedTransport {
@@ -213,7 +214,7 @@ impl RoutedTransport {
         };
         Ok(Self {
             inner,
-            usage: Mutex::new(None),
+            usage: Mutex::default(),
         })
     }
 
@@ -239,18 +240,21 @@ impl RoutedTransport {
                 )
             }),
         };
-        if let Some((delta, accounting)) = step
-            && !delta.is_empty()
-            && let Ok(mut guard) = self.usage.lock()
-        {
-            guard
-                .get_or_insert_with(NormalizedUsage::default)
-                .merge_turn_usage_with_accounting(&delta, accounting);
+        if let Ok(mut guard) = self.usage.lock() {
+            guard.record(step);
         }
     }
-
+    fn take_meter(&self) -> TurnMeter {
+        self.usage
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default()
+    }
     pub(crate) fn take_usage(&self) -> Option<NormalizedUsage> {
-        self.usage.lock().ok().and_then(|mut g| g.take())
+        self.take_meter().totals
+    }
+    pub(super) fn take_thread_usage(&self, window: Option<u64>) -> orbyn_contracts::ThreadUsage {
+        self.take_meter().finish(window)
     }
 }
 
