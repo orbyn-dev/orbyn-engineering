@@ -250,7 +250,13 @@ pub fn configure_window(
 }
 
 /// Brings the `live-pill` window to the front without activating the application or stealing focus.
-pub fn show_no_activate(window: &WebviewWindow) {
+/// If `anti_self_click_installed` is false, retries installing the local `NSEvent` monitor once
+/// `orderFrontRegardless()` has assigned a positive `windowNumber`.
+pub fn show_no_activate(
+    window: &WebviewWindow,
+    monitor: &MacLivePillMonitor,
+    anti_self_click_installed: bool,
+) -> bool {
     if let Ok(raw) = window.ns_window()
         && !raw.is_null()
     {
@@ -258,9 +264,24 @@ pub fn show_no_activate(window: &WebviewWindow) {
         let ns_window: &NSWindow = unsafe { &*(raw as *const NSWindow) };
         ns_window.setLevel(LIVE_PILL);
         ns_window.orderFrontRegardless();
-        return;
+        if anti_self_click_installed {
+            return true;
+        }
+        let window_number = ns_window.windowNumber();
+        let installed = if window_number > 0 {
+            monitor.ensure_installed(window_number)
+        } else {
+            false
+        };
+        if !installed {
+            eprintln!(
+                "live_pill: macOS anti-self-click NSEvent monitor inactive after show (window_number={window_number})"
+            );
+        }
+        return installed;
     }
     let _ = window.show();
+    anti_self_click_installed
 }
 
 #[cfg(test)]

@@ -343,12 +343,15 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const split = threeCol && (!table || open);
   const first = split && scopeReady && !signedOut ? preview : undefined;
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
+  const offlineAgo = connection === "offline" && (repoPulls.active ? repoPulls.anyReady : Boolean(list.data)) && loadedAt ? agoWords(loadedAt, now) : null;
+  const retryOffline = () => { checkConnectionNow(); refreshByPerson(); };
   if (selected || !table) return (
     <ReviewWorkspace
         wide={threeCol} selected={selected} run={openOnRun}
         onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
         signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
         unfiltered={!needle.trim() && !criteria.length && filters.states.includes("open")}
+        offlineAgo={offlineAgo} onOfflineRetry={retryOffline}
         rows={scopeReady && !signedOut ? rows : []} needle={needle} onNeedle={setNeedle}
         onTable={() => { setTable(true); if (open) setSelected(null); }}
         onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
@@ -396,15 +399,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         />
       ) : (
         <>
-          {connection === "offline" && list.data && loadedAt ? (
-            <OfflineBanner
-              ago={agoWords(loadedAt, now)}
-              onRetry={() => {
-                checkConnectionNow();
-                refresh();
-              }}
-            />
-          ) : null}
+          {offlineAgo ? <OfflineBanner ago={offlineAgo} onRetry={retryOffline} /> : null}
           <PullsToolbar
             openCount={count((pull) => pull.state === "open")}
             draftCount={count((pull) => pull.state === "open" && pull.draft)}

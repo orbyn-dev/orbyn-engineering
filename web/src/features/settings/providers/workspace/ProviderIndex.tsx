@@ -50,7 +50,7 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
   if (isSignedOut(engine)) {
     return ["—"];
   }
-  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
+  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : isCustomAdapter(engine) ? "No sign-in action" : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
   return [authText(engine, record)];
 }
@@ -330,7 +330,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
         <UtilityModelRow />
       </section>
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
-      <div className="pw-index-head">
+      <div id="providers-index-head" tabIndex={-1} className="pw-index-head">
         <div>
           <h2 className="pw-card-title">Providers</h2>
           <p className="pw-subtitle">Connect accounts, API keys, or local executables inline.</p>

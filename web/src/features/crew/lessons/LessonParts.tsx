@@ -8,12 +8,12 @@ import type { LessonEvidence } from "./types";
 import "./lessons.css";
 
 /** The way back above the title, as every Crew settings page draws it. */
-export function BackToLessons({ repo }: { repo: string }) {
+export function BackToLessons({ repo }: { repo?: string }) {
   return (
     <div style={{ display: "flex" }}>
       <a
         className="cx-t10r"
-        href={routeHref({ name: "settings", section: "crew", crewPage: "lessons", repo })}
+        href={routeHref({ name: "settings", section: "crew", crewPage: "lessons", ...(repo ? { repo } : {}) })}
         style={{ marginLeft: "0", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "2px", color: "inherit" }}
       >
         <Ic n="left" sm />
@@ -116,9 +116,9 @@ export function FormFoot({
 }
 
 /** A write that failed: the service's own words, or the one sentence a service that is not there earns. */
-export function WriteFailure({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
+export function WriteFailure({ title, detail, onRetry, bannerRef }: { title: string; detail: string; onRetry?: () => void; bannerRef?: RefObject<HTMLDivElement | null> }) {
   return (
-    <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+    <div ref={bannerRef} tabIndex={bannerRef ? -1 : undefined} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
       <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
       <span className="cx-why">
         <b>{title}</b>
@@ -143,10 +143,10 @@ export function saveFailureDetail(failure: ApiFailure): string {
 }
 
 /** The scan's refusal, in the contract's exact sentence: "Not saved:" then the rest of it. */
-export function SecretRefused() {
+export function SecretRefused({ bannerRef }: { bannerRef?: RefObject<HTMLDivElement | null> } = {}) {
   const [lead, ...rest] = SECRET_REFUSED.split(": ");
   return (
-    <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+    <div ref={bannerRef} tabIndex={bannerRef ? -1 : undefined} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
       <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
       <span>
         <b>{lead}:</b> {rest.join(": ")}

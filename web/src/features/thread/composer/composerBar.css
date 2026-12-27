@@ -3,6 +3,13 @@
 .composer-box {
   container-type: inline-size;
 }
+.composer-decline-notice {
+  margin: 0;
+  padding: 8px 14px 0;
+  color: var(--color-warnText);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+}
 .composer-pill {
   display: flex;
   flex-direction: column;

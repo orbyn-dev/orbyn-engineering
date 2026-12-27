@@ -544,13 +544,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           </Fragment>
         );
       })
-    : shown.slice(winStart, winEnd).map((row) => (
-        <Fragment key={row.at}>
-          {unifiedCell(row)}
-          {after(row)}
-        </Fragment>
-      ));
-
+    : shown.slice(winStart, winEnd).map((row) => <Fragment key={row.at}>{unifiedCell(row)}{after(row)}</Fragment>);
+  const hasGutterJump = Boolean(onGutterLineActivate) && shown.some((row) => row.line.kind !== "hunk" && row.line.kind !== "meta" && (row.oldNo !== null || row.newNo !== null));
   return (
     <>
       <div
@@ -586,7 +581,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         </ConfirmDialog>
       ) : null}
       <span id={hintId} className="sr-only">
-        {reviewComments ? "Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range." : onGutterLineActivate ? "Arrow keys move between lines, Enter or Space on a line number jumps to that line." : "Arrow keys move between lines."}
+        {reviewComments ? "Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range." : hasGutterJump ? "Arrow keys move between lines, Enter or Space on a line number jumps to that line." : "Arrow keys move between lines."}
       </span>
       {rows.length > shown.length ? (
         <div className="x2banner">

@@ -8,6 +8,16 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+.kb-conflicts {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 2px;
+  background: var(--color-background);
+}
 
 /* Keybindings rows. The Action and When tracks keep a minimum width (see COLUMNS in
    Keybindings.tsx): a table narrower than those minimums scrolls sideways here rather than

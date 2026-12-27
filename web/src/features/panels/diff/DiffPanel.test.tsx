@@ -455,8 +455,8 @@ it("changes-split: below 640 px Split is off, with its reason", async () => {
   await open();
   await user.click(screen.getByRole("button", { name: "View options" }));
   const split = await screen.findByRole("menuitemradio", { name: "Split" });
-  expect(split).toBeDisabled();
-  expect(split).toHaveAttribute("title", "Needs about 640 px");
+  expect(split).toBeDisabled(); expect(split).toHaveAttribute("title", "Needs about 640 px");
+  expect(split).toHaveAttribute("aria-description", "Needs about 640 px"); expect(within(split).getByText("Needs about 640 px")).toBeVisible();
 });
 
 it("changes-wide: from 640 px the pair joins the first row and the file list moves beside the diff", async () => {

@@ -136,7 +136,7 @@ function CoverageMap({
         </p>
         {coverage.not_measured_merges > 0 ? <p>{`${merges(coverage.not_measured_merges)} ${coverage.not_measured_merges === 1 ? "is" : "are"} ${NOT_MEASURED}.`}</p> : null}
         {since != null ? (
-          <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
+          <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "activity", filter: "reviewer", repo: project })}>Open Reviewer activity</a>
         ) : null}
       </div>
     );

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createReposMock } from "../../../../mock/repos";
@@ -83,8 +83,46 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   await user.click(submit);
   await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
   expect(action.mock.calls[1]![1]).toEqual({ push: true, repo_id: "planner" });
+  expect(await screen.findByRole("button", { name: "Close" })).toBeVisible();
   // The dialog says which repository it acts on, and the pull request base list is that repository's.
   expect(branches.mock.calls.filter((call) => call[2] === "planner").length).toBeGreaterThan(0);
+});
+
+it.each(["repository", "checkout"])("does not retarget an open commit after a %s change", async (change) => {
+  const user = userEvent.setup();
+  setReposApi(createReposMock({ threads: { t: repos } }));
+  const { action } = spies();
+  const view = render(<GitActions thread={thread} />);
+  await pickRepo(user, "app", "orbyn-planner");
+  await user.click(await screen.findByRole("button", { name: "Git: fix/plan" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
+  await user.type(await screen.findByLabelText("Commit message"), "Planner only");
+
+  view.rerender(<GitActions thread={{ ...thread, title: "Renamed" }} />);
+  expect(screen.getByLabelText("Commit message")).toHaveValue("Planner only");
+  if (change === "repository") act(() => chooseRepo("t", null));
+  else view.rerender(<GitActions thread={{ ...thread, cwd: "/another-checkout" }} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  if (change === "repository") act(() => chooseRepo("t", "planner"));
+  else view.rerender(<GitActions thread={thread} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(action).not.toHaveBeenCalled();
+});
+
+it("keeps a commit through a branch reload but retires it when the checkout switches branches", async () => {
+  const user = userEvent.setup();
+  setReposApi(createReposMock());
+  const { action } = spies();
+  const view = render(<GitActions thread={thread} branch="main" />);
+  await user.click(screen.getByRole("button", { name: "Git: main" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
+  await user.type(await screen.findByLabelText("Commit message"), "For main");
+  view.rerender(<GitActions thread={thread} branch={null} />);
+  view.rerender(<GitActions thread={thread} branch="main" />);
+  expect(screen.getByLabelText("Commit message")).toHaveValue("For main");
+  view.rerender(<GitActions thread={thread} branch="other" />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(action).not.toHaveBeenCalled();
 });
 
 it("says in the menu that publishing is the primary repository's when another one is chosen", async () => {

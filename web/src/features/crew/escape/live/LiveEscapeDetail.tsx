@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { EscapeCheckRow } from "../../../../generated/EscapeCheckRow";
 import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeEventRow } from "../../../../generated/EscapeEventRow";
@@ -157,9 +157,15 @@ function TheCheck({ row, check, busy, act, propose }: { row: EscapeRow; check: E
         <span>What it adds</span>
         <b>One new test file. Never a policy file or .orbyn/crew.json</b>
       </div>
-      <div className="cx-t13row" style={{ marginTop: "8px" }}>
-        <ProposeAction row={row} busy={busy} onPropose={propose} />
-      </div>
+      {row.state === "confirmed" ? (
+        <div className="cx-t13row" style={{ marginTop: "8px" }}>
+          <ProposeAction row={row} busy={busy} onPropose={propose} />
+        </div>
+      ) : (
+        <p style={{ marginTop: "8px" }}>
+          Confirm this escape first to propose a check. Confirming is a separate step and never happens automatically.
+        </p>
+      )}
     </div>
   );
 }
@@ -269,7 +275,7 @@ function GapDialog({ row, busy, onClose, onSet }: { row: EscapeRow; busy: boolea
  */
 export function LiveEscapeDetail({ id }: { id: string }) {
   if (!id) return <Frame sheet live><Empty title="No escape is named" /></Frame>;
-  return <NamedEscape id={id} />;
+  return <NamedEscape key={id} id={id} />;
 }
 
 function NamedEscape({ id }: { id: string }) {
@@ -279,10 +285,37 @@ function NamedEscape({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const row = read.status === "ready" ? read.data.escape : null;
+  const rowState = row?.state ?? null;
   const sending = useRef(false);
-  const decide = (kind: "confirm" | "dismiss") => {
+  const setGapBtnRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLElement>(null);
+  const pendingFocusRef = useRef<{ id: string; kind: "confirm" | "dismiss" } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending.id !== id || read.status === "error") {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (!rowState) return;
+    const expected = pending.kind === "confirm" ? "confirmed" : "dismissed";
+    if (rowState !== expected) {
+      if (rowState !== "possible") pendingFocusRef.current = null;
+      return;
+    }
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    if (pending.kind === "confirm") setGapBtnRef.current?.focus({ preventScroll: true });
+    else titleRef.current?.focus({ preventScroll: true });
+  }, [id, read.status, rowState]);
+
+  const decide = (kind: "confirm" | "dismiss", trigger: HTMLElement) => {
     if (!row || sending.current) return;
     sending.current = true;
+    const hadFocus = document.activeElement === trigger;
+    pendingFocusRef.current = hadFocus ? { id, kind } : null;
     setBusy(true);
     setRefused(null);
     const body = { project: row.project, seen: { state: row.state, gap: row.gap } };
@@ -294,6 +327,7 @@ function NamedEscape({ id }: { id: string }) {
       })
       .catch((error: unknown) => {
         sending.current = false;
+        pendingFocusRef.current = null;
         setBusy(false);
         setRefused(refusalOf(error));
         void read.reload();
@@ -404,11 +438,11 @@ function NamedEscape({ id }: { id: string }) {
             Escape log
           </button>
           <Ic n="right" sm />
-          <b>{nameOf(escape)}</b>
+          <b>Incident</b>
         </div>
         <div className="cx-t14pg cx-esc-detail">
           <div className="cx-t10hd">
-            <b>{nameOf(escape)}</b>
+            <b ref={titleRef} tabIndex={-1}>{nameOf(escape)}</b>
             <StateChip row={escape} />
             <span className="cx-apchip">{sourceLabel(escape.source)}</span>
             {escape.state !== "dismissed" ? <span className="cx-apchip">{escape.gap ? gapText(escape.gap, escape.gap_by) : "Gap not set"}</span> : null}
@@ -416,12 +450,12 @@ function NamedEscape({ id }: { id: string }) {
             <span className="cx-t10sp">
               {escape.state === "possible" ? (
                 <>
-                  <button type="button" className="cx-btn" disabled={busy} onClick={() => decide("confirm")}>Confirm</button>
-                  <button type="button" className="cx-ghost" disabled={busy} onClick={() => decide("dismiss")}>Dismiss</button>
-                  <button type="button" className="cx-ghost" disabled={busy} onClick={() => setGapOpen(true)}>Set the gap…</button>
+                  <button type="button" className="cx-btn" disabled={busy} onClick={(event) => decide("confirm", event.currentTarget)}>Confirm</button>
+                  <button type="button" className="cx-ghost" disabled={busy} onClick={(event) => decide("dismiss", event.currentTarget)}>Dismiss</button>
                 </>
-              ) : escape.state === "confirmed" ? (
-                <button type="button" className="cx-ghost" disabled={busy} onClick={() => setGapOpen(true)}>Set the gap…</button>
+              ) : null}
+              {escape.state !== "dismissed" ? (
+                <button ref={setGapBtnRef} type="button" className="cx-ghost" disabled={busy} onClick={() => setGapOpen(true)}>Set the gap…</button>
               ) : null}
             </span>
           </div>
@@ -464,7 +498,10 @@ function NamedEscape({ id }: { id: string }) {
               {escape.state !== "dismissed" ? (
                 <div className="cx-fbx">
                   <h6>Where the count is used</h6>
-                  <p>Nowhere yet: confirmed escapes feed neither the circuit breaker nor the Router. Autopilot by area counts merges and reverts, not escapes.</p>
+                  <p>
+                    A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery. Possible
+                    escapes do not change Autopilot until confirmed. The Router doesn’t use escape counts.
+                  </p>
                   <div className="cx-t13row" style={{ marginTop: "8px" }}>
                     <button type="button" className="cx-ghost" onClick={() => {
                       window.location.hash = `#/settings/crew/areas?repo=${encodeURIComponent(escape.project)}`;

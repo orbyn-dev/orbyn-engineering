@@ -436,7 +436,12 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         <div className="dev-rail" role="toolbar" aria-label="Device controls">
           {tool("Screenshot", <Camera size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of"))}
         </div>
-      ) : viewingShot || stopped ? null : device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : offered ? (
+      ) : viewingShot || stopped ? null : device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : (
+        <div className="dev-fail" role="alert">
+          <span>Could not read what this device can do.</span>
+          <NativeButton size="sm" variant="ghost" disabled={busy || detail.refreshing} onClick={() => void detail.reload()}>Try again</NativeButton>
+        </div>
+      ) : offered ? (
         <div className="dev-rail" data-agent={agentDriving ? "driving" : undefined} role="toolbar" aria-label="Device controls">
           {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} strokeWidth={1.5} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} strokeWidth={1.5} aria-hidden />, () => press("recents"))}</> : null}
           {controls.rotate ? tool("Rotate", <RotateCw size={16} strokeWidth={1.5} aria-hidden />, rotate) : null}

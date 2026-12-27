@@ -111,6 +111,17 @@ describe("the escape log on the real routes", () => {
     await screen.findByText("Escapes");
     expect(posts(calls)).toHaveLength(0);
   });
+
+  it("UX-478: aligns What it feeds with Autopilot by area and Router rules", async () => {
+    render(<LiveEscapes view="log" />);
+    expect(await screen.findByText("What counts as an escape")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery\. Possible and dismissed escapes do not change Autopilot\. The Router doesn’t use escape counts/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/feed neither the circuit breaker/)).toBeNull();
+  });
 });
 
 /** Six escapes, as the design's sample page holds: enough for the panel's four-card limit to show. */
@@ -214,6 +225,23 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     await screen.findByText("Counted against");
     expect(calls.filter(({ url }) => url.startsWith("/api/crew/escapes?"))).toHaveLength(2);
     expect(posts(calls)).toHaveLength(0);
+  });
+
+  it("links the empty escape log to Reviewer activity with project context instead of an unavailable Review queue (UX-238)", async () => {
+    answers.log = {
+      status: 200,
+      body: log({
+        total: 0,
+        confirmed: 0,
+        possible: 0,
+        dismissed: 0,
+        rows: [],
+      }),
+    };
+    render(<LiveEscapes view="log" />);
+    expect(await screen.findByText(/No escapes in the last/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull();
   });
 });
 

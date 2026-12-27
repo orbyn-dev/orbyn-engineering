@@ -44,7 +44,7 @@ function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery;
             {query.tracker === row.tracker ? <Check size={14} aria-hidden /> : null}
           </button>
           {row.connected ? null : (
-            <Button small onClick={() => { navigate({ name: "settings", section: "source-control", tab: "forges" }); dismiss?.(); }}>Connect</Button>
+            <Button small aria-label={`Connect ${TRACKER_NAMES[row.tracker]}`} onClick={() => { navigate({ name: "settings", section: "source-control", tab: "forges" }); dismiss?.(); }}>Connect</Button>
           )}
         </div>
       ))}

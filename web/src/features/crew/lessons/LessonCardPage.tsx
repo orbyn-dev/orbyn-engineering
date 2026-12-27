@@ -49,18 +49,32 @@ export function LessonProjectGate({
 
 /**
  * One lesson's card on the real route, opened from a row of the list (Settings › Crew › Lessons). Nothing is drawn, and no
- * lesson route is read, while the service's Crew Preview is off, the route names no lesson, an id is not one the service
- * accepts, or the route names a repository the project list does not show: the contract answers 404 for an unknown
- * repository, so a stale link draws nothing rather than silently opening another repository's lessons. The page reads the
- * project list itself, because a Preview hash can open before the app shell loads the workspace; the card's own read then
- * answers 404 not_found from a service without the lessons routes, and the card draws nothing at all.
+ * lesson route is read, while the service's Crew Preview is off or the route names a repository the project list does not
+ * show: the contract answers 404 for an unknown repository, so a stale link draws nothing rather than silently opening
+ * another repository's lessons. When the route names no lesson or an id the service rejects, no lesson route is read and
+ * `<Empty title="Lesson unavailable">` is rendered with a return link to Lessons. The page reads the project list itself,
+ * because a Preview hash can open before the app shell loads the workspace; the card's own read then answers 404 not_found
+ * from a service without the lessons routes, and the card draws nothing at all.
  */
 export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
+  const on = useCrewFlag();
+  if (!on) return null;
+  if (!id || !validLessonId(id)) {
+    return (
+      <Frame sheet live>
+        <div className="cx-cwsheet">
+          <BackToLessons repo={repo} />
+          <Empty title="Lesson unavailable">
+            <p>This link is missing a valid lesson ID. Return to Crew lessons to open a lesson.</p>
+          </Empty>
+        </div>
+      </Frame>
+    );
+  }
   return (
     <LessonProjectGate
       repo={repo}
-      ready={Boolean(id && validLessonId(id))}
-      render={(project) => <LessonCard key={`${project.id}:${id}`} id={id!} repo={project.id} name={project.name} />}
+      render={(project) => <LessonCard key={`${project.id}:${id}`} id={id} repo={project.id} name={project.name} />}
     />
   );
 }

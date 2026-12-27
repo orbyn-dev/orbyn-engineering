@@ -166,17 +166,17 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "1001", "1.5", "abc"]) {
       setValue(runs, bad);
-      expect(within(dialog).getByText("Use 1 to 1000 runs a day")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1000 runs a day")).toBeVisible();
       expect(create).toBeDisabled();
       expect(runs).toHaveAttribute("aria-invalid", "true");
       expect(runs).toHaveAttribute("aria-describedby", "bg-daily-runs-error");
-      expect(document.getElementById("bg-daily-runs-error")).toHaveTextContent("Use 1 to 1000 runs a day");
-      expect(runs).toHaveAccessibleDescription("Use 1 to 1000 runs a day");
+      expect(document.getElementById("bg-daily-runs-error")).toHaveTextContent("Use a whole number from 1 to 1000 runs a day");
+      expect(runs).toHaveAccessibleDescription("Use a whole number from 1 to 1000 runs a day");
       expect(within(dialog).getByText(DAILY_HINT)).toBeVisible();
     }
     for (const good of ["1", "1000"]) {
       setValue(runs, good);
-      expect(within(dialog).queryByText("Use 1 to 1000 runs a day")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1000 runs a day")).toBeNull();
       expect(create).toBeEnabled();
       expect(runs).not.toHaveAttribute("aria-invalid");
       expect(runs).toHaveAttribute("aria-describedby", "bg-daily-hint");
@@ -190,15 +190,15 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "10001", "1.5", "abc"]) {
       setValue(turns, bad);
-      expect(within(dialog).getByText("Use 1 to 10000 turns a day")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 10000 turns a day")).toBeVisible();
       expect(create).toBeDisabled();
       expect(turns).toHaveAttribute("aria-invalid", "true");
-      expect(turns).toHaveAccessibleDescription("Use 1 to 10000 turns a day");
+      expect(turns).toHaveAccessibleDescription("Use a whole number from 1 to 10000 turns a day");
       expect(within(dialog).getByText(DAILY_HINT)).toBeVisible();
     }
     for (const good of ["1", "10000"]) {
       setValue(turns, good);
-      expect(within(dialog).queryByText("Use 1 to 10000 turns a day")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 10000 turns a day")).toBeNull();
       expect(create).toBeEnabled();
       expect(turns).not.toHaveAttribute("aria-invalid");
       expect(turns).toHaveAccessibleDescription(DAILY_HINT);
@@ -212,26 +212,26 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "1001", "1.5", "abc"]) {
       setValue(turns, bad);
-      expect(within(dialog).getByText("Use 1 to 1000 turns")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1000 turns")).toBeVisible();
       expect(create).toBeDisabled();
-      expect(turns).toHaveAccessibleDescription("Use 1 to 1000 turns");
+      expect(turns).toHaveAccessibleDescription("Use a whole number from 1 to 1000 turns");
       expect(within(dialog).getByText(BUDGET_HINT)).toBeVisible();
     }
     for (const good of ["1", "1000"]) {
       setValue(turns, good);
-      expect(within(dialog).queryByText("Use 1 to 1000 turns")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1000 turns")).toBeNull();
       expect(turns).toHaveAccessibleDescription(BUDGET_HINT);
     }
     for (const bad of ["", "0", "1441", "1.5", "abc"]) {
       setValue(minutes, bad);
-      expect(within(dialog).getByText("Use 1 to 1440 minutes")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1440 minutes")).toBeVisible();
       expect(create).toBeDisabled();
-      expect(minutes).toHaveAccessibleDescription("Use 1 to 1440 minutes");
+      expect(minutes).toHaveAccessibleDescription("Use a whole number from 1 to 1440 minutes");
       expect(within(dialog).getByText(BUDGET_HINT)).toBeVisible();
     }
     for (const good of ["1", "1440"]) {
       setValue(minutes, good);
-      expect(within(dialog).queryByText("Use 1 to 1440 minutes")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1440 minutes")).toBeNull();
       expect(minutes).toHaveAccessibleDescription(BUDGET_HINT);
     }
     expect(create).toBeEnabled();
@@ -244,15 +244,15 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "721", "1.5", "abc"]) {
       setValue(hours, bad);
-      expect(within(dialog).getByText("Use 1 to 720 hours")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 720 hours")).toBeVisible();
       expect(within(dialog).queryByText("1 to 720.")).toBeNull();
       expect(create).toBeDisabled();
       expect(hours).toHaveAttribute("aria-invalid", "true");
-      expect(hours).toHaveAccessibleDescription("Use 1 to 720 hours");
+      expect(hours).toHaveAccessibleDescription("Use a whole number from 1 to 720 hours");
     }
     for (const good of ["1", "720"]) {
       setValue(hours, good);
-      expect(within(dialog).queryByText("Use 1 to 720 hours")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 720 hours")).toBeNull();
       expect(within(dialog).getByText("1 to 720.")).toBeVisible();
       expect(create).toBeEnabled();
       expect(hours).not.toHaveAttribute("aria-invalid");
@@ -508,11 +508,11 @@ describe("The watch kind in the create dialog (KC6)", () => {
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Fix failing CI!");
     // The name is still the template's, and the command is in range: the hours are what is left.
     fireEvent.change(hours, { target: { value: "0" } });
-    expect(within(dialog).getByText("Use 1 to 720 hours")).toBeVisible();
+    expect(within(dialog).getByText("Use a whole number from 1 to 720 hours")).toBeVisible();
     expect(hours).toHaveAttribute("aria-invalid", "true");
     expect(createButton(dialog)).toBeDisabled();
     fireEvent.change(hours, { target: { value: "1" } });
-    expect(within(dialog).queryByText("Use 1 to 720 hours")).toBeNull();
+    expect(within(dialog).queryByText("Use a whole number from 1 to 720 hours")).toBeNull();
     // An empty name is still off, as for every kind.
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "" } });
     expect(within(dialog).getByText("Use 1 to 80 characters")).toBeVisible();

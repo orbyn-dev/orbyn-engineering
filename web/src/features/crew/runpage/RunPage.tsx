@@ -198,6 +198,14 @@ export function RunPage({
   if (fetchRun && runRead.status === "loading" && savedRun === undefined) {
     return <RunPageShape slow={slow} />;
   }
+  const headChipText = proved && !proved.passed
+    ? `Run ${model.stateWord.toLowerCase()} · latest checks failed`
+    : stale
+      ? `Run ${model.stateWord.toLowerCase()} · stale`
+      : proved?.passed
+        ? `Run ${model.stateWord.toLowerCase()} · latest checks passed`
+        : model.stateWord;
+  const headChipFail = model.tone === "fail" || Boolean(proved && !proved.passed);
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
@@ -209,8 +217,8 @@ export function RunPage({
         <h2 tabIndex={-1} data-page-title>
           {model.title}
         </h2>
-        <span className={`rp-chip ${model.tone === "fail" ? "rp-fail" : ""}`}>
-          {model.stateWord}
+        <span className={`rp-chip ${headChipFail ? "rp-fail" : ""}`}>
+          {headChipText}
         </span>
         <span className="rp-muted">
           Crew {model.crew} · round {model.round} · {model.madeAt}

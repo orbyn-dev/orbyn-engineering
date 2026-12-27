@@ -289,6 +289,30 @@ it("scopes flex-column box layout and padded textarea sizing to .draft-stage so 
   expect(draftCss).toMatch(/\.draft-stage\s+\.composer\s+\.composer-box\s+textarea\s*\{[^}]*min-height:\s*64px;[^}]*padding:\s*14px\s+16px\s+8px;/s);
 });
 
+it("wraps the draft composer bar on narrow containers without shrinking Reply scope under the model picker", () => {
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  const start = draftCss.indexOf("@container (max-width: 640px)");
+  expect(start).toBeGreaterThan(-1);
+  const openBrace = draftCss.indexOf("{", start);
+  let depth = 0;
+  let end = -1;
+  for (let i = openBrace; i < draftCss.length; i++) {
+    if (draftCss[i] === "{") depth++;
+    else if (draftCss[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  expect(end).toBeGreaterThan(openBrace);
+  const narrowBlock = draftCss.slice(openBrace + 1, end);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.composer-bar\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.composer-left\s*\{[^}]*flex:\s*1\s+0\s+auto;/s);
+  expect(narrowBlock).toMatch(/\.draft-stage\s+\.draft-composer-actions\s*\{[^}]*margin-left:\s*auto;/s);
+});
+
 const voiceCodex = { id: "codex", name: "Codex", installed: true, capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] } } as unknown as EngineStatus;
 const makeVoiceThread = (id = "t-voice-1", projectId = "a"): Thread => ({
   id, project_id: projectId, title: "Voice chat", engine: "codex", model: "gpt-5", cwd: `/fixture/${projectId}`,

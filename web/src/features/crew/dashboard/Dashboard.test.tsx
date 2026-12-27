@@ -180,11 +180,12 @@ describe("a repository with few or no merges", () => {
     expect(within(list).getAllByText("Passed")).toHaveLength(5);
   });
 
-  it("shows no zeros as results when there are no merges", async () => {
+  it("shows no zeros as results when there are no merges and links Reviewer activity with project context (UX-238)", async () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=orbyn-engine");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull();
     expect(document.body.textContent).not.toContain("not in the beta");
   });
 });
@@ -221,6 +222,32 @@ describe("all projects", () => {
     const table = await screen.findByTestId("all-projects");
     expect(table).toHaveTextContent("Couldn’t readThat repository’s history is damaged.");
     expect(table).toHaveTextContent("71%27 of 38");
+    const failedCell = Array.from(table.children).find((el) => el.textContent?.includes("Couldn’t read"));
+    expect(failedCell?.getAttribute("data-label")).toBeNull();
+  });
+
+  it("UX-277: attaches metric data-labels for stacked phone layouts across full and trust-only history", async () => {
+    const full = show({ initial: { project: ALL } });
+    const fullTable = await screen.findByTestId("all-projects");
+    const fullLabels = Array.from(fullTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(fullLabels.slice(0, 4)).toEqual([
+      "Autonomy",
+      "Cycle time",
+      "Revert rate",
+      "Cost, per engine in its own unit",
+    ]);
+
+    full.unmount();
+    const trustOnly: DashboardClient = {
+      ...createCrewDashboardMock(),
+      history: async () => {
+        throw new ApiFailure("not_found", "Not found", 404);
+      },
+    };
+    show({ initial: { project: ALL } }, trustOnly);
+    const compactTable = await screen.findByTestId("all-projects");
+    const compactLabels = Array.from(compactTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(compactLabels.slice(0, 2)).toEqual(["Merges", "Revert rate"]);
   });
 });
 

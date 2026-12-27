@@ -70,7 +70,7 @@ export function DevicesAgentRequest({ deviceName }: { deviceName(id: string): st
           key={req.id}
           request={req}
           mirrored
-          busy={busyId === req.id}
+          busy={busyId !== null}
           onAnswer={(decision) => void answer(req.id, decision)}
         />
       ))}

@@ -105,7 +105,8 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(count("computer_preview_acquire")).toBe(1);
     const hint = "Grant Screen Recording to Orbyn Engineering to enable live preview.";
     act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: hint, captured_at_ms: 98 }));
-    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent(hint);
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText(hint)).toHaveLength(1);
     expect(screen.queryByText("Live preview ready")).toBeNull();
     act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 108, awake: true, masked: false, app_name: "Safari", captured_at_ms: 99 }));
     expect(screen.queryByTestId("bots-computer-unavailable")).toBeNull();
@@ -160,5 +161,101 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     act(() => { resolveOpen?.(tcc(true)); });
     await screen.findByRole("button", { name: "Dismiss guide" });
     expect(document.activeElement).toBe(external);
+  });
+
+  it("UX-138: announces an actionable alert when Grant Computer Access rejects or returns null, keeps state unchanged, and clears on retry", async () => {
+    let attempt = 0;
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd !== "open_computer_use_grant_companion") return null;
+      if (++attempt === 1) throw new Error("helper unavailable");
+      if (attempt === 2) return null;
+      return { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 };
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />);
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(/Couldn’t open the Computer Access guide/i);
+    expect(useComputerControlStore.getState().config.mode).toBe("off");
+    expect(useComputerControlStore.getState().tccStatus).toBeNull();
+    expect(screen.getByRole("button", { name: "Grant Computer Access" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+    expect(useComputerControlStore.getState().tccStatus).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Companion open" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dismiss guide" })).toBeVisible();
+  });
+
+  it("UX-146 & UX-138: distinguishes unavailable, asleep, awake, and unsupported states without unmeasured numeric claims", () => {
+    const { rerender } = render(<BotsComputerCard desktopSupported={false} accessibilityGranted={false} screenRecordingGranted={false} />);
+    const card = screen.getByTestId("bots-computer-card");
+    expect(card).toHaveAttribute("data-computer-state", "unavailable");
+    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Unavailable");
+    expect(screen.getByTestId("bots-computer-unavailable-state")).toHaveTextContent("Desktop app required");
+    expect(screen.queryByTestId("bots-computer-asleep-thumb")).toBeNull();
+    expect(card.textContent).not.toMatch(/Asleep|Screen blanked|0%\s*CPU|1\s*fps/i);
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+
+    rerender(<BotsComputerCard desktopSupported enabled={false} accessibilityGranted screenRecordingGranted />);
+    expect(card).toHaveAttribute("data-computer-state", "asleep");
+    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Asleep");
+    expect(card.textContent).not.toMatch(/0%\s*CPU|1\s*fps|\d+%/i);
+
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+      s.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+    });
+    rerender(<BotsComputerCard desktopSupported enabled accessibilityGranted screenRecordingGranted />);
+    expect(card).toHaveAttribute("data-computer-state", "awake");
+    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Awake");
+    expect(card.textContent).not.toMatch(/1\s*fps|0%\s*CPU/i);
+
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.syncConfig({ enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true });
+      s.applyTccStatus({ supported: false, open: false, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 });
+    });
+    rerender(<BotsComputerCard desktopSupported enabled={false} accessibilityGranted={false} screenRecordingGranted={false} />);
+    expect(card).toHaveAttribute("data-computer-state", "asleep");
+    expect(screen.getByTestId("bots-computer-unsupported")).toHaveTextContent(/isn’t supported on this device/i);
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+  });
+
+  it("UX-413: deduplicates preview unavailable copy across generic, specific, masked, and returning states without leaking protected apps", () => {
+    const { container } = render(<BotsComputerCard desktopSupported enabled accessibilityGranted screenRecordingGranted />);
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+      s.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+      s.applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: "Preview unavailable", captured_at_ms: 1 });
+    });
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText("Preview unavailable")).toHaveLength(1);
+    const detail = container.querySelector(".bots-computer-detail");
+    expect(detail).toHaveTextContent(/temporarily unavailable/i);
+    expect(detail?.textContent).not.toBe("Preview unavailable");
+
+    const specific = "Screen capture permission needs a quick restart of Orbyn.";
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: specific, captured_at_ms: 2 }));
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText(specific)).toHaveLength(1);
+
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: true, masked_reason: "Protected app active — preview masked", app_name: "1Password", captured_at_ms: 3 }));
+    expect(screen.getByTestId("bots-computer-masked")).toHaveTextContent("Protected app active — preview masked");
+    expect(detail).toHaveTextContent("Screen preview paused while a protected app is frontmost.");
+    expect(container.textContent).not.toContain("1Password");
+
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 120, awake: true, masked: false, app_name: "Safari", captured_at_ms: 4 }));
+    expect(screen.queryByTestId("bots-computer-unavailable")).toBeNull();
+    expect(screen.getByTestId("bots-computer-live-img")).toBeVisible();
+    expect(detail).toHaveTextContent("Active in Safari · Privacy-safe preview.");
   });
 });

@@ -276,7 +276,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <IconButton label="Run again" disabled={!canRerun} onClick={stop(runAgain)}>
             <RotateCw size={14} aria-hidden />
           </IconButton>
-          <IconButton label="Run again in a new tab" disabled={!canRerunInNewTab} onClick={stop(runAgainInNewTab)}>
+          <IconButton className="cb-new-tab" label="Run again in a new tab" disabled={!canRerunInNewTab} onClick={stop(runAgainInNewTab)}>
             <SquareArrowOutUpRight size={14} aria-hidden />
           </IconButton>
           {block.fullscreen ? null : (

@@ -35,6 +35,7 @@ export function SnapshotSetupDialog() {
   const chord = useUi((user) => user.snapshotShortcut);
   const platform = state?.platform;
   const screenRecording = state?.permissions.screen_recording ?? false;
+  const accessibility = state?.permissions.accessibility ?? false;
   const waitingForScreen = waitingFor === "screen_recording" && !screenRecording;
 
   useEffect(() => {
@@ -89,6 +90,14 @@ export function SnapshotSetupDialog() {
                 {waitingForScreen ? <NativeButton size="sm" onClick={() => void refresh()}>Check again</NativeButton> : null}
               </>
             )}
+          </Row>
+          <Row
+            title="Optional text"
+            description={accessibility
+              ? "macOS Accessibility is enabled. You can include window text in Settings."
+              : "Unavailable because macOS Accessibility is not enabled for Orbyn. You can skip this — selections still capture images, or enable Orbyn in System Settings › Privacy & Security › Accessibility."}
+          >
+            <StatusPill tone={accessibility ? "done" : "idle"} label={accessibility ? "Available" : "Optional"} />
           </Row>
         </>
       ) : (

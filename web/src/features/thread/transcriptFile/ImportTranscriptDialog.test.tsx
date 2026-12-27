@@ -139,25 +139,34 @@ it("shows the preview, the file label and the project default note", async () =>
   expect(screen.queryByText("SHOULD NOT SHOW")).toBeNull();
 });
 
-it("reports dropped messages by place and code, never their text", async () => {
+it("reports dropped messages with plain-language reasons, row numbers, and diagnostic codes, never their text", async () => {
   vi.mocked(transcriptApi.importTranscript).mockResolvedValue(
     answer({
-      dropped: 3,
+      dropped: 4,
       message_count: 211,
       problems: [
         { kind: "message", index: 7, code: "unknown_role" },
         { kind: "message", index: 31, code: "text_empty" },
         { kind: "message", index: 96, code: "not_an_object" },
+        { kind: "message", index: 119, code: "future_format_v9" },
         { kind: "title", index: null, code: "title_missing" },
       ],
     }) as never,
   );
   open();
-  expect(await screen.findByText("3 dropped")).toBeVisible();
+  expect(await screen.findByText("4 dropped")).toBeVisible();
   expect(screen.getByText("Message 8")).toBeVisible();
+  expect(screen.getByText("Unsupported sender role")).toBeVisible();
   expect(screen.getByText("unknown_role")).toBeVisible();
   expect(screen.getByText("Message 32")).toBeVisible();
+  expect(screen.getByText("Empty message text")).toBeVisible();
+  expect(screen.getByText("text_empty")).toBeVisible();
   expect(screen.getByText("Message 97")).toBeVisible();
+  expect(screen.getByText("Invalid message format")).toBeVisible();
+  expect(screen.getByText("not_an_object")).toBeVisible();
+  expect(screen.getByText("Message 120")).toBeVisible();
+  expect(screen.getByText("Skipped message")).toBeVisible();
+  expect(screen.getByText("future_format_v9")).toBeVisible();
   expect(screen.queryByText("title_missing")).toBeNull();
   expect(screen.queryByText("SHOULD NOT SHOW")).toBeNull();
   expect(screen.getByRole("button", { name: "Import as new thread" })).toBeEnabled();
@@ -327,4 +336,45 @@ it("traps focus, closes on Escape, and returns focus to the trigger", async () =
   fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(trigger).toHaveFocus();
+});
+
+it("UX-206: portals the engine menu outside .dialog-body, flips upward near the footer, and restores focus on Escape", async () => {
+  const user = userEvent.setup();
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  const originalInnerHeight = window.innerHeight;
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 420 });
+  try {
+    open();
+    const select = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+    vi.spyOn(select, "getBoundingClientRect").mockReturnValue({
+      top: 340,
+      bottom: 370,
+      left: 220,
+      right: 370,
+      width: 150,
+      height: 30,
+      x: 220,
+      y: 340,
+      toJSON: () => ({}),
+    });
+    await user.click(select);
+    const menu = screen.getByRole("listbox", { name: "Engine" });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(menu)).toBe(true);
+    expect(menu.closest(".dialog-body")).toBeNull();
+    expect(menu).toHaveAttribute("data-placement", "above");
+    expect(Number.parseFloat(menu.style.maxHeight)).toBeGreaterThanOrEqual(80);
+    expect(Number.parseFloat(menu.style.top)).toBeLessThan(340);
+
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Engine" })).toBeNull();
+    expect(select).toHaveFocus();
+
+    await user.click(select);
+    expect(screen.getByRole("listbox", { name: "Engine" })).toBeVisible();
+    await user.keyboard("{Tab}");
+    expect(screen.queryByRole("listbox", { name: "Engine" })).toBeNull();
+  } finally {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+  }
 });

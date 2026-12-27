@@ -226,7 +226,7 @@ describe("CrewHome", () => {
     expect(builderCard).toHaveTextContent("Building app · Redirect allow-list");
     const work = screen.getByRole("region", { name: "Working now" });
     expect(work).toHaveTextContent("Redirect allow-list");
-    expect(within(work).getAllByRole("button", { name: "Open session: Redirect allow-list" }).length).toBeGreaterThan(0);
+    expect(within(work).getAllByRole("button", { name: "Open session: Redirect allow-list (orbyn-engineering, Chief of Staff, Builder)" }).length).toBeGreaterThan(0);
     await user.click(openBuilder);
 
     expect(window.location.hash).toBe("#/threads/t-parent");

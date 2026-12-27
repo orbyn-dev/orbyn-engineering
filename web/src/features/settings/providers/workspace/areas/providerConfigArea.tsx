@@ -15,9 +15,9 @@ import { useConfigPreview } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
-import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
+import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, configEditingSummary, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
-  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
+  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore, writeSuccessText,
 } from "./providerConfigRestore";
 
 export interface ConfigAreaProps {
@@ -140,9 +140,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
-        text: result.prior_generation
-          ? `The profile was updated atomically. Prior generation: ${result.prior_generation}. Restoring a prior version isn't available from this service yet.`
-          : "The profile was updated atomically. Comments and unknown fields were preserved.",
+        text: writeSuccessText(result),
       });
     } catch (failure) {
       const apiFailure = describeFailure(failure);
@@ -326,7 +324,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       <SummaryStrip>
         <span>Effective source <b>{sourceSummary(view)}</b></span>
         <span>Profile path <b>{view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"}</b></span>
-        <span>Config editing <b>{view.supported ? "Supported profile · preview and validate available" : "Unsupported · provider's own configuration"}</b></span>
+        <span>Config editing <b>{configEditingSummary(view.supported, own)}</b></span>
       </SummaryStrip>
       {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
       {notice ? (
@@ -491,12 +489,12 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
             <p>
               {preview.unchanged
                 ? "No change: the profile already has these values. Nothing would be written."
-                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} would change. Nothing is written yet.`}
+                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} ${preview.changes.length + (preview.mcp_changes?.length ?? 0) === 1 ? "is" : "are"} pending. Nothing is written yet.`}
             </p>
             {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
             {preview.changes.length > 0 ? (
               <div className="pw-table-wrap">
-                <table className="pw-table" aria-label="Preview changes">
+                <table className="pw-table pw-preview-table" aria-label="Preview changes">
                   <thead>
                     <tr><th scope="col">Key</th><th scope="col">Profile before</th><th scope="col">Profile after</th><th scope="col">Effective before</th><th scope="col">Effective after</th></tr>
                   </thead>
@@ -504,10 +502,10 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
                     {preview.changes.map((change: ConfigChange) => (
                       <tr key={change.key}>
                         <th scope="row"><b>{view.managed_keys.find((entry) => entry.key === change.key)?.label ?? change.key}</b><small>{change.key}</small></th>
-                        <td>{changeText(change.before)}</td>
-                        <td><b>{changeText(change.after)}</b></td>
-                        <td>{changeText(change.effective_before)}</td>
-                        <td>{changeText(change.effective_after)}</td>
+                        <td data-label="Profile before">{changeText(change.before)}</td>
+                        <td data-label="Profile after"><b>{changeText(change.after)}</b></td>
+                        <td data-label="Effective before">{changeText(change.effective_before)}</td>
+                        <td data-label="Effective after">{changeText(change.effective_after)}</td>
                       </tr>
                     ))}
                   </tbody>

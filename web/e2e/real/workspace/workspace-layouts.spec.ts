@@ -70,7 +70,7 @@ for (const theme of ["Light", "Dark", "Dim"]) {
             await expect(mode).toBeChecked();
             if (theme === "Dim") await expect(dim).toBeChecked();
           }
-          if (label === "issues") await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(trackers.length);
+          if (label === "issues") await expect(page.getByRole("button", { name: /^Connect / })).toHaveCount(trackers.length);
           if (label === "chat") await expect(content).toBeEnabled();
           if (label === "crew") await expect(page.getByRole("button", { name: "Set up with Chief of Staff" })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "Light" ? "light" : "dark");

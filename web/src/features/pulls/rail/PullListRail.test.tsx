@@ -174,4 +174,101 @@ describe("PullListRail", () => {
     rerender(<ReviewWorkspace {...baseProps} wide={false} paused={["comment_count"]} />);
     expect(screen.getByText(/GitHub is limiting requests/)).toBeVisible();
   });
+
+  it("UX-188 & UX-435: exposes accessible check status with non-color icons and a visible Draft badge", () => {
+    const rows = [
+      makeRow(201, "Pass with count", { checks_state: "pass", checks: { total: 3, passing: 3, failing: 0, running: 0, failing_names: [] } }),
+      makeRow(202, "Fail single check", { checks_state: "fail", checks: { total: 3, passing: 2, failing: 1, running: 0, failing_names: ["lint"] } }),
+      makeRow(203, "Running checks draft", { draft: true, checks_state: "pending", checks: { total: 2, passing: 0, failing: 0, running: 2, failing_names: [] } }),
+      makeRow(204, "Plain draft without checks", { draft: true, checks_state: null }),
+      makeRow(205, "Unknown checks closed", { state: "closed", draft: true, checks_state: null }),
+    ];
+
+    render(
+      <PullListRail
+        rows={rows}
+        selected={null}
+        filters={noFilters}
+        onFilters={vi.fn()}
+        openCount={4}
+        draftCount={2}
+        loading={false}
+        projectName={() => "orbyn-engineering"}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(5);
+
+    // Passing checks: not aria-hidden, has accessible status text and SVG icon.
+    const passCheck = options[0]!.querySelector(".pulls-rail-check");
+    expect(passCheck).not.toBeNull();
+    expect(passCheck).not.toHaveAttribute("aria-hidden", "true");
+    expect(passCheck).toHaveAttribute("title", "3 checks passing");
+    expect(passCheck?.querySelector("svg")).not.toBeNull();
+    expect(options[0]).toHaveAccessibleName(/3 checks passing/);
+    expect(within(options[0]!).queryByText("Draft")).toBeNull();
+
+    // Failing single check: singular label and no Draft badge.
+    const failCheck = options[1]!.querySelector(".pulls-rail-check");
+    expect(failCheck).toHaveAttribute("data-tone", "fail");
+    expect(failCheck).toHaveAttribute("title", "1 check failing");
+    expect(options[1]).toHaveAccessibleName(/1 check failing/);
+
+    // Open draft with running checks: both visible Draft badge and running check status.
+    expect(within(options[2]!).getByText("Draft")).toBeVisible();
+    expect(options[2]).toHaveAccessibleName(/Draft/);
+    expect(options[2]).toHaveAccessibleName(/2 checks running/);
+    expect(options[2]!.querySelector(".pulls-rail-check")).toHaveAttribute("data-tone", "pending");
+
+    // Open draft without checks: Draft badge present, no check indicator.
+    expect(within(options[3]!).getByText("Draft")).toBeVisible();
+    expect(options[3]).toHaveAccessibleName(/Draft/);
+    expect(options[3]!.querySelector(".pulls-rail-check")).toBeNull();
+
+    // Closed PR does not show an open Draft badge and has no check indicator when unknown.
+    expect(within(options[4]!).queryByText("Draft")).toBeNull();
+    expect(options[4]!.querySelector(".pulls-rail-check")).toBeNull();
+  });
+
+  it("UX-187: shows OfflineBanner with freshness and Retry in single-pane phone ReviewWorkspace", () => {
+    const onOfflineRetry = vi.fn();
+    const baseProps = {
+      wide: false,
+      run: false,
+      signedOut: false,
+      forge: "GitHub",
+      checking: false,
+      unfiltered: true,
+      selected: null,
+      rows: [makeRow(142, "Cached pull request")],
+      filters: noFilters,
+      onFilters: vi.fn(),
+      openCount: 1,
+      draftCount: 0,
+      loading: false,
+      projectName: () => "orbyn-engineering",
+      onSelect: vi.fn(),
+      onOpen: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <ReviewWorkspace {...baseProps} offlineAgo="5 minutes ago" onOfflineRetry={onOfflineRetry} />,
+    );
+    const bannerText = screen.getByText(/You’re offline\. Showing what was loaded 5 minutes ago\./);
+    expect(bannerText).toBeVisible();
+    expect(screen.getByRole("option", { name: /Cached pull request/ })).toBeVisible();
+    const banner = bannerText.closest(".pulls-banner") as HTMLElement;
+    fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
+    expect(onOfflineRetry).toHaveBeenCalledOnce();
+
+    // Clears once reconnected.
+    rerender(<ReviewWorkspace {...baseProps} offlineAgo={null} onOfflineRetry={onOfflineRetry} />);
+    expect(screen.queryByText(/You’re offline/)).toBeNull();
+
+    // Hidden when signed out.
+    rerender(<ReviewWorkspace {...baseProps} signedOut offlineAgo="5 minutes ago" onOfflineRetry={onOfflineRetry} />);
+    expect(screen.queryByText(/You’re offline/)).toBeNull();
+  });
 });

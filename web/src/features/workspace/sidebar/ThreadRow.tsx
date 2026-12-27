@@ -1,6 +1,6 @@
 import { useNow } from "../../../lib/useNow";
 import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, Users, X } from "lucide-react";
-import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { compactAge } from "../../../lib/format";
@@ -130,6 +130,29 @@ function useRowStatus(thread: Thread): RowStatus {
   };
 }
 
+/** Keep the thread hover card inside the viewport on both axes, falling back below/above the row on narrow screens. */
+export function placeHoverCard(
+  anchor: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  viewport: { width: number; height: number },
+  size?: { width: number; height: number },
+): { left: number; top: number } {
+  const edge = 8, gap = 4;
+  if (viewport.width <= 0 || viewport.height <= 0) return { left: anchor.right + gap, top: anchor.top };
+  const cardWidth = Math.min(size?.width || 320, Math.max(0, viewport.width - edge * 2));
+  const cardHeight = Math.min(size?.height || 160, Math.max(0, viewport.height - edge * 2));
+  const maxLeft = Math.max(edge, viewport.width - cardWidth - edge);
+  const maxTop = Math.max(edge, viewport.height - cardHeight - edge);
+  const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+  const besideLeft = anchor.right + gap;
+  if (besideLeft >= edge && besideLeft + cardWidth <= viewport.width - edge) {
+    return { left: besideLeft, top: clamp(anchor.top, edge, maxTop) };
+  }
+  const belowTop = anchor.bottom + gap;
+  const aboveTop = anchor.top - gap - cardHeight;
+  const top = belowTop + cardHeight <= viewport.height - edge ? belowTop : aboveTop >= edge ? aboveTop : clamp(belowTop, edge, maxTop);
+  return { left: clamp(anchor.left, edge, maxLeft), top };
+}
+
 /** Details for a row, beside it, after a short delay. Pointer only. */
 function ThreadHoverCard({
   thread, projectName, project, branch, engine, engineName, subtitle, anchor,
@@ -138,8 +161,20 @@ function ThreadHoverCard({
   engine?: EngineStatus | null; engineName: string; subtitle?: string | null; anchor: DOMRect;
 }) {
   const state = threadRunState(thread);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+  const [pos, setPos] = useState(() => placeHoverCard(anchor, viewport()));
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    const next = placeHoverCard(
+      anchor,
+      viewport(),
+      el && el.offsetWidth > 0 && el.offsetHeight > 0 ? { width: el.offsetWidth, height: el.offsetHeight } : undefined,
+    );
+    setPos((prev) => (prev.left === next.left && prev.top === next.top ? prev : next));
+  }, [anchor]);
   return createPortal(
-    <div className="hover-card" role="tooltip" style={{ left: anchor.right + 4, top: anchor.top }}>
+    <div ref={cardRef} className="hover-card" role="tooltip" style={{ left: pos.left, top: pos.top }}>
       <p className="hover-card-title">{thread.title}</p>
       <div className="hover-card-rows">
         <div><ProjectBadge name={projectName} project={thread.scratch ? undefined : project} /><span>{projectName}</span></div>

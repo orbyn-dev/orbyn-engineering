@@ -234,7 +234,7 @@ export function PullsToolbar(props: ToolbarProps) {
               >
                 <span className="pulls-lead">{filters.project === null ? <Check size={14} aria-hidden /> : null}</span>
                 <i className="pulls-dot pulls-dot-hollow" aria-hidden />
-                All projects
+                <span className="pulls-mi-label">All projects</span>
                 <span className="pulls-k">{props.allCount}</span>
               </button>
               {props.projects.map((entry) => (
@@ -244,6 +244,7 @@ export function PullsToolbar(props: ToolbarProps) {
                   role="menuitemradio"
                   aria-checked={filters.project === entry.id}
                   className="pulls-mi"
+                  title={entry.name}
                   onClick={() => {
                     onFilters({ ...filters, project: entry.id });
                     dismiss();
@@ -251,7 +252,7 @@ export function PullsToolbar(props: ToolbarProps) {
                 >
                   <span className="pulls-lead">{filters.project === entry.id ? <Check size={14} aria-hidden /> : null}</span>
                   <i className={`pulls-dot project-color-${entry.color}`} aria-hidden />
-                  {entry.name}
+                  <span className="pulls-mi-label">{entry.name}</span>
                   <span className="pulls-k">{entry.count}</span>
                 </button>
               ))}
@@ -290,7 +291,7 @@ export function PullsToolbar(props: ToolbarProps) {
               >
                 <span className="pulls-lead">{selectedRepo === null ? <Check size={14} aria-hidden /> : null}</span>
                 <i className="pulls-dot pulls-dot-hollow" aria-hidden />
-                All repositories
+                <span className="pulls-mi-label">All repositories</span>
                 {props.repoAllCount !== undefined ? <span className="pulls-k">{props.repoAllCount}</span> : null}
               </button>
               <div className={repos.length >= 7 ? "pulls-repo-scroll" : undefined}>
@@ -301,6 +302,7 @@ export function PullsToolbar(props: ToolbarProps) {
                     role="menuitemradio"
                     aria-checked={selectedRepo === entry.id}
                     className="pulls-mi"
+                    title={entry.name}
                     onClick={() => {
                       props.onSelectRepo?.(entry.id);
                       dismiss();
@@ -308,7 +310,7 @@ export function PullsToolbar(props: ToolbarProps) {
                   >
                     <span className="pulls-lead">{selectedRepo === entry.id ? <Check size={14} aria-hidden /> : null}</span>
                     <i className={`pulls-dot project-color-${entry.color}`} aria-hidden />
-                    {repoNeedle ? <Matched name={entry.name} find={repoFind.trim()} /> : entry.name}
+                    <span className="pulls-mi-label">{repoNeedle ? <Matched name={entry.name} find={repoFind.trim()} /> : entry.name}</span>
                     {entry.error ? (
                       <span className="pulls-k pulls-repo-err">Could not read</span>
                     ) : entry.count !== undefined ? (

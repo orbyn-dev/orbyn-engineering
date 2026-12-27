@@ -9,7 +9,7 @@ import { useConnection, useCrewFlag } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, LinkButton } from "../../../ui/controls";
 import { StartCrewDialog } from "../brief/StartCrewDialog";
 import { refreshNeedsYou } from "../needsyou/useNeedsYou";
 import { stepWatchApi } from "./api";
@@ -111,7 +111,10 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
   }, [editing, watch.active, watch.coverage]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [blockedKey, setBlockedKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ watch: StepWatch; plan: Awaited<ReturnType<typeof reviewPlan>> } | null>(null);
+  const targetKey = `${watch.id}|${watch.head ?? ""}|${watch.status}|${watch.coverage}|${watch.step?.plan_id ?? ""}|${watch.step?.revision ?? ""}|${watch.step?.step_id ?? ""}`;
+  const handoffBlocked = blockedKey === targetKey && error !== "";
   const projects = useWorkspace((state) => state.projects);
   const project = projects.data?.find((item) => item.id === watch.project_id);
   const remote = useConnection((state) => state.remote);
@@ -126,11 +129,16 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
     if (busy) return;
     setBusy(true);
     setError("");
+    setBlockedKey(null);
     try {
       if (action === "stop") await stepWatchApi.stop(watch);
       else setPreview({ watch, plan: await reviewPlan(watch) });
     } catch (failure) {
-      setError(toFailure(failure).message);
+      const parsed = toFailure(failure);
+      setError(parsed.message);
+      if (action === "review" && (parsed.code === "step_blocked" || parsed.code === "task_busy")) {
+        setBlockedKey(targetKey);
+      }
     } finally {
       setBusy(false);
       refreshStepWatches();
@@ -168,12 +176,15 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
     {error && <span role="alert">{error}</span>}
     {editing && watch.active ? <StepWatchSetup target={watch} close={() => { returnFocusRef.current = true; setEditing(false); }} /> :
       <div ref={actionsRef} className="sw-actions">
+        {!inThread && handoffBlocked && (
+          <LinkButton small tone="primary" href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</LinkButton>
+        )}
         {watch.active && !remote && <>
-          {canReview && <Button small tone="primary" disabled={busy} aria-label={`Review fix with Crew for PR #${watch.number}`} onClick={() => void run("review")}>Review fix with Crew</Button>}
+          {canReview && <Button small tone={handoffBlocked ? "secondary" : "primary"} disabled={busy} aria-label={`Review fix with Crew for PR #${watch.number}`} onClick={() => void run("review")}>Review fix with Crew</Button>}
           {watch.coverage === "stale" && <Button ref={rebindRef} small disabled={busy} aria-label={`Rebind step for PR #${watch.number}`} onClick={() => setEditing(true)}>Rebind step</Button>}
           <Button small tone="quiet" disabled={busy} aria-label={`Stop watching PR #${watch.number}`} onClick={() => void run("stop")}>Stop watching</Button>
         </>}
-        {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</a>}
+        {!inThread && !handoffBlocked && <a href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</a>}
       </div>}
     {preview && canReview && !remote && watch.active && sameTarget(preview.watch, watch) &&
       preview.watch.head && project && <StartCrewDialog project={project} onClose={() => {

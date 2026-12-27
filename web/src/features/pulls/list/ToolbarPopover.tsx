@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { captureFocusReturn, moveFocus, type CloseCause } from "../../../ui/focusReturn";
 import { closingProps } from "../../../ui/Presence";
-import { usePopover } from "../../../ui/usePopover";
+import { usePopover, viewportBounds } from "../../../ui/usePopover";
 import { MOTION } from "../../../lib/motion";
 import { usePrefersReducedMotion } from "../../../lib/useLayout";
 
@@ -44,6 +44,7 @@ export function ToolbarPopover({
   layout = "popover",
   align = "end",
   width,
+  sheetMaxHeightRatio = 0.85,
   closeNow = false,
   onClose,
   children,
@@ -57,6 +58,8 @@ export function ToolbarPopover({
   /** Horizontal alignment relative to the anchor trigger; defaults to right-aligned (`"end"`). */
   align?: "start" | "end";
   width?: number;
+  /** Fraction of the visible viewport height a phone sheet may occupy; defaults to `0.85`. */
+  sheetMaxHeightRatio?: number;
   /** Closes it the normal way: the owner needs it gone though nobody chose to close it. */
   closeNow?: boolean;
   onClose(): void;
@@ -133,26 +136,80 @@ export function ToolbarPopover({
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (layout === "popover") {
+    const position = () => {
+      const bounds = viewportBounds();
+      if (layout === "sheet") {
+        element.style.top = "";
+        element.style.bottom = "";
+        element.style.left = "";
+        element.style.right = "";
+        element.style.maxWidth = "";
+        element.style.transformOrigin = "";
+        const visibleHeight = Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight) / bounds.scale;
+        const targetHeight = Math.floor(visibleHeight * sheetMaxHeightRatio);
+        element.style.maxHeight = `${Math.max(0, Math.min(Math.floor(visibleHeight), Math.max(120, targetHeight)))}px`;
+        return;
+      }
+
+      const margin = 8;
+      const gap = 4;
       const rect = anchor.getBoundingClientRect();
+      const anchorLeft = rect.left / bounds.scale;
+      const anchorRight = rect.right / bounds.scale;
+      const anchorTop = rect.top / bounds.scale;
+      const anchorBottom = rect.bottom / bounds.scale;
+
+      // Constrain width in local CSS pixels before measuring so `100vw` under root zoom cannot widen the panel.
+      const maxWidth = Math.max(0, Math.floor(bounds.width - margin * 2));
+      element.style.maxWidth = `${maxWidth}px`;
       // Measured by layout size so the opening scale can't shrink it.
-      const popWidth = element.offsetWidth;
-      element.style.top = `${rect.bottom + 4}px`;
+      const popWidth = Math.min(element.offsetWidth, maxWidth);
+
+      // Measure natural height before clamping vertically so panels flip above when more room exists there.
+      element.style.maxHeight = "";
+      const spaceBelow = Math.max(0, bounds.height - (anchorBottom + gap) - margin);
+      const spaceAbove = Math.max(0, anchorTop - gap - margin);
+      const naturalHeight = Math.max(element.offsetHeight, element.scrollHeight);
+      const placeAbove = naturalHeight > spaceBelow && spaceAbove > spaceBelow;
+
+      if (placeAbove) {
+        const bottom = Math.max(margin, bounds.height - (anchorTop - gap));
+        element.style.top = "";
+        element.style.bottom = `${bottom}px`;
+        element.style.maxHeight = `${Math.max(0, Math.floor(bounds.height - bottom - margin))}px`;
+      } else {
+        const top = Math.max(margin, anchorBottom + gap);
+        element.style.top = `${top}px`;
+        element.style.bottom = "";
+        element.style.maxHeight = `${Math.max(0, Math.floor(bounds.height - top - margin))}px`;
+      }
+
+      const verticalOrigin = placeAbove ? "bottom" : "top";
       if (align === "start") {
-        const maxLeft = Math.max(8, window.innerWidth - popWidth - 8);
-        const left = Math.min(Math.max(8, rect.left), maxLeft);
+        const maxLeft = Math.max(margin, bounds.width - popWidth - margin);
+        const left = Math.min(Math.max(margin, anchorLeft), maxLeft);
         element.style.left = `${left}px`;
         element.style.right = "";
-        element.style.transformOrigin = "top left";
+        element.style.transformOrigin = `${verticalOrigin} left`;
       } else {
-        const right = Math.max(8, window.innerWidth - rect.right);
-        const left = window.innerWidth - right - popWidth;
+        const right = Math.max(margin, bounds.width - anchorRight);
+        const left = bounds.width - right - popWidth;
         element.style.left = "";
-        element.style.right = `${left < 8 ? Math.max(8, window.innerWidth - popWidth - 8) : right}px`;
-        element.style.transformOrigin = "top right";
+        element.style.right = `${left < margin ? Math.max(margin, bounds.width - popWidth - margin) : right}px`;
+        element.style.transformOrigin = `${verticalOrigin} right`;
       }
-    }
-  }, [anchor, layout, align, triggerLabel]);
+    };
+
+    position();
+    if (layout !== "sheet") return;
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", position);
+    viewport?.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("resize", position);
+      viewport?.removeEventListener("resize", position);
+    };
+  }, [anchor, layout, align, triggerLabel, width, sheetMaxHeightRatio]);
 
   // Repositioning after a label change must preserve the list's own focus choice.
   useLayoutEffect(() => {

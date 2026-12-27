@@ -139,4 +139,78 @@ describe("one escape's own page", () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
   });
+
+  it("UX-479: gates Propose a check on confirmation, reveals it after Confirm with clean focus order, and keeps tooling-gap rules", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible", gap: null }) }) };
+    const user = userEvent.setup();
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    expect(await screen.findByText(/Confirm this escape first to propose a check\./)).toBeInTheDocument();
+    expect(screen.getByText(/Confirming is a separate step and never happens automatically\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose a check" })).toBeNull();
+
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "confirmed", gap: null, decided_by: "person", decided_unix: 1_762_501_000 }) }) };
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    const propose = await screen.findByRole("button", { name: "Propose a check" });
+    expect(propose).toBeEnabled();
+    const setGap = screen.getByRole("button", { name: "Set the gap…" });
+    expect(setGap).toHaveFocus();
+    expect(setGap.compareDocumentPosition(propose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("UX-479: preserves tooling-gap restriction on possible escapes and moves focus to the detail title on Dismiss", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible", gap: "tooling_gap", gap_by: "person" }) }) };
+    const user = userEvent.setup();
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    expect(await screen.findByText(/Why a test can’t help/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose a check" })).toBeNull();
+
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "dismissed", gap: null, decided_by: "person", decided_unix: 1_762_501_000 }) }) };
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("No: a dismissed escape is not an escape")).toBeInTheDocument();
+    const title = document.querySelector<HTMLElement>(".cx-esc-detail .cx-t10hd > b[tabindex='-1']");
+    expect(title).not.toBeNull();
+    expect(title).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Propose a check" })).toBeNull();
+  });
+
+  it("UX-479: does not steal focus when focus moves to another control during reload", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible", gap: null }) }) };
+    const user = userEvent.setup();
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    const back = screen.getByRole("button", { name: "Escape log" });
+
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "confirmed", gap: null, decided_by: "person", decided_unix: 1_762_501_000 }) }) };
+    await user.click(confirm);
+    back.focus();
+    expect(await screen.findByRole("button", { name: "Propose a check" })).toBeInTheDocument();
+    expect(back).toHaveFocus();
+  });
+
+  it("UX-478: explains confirmed-escape Autopilot effect, possible-escape exclusion, and Router behavior", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible" }) }) };
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    expect(await screen.findByText("Where the count is used")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery\. Possible escapes do not change Autopilot until confirmed\. The Router doesn’t use escape counts\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/feed neither the circuit breaker/)).toBeNull();
+  });
+
+  it("UX-260: uses a concise breadcrumb leaf while keeping the full incident heading once for both long and short titles", async () => {
+    for (const reason of [
+      "Short incident",
+      "A very long post-merge regression sentence that explains how the legacy redirect flow dropped query parameters across three routes",
+    ]) {
+      answers.detail = { status: 200, body: detail({ escape: row({ reason }) }) };
+      const { unmount } = render(<LiveEscapes view="detail" id="esc-1" />);
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+      expect(document.querySelector(".cx-flcr > b")).toHaveTextContent("Incident");
+      expect(document.querySelector(".cx-t10hd > b")).toHaveTextContent(reason);
+      expect(screen.getAllByText(reason)).toHaveLength(1);
+      unmount();
+    }
+  });
 });

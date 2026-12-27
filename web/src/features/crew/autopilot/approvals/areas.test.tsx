@@ -222,13 +222,16 @@ describe("autonomy-promoted and earning", () => {
 });
 
 describe("autonomy-empty", () => {
-  it("draws the header and the table's head row, with no area row and no Planned sentence", async () => {
-    await open("crew-areas-empty");
+  it("UX-200: explains the empty state for the active repo and window with ledger and Crew & Bots navigation", async () => {
+    const { user } = await open("crew-areas-empty");
     expect(frame()).toBe("autonomy-empty");
     expect(within(table()).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Area", "Now", "Reverted", "Window"]);
     expect(within(table()).getAllByRole("row")).toHaveLength(1);
-    // The design's sentence in the table is Planned; the app draws the head row alone, and nothing is changed.
-    expect(screen.queryByText(/No merges in the window yet/)).toBeNull();
+    const panel = screen.getByRole("region", { name: "No area activity for orbyn-engineering in the last 30 days" });
+    expect(panel).toHaveTextContent(/orbyn-engineering.*30 days/);
+    expect(within(panel).getByRole("button", { name: "Open the ledger" })).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Crew & Bots" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Open the ledger" })).toHaveLength(1);
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText(/Repo ceiling: Full/)).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Crew settings navigation" })).toHaveTextContent("Crew & Bots/Autopilot by area");
@@ -236,6 +239,19 @@ describe("autonomy-empty", () => {
     expect(screen.getByText(/^As of /)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open the thresholds" })).toBeNull();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
+    await user.click(within(panel).getByRole("button", { name: "Crew & Bots" }));
+    expect(window.location.hash).toBe("#/settings/crew?repo=p-app");
+  });
+
+  it("UX-200: keeps loading and failed reads distinct from the empty-state panel", async () => {
+    mock.reset("crew-areas-empty");
+    mock.fail("/api/crew/autopilot/areas", 1, 503, "unavailable", "Area data unavailable.");
+    window.location.hash = "#/settings/crew/areas?repo=p-app";
+    render(<CrewSettingsSection />);
+    expect(screen.getByText("Reading Autopilot by area")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /No area activity/ })).toBeNull();
+    expect(await screen.findByText("Can't read Autopilot by area")).toBeVisible();
+    expect(screen.queryByRole("region", { name: /No area activity/ })).toBeNull();
   });
 });
 
@@ -441,6 +457,15 @@ describe("autonomy navigation", () => {
     const { user } = await open("crew-areas");
     await user.click(screen.getByRole("button", { name: "Open the ledger" }));
     expect(window.location.hash).toBe("#/crew/inbox");
+  });
+
+  it("UX-478: distinguishes confirmed escapes from possible escapes and notes Router behavior", async () => {
+    await open("crew-areas");
+    expect(
+      screen.getByText(
+        /Reverts, confirmed escapes, or requested changes drop it to On; possible escapes do not\. The Router doesn’t use escape counts\./,
+      ),
+    ).toBeInTheDocument();
   });
 });
 

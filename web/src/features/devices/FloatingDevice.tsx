@@ -1,4 +1,5 @@
 import { IconButton } from "../../ui/controls";
+import { viewportBounds, type ViewportBounds } from "../../ui/usePopover";
 import "../../styles/thread-panels.css";
 import "../../styles/panels/panel-surface.css";
 import "../../styles/toolcalls.css";
@@ -15,8 +16,25 @@ import type { Device } from "./contract";
 
 const MIN_WIDTH = 280;
 const MAX_WIDTH = 720;
+const VIEWPORT_MARGIN = 16;
+const EDGE_MARGIN = 8;
+const MIN_VISIBLE_HEIGHT = 80;
 const RESIZE_STEP = 16;
 const RESIZE_LARGE_STEP = 64;
+
+function clampFloatBounds(
+  raw: { x: number; y: number; width: number },
+  viewport: ViewportBounds,
+) {
+  const maxWidth = Math.min(MAX_WIDTH, Math.max(1, Math.floor(viewport.width - VIEWPORT_MARGIN)));
+  const minWidth = Math.min(MIN_WIDTH, maxWidth);
+  const width = Math.min(maxWidth, Math.max(minWidth, Math.round(raw.width)));
+  const maxX = Math.max(0, Math.floor(viewport.width - width - Math.min(EDGE_MARGIN, Math.max(0, viewport.width - width))));
+  const maxY = Math.max(0, Math.floor(viewport.height - MIN_VISIBLE_HEIGHT));
+  const x = Math.min(maxX, Math.max(0, Math.round(raw.x)));
+  const y = Math.min(maxY, Math.max(0, Math.round(raw.y)));
+  return { x, y, width, minWidth, maxWidth };
+}
 /**
  * The one device floating over the chat (H22). It is a person's own window: its place and width are kept in the
  * preference store and written with try/catch browser storage. Drag the title to move, drag the corner to resize,
@@ -33,17 +51,29 @@ function FloatWindow({ threadId }: { threadId: string }) {
   const float = useUi((state) => state.devices.float);
   const names = useUi((state) => state.devices.names);
   const devices = useUi((state) => state.devices);
+  const uiSize = useUi((state) => state.typography.uiSize);
   const setPrefs = useUi((state) => state.setPrefs);
   const { list, settled } = useDevices();
   const device = list?.devices.find((one) => one.id === float?.id) ?? null;
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [width, setWidth] = useState(float?.width ?? 360);
+  const [viewport, setViewport] = useState(viewportBounds);
   const move = useRef<{ pointer: number; x: number; y: number; left: number; top: number } | null>(null);
   const size = useRef<{ pointer: number; x: number; start: number } | null>(null);
 
   useEffect(() => {
     if (float) setWidth(float.width);
   }, [float]);
+
+  useEffect(() => {
+    const onResize = () => setViewport(viewportBounds());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    setViewport(viewportBounds());
+  }, [uiSize]);
 
   useEffect(() => {
     if (!float) return;
@@ -54,26 +84,25 @@ function FloatWindow({ threadId }: { threadId: string }) {
 
   if (!float) return null;
   const label = device ? tabName(names[device.id], plain(device.name, 60)) : "Device";
-  const left = drag?.x ?? float.x;
-  const top = drag?.y ?? float.y;
+  const rendered = clampFloatBounds({ x: drag?.x ?? float.x, y: drag?.y ?? float.y, width }, viewport);
+  const { x: left, y: top, width: renderedWidth, minWidth, maxWidth } = rendered;
   const commit = (next: { x: number; y: number; width: number }) => {
-    const maxX = Math.max(0, window.innerWidth - 120);
-    const maxY = Math.max(0, window.innerHeight - 80);
+    const clamped = clampFloatBounds(next, viewportBounds());
     setPrefs({
       devices: {
         ...devices,
         float: {
           id: float.id,
-          x: Math.min(maxX, Math.max(0, Math.round(next.x))),
-          y: Math.min(maxY, Math.max(0, Math.round(next.y))),
-          width: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next.width))),
+          x: clamped.x,
+          y: clamped.y,
+          width: clamped.width,
         },
       },
     });
   };
 
   return (
-    <aside className="dev-float" aria-label="Floating device" style={{ left, top, width }}>
+    <aside className="dev-float" aria-label="Floating device" style={{ left, top, width: renderedWidth }}>
       <div
         className="dev-float-bar"
         onPointerDown={(event) => {
@@ -84,13 +113,15 @@ function FloatWindow({ threadId }: { threadId: string }) {
         onPointerMove={(event) => {
           const held = move.current;
           if (!held || held.pointer !== event.pointerId) return;
-          setDrag({ x: held.left + event.clientX - held.x, y: held.top + event.clientY - held.y });
+          const { scale } = viewportBounds();
+          setDrag({ x: held.left + (event.clientX - held.x) / scale, y: held.top + (event.clientY - held.y) / scale });
         }}
         onPointerUp={(event) => {
           const held = move.current;
           if (!held || held.pointer !== event.pointerId) return;
           move.current = null;
-          commit({ x: held.left + event.clientX - held.x, y: held.top + event.clientY - held.y, width });
+          const { scale } = viewportBounds();
+          commit({ x: held.left + (event.clientX - held.x) / scale, y: held.top + (event.clientY - held.y) / scale, width: renderedWidth });
           setDrag(null);
         }}
         onPointerCancel={() => { move.current = null; setDrag(null); }}
@@ -122,41 +153,43 @@ function FloatWindow({ threadId }: { threadId: string }) {
         tabIndex={0}
         aria-label="Resize floating device"
         aria-orientation="vertical"
-        aria-valuemin={MIN_WIDTH}
-        aria-valuemax={MAX_WIDTH}
-        aria-valuenow={Math.round(width)}
-        aria-valuetext={`${Math.round(width)} px`}
+        aria-valuemin={minWidth}
+        aria-valuemax={maxWidth}
+        aria-valuenow={Math.round(renderedWidth)}
+        aria-valuetext={`${Math.round(renderedWidth)} px`}
         onKeyDown={(event) => {
           if (event.altKey || event.metaKey || event.ctrlKey || size.current || move.current) return;
           const step = event.shiftKey ? RESIZE_LARGE_STEP : RESIZE_STEP;
           const next =
-            event.key === "ArrowRight" || event.key === "ArrowUp" ? width + step
-            : event.key === "ArrowLeft" || event.key === "ArrowDown" ? width - step
-            : event.key === "Home" ? MIN_WIDTH
-            : event.key === "End" ? MAX_WIDTH
+            event.key === "ArrowRight" || event.key === "ArrowUp" ? renderedWidth + step
+            : event.key === "ArrowLeft" || event.key === "ArrowDown" ? renderedWidth - step
+            : event.key === "Home" ? minWidth
+            : event.key === "End" ? maxWidth
             : null;
           if (next === null) return;
           event.preventDefault();
-          const clamped = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next)));
-          if (clamped === width && clamped === float.width) return;
-          setWidth(clamped);
-          commit({ x: left, y: top, width: clamped });
+          const clamped = clampFloatBounds({ x: left, y: top, width: next }, viewportBounds());
+          if (clamped.width === renderedWidth && clamped.width === float.width && clamped.x === float.x && clamped.y === float.y) return;
+          setWidth(clamped.width);
+          commit({ x: clamped.x, y: clamped.y, width: clamped.width });
         }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.currentTarget.setPointerCapture?.(event.pointerId);
-          size.current = { pointer: event.pointerId, x: event.clientX, start: width };
+          size.current = { pointer: event.pointerId, x: event.clientX, start: renderedWidth };
         }}
         onPointerMove={(event) => {
           const held = size.current;
           if (!held || held.pointer !== event.pointerId) return;
-          setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, held.start + event.clientX - held.x)));
+          const { scale } = viewportBounds();
+          setWidth(Math.min(maxWidth, Math.max(minWidth, held.start + (event.clientX - held.x) / scale)));
         }}
         onPointerUp={(event) => {
           const held = size.current;
           if (!held || held.pointer !== event.pointerId) return;
           size.current = null;
-          commit({ x: left, y: top, width: held.start + event.clientX - held.x });
+          const { scale } = viewportBounds();
+          commit({ x: left, y: top, width: held.start + (event.clientX - held.x) / scale });
         }}
         onPointerCancel={() => { size.current = null; setWidth(float.width); }}
       />

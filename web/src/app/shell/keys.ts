@@ -1,5 +1,5 @@
 import { acceptsCommand, inCode } from "./navigation/surface";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
@@ -137,12 +137,23 @@ function useSlowRequestToast() {
 
 export function useGlobalKeys(route: Route) {
   useSlowRequestToast();
-  const keymap = useAsync("keybindings", loadKeybindings, {
+  const pendingSilentRef = useRef(false);
+  const lastLoadSilentRef = useRef(false);
+  const loadKeymap = useCallback((signal: AbortSignal, context: LoadContext) => {
+    const silent = !context.background && pendingSilentRef.current;
+    if (!context.background) pendingSilentRef.current = false;
+    return loadKeybindings(signal, context).then((data) => {
+      if (!signal.aborted) lastLoadSilentRef.current = silent;
+      return data;
+    });
+  }, []);
+  const keymap = useAsync("keybindings", loadKeymap, {
     refreshOn: (what) => what === AWAKE,
     equal: sameJson,
   });
   const reload = keymap.reload;
-  useCommand("keybindings.reload", () => {
+  useCommand("keybindings.reload", (source) => {
+    pendingSilentRef.current = source === "silent";
     invalidateKeybindingsCache(true);
     void reload();
   });
@@ -159,7 +170,7 @@ export function useGlobalKeys(route: Route) {
     if (!data) return;
     const signature = JSON.stringify([data.rules, data.issues]);
     if (data.issues.length > 0 && signature !== seenFile.current) pushToast(`The keybindings file has a problem. ${data.issues[0] ?? ""}`);
-    else if (seenFile.current !== null && signature !== seenFile.current) pushToast("Keybindings reloaded");
+    else if (seenFile.current !== null && signature !== seenFile.current && !lastLoadSilentRef.current) pushToast("Keybindings reloaded");
     seenFile.current = signature;
   }, [keymap.data, pushToast]);
   useEffect(() => {

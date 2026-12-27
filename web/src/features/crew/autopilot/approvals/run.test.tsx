@@ -117,7 +117,7 @@ describe("a background run's own page", () => {
     expect(within(panel).queryByRole("button", { name: "Open the run" })).toBeNull();
   });
 
-  it("draws a dash for the end of a run that is still going and links to Flow when task_id is present", async () => {
+  it("draws a dash for the end of a run that is still going and links to Activity when task_id is present", async () => {
     const { user } = await openWatch("crew-background-watch-template");
     await user.click(screen.getByRole("button", { name: "Open the run" }));
     const run = await screen.findByRole("region", { name: "Main build run" });
@@ -125,7 +125,8 @@ describe("a background run's own page", () => {
     expect(facts["Ended"]).toBe("—");
     expect(facts["State"]).toBe("Running");
     expect(facts["Review waiting"]).toBe("No");
-    expect(within(run).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(run).getByRole("link", { name: "Open in Activity" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+    expect(within(run).queryByRole("link", { name: "Open in Flow" })).toBeNull();
   });
 
   it("draws nothing of a run the read does not have, and the list stays", async () => {

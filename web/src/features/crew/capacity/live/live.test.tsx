@@ -315,7 +315,7 @@ describe("Review capacity on the real routes", () => {
     expect(screen.getByText("Off")).toBeInTheDocument();
     expect(screen.getByText("Review every batch")).toBeInTheDocument();
     expect(container.textContent).not.toContain("· default");
-    expect(container.textContent).toContain("Paused starts begin by themselves when the queue is back at the limit or under it.");
+    expect(container.textContent).toContain("Off: Crew keeps starting work even when the queue passes your limit.");
     expect(screen.queryByText("The sampling plan")).toBeNull();
     expect(container.querySelector('[role="status"] b')).toBeNull();
   });
@@ -567,13 +567,13 @@ describe("Review coverage states and the project picker", () => {
     expect(container.textContent).not.toMatch(/rests on|\bthin\b|too few|low sample/i);
   });
 
-  it("with recording begun and no lines, says so once and links Open the Review queue to the Review tab", async () => {
+  it("with recording begun and no lines, says so once and links Open Reviewer activity with project context (UX-238)", async () => {
     answers.coverage = { status: 200, body: coverage({ merges: 0, agent_lines: 0, reviewed_lines: 0, in_queue_lines: 0, areas: [], engines: [], not_measured_merges: 0 }) };
     const { container } = render(<LiveCapacity view="coverage" />);
     expect(await screen.findByText("No agent-written lines are recorded yet")).toBeInTheDocument();
     expect(container.textContent).toContain("No merge in orbyn-engineering since recording began has lines to count, so there is nothing to show.");
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
-    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull(); expect(screen.queryByText("Planned")).toBeNull();
     expect(container.querySelectorAll(".cx-t15tile")).toHaveLength(0);
   });
 

@@ -2,13 +2,13 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
-import type { QueuedMessage } from "../../../api/types";
+import type { QueuedMessage, Thread } from "../../../api/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { ToolItem } from "../../../product/timeline/types";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
 import { QueuedMessages } from "../messages/QueuedMessages";
-import { SubagentChips } from "./SubagentBar";
+import { SubagentBar, SubagentChips } from "./SubagentBar";
 import { TimelineThread } from "../timeline/timelineThread";
 import { callRuns } from "../tools/toolCalls";
 import { TrailRun } from "../trail/ToolTrail";
@@ -199,4 +199,33 @@ it("tc-subagent: classifies native harness subagent tool names and shows model, 
     "Transcript",
     "/tmp/subagents/explore.jsonl",
   ]);
+});
+
+it("UX-485: SubagentBar renders model, effort, state, nowrap autonomy note, and Open parent navigation", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/threads/sub-1";
+  const baseThread = {
+    id: "sub-1",
+    project_id: "p1",
+    title: "Explore",
+    engine: "claude",
+    model: "Haiku 4.5",
+    effort: "high",
+    active_run: null,
+    last_run_state: "completed",
+    lifecycle: { relation: "subagent", parent_thread_id: "parent-1" },
+  } as unknown as Thread;
+
+  const { container, rerender } = render(<SubagentBar thread={baseThread} />);
+  const bar = screen.getByRole("status");
+  expect(bar).toHaveTextContent("Haiku 4.5");
+  expect(bar).toHaveTextContent("high");
+  expect(bar).toHaveTextContent("Completed");
+  expect(container.querySelector(".subagent-bar-note")).toHaveTextContent("Runs on its own");
+  await user.click(within(bar).getByRole("button", { name: "Open parent" }));
+  expect(window.location.hash).toBe("#/threads/parent-1");
+
+  rerender(<SubagentBar thread={{ ...baseThread, effort: undefined, lifecycle: { relation: "subagent", parent_thread_id: null } } as unknown as Thread} />);
+  expect(within(screen.getByRole("status")).queryByRole("button", { name: "Open parent" })).toBeNull();
+  expect(container.querySelector(".subagent-bar-note")).toHaveTextContent("Runs on its own");
 });

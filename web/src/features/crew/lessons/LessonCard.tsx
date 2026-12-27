@@ -394,6 +394,14 @@ function EditLesson({
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [refused, setRefused] = useState(false);
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!refused && !failure) return;
+    const node = alertRef.current;
+    if (!node) return;
+    node.scrollIntoView?.({ block: "nearest" });
+    node.focus?.({ preventScroll: true });
+  }, [refused, failure]);
   // Try again is `send` itself, drawn fresh each render, so it sends the text as it is now and the revision as it is now.
   const send = () => {
     if (saving) return;
@@ -417,8 +425,8 @@ function EditLesson({
   };
   return (
     <>
-      {refused ? <SecretRefused /> : null}
-      {failure ? <WriteFailure title={failure.title} detail={failure.detail} onRetry={send} /> : null}
+      {refused ? <SecretRefused bannerRef={alertRef} /> : null}
+      {failure ? <WriteFailure bannerRef={alertRef} title={failure.title} detail={failure.detail} onRetry={send} /> : null}
       <Intro>Editing changes the lesson’s text. Saving runs the secret scan again. What it was learned from, and when, stay as they are.</Intro>
       <LessonField value={text} onChange={setText} invalid={refused} readOnly={saving} autoFocus />
       <FormFoot
@@ -447,6 +455,7 @@ function PromoteConfirm({
   onDone(lesson: Lesson): void;
 }) {
   const lesson = detail.lesson;
+  const isOff = lesson.state === "disabled";
   return (
     <ConfirmDialog
       title="Promote to all repositories?"
@@ -458,8 +467,9 @@ function PromoteConfirm({
       }}
     >
       <p>
-        A lesson for all repositories goes into briefs in every repository on this device. Crew never promotes one by
-        itself, and it refuses while the text names a path.
+        {isOff
+          ? "This lesson is off. Promoting moves it to all repositories on this device, and it stays off and out of briefs until you turn it on. Crew never promotes one by itself, and it refuses while the text names a path."
+          : "A lesson for all repositories goes into briefs in every repository on this device. Crew never promotes one by itself, and it refuses while the text names a path."}
       </p>
       <FactsBox
         rows={[
@@ -467,6 +477,12 @@ function PromoteConfirm({
           ["Learned from", sourceWordOf(lesson.source, detail.evidence)],
           ["Now applies to", `This repository (${name})`],
           ["Would apply to", "All repositories"],
+          [
+            "State",
+            isOff
+              ? "Off: stays off across all repositories until turned on"
+              : "On: goes into briefs across all repositories",
+          ],
         ]}
       />
     </ConfirmDialog>

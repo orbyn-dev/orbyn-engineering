@@ -265,6 +265,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
           anchor={sheet.anchor}
           label={sheetTitle}
           layout="sheet"
+          sheetMaxHeightRatio={0.8}
           closeNow={!phone}
           onClose={() => {
             const closedSeq = sheet.seq;
@@ -322,7 +323,8 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const cancelled = (runId && contextRuns ? contextRuns[runId]?.outcome === "cancelled" : false) || storeCancelled;
   const only = run.items[0];
   const states = run.items.map((item) => callState(item, live, cancelled));
-  const running = states.includes("running");
+  const runningCount = states.filter((itemState) => itemState === "running").length;
+  const running = runningCount > 0;
   const failedAt = states.indexOf("failed");
   const state: CallState = running ? "running" : failedAt >= 0 ? "failed" : states.includes("stopped") ? "stopped" : "done";
   const now = useNow(running);
@@ -348,7 +350,7 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const markExpandFocus = useExpandReveal(trailRef, hiddenCount, () => { setOpen(true); setShowAll(true); }, ".tk button.tcr", count > 1);
   if (!only) return null;
   if (count === 1) return <ToolCallRow item={only} live={live} />;
-  const label = runLabel(run, running);
+  const label = runLabel(run, runningCount);
   const Icon = KIND_ICONS[run.kind];
   const current = run.items[states.lastIndexOf("running")];
   const lead = !open && running && current ? "Running" : label.verb;

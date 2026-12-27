@@ -83,6 +83,7 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
   const spinRef = useRef<HTMLSpanElement>(null);
   const focusIntentRef = useRef<"open" | "close" | null>(null);
   const editing = draft !== null;
+  const pauseEnabled = draft ? draft.pause_enabled : state.pause_enabled;
   const sampled = (draft?.sampling ?? state.sampling) === "one_in_four";
 
   useEffect(() => {
@@ -193,8 +194,11 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
           <div>
             <b>When the queue passes it</b>
             <small>
-              Crew doesn’t begin new Low-priority tasks it started itself. Tasks you start, High-priority work and everything already running carry on.
-              {state.settings_saved ? " Paused starts begin by themselves when the queue is back at the limit or under it." : ""}
+              {pauseEnabled
+                ? "Crew doesn’t begin new Low-priority tasks it started itself. Tasks you start, High-priority work and everything already running carry on. Paused starts begin by themselves when the queue is back at the limit or under it."
+                : !state.settings_saved && !draft
+                  ? "Off until you set a limit and turn pausing on. Crew keeps starting work whatever the queue holds. When turned on, Crew pauses new Low-priority tasks it started itself while tasks you start, High-priority work and running work carry on."
+                  : "Off: Crew keeps starting work even when the queue passes your limit. Turn this on to pause new Low-priority tasks Crew started itself while tasks you start, High-priority work and running work carry on."}
             </small>
           </div>
           {draft ? (

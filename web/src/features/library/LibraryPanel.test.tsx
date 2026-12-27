@@ -61,7 +61,7 @@ it("shows the two tabs with their counts, and switches between them", async () =
 
 it("shows the empty states, each with its new-item action", async () => {
   const { user } = await mount(createLibraryMock({ fixtures: { workflows: [], prompts: [], envSets: [] }, suggestions: { workflows: [], prompts: [], env_sets: [], problems: [] } }));
-  expect(screen.getByText("No team items in this repo")).toBeVisible();
+  expect(await screen.findByText("No team items in this repo")).toBeVisible();
   expect(screen.getByRole("button", { name: "New personal item" })).toBeVisible();
   await personal(user);
   expect(screen.getByText("Nothing saved on this computer")).toBeVisible();

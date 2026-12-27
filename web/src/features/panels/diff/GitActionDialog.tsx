@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { GitActionResult, GitPhase, Thread } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -39,15 +39,42 @@ function Phase({ phase }: { phase: GitPhase }) {
 }
 
 /** `repo` names the repository a multi-repository thread acts on: `id` is the `repo_id` to send, `undefined` for the primary. Left out for any other thread. */
-export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose }: { thread: Thread; plan: Plan; repo?: { id: string | undefined; name: string }; /** The pull request title the field starts with, when the page that opened the dialog already drafted one. */ initialTitle?: string; onClose(): void }) {
+export function GitActionDialog({ thread, plan, repo, checkoutBranch, initialTitle = "", onClose }: { thread: Thread; plan: Plan; checkoutBranch?: string | null; repo?: { id: string | undefined; name: string }; /** The pull request title the field starts with, when the page that opened the dialog already drafted one. */ initialTitle?: string; onClose(): void }) {
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState(initialTitle);
   const [body, setBody] = useState("");
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
-  const [identityBlocked, setIdentityBlocked] = useState(false);
+  const needsRemoteWrite = plan.push || plan.pull;
+  const identityTarget = JSON.stringify([thread.project_id ?? null, repo?.id ?? null]);
+  // Fail closed for remote writes until ForgeIdentityBanner verifies the active (project, repo).
+  const [identityGuard, setIdentityGuard] = useState<{ target: string; blocked: boolean }>(() => ({
+    target: identityTarget,
+    blocked: true,
+  }));
+  const identityBlocked =
+    needsRemoteWrite &&
+    Boolean(thread.project_id) &&
+    (identityGuard.target !== identityTarget || identityGuard.blocked);
+  const handleBlockedChange = useCallback(
+    (blocked: boolean) => {
+      setIdentityGuard({ target: identityTarget, blocked });
+    },
+    [identityTarget],
+  );
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GitActionResult | null>(null);
+  // A refresh can change the checkout under an open draft. Retire that
+  // draft, but keep a submitted action's result visible through its refresh.
+  const target = JSON.stringify([thread.id, thread.project_id, thread.cwd, thread.worktree?.path, repo?.id]);
+  const [openedTarget] = useState(target);
+  const branch = useRef(checkoutBranch);
+  const retired = useRef(false);
+  useLayoutEffect(() => {
+    if (!branch.current && checkoutBranch) branch.current = checkoutBranch;
+    if (target !== openedTarget || (checkoutBranch && branch.current !== checkoutBranch)) retired.current = true;
+    if (retired.current && !busy && !result) onClose();
+  }, [target, openedTarget, checkoutBranch, busy, result, onClose]);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!result) return;
@@ -60,10 +87,10 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
     }
     close.focus();
   }, [result]);
-  const needsRemoteWrite = plan.push || plan.pull;
   const branches = useAsync(`git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`, (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)));
   const bases = (branches.data ?? []).filter((branch) => !branch.remote && !branch.current);
   const run = async () => {
+    if (busy || identityBlocked) return;
     setBusy(true);
     setError(null);
     try {
@@ -116,7 +143,7 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
         <ForgeIdentityBanner
           projectId={thread.project_id}
           repoId={repo?.id}
-          onBlockedChange={setIdentityBlocked}
+          onBlockedChange={handleBlockedChange}
           onManageAccounts={onClose}
         />
       ) : null}

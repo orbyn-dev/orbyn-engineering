@@ -63,9 +63,10 @@ export function SettingsPage({ section, unknown, row, onClose }: { section: AnyS
   return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
-/** Legacy row addresses preserved after id disambiguation. */
+/** Legacy row addresses and non-search section anchors preserved for jump links. */
 const LEGACY_ADDRESS_ROWS: readonly [string, string][] = [
   ["providers/harness-default-model", "harness-status"],
+  ["providers/index-head", "providers-index-head"],
 ];
 
 /** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */

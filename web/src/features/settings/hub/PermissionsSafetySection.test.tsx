@@ -90,4 +90,76 @@ describe("PermissionsSafetySection", () => {
     await user.click(screen.getByRole("button", { name: "Remove protected app Keychain" }));
     expect(screen.getByRole("textbox", { name: "Add protected app" })).toHaveFocus();
   });
+
+  it("UX-151: places the full bundle ID example in wrapping aria-describedby helper text and keeps stored identifiers intact", async () => {
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    const input = screen.getByRole("textbox", { name: "Add protected app" });
+    expect(input).toHaveAttribute("placeholder", "e.g. 1Password");
+    const hintId = input.getAttribute("aria-describedby");
+    expect(hintId).toBeTruthy();
+    const hint = document.getElementById(hintId!);
+    expect(hint).not.toBeNull();
+    expect(hint).toHaveTextContent("com.agilebits.onepassword7");
+
+    await user.type(input, "com.agilebits.onepassword7");
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toEqual(["com.agilebits.onepassword7"]);
+  });
+
+  it("UX-138: announces one actionable alert when Grant Computer Access fails, keeps mode/grants unchanged, clears on retry, and separates unavailable vs unsupported", async () => {
+    let grantCalls = 0;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "computer_permissions_status") return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      if (command === "computer_use_tcc_status") return { supported: true, open: false, accessibility: false, screen_recording: false, all_granted: false };
+      if (command === "open_computer_use_grant_companion") {
+        if (++grantCalls === 1) throw new Error("bridge failed");
+        if (grantCalls === 2) return null;
+        return { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 };
+      }
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    const { unmount } = render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().permissions).not.toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(/Couldn’t open the Computer Access guide/i);
+    expect(screen.getByText("Off by default")).toBeVisible();
+    expect(screen.getByText("Not granted")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Grant Computer Access" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Companion open" })).toBeDisabled();
+    unmount();
+
+    useComputerControlStore.getState().reset();
+    resetPluginsStore();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => (cmd === "computer_use_tcc_status" ? { supported: false, open: false, accessibility: false, screen_recording: false, all_granted: false } : null)),
+    };
+    const { unmount: unmountUnsupported } = render(<PermissionsSafetySection />);
+    expect(await screen.findByText("Unsupported on this OS")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+    expect(screen.queryByText("Desktop app")).toBeNull();
+    unmountUnsupported();
+
+    clearTauriBridge();
+    useComputerControlStore.getState().reset();
+    resetPluginsStore();
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+    expect(screen.getByText("Desktop app")).toBeVisible();
+    expect(screen.queryByText("Unsupported on this OS")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+  });
 });

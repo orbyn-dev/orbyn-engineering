@@ -163,6 +163,12 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
   }, [editing, page]);
   const [changingBase, setChangingBase] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [reviewPending, setReviewPendingState] = useState(false);
+  const reviewPendingRef = useRef(false);
+  const setReviewPending = (next: boolean) => {
+    reviewPendingRef.current = next;
+    setReviewPendingState(next);
+  };
   const pushToast = useUi((state) => state.pushToast);
   const refreshAll = useWorkspace((state) => state.refreshAll);
   const engines = useWorkspace((state) => state.engines.data);
@@ -419,7 +425,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
   const submitReview = () => {
-    if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
+    if (reviewPendingRef.current || !review.head || !allows(current, "review")) return;
+    setReviewPending(true);
+    void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject)
+      .finally(() => setReviewPending(false));
   };
   const forgeAction = openHostLabel(forge);
   const forgeLink = link && (
@@ -436,7 +445,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
       statusWord={statusWord} changingBase={changingBase} baseBranch={baseBranch} requested={requested}
       state={state} viewers={viewers} mineAsked={mineAsked} approvals={approvals} mergeable={mergeable}
       offline={offline} forges={forges} scoped={scoped} checkList={checkList} tab={tab}
-      waitingForChecks={waitingForChecks} reviewing={reviewing} canMerge={canMerge} open={open}
+      waitingForChecks={waitingForChecks} reviewing={reviewing} reviewPending={reviewPending}
+      onReviewPendingChange={setReviewPending} canMerge={canMerge} open={open}
       method={method} setMergeMethod={setMergeMethod} auto={auto} setAuto={setAuto}
       deleteAfter={deleteAfter} setDeleteAfter={setDeleteAfter} gate={gate} askedHint={askedHint}
       mergeMenu={mergeMenu} setMergeMenu={setMergeMenu} openMerge={openMerge} review={review}
@@ -480,12 +490,12 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
           <PullsBanner icon={null} actions={actionSpace}>{checking}</PullsBanner>
         ) : (
           <PullStateBanner
-            pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} approvalCount={approvals}
+            pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} reviewPending={reviewPending} approvalCount={approvals}
             actions={{
               reopen: () => void act("reopen", "Reopened"),
               ready: () => void update({ draft: false }, "Ready for review"),
               approve: review.head ? submitReview : undefined,
-              requestChanges: () => setReviewing(true),
+              requestChanges: () => { if (!reviewPendingRef.current) setReviewing(true); },
               deleteBranch: () => setConfirm("delete_branch"),
               fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
             }}

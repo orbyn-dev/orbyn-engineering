@@ -1,5 +1,7 @@
 import { PullHost } from "./pullHost";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
@@ -7,6 +9,7 @@ import type { PullRequest, PullRequestDetail } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Checks, Description, People } from "./PullSummaryCards";
+import { PullPageTabs } from "./sections/PullPageBody";
 import { PullRepoScope } from "./pullRepo";
 import {
   createPullsServer,
@@ -402,4 +405,94 @@ it("focuses Description on open, cancels on Escape, guards duplicate saves, and 
   await act(async () => { finish(); });
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
   expect(outside).toHaveFocus();
+});
+
+it("wraps check row and failed-banner actions so View log, Re-run, and Fix in a thread stay inside phone viewports", () => {
+  const pagesCss = readFileSync(join(__dirname, "../styles/pulls-pages.css"), "utf8");
+  const checkRow = pagesCss.match(/\.pull-checks li\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(checkRow).toMatch(/flex-wrap:\s*wrap;/);
+  expect(checkRow).toMatch(/max-width:\s*100%;/);
+
+  const pullsCss = readFileSync(join(__dirname, "../pulls.css"), "utf8");
+  const banner = pullsCss.match(/\.pulls-banner\s*\{[^}]*\}/)?.[0] ?? "";
+  const bannerBody = pullsCss.match(/\.pulls-banner > span:not\(\.pulls-banner-end\)\s*\{[^}]*\}/)?.[0] ?? "";
+  const bannerEnd = pullsCss.match(/\.pulls-banner-end\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(banner).toMatch(/flex-wrap:\s*wrap;/);
+  expect(bannerBody).toMatch(/flex:\s*1 1 160px;/);
+  expect(bannerBody).toMatch(/min-width:\s*0;/);
+  expect(bannerBody).toMatch(/overflow-wrap:\s*anywhere;/);
+  expect(bannerEnd).toMatch(/flex-wrap:\s*wrap;/);
+});
+
+it("scrolls the active tab into view on deep links, tab-order resolution, tab changes, and resize without moving focus (UX-424, UX-468)", () => {
+  const scrollIntoView = vi.fn();
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  try {
+    const { rerender } = render(
+      <>
+        <button type="button">Outside focus</button>
+        <PullPageTabs
+          tab="run"
+          setTab={vi.fn()}
+          tabsId="pr-tabs"
+          pageOrder={["summary", "guide", "timeline", "code", "checks"]}
+          counts={{}}
+          additions={10}
+          deletions={2}
+        />
+      </>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside focus" });
+    outside.focus();
+    scrollIntoView.mockClear();
+
+    rerender(
+      <>
+        <button type="button">Outside focus</button>
+        <PullPageTabs
+          tab="run"
+          setTab={vi.fn()}
+          tabsId="pr-tabs"
+          pageOrder={["summary", "guide", "timeline", "code", "checks", "run"]}
+          counts={{}}
+          additions={10}
+          deletions={2}
+        />
+      </>,
+    );
+    const runTab = screen.getByRole("tab", { name: "Run" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(runTab);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(outside).toHaveFocus();
+
+    scrollIntoView.mockClear();
+    fireEvent(window, new Event("resize"));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(runTab);
+
+    scrollIntoView.mockClear();
+    rerender(
+      <>
+        <button type="button">Outside focus</button>
+        <PullPageTabs
+          tab="checks"
+          setTab={vi.fn()}
+          tabsId="pr-tabs"
+          pageOrder={["summary", "guide", "timeline", "code", "checks", "run"]}
+          counts={{}}
+          additions={10}
+          deletions={2}
+        />
+      </>,
+    );
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(screen.getByRole("tab", { name: "Checks" }));
+
+    const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsWorkspace.css"), "utf8");
+    expect(css).toMatch(/\.pull-page-tabs\s*\{[^}]*padding-right:\s*16px;[^}]*scroll-padding-inline:\s*16px;/s);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  }
 });

@@ -195,4 +195,15 @@ describe("the terminal chip's hidden mark", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load earlier commands.");
     expect(screen.getByRole("group", { name: "Command npm run deploy" })).toBeInTheDocument();
   });
+
+  it("UX-309: marks Run again in a new tab for narrow collapse while keeping short commands and More actions accessible", async () => {
+    const user = userEvent.setup();
+    install([block({ command: "git status" })], { b1: page("On branch main") });
+    mount();
+    const card = await screen.findByRole("group", { name: "Command git status" });
+    expect(card.querySelector(".cb-cmd")).toHaveTextContent("git status");
+    expect(card.querySelector(".cb-new-tab")).toHaveAttribute("aria-label", "Run again in a new tab");
+    await user.click(card.querySelector('button[aria-label="More"]') as HTMLButtonElement);
+    expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeInTheDocument();
+  });
 });

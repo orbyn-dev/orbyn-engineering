@@ -10,7 +10,7 @@ import { CrewActivityTab } from "../CrewActivityTab";
 import type { ActivityItem } from "../crewActivityModel";
 import { DEFAULT_CREW_ROLES } from "../crewProfileStore";
 import { CrewTeamTab } from "../CrewTeamTab";
-import { TeamRequests, TeamWork } from "../TeamOverview";
+import { TeamRequests, TeamResults, TeamWork } from "../TeamOverview";
 import type { LiveTeamSession, TeamSnapshot } from "../useCrewTeamPresence";
 import type { CrewActivityData } from "../useCrewActivityData";
 
@@ -108,7 +108,7 @@ describe("waiting and failure triggers on Needs-you rows", () => {
     });
     render(<TeamWork team={grouped} />);
     const work = screen.getByRole("region", { name: "Working now" });
-    expect(within(work).getAllByRole("button", { name: "Open session: Implement auth middleware" })).toHaveLength(1);
+    expect(within(work).getAllByRole("button", { name: "Open session: Implement auth middleware (Chief of Staff, Builder)" })).toHaveLength(1);
     expect(work).toHaveTextContent("Chief of Staff, Builder");
     expect(work.querySelectorAll(".ch-bot-avatars .bf-root")).toHaveLength(2);
   });
@@ -276,5 +276,43 @@ describe("failure and quota triggers in Activity", () => {
     );
     expect(view.container.querySelector("[data-reaction]")).toBeNull();
     expect(screen.getByText("Change model")).toBeVisible();
+  });
+
+  it("UX-445: includes project and bot context and disambiguates repeated titles in Working now and Recent results", () => {
+    const workSnap = teamSnapshot({
+      sessions: [
+        { ...session, threadId: "t-a", threadTitle: "Fix tests", botId: "b-1", botName: "Builder", updatedAt: "2026-12-16T10:00:00" },
+        { ...session, threadId: "t-b", threadTitle: "Fix tests", botId: "b-2", botName: "Builder", updatedAt: "2026-12-16T10:00:00" },
+        { ...session, threadId: "t-c", threadTitle: "Fix tests", botId: "r-1", botName: "Reviewer", role: "reviewer", updatedAt: "2026-12-16T10:05:00" },
+      ],
+      results: [
+        { threadId: "t-r1", botId: "b-1", role: "builder", workerThreadId: null, name: "Builder", title: "Release prep", label: "Done", updatedAt: "2026-12-16T10:00:00", reason: null },
+        { threadId: "t-r2", botId: "b-2", role: "builder", workerThreadId: null, name: "Builder", title: "Release prep", label: "Done", updatedAt: "2026-12-16T10:00:00", reason: null },
+      ],
+    });
+    render(
+      <>
+        <TeamWork team={workSnap} projectName="orbyn-engineering" />
+        <TeamResults team={workSnap} projectName="orbyn-engineering" />
+      </>,
+    );
+    const workButtons = within(screen.getByRole("region", { name: "Working now" })).getAllByRole("button");
+    const workNames = workButtons.map((btn) => btn.getAttribute("aria-label"));
+    expect(workNames).toEqual([
+      expect.stringMatching(/^Open session: Fix tests \(orbyn-engineering, Builder\), .*, 1 of 2$/),
+      expect.stringMatching(/^Open session: Fix tests \(orbyn-engineering, Builder\), .*, 2 of 2$/),
+      "Open session: Fix tests (orbyn-engineering, Reviewer)",
+    ]);
+    expect(new Set(workNames).size).toBe(3);
+    for (const btn of workButtons) expect(btn).toHaveTextContent("Open session");
+
+    const resultButtons = within(screen.getByRole("region", { name: "Recent results" })).getAllByRole("button");
+    const resultNames = resultButtons.map((btn) => btn.getAttribute("aria-label"));
+    expect(resultNames).toEqual([
+      expect.stringMatching(/^Open session: Release prep \(orbyn-engineering, Builder, Done\), .*, 1 of 2$/),
+      expect.stringMatching(/^Open session: Release prep \(orbyn-engineering, Builder, Done\), .*, 2 of 2$/),
+    ]);
+    expect(new Set(resultNames).size).toBe(2);
+    for (const btn of resultButtons) expect(btn).toHaveTextContent("Open session");
   });
 });

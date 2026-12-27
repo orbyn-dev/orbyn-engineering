@@ -237,4 +237,47 @@ describe("product/diff DiffPatch parity across Chat right-panel and Code IDE mod
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(external).toHaveFocus();
   });
+
+  it("gates the gutter line-jump screen-reader hint on numbered patches (UX-422)", () => {
+    const renamePatch = ["diff --git a/old.ts b/new.ts", "similarity index 100%", "rename from old.ts", "rename to new.ts"].join("\n");
+    const { container, rerender } = render(
+      <DiffPatch
+        lines={parseDiffLinesSafe(renamePatch)}
+        path="new.ts"
+        threadId="t-hint"
+        origin="rev-1"
+        needle=""
+        current={null}
+        full={false}
+        split={false}
+        onShowAll={vi.fn()}
+        reviewComments={false}
+        onGutterLineActivate={vi.fn()}
+      />,
+    );
+    const getHint = () => {
+      const group = screen.getByRole("group", { name: "Patch" });
+      const hintId = group.getAttribute("aria-describedby");
+      return hintId ? container.querySelector(`#${CSS.escape(hintId)}`)?.textContent ?? "" : "";
+    };
+    expect(getHint()).toBe("Arrow keys move between lines.");
+    expect(getHint()).not.toMatch(/Enter or Space on a line number/);
+
+    rerender(
+      <DiffPatch
+        lines={parseDiffLinesSafe(SAMPLE_PATCH)}
+        path="src/app.ts"
+        threadId="t-hint"
+        origin="rev-1"
+        needle=""
+        current={null}
+        full={false}
+        split={false}
+        onShowAll={vi.fn()}
+        reviewComments={false}
+        onGutterLineActivate={vi.fn()}
+      />,
+    );
+    expect(getHint()).toContain("Enter or Space on a line number jumps to that line.");
+  });
 });

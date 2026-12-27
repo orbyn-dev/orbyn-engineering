@@ -1,4 +1,4 @@
-import { useMemo, type JSX } from "react";
+import { useEffect, useMemo, useRef, type JSX } from "react";
 import { routeHref } from "../../../../product/state/route";
 import { NativeButton } from "../../../../ui/native";
 import {
@@ -19,10 +19,17 @@ function formatProviderLabel(provider: string, engine: string): string {
   return provider.trim();
 }
 
+function providerNeedsSignIn(readiness: { first_failing_step?: string | null; actions?: readonly string[] }): boolean {
+  return (
+    readiness.first_failing_step === "authenticated" ||
+    (readiness.actions ?? []).includes("sign_in")
+  );
+}
+
 /**
  * The shared readiness record for every provider the enabled Crew bots will run on.
- * Consolidates multiple unready providers into one compact summary banner with a single
- * Recheck button (and a direct Sign in link to Settings › Providers when signed out).
+ * Consolidates multiple unready providers into one compact summary banner with a Recheck all
+ * action plus per-provider Recheck / Sign in controls.
  */
 export function CrewSetupReadiness({ providers }: { providers: readonly string[] }): JSX.Element | null {
   const uniqueProviders = useMemo(() => {
@@ -57,20 +64,39 @@ export function CrewSetupReadiness({ providers }: { providers: readonly string[]
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
+  const anyLoading = unready.some((entry) => entry.loading);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRestore = useRef(false);
+  const unreadyKey = unready.map((entry) => entry.engine).join(",");
+  const prevCount = useRef(unready.length);
+
+  useEffect(() => {
+    const shrunk = unready.length > 0 && unready.length < prevCount.current;
+    prevCount.current = unready.length;
+    if (!pendingFocusRestore.current) return;
+    if (!shrunk) {
+      if (!anyLoading) pendingFocusRestore.current = false;
+      return;
+    }
+    pendingFocusRestore.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      bannerRef.current?.focus({ preventScroll: true });
+    }
+  }, [unready.length, unreadyKey, anyLoading]);
+
   if (unready.length === 0) return null;
 
-  const anyLoading = unready.some((entry) => entry.loading);
-  const needsSignIn = unready.some(
-    (entry) =>
-      entry.readiness.first_failing_step === "authenticated" ||
-      (entry.readiness.actions ?? []).includes("sign_in"),
-  );
   const handleRecheckAll = () => {
+    pendingFocusRestore.current = true;
     for (const entry of unready) {
       void refreshEngineReadiness(entry.engine);
     }
   };
-  const providersHref = routeHref({ name: "settings", section: "providers" });
+  const handleRecheckOne = (engine: string) => {
+    pendingFocusRestore.current = true;
+    void refreshEngineReadiness(engine);
+  };
 
   if (unready.length === 1) {
     const single = unready[0]!;
@@ -82,9 +108,12 @@ export function CrewSetupReadiness({ providers }: { providers: readonly string[]
     const hint = unverified ? null : readinessActionHint(single.readiness);
     const sentence = readinessSentence(single.readiness);
     const failedLine = single.error ? recheckFailedLine(single.readiness) : null;
+    const needsSignIn = providerNeedsSignIn(single.readiness);
     return (
       <section className="crew-setup-readiness-list" aria-label="Provider readiness">
         <div
+          ref={bannerRef}
+          tabIndex={-1}
           className="eh-gap crew-setup-readiness"
           role="status"
           data-engine={single.readiness.engine}
@@ -98,13 +127,16 @@ export function CrewSetupReadiness({ providers }: { providers: readonly string[]
           </span>
           <span className="eh-gap-end">
             {needsSignIn ? (
-              <a className="crew-setup-readiness-link" href={providersHref}>
+              <a
+                className="crew-setup-readiness-link"
+                href={routeHref({ name: "settings", section: "providers", provider: single.engine })}
+              >
                 Sign in
               </a>
             ) : null}
             {single.loading ? <span className="readiness-spin spin" aria-hidden="true" /> : null}
             {single.loading ? <span className="sr-only">Rechecking…</span> : null}
-            <NativeButton size="sm" busy={single.loading} onClick={handleRecheckAll}>
+            <NativeButton size="sm" busy={single.loading} onClick={() => handleRecheckOne(single.engine)}>
               Recheck
             </NativeButton>
           </span>
@@ -116,39 +148,68 @@ export function CrewSetupReadiness({ providers }: { providers: readonly string[]
   return (
     <section className="crew-setup-readiness-list" aria-label="Provider readiness">
       <div
-        className="eh-gap crew-setup-readiness"
+        ref={bannerRef}
+        tabIndex={-1}
+        className="eh-gap crew-setup-readiness crew-setup-readiness-multi"
         role="status"
         data-engines={unready.map((entry) => entry.readiness.engine).join(",")}
         aria-busy={anyLoading || undefined}
       >
-        <span className="eh-gap-text">
+        <div className="crew-setup-readiness-head">
           <b>{unready.length} providers not ready</b>
+          <span className="eh-gap-end">
+            {anyLoading ? <span className="readiness-spin spin" aria-hidden="true" /> : null}
+            {anyLoading ? <span className="sr-only">Rechecking…</span> : null}
+            <NativeButton size="sm" busy={anyLoading} onClick={handleRecheckAll}>
+              Recheck all
+            </NativeButton>
+          </span>
+        </div>
+        <div className="crew-setup-readiness-rows">
           {unready.map((entry) => {
             const step = entry.readiness.first_failing_step!;
             const unverified = sessionUnverified(entry.readiness);
             const reason = unverified ? "session start unverified" : readinessStepLabel(step);
             const sentence = readinessSentence(entry.readiness);
             const failedLine = entry.error ? recheckFailedLine(entry.readiness) : null;
+            const entryNeedsSignIn = providerNeedsSignIn(entry.readiness);
             return (
-              <small key={entry.engine}>
-                <strong>{entry.provider}</strong> ({reason}): {sentence}
-                {failedLine ? <span className="readiness-error"> {failedLine}</span> : null}
-              </small>
+              <div
+                key={entry.engine}
+                className="crew-setup-readiness-row"
+                data-engine={entry.readiness.engine}
+                data-step={step}
+                aria-busy={entry.loading || undefined}
+              >
+                <small className="crew-setup-readiness-row-text">
+                  <strong>{entry.provider}</strong> ({reason}): {sentence}
+                  {failedLine ? <span className="readiness-error"> {failedLine}</span> : null}
+                </small>
+                <span className="crew-setup-readiness-row-actions">
+                  {entryNeedsSignIn ? (
+                    <a
+                      className="crew-setup-readiness-link"
+                      href={routeHref({ name: "settings", section: "providers", provider: entry.engine })}
+                      aria-label={`Sign in to ${entry.provider}`}
+                    >
+                      Sign in
+                    </a>
+                  ) : null}
+                  {entry.loading ? <span className="readiness-spin spin" aria-hidden="true" /> : null}
+                  {entry.loading ? <span className="sr-only">Rechecking {entry.provider}…</span> : null}
+                  <NativeButton
+                    size="sm"
+                    busy={entry.loading}
+                    aria-label={`Recheck ${entry.provider}`}
+                    onClick={() => handleRecheckOne(entry.engine)}
+                  >
+                    Recheck
+                  </NativeButton>
+                </span>
+              </div>
             );
           })}
-        </span>
-        <span className="eh-gap-end">
-          {needsSignIn ? (
-            <a className="crew-setup-readiness-link" href={providersHref}>
-              Sign in
-            </a>
-          ) : null}
-          {anyLoading ? <span className="readiness-spin spin" aria-hidden="true" /> : null}
-          {anyLoading ? <span className="sr-only">Rechecking…</span> : null}
-          <NativeButton size="sm" busy={anyLoading} onClick={handleRecheckAll}>
-            Recheck
-          </NativeButton>
-        </span>
+        </div>
       </div>
     </section>
   );

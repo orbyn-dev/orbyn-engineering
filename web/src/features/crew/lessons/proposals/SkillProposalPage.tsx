@@ -81,6 +81,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   // False once the person left this review: a write already sent finishes, but it no longer moves the page.
   const here = useRef(true);
   const attemptedApprove = useRef(false);
+  const alertRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     here.current = true;
     return () => {
@@ -88,6 +89,13 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
     };
   }, []);
   const [failure, setFailure] = useState<{ secret: boolean; message: string; code: string } | null>(null);
+  useEffect(() => {
+    if (!failure) return;
+    const node = alertRef.current;
+    if (!node) return;
+    node.scrollIntoView?.({ block: "nearest" });
+    node.focus?.({ preventScroll: true });
+  }, [failure]);
   const proposal = proposals.status === "ready" ? proposals.list.proposals.find((one) => one.id === id && one.state === "open") : undefined;
   // The person's own words start from the text the read carried, once it has answered.
   useEffect(() => {
@@ -171,14 +179,14 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
       <div className="cx-cwsheet">
         {head}
         {failure?.secret ? (
-          <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+          <div ref={alertRef} tabIndex={-1} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
             <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
             <span>
               <Lead colon>{failure.message}</Lead>
             </span>
           </div>
         ) : failure ? (
-          <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+          <div ref={alertRef} tabIndex={-1} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
             <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
             <span className="cx-why">
               <b>Can’t add the skill</b>
@@ -206,8 +214,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
           <div className="cx-cwbn" role="status" style={{ margin: "0" }}>
             <Ic n="info" sm />
             <span>
-              <b>Nothing is installed or enabled until you press Approve.</b>{" "}
-              {REVIEW_BANNER}
+              <b>{REVIEW_BANNER}</b>
             </span>
           </div>
         )}

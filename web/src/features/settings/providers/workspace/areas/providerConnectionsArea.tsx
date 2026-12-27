@@ -111,12 +111,13 @@ function EndpointBinding({ accountName, endpointKey, binding, loading, error, co
 }
 
 
-function AccountRow({ account, instance, store, onEdit, inUse }: {
+function AccountRow({ account, instance, store, onEdit, inUse, limited = false }: {
   account: EngineStatus;
   instance: ProviderInstanceRecord | null;
   store: InstanceStore;
   onEdit(): void;
   inUse: ReturnType<typeof useProvidersInUse>;
+  limited?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
@@ -147,7 +148,9 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       ? { tone: "wait" as const, label: "Sign in required" }
       : account.auth === "not_applicable"
         ? { tone: "muted" as const, label: "Sign-in not required" }
-        : { tone: "wait" as const, label: "Sign-in unknown" };
+        : limited
+          ? { tone: "muted" as const, label: "No sign-in action" }
+          : { tone: "wait" as const, label: "Sign-in unknown" };
   const storedCredential = !instance
     ? null
     : keys.loading
@@ -418,7 +421,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
+        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : engine.auth === "not_applicable" ? "Sign-in not required" : limited ? "No sign-in action" : "Unknown")}</b></span>
         <span>Backend <b>{backendOf(engine)}</b></span>
         <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>
@@ -426,9 +429,9 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       {offline ? <p className="pw-muted">Offline · account details are from the last known state.</p> : null}
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
       {limited ? (
-        <Callout title="This adapter declares no login">
+        <Callout title="This adapter has no sign-in action">
           <p>
-            This adapter declares no login, so sign-in controls are hidden; use Advanced for Locate executable and Recheck.
+            This adapter has no sign-in action, so sign-in controls are hidden. Use Locate executable and Recheck in the header above, or open Advanced for runtime details.
           </p>
         </Callout>
       ) : null}
@@ -451,6 +454,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             store={store}
             onEdit={() => onEditInstance(account.id)}
             inUse={inUse}
+            limited={limited}
           />
         );
       })}
