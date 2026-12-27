@@ -40,7 +40,7 @@ function Drawing({ nodes }: { nodes: Nodes }) {
   }
   const { height, boxes, paths } = diagramLayout(nodes);
   const reports = nodes.bots.map((bot) => `${bot.label} · ${bot.status}`).join(", ");
-  return <svg role="img" aria-label={`${nodes.task}. Reported assignments: ${reports}`} viewBox={`0 0 640 ${height}`}>
+  return <svg role="img" aria-label={`${nodes.task}. Reported assignments: ${reports}`} viewBox={`0 0 640 ${height}`} preserveAspectRatio="xMidYMid meet">
     {paths.map((d) => <path key={d} d={d} stroke="currentColor" fill="none" />)}
     {boxes.map((box, index) => <g key={index}>
       <rect x={box.x} y={box.y - box.height / 2} width={240} height={box.height} rx={6} />

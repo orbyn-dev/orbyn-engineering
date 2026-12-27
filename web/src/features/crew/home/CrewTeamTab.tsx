@@ -98,7 +98,7 @@ export function CrewTeamTab({
   return (
     <div className="ch-body cr-hub-body">
       <TeamRequests needs={needs} onReview={onReviewRequest} />
-      <TeamWork team={team} />
+      <TeamWork team={team} projectName={selectedProject?.name} />
 
       <section className="ch-overview ch-roster">
         <h2>Your crew</h2>
@@ -189,7 +189,7 @@ export function CrewTeamTab({
         </div>
       </section>
 
-      <TeamResults team={team} />
+      <TeamResults team={team} projectName={selectedProject?.name} />
 
       {bannerProject ? (
         <section

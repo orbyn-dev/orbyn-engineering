@@ -61,7 +61,7 @@ export function RunPanel({ runId, onBack, sectionRef }: RunPanelProps) {
         <b>{detail.name}</b>
         <Chip tone="plain">Preview</Chip>
         <span className="ap-spacer" />
-        {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
+        {flowHref ? <LinkButton small href={flowHref}>Open in Activity</LinkButton> : null}
         <Chip tone={view.chip.tone}>{view.chip.text}</Chip>
       </header>
       <div className="ap-box ap-watch-facts">
