@@ -298,12 +298,9 @@ fn routing_session_binding_and_revocation_fail_closed() {
         creds.clone(),
     ));
 
-    mgr.upsert_profile(local_profile_spec(
-        "p1",
-        "http://127.0.0.1:18081",
-        "m-global",
-    ))
-    .expect("p1");
+    let mut global = local_profile_spec("p1", "http://127.0.0.1:18081", "m-global");
+    global.allowed_models = Some(vec!["vendor/model:8b".into()]);
+    mgr.upsert_profile(global).expect("p1");
     mgr.set_scope_selection(EffectiveScope::Global, Some("p1".into()), None)
         .expect("global sel");
 
@@ -342,8 +339,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
 
     let mut legacy = mgr.get_profile("p1").unwrap();
     legacy.allowed_models.clear();
-    assert!(super::routing::checked_selection(legacy.clone(), "m-global".into()).is_ok());
-    assert!(super::routing::checked_selection(legacy, "m-other".into()).is_err());
+    assert!(legacy.allows_model("m-global"));
+    assert!(!legacy.allows_model("m-other"));
 
     let denied = |model: Option<&str>, session: Option<String>| {
         let run = test_run_spec("t-missing", session, model.map(str::to_owned));
@@ -359,6 +356,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
         )
         .is_err()
     };
+    assert!(!denied(Some("vendor/model:8b"), None));
+    assert!(!denied(Some("vendor/model:8b"), Some(encoded.clone())));
     for model in [
         "p1:",
         ":m-global",

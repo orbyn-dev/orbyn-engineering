@@ -356,15 +356,21 @@ fn explicit_profile(
             "Invalid Harness model selection.".into(),
         ));
     }
-    let profile = match prior_binding.filter(|b| b.profile_id == pid) {
+    let lookup = match prior_binding.filter(|b| b.profile_id == pid) {
         Some(b) => mgr.validate_session_binding(pid, b.revision),
         None => mgr.get_profile(pid),
-    }
-    .map_err(map_conn_err)?;
+    };
+    let profile = match lookup {
+        // A legacy bare ID can itself contain a colon. Only the complete
+        // string can match the inherited allowlist or configured local model.
+        Err(HarnessConnectionError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(map_conn_err(err)),
+        Ok(profile) => profile,
+    };
     checked_selection(profile, mid.to_owned()).map(Some)
 }
 
-pub(super) fn checked_selection(
+fn checked_selection(
     profile: ManagedProviderProfile,
     model: String,
 ) -> Result<(ManagedProviderProfile, String)> {
@@ -374,12 +380,7 @@ pub(super) fn checked_selection(
             "Connect the Harness provider before using this model.".into(),
         ));
     }
-    let allowed = if profile.allowed_models.is_empty() {
-        profile.model_id == model
-    } else {
-        profile.allowed_models.contains(&model)
-    };
-    if !allowed || model.trim().is_empty() {
+    if !profile.allows_model(&model) {
         return Err(CoreError::Invalid(
             "Model unavailable. Choose an enabled Harness model.".into(),
         ));
@@ -400,13 +401,8 @@ pub(crate) fn resolve_chat_profile(
         None => None,
     };
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let (managed, selected) = match model.and_then(|m| m.split_once(':')) {
-        Some((profile, id)) => {
-            if profile.trim().is_empty() || id.trim().is_empty() {
-                return None;
-            }
-            explicit_profile(mgr, model, prior.as_ref()).ok()??
-        }
+    let (managed, selected) = match explicit_profile(mgr, model, prior.as_ref()).ok()? {
+        Some(selection) => selection,
         None => {
             if !valid_scope_part(project_id) {
                 return None;

@@ -161,8 +161,9 @@ fn persists_profiles_and_inherited_selections_across_restarts() {
             ("worker-prof", "Worker Local", 11436),
         ] {
             let url = format!("http://127.0.0.1:{port}");
-            mgr.upsert_profile(local_spec(id, name, &url))
-                .expect("upsert");
+            let mut spec = local_spec(id, name, &url);
+            spec.allowed_models = Some(vec!["proj-m".into(), "work-m".into()]);
+            mgr.upsert_profile(spec).expect("upsert");
         }
         mgr.set_scope_selection(EffectiveScope::Global, Some("global-prof".into()), None)
             .expect("g");
@@ -178,6 +179,14 @@ fn persists_profiles_and_inherited_selections_across_restarts() {
             Some("work-m".into()),
         )
         .expect("w");
+        assert!(matches!(
+            mgr.set_scope_selection(
+                worker_scope.clone(),
+                Some("worker-prof".into()),
+                Some("disabled".into())
+            ),
+            Err(HarnessConnectionError::InvalidModelId(_))
+        ));
     }
 
     let restarted = open_mgr(&dir);

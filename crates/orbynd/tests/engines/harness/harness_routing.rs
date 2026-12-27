@@ -29,6 +29,7 @@ struct ProfileDef<'a> {
     url_mode: &'a str,
     endpoint_url: String,
     model_id: &'a str,
+    allowed_models: Option<Vec<&'a str>>,
     verify_tools: bool,
 }
 
@@ -47,6 +48,7 @@ impl<'a> ProfileDef<'a> {
             url_mode,
             endpoint_url,
             model_id,
+            allowed_models: None,
             verify_tools,
         }
     }
@@ -78,7 +80,7 @@ async fn create_profile(svc: &Service, def: ProfileDef<'_>) -> Value {
     let payload = json!({
         "profile_id": def.id, "name": format!("Profile {}", def.id), "protocol": def.protocol,
         "url_mode": def.url_mode, "endpoint_url": def.endpoint_url,
-        "auth_mode": "none_local_trusted", "model_id": def.model_id, "explicit_local_trust": true
+        "auth_mode": "none_local_trusted", "model_id": def.model_id, "allowed_models": def.allowed_models, "explicit_local_trust": true
     });
     let (st, created) = svc.send("/api/harness/profiles", payload).await;
     assert_eq!(st, 200, "upsert profile {}: {created}", def.id);
@@ -470,7 +472,10 @@ async fn cancel_429_rebind_rejection_and_sse_reconnect_preserve_model() {
     // 4. SSE reconnect preserves selected model.
     create_profile(
         &svc,
-        ProfileDef::chat("p-rc", server_a.url("/reconnect"), "rc-default"),
+        ProfileDef {
+            allowed_models: Some(vec!["rc-custom-model"]),
+            ..ProfileDef::chat("p-rc", server_a.url("/reconnect"), "rc-default")
+        },
     )
     .await;
     let selected_model = "p-rc:rc-custom-model";
@@ -542,22 +547,19 @@ async fn local_readonly_fallback_without_profiles_or_hosted_credentials_still_wo
                     "ORBYN_HARNESS_LOCAL_ENDPOINT".into(),
                     server.url("/v1/chat/completions"),
                 ),
-                (
-                    "ORBYN_HARNESS_LOCAL_MODEL".into(),
-                    "local-only-model".into(),
-                ),
+                ("ORBYN_HARNESS_LOCAL_MODEL".into(), "llama3:8b".into()),
             ],
             args: Vec::new(),
         },
     );
     let project = svc.project(&repo, true).await;
-    let thread = svc.thread(&project, HARNESS_ENGINE).await;
+    let thread = create_thread_with_model(&svc, &project, HARNESS_ENGINE, Some("llama3:8b")).await;
     let _ = svc.admit(&thread, "hello local fallback").await;
     assert_eq!(svc.finished(&thread).await, "completed");
     assert_eq!(text_of(&svc.all_events(&thread).await), "local-fallback-ok");
     let reqs = server.post_requests();
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].path, "/v1/chat/completions");
-    assert_eq!(reqs[0].body["model"], "local-only-model");
+    assert_eq!(reqs[0].body["model"], "llama3:8b");
     svc.stop().await;
 }
