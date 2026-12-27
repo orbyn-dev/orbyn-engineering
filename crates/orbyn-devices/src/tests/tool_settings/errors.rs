@@ -487,6 +487,29 @@ async fn permissions_cover_at_most_twenty_apps_sorted_by_id() {
 
 #[tokio::test]
 async fn simctl_retries_with_the_xcode_folder_when_only_the_command_line_tools_are_active() {
+    // An explicit Xcode selection disables fallback by design. Re-run just this case
+    // without the host's selection, leaving parallel tests and the CI toolchain alone.
+    if std::env::var_os("DEVELOPER_DIR").is_some() {
+        const CHILD: &str = "ORBYN_TEST_SIMCTL_FALLBACK_CHILD";
+        assert!(
+            std::env::var_os(CHILD).is_none(),
+            "child inherited DEVELOPER_DIR"
+        );
+        let case = "tests::tool_settings::errors::simctl_retries_with_the_xcode_folder_when_only_the_command_line_tools_are_active";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", case])
+            .env(CHILD, "1")
+            .env_remove("DEVELOPER_DIR")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains(case) && stdout.contains("1 passed;"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
     let fake = Fake::new();
     set_apps(&fake);
     fake.set("ui_appearance", "dark");
