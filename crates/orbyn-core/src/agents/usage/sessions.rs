@@ -221,9 +221,9 @@ impl UsageCenter {
             };
             let context_used = context.as_ref().and_then(|usage| usage.total_tokens);
             let context_window = context.as_ref().and_then(|usage| usage.context_window);
-            let context_percent = context_used.zip(context_window).and_then(|(used, window)| {
-                (window > 0).then(|| (used as f64 / window as f64) * 100.0)
-            });
+            let context_percent = context_used
+                .zip(context_window.filter(|&window| window > 0))
+                .map(|(used, window)| (used as f64 / window as f64) * 100.0);
             let bot = match accum.bot.clone() {
                 Some(bot) => Some(bot),
                 None => store
@@ -297,8 +297,16 @@ impl UsageCenter {
             if unknown {
                 unknown_sessions += 1;
             }
-            let cache_hit = (read_known && denom > 0).then(|| read as f64 / denom as f64);
-            let speed = (timed_seconds > 0.0).then(|| timed_output as f64 / timed_seconds);
+            let cache_hit = if read_known && denom > 0 {
+                Some(read as f64 / denom as f64)
+            } else {
+                None
+            };
+            let speed = if timed_seconds > 0.0 {
+                Some(timed_output as f64 / timed_seconds)
+            } else {
+                None
+            };
             sessions.push(UsageSessionRow {
                 thread_id,
                 project_id: info.project_id,

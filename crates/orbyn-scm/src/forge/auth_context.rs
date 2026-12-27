@@ -349,6 +349,7 @@ impl Drop for EphemeralGitAuth {
 
 fn create_new_private_dir(path: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
