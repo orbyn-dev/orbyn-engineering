@@ -3,7 +3,9 @@ import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
 import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
+import type { CrewDecisionProject } from "../../../generated/CrewDecisionProject";
 import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
+import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
@@ -15,6 +17,9 @@ import { crewNextGenApi, getBriefing } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
 import { fetchOutcomeDigest } from "../brief/outcomeDigestApi";
+import { futuresApi } from "../futures/api";
+import { ProjectDecisions } from "../futures/Decisions";
+import "../futures/futures.css";
 import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
@@ -116,6 +121,7 @@ const workspaces = (id: string, signal: AbortSignal) => crewNextGenApi(id).getWo
 const alwaysOn = (id: string, signal: AbortSignal) => crewNextGenApi(id).getAlwaysOn(signal);
 const reality = (id: string, signal: AbortSignal) => crewNextGenApi(id).getReality(signal);
 const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getMaintenance(signal);
+const projectDecisions = (id: string, signal: AbortSignal) => futuresApi(id).listDecisions(signal);
 
 export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }: {
   projectId: string;
@@ -240,18 +246,127 @@ function DestinationRecord<T extends { projectId: string }>({ projectId, load, n
   );
 }
 
+function BoundDecisionView({
+  projectId,
+  feature,
+}: {
+  projectId: string;
+  feature: CrewFeatureHealth;
+}): JSX.Element {
+  const api = futuresApi(projectId);
+  const uniqueIds = [...new Set(feature.boundDecisionIds)];
+  const label = uniqueIds.length === 1 ? "Bound decision" : "Bound decisions";
+  return (
+    <DestinationRecord<CrewDecisionProject> projectId={projectId} load={projectDecisions} name="bound decisions">
+      {(data, write, busy) => {
+        const boundIds = new Set(uniqueIds);
+        const active = data.decisions.filter((decision) => !decision.deletedAt && boundIds.has(decision.id));
+        const foundIds = new Set(active.map((decision) => decision.id));
+        const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
+        return (
+          <div className="cng-section" aria-label={`${label} for ${feature.title}`}>
+            <p className="cng-muted">
+              Bound to <strong>{feature.title}</strong>
+            </p>
+            {active.length > 0 ? (
+              <ProjectDecisions
+                decisions={active}
+                busy={busy}
+                onSupersede={(decisionId, body) => write(() => api.supersedeDecision(decisionId, body))}
+                onDelete={(decisionId) => { void write(() => api.deleteDecision(decisionId)); }}
+              />
+            ) : (
+              <div className="cng-card cng-card-surface" role="status">
+                <p className="cng-body">No active decision record matches this feature.</p>
+                <p className="cng-muted">
+                  Bound IDs: <span className="cng-mono">{uniqueIds.join(", ")}</span>
+                </p>
+              </div>
+            )}
+            {active.length > 0 && missingIds.length > 0 ? (
+              <p className="cng-muted" role="status">
+                Unavailable bound {missingIds.length === 1 ? "decision" : "decisions"}:{" "}
+                <span className="cng-mono">{missingIds.join(", ")}</span>
+              </p>
+            ) : null}
+          </div>
+        );
+      }}
+    </DestinationRecord>
+  );
+}
+
 export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack }: {
   projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const title = DESTINATION_TITLES[destination];
+  const sectionRef = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const decisionBack = useRef<HTMLButtonElement>(null);
+  const [viewingFeature, setViewingFeature] = useState<CrewFeatureHealth | null>(null);
+  const returningFeatureId = useRef<string | null>(null);
+  const wasViewing = useRef(false);
+  const activeFeature = destination === "feature-health" && viewingFeature?.projectId === projectId ? viewingFeature : null;
+  const boundLabel = activeFeature && new Set(activeFeature.boundDecisionIds).size === 1 ? "Bound decision" : "Bound decisions";
+  const isLostFocus = (el: Element | null) => el === null || el === document.body || el === document.documentElement;
+  const restoreDecisionButton = (featureId: string, button: HTMLButtonElement) => {
+    if (returningFeatureId.current !== featureId) return;
+    returningFeatureId.current = null;
+    const active = document.activeElement;
+    if (!isLostFocus(active) && !sectionRef.current?.contains(active)) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "nearest" });
+  };
+  useEffect(() => {
+    setViewingFeature(null);
+    returningFeatureId.current = null;
+  }, [projectId, destination]);
+  useLayoutEffect(() => {
+    if (activeFeature) {
+      wasViewing.current = true;
+      decisionBack.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (returningFeatureId.current) {
+      returningFeatureId.current = null;
+      wasViewing.current = false;
+      back.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (wasViewing.current) {
+      wasViewing.current = false;
+      if (isLostFocus(document.activeElement)) back.current?.focus({ preventScroll: true });
+    }
+  }, [activeFeature]);
   useLayoutEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
   return (
-    <section className="cng-dest" aria-label={`${title} record`}>
+    <section ref={sectionRef} className="cng-dest" aria-label={activeFeature ? `${boundLabel} for ${activeFeature.title}` : `${title} record`}>
       <div className="cng-dest-head">
-        <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
-        <h2 className="cng-dest-title">{title}</h2>
+        {activeFeature ? (
+          <>
+            <button
+              ref={decisionBack}
+              type="button"
+              className="cng-dest-back"
+              aria-label="Back to Feature health"
+              onClick={() => {
+                const active = document.activeElement;
+                const inside = isLostFocus(active) || active === decisionBack.current || Boolean(sectionRef.current?.contains(active));
+                returningFeatureId.current = inside ? activeFeature.id : null;
+                setViewingFeature(null);
+              }}
+            >
+              ← Feature health
+            </button>
+            <h2 className="cng-dest-title">{boundLabel}</h2>
+          </>
+        ) : (
+          <>
+            <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
+            <h2 className="cng-dest-title">{title}</h2>
+          </>
+        )}
       </div>
       {destination === "while-away" ? (
         <ProjectReturnBriefing
@@ -286,11 +401,17 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           </DestinationRecord>
         ) : (
           <DestinationRecord projectId={projectId} load={maintenance} name="feature health">
-            {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
-              onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }), "Could not update watcher.")}
-              onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }), "Could not update watchers.")}
-              onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input), "Could not register feature.")}
-              onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}), "Could not request repair.")} />}
+            {(state, write, busy) => activeFeature ? (
+              <BoundDecisionView projectId={projectId} feature={activeFeature} />
+            ) : (
+              <FeatureHealthCard state={state} disabled={busy}
+                onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }), "Could not update watcher.")}
+                onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }), "Could not update watchers.")}
+                onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input), "Could not register feature.")}
+                onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}), "Could not request repair.")}
+                onViewDecision={(feature) => setViewingFeature(feature)}
+                onDecisionButtonReady={restoreDecisionButton} />
+            )}
           </DestinationRecord>
         )}
     </section>
