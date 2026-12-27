@@ -26,12 +26,13 @@ export function PaneSplitter({
     orientation === "vertical" ? event.clientX : event.clientY;
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || activePointer.current) return;
     event.preventDefault();
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch {
-      // Synthetic or cancelled pointers may reject capture.
+      // Without capture a release outside the splitter could leave it stuck.
+      return;
     }
     activePointer.current = { id: event.pointerId, last: axisPos(event) };
     setDragging(true);
@@ -58,6 +59,7 @@ export function PaneSplitter({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (activePointer.current) return;
     const amount = event.shiftKey ? largeStep : step;
     let delta = 0;
     if (orientation === "vertical") {
