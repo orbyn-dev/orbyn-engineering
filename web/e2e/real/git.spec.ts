@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ let projectId = "";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-const newThread = async (page: import("@playwright/test").Page) => {
+const newThread = async (page: Page) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:usage] hello");
   await expect(page).toHaveURL(/#\/threads\//);
@@ -19,8 +19,19 @@ const newThread = async (page: import("@playwright/test").Page) => {
   return threadIdOf(page);
 };
 
+async function openGit(page: Page, branch: string) {
+  const trigger = page.getByRole("button", { name: "Git", exact: true });
+  // The menu closes if its anchor moves as the current branch loads.
+  await expect(trigger).toHaveText(branch);
+  await trigger.click();
+}
+
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ scenes: true, forge: [] }));
+  ({ service, projectId } = await startProject({ scenes: true, forge: [], env: { ORBYN_E2E_GH_ACCOUNT: "octo" } }));
+  // Identity uses the fetch URL. Block HTTPS and keep every push on the local bare repository.
+  git(service.repo, "config", "protocol.https.allow", "never");
+  git(service.repo, "remote", "set-url", "--push", "origin", service.remote);
+  git(service.repo, "remote", "set-url", "origin", "https://github.com/o/r.git");
   git(service.repo, "config", "user.name", "Test");
   git(service.repo, "config", "user.email", "test@example.com");
 });
@@ -32,7 +43,7 @@ test("the Git menu commits, pushes and opens a pull request, phase by phase", as
   writeFileSync(join(service.repo, "change.txt"), "one\n");
   git(service.repo, "switch", "-q", "-c", "feature");
 
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, "feature");
   await page.getByRole("menuitem", { name: "Commit, push and create pull request" }).click();
   const dialog = page.getByRole("dialog", { name: "Commit, push and create pull request" });
   await expect(dialog.getByRole("button", { name: "Commit, push and create pull request" })).toBeEnabled();
@@ -61,7 +72,7 @@ test("the Git menu commits, pushes and opens a pull request, phase by phase", as
 
 test("a phase that fails stops the rest and says why", async ({ page }) => {
   await newThread(page);
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, "main");
   await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit" });
   await dialog.getByLabel("Commit message").fill("Nothing to say");
@@ -177,7 +188,7 @@ test("publish creates the remote for a project that has none", async ({ page }) 
     skill_profile: null,
   });
   await page.goto(`${service.page}#/threads/${thread.id}`);
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, "main");
   await page.getByRole("menuitem", { name: "Publish repository" }).click();
   const dialog = page.getByRole("dialog", { name: "Publish repository" });
   await dialog.getByLabel("Repository name").fill("my-new-repo");
