@@ -19,6 +19,7 @@ fn main() {
         "crew_presence",
         "person_key",
         "pick_folder",
+        "pick_local_file",
         "save_run_page",
         "reveal_saved_run_page",
         "snapshot_state",

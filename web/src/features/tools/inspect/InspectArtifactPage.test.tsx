@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
-import { setViewportWidth } from "../../../test-support";
+import { setViewportWidth, withTauriBridge } from "../../../test-support";
 import * as inspectApi from "./inspectApi";
 import type { ArtifactInspection } from "./inspectApi";
 import { InspectArtifactPage } from "./InspectArtifactPage";
@@ -32,6 +32,7 @@ function makeInspection(overrides: Partial<ArtifactInspection> = {}): ArtifactIn
 }
 
 afterEach(() => {
+  withTauriBridge();
   vi.restoreAllMocks();
 });
 
@@ -326,5 +327,81 @@ describe("InspectArtifactPage", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(await screen.findByLabelText("Local file path")).toBeInTheDocument();
     expect(outside).toHaveFocus();
+  });
+
+  it("UX-486: pickLocalArtifactPath distinguishes picked, cancelled, unavailable, denied, and invalid outcomes", async () => {
+    // No desktop bridge -> unavailable
+    withTauriBridge();
+    expect(await inspectApi.pickLocalArtifactPath()).toMatchObject({ kind: "unavailable" });
+
+    // Valid selection -> picked
+    const invoke = vi.fn(() => "/tmp/build/OrbynApp");
+    withTauriBridge(invoke);
+    expect(await inspectApi.pickLocalArtifactPath()).toEqual({
+      kind: "picked",
+      path: "/tmp/build/OrbynApp",
+    });
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_local_file");
+
+    // Clean cancel -> cancelled
+    withTauriBridge(() => null);
+    expect(await inspectApi.pickLocalArtifactPath()).toEqual({ kind: "cancelled" });
+
+    // Unregistered / unavailable command -> unavailable
+    withTauriBridge(() => Promise.reject(new Error("Command pick_local_file not found")));
+    expect(await inspectApi.pickLocalArtifactPath()).toMatchObject({ kind: "unavailable" });
+    withTauriBridge(() => Promise.reject("unavailable"));
+    expect(await inspectApi.pickLocalArtifactPath()).toMatchObject({ kind: "unavailable" });
+
+    // Denied caller -> error mentioning access denied
+    withTauriBridge(() => Promise.reject("forbidden"));
+    const denied = await inspectApi.pickLocalArtifactPath();
+    expect(denied.kind).toBe("error");
+    if (denied.kind === "error") expect(denied.message).toMatch(/denied/i);
+
+    // Unexpected failure & malformed paths -> error
+    withTauriBridge(() => Promise.reject(new Error("dialog crashed")));
+    expect(await inspectApi.pickLocalArtifactPath()).toMatchObject({ kind: "error" });
+    for (const bad of ["", "   ", "bad\npath", 42, { path: "/tmp/x" }]) {
+      withTauriBridge(() => bad);
+      expect(await inspectApi.pickLocalArtifactPath()).toMatchObject({ kind: "error" });
+    }
+  });
+
+  it("UX-486: Choose file handles native pick, silent cancel, and accessible alert + input focus on failure/unavailable", async () => {
+    const user = userEvent.setup();
+    const inspectSpy = vi
+      .spyOn(inspectApi, "inspectArtifact")
+      .mockResolvedValue(makeInspection({ basename: "PickedBuild" }));
+
+    // 1. Clean user cancel stays silent (no role="alert") and preserves manual entry
+    withTauriBridge(vi.fn(() => null));
+    render(<InspectArtifactPage />);
+    const chooseBtn = screen.getByRole("button", { name: "Choose file" });
+    await user.click(chooseBtn);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(inspectSpy).not.toHaveBeenCalled();
+
+    // 2. Unregistered / unavailable picker renders accessible alert and focuses manual path input
+    withTauriBridge(vi.fn(() => Promise.reject(new Error("Command pick_local_file not found"))));
+    await user.click(chooseBtn);
+    const unavailableAlert = await screen.findByRole("alert");
+    expect(within(unavailableAlert).getByText("File picker unavailable")).toBeInTheDocument();
+    expect(within(unavailableAlert).getByText(/Enter a local file path below/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Local file path")).toHaveFocus());
+
+    // 3. Denied picker renders accessible alert and focuses manual path input
+    withTauriBridge(vi.fn(() => Promise.reject("forbidden")));
+    await user.click(chooseBtn);
+    const deniedAlert = await screen.findByRole("alert");
+    expect(within(deniedAlert).getByText("Couldn’t open file picker")).toBeInTheDocument();
+    expect(within(deniedAlert).getByText(/denied/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Local file path")).toHaveFocus());
+
+    // 4. Native pick succeeds and inspects the chosen path
+    withTauriBridge(vi.fn(() => "/tmp/PickedBuild"));
+    await user.click(chooseBtn);
+    expect(await screen.findByText("PickedBuild")).toBeInTheDocument();
+    expect(inspectSpy).toHaveBeenCalledExactlyOnceWith("/tmp/PickedBuild", expect.any(AbortSignal));
   });
 });
