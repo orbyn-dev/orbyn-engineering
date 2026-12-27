@@ -1,3 +1,5 @@
+import { harnessDestinations, sameDestination, type HarnessDestination } from "../../../product/engines/harnessDestination";
+import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { api } from "../../../api/client";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -19,6 +21,7 @@ export interface Destination {
   preferred: boolean;
   engine: string;
   model: string | null;
+  harness?: HarnessDestination;
 }
 
 export function inaccessible(thread: Thread) {
@@ -26,12 +29,25 @@ export function inaccessible(thread: Thread) {
     (thread.lifecycle?.relation && thread.lifecycle.relation !== "fork");
 }
 
-export async function imageCheck(engine: EngineStatus | undefined) {
+async function imageCheck(engine: EngineStatus | undefined) {
   if (!engine?.installed || engine.auth === "logged_out" || engine.updating) {
     return () => "Connect this engine before sending.";
   }
+  const resolve = isOrbynHarnessEngine(engine.id) ? harnessDestinations() : null;
   const catalog = await api.models(engine.id).catch(() => null);
-  return (model: string | null) => {
+  return async (row: Destination, reviewing = false) => {
+    let model = row.model;
+    if (resolve) {
+      const binding = await resolve(row.projectId, model);
+      if (!binding || (!reviewing && !sameDestination(row.harness, binding))) {
+        return "Couldn’t verify this model. Choose another conversation.";
+      }
+      if (reviewing) {
+        row.harness = binding;
+        row.id = JSON.stringify([row.id, binding]);
+      }
+      model = `${binding.profile_id}:${binding.model_id}`;
+    }
     const chosen = model ? catalog?.models.find((item) => item.id === model)
       : catalog?.models.find((item) => item.is_default) ?? catalog?.models[0];
     if (!chosen) return "Couldn’t verify this model. Choose another conversation.";
@@ -40,6 +56,11 @@ export async function imageCheck(engine: EngineStatus | undefined) {
     if (!inputs.some((input) => input.toLowerCase() === "image")) return "This model can’t take images.";
     return undefined;
   };
+}
+
+export async function checkDestination(row: Destination, engines?: EngineStatus[]) {
+  const engine = (engines ?? await api.engines()).find((e) => e.id === row.engine);
+  return (await imageCheck(engine))(row);
 }
 
 // A different window can change the mode. Only a saved value identifies a
@@ -133,7 +154,7 @@ export async function listDestinations(): Promise<Destination[]> {
     if (row.reason || row.kind === "bot") return;
     const check = checks.get(row.engine) ?? imageCheck(engines.find((e) => e.id === row.engine));
     checks.set(row.engine, check);
-    row.reason = (await check)(row.model);
+    row.reason = await (await check)(row, true);
   }));
   return rows;
 }

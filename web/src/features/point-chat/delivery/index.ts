@@ -8,7 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { verifySnapshotMode } from "../../snapshot";
 import { rememberInitialThreadMode } from "../../thread";
-import { inaccessible, type Destination } from "./destinations";
+import { checkDestination, inaccessible, type Destination } from "./destinations";
 import { receiptStatus } from "../model";
 import type { Receipt } from "./send";
 
@@ -47,12 +47,13 @@ export async function openDestination(destination: Destination, current: () => b
   }
   const mode = kind === "solo" ? "solo" : "team";
   const [thread] = await Promise.all([api.thread(threadId), verifySnapshotMode(projectId, threadId, mode)]);
+  if (destination.harness && await checkDestination(destination)) throw new Error("Choose another conversation.");
   if (!current() || thread.id !== threadId || thread.project_id !== projectId || inaccessible(thread) ||
       thread.scratch || thread.engine !== engine || thread.model !== model) throw new Error("Choose another conversation.");
   rememberInitialThreadMode(threadId, mode);
   useWorkspace.getState().putThread(thread);
   navigate({ name: "thread", id: threadId });
-  return { projectId, threadId, engine, model, mode } as const;
+  return { projectId, threadId, engine, model, mode, harness: destination.harness } as const;
 }
 
 type Result = { phase: "reply" | "approval"; message: string; status?: import("../model").PointChatView["status"] };

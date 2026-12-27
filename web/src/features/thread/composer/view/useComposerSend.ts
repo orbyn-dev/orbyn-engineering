@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "rea
 import type { Approval, EngineStatus, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
 import { promptWithChips, type ComposerChip } from "../../../../product/composer/composerContext";
+import { currentCaptureDestination } from "../../../../product/engines/harnessDestination";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { navigate, parseRoute } from "../../../../product/state/route";
 import { steerWithMark } from "../../../../product/state/steerMarks";
@@ -215,7 +216,7 @@ export function useComposerSend({
       if (!live || live.scratch || live.project_removed || live.lifecycle?.archived_at ||
           (live.lifecycle?.relation && live.lifecycle.relation !== "fork") ||
           recipients.some((to) => to.threadId !== live.id || to.projectId !== live.project_id ||
-            to.engine !== live.engine || to.model !== live.model)) {
+            to.engine !== live.engine || to.model !== live.model) || !await currentCaptureDestination(recipients)) {
         throw new ApiFailure("destination_changed", "Couldn’t verify the selected conversation and model. Review them before sending.", 409);
       }
     }
@@ -236,9 +237,10 @@ export function useComposerSend({
       const submission = shots.length ? snapshotSubmission(
         shots, prompt.trim(), snapshotMode,
         [thread.id, thread.project_id, thread.engine, thread.model, attachments.map((file) => file.id), transcripts.ids],
-        attachments.map((entry) => entry.file), stillCurrent, includeText,
+        attachments.map((entry) => entry.file), stillCurrent, includeText, recipients[0]?.harness,
       ) : null;
       const capture = shots.length && snapshotMode ? { mode: snapshotMode, pinned: recipients.length > 0 } : undefined;
+      if (!submission?.replay && recipients.some((to) => to.harness)) await verifyRecipient();
       const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim(), capture);
       if (routeOutcome === "blocked") return false;
       if (!submission?.replay) await beforeSend?.();
