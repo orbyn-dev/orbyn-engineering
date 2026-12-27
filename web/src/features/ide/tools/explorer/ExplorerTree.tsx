@@ -38,8 +38,8 @@ export interface ExplorerTreeProps {
   inlineBusy: boolean;
   inlineError: string;
   onClearInlineError(): void;
-  onCommitInline(value: string): Promise<boolean>;
-  onCancelInline(): void;
+  onCommitInline(value: string, restoreFocus?: boolean): Promise<boolean>;
+  onCancelInline(restoreFocus?: boolean): void;
   select(path: string, directory: boolean): void;
 }
 

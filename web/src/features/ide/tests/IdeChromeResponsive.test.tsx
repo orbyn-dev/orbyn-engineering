@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
+import { CodeTopBar } from "../chrome/CodeTopBar";
 import { DockedThreadBar } from "../chrome/DockedThreadBar";
 import { useIdeMode } from "../ideModeStore";
 import { sessionFor } from "../session/codeSession";
@@ -134,5 +135,68 @@ describe("IDE responsive chrome and deduplication (#4843)", () => {
     useIdeMode.setState({ topBarHosted: true });
     render(<Workbench session={session} row={worktree} git refreshed={0} refreshCheckout={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+  });
+
+  it("SA-IDE-07: includes checkout badge in aria-label and restores pill focus on switcher selection without stealing external focus", async () => {
+    const external = document.createElement("button");
+    external.textContent = "External";
+    document.body.append(external);
+    const refreshCheckout = vi.fn();
+    const selectRepo = vi.fn();
+    const selectCheckout = vi.fn();
+    const switchFolder = vi.fn(() => external.focus());
+    useIdeMode.setState({
+      chrome: {
+        projectId: "p-atlas", projectName: "Atlas", projectPath: "/repo/atlas", branch: "feat/nav",
+        repoId: "r-web", repoName: "orbyn-web", worktreeId: "wt-feat", worktreeName: "feat-nav",
+        isMainWorktree: false, explorerOpen: true, terminalOpen: false, browserReadOnly: false, activeFile: null,
+        repos: [{ id: "p-atlas", name: "Atlas" }, { id: "r-web", name: "orbyn-web" }],
+        checkouts: [
+          { id: "wt-main", name: "atlas", branch: "main", path: "/repo/atlas", isMain: true },
+          { id: "wt-feat", name: "feat-nav", branch: "feat/nav", path: "/repo/atlas-wt/feat-nav", isMain: false },
+        ],
+        switchFolder, selectRepo, selectCheckout, refreshCheckout,
+        toggleExplorer: vi.fn(), toggleTerminal: vi.fn(), openExplorer: vi.fn(),
+        openEditor: vi.fn(), openTerminal: vi.fn(), openQuickOpen: vi.fn(), readSelection: () => null,
+      },
+    });
+    try {
+      render(<CodeTopBar layout="wide" />);
+      const pill = screen.getByRole("button", { name: "Atlas · feat/nav · orbyn-web" });
+      expect(pill).toHaveTextContent("orbyn-web");
+
+      fireEvent.click(pill);
+      const refreshBtn = screen.getByRole("button", { name: "Refresh checkout" });
+      refreshBtn.focus();
+      fireEvent.click(refreshBtn);
+      expect(refreshCheckout).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(pill).toHaveFocus());
+
+      fireEvent.click(pill);
+      const repoBtn = screen.getByRole("button", { name: "orbyn-web" });
+      repoBtn.focus();
+      fireEvent.click(repoBtn);
+      expect(selectRepo).toHaveBeenCalledWith("r-web");
+      await waitFor(() => expect(pill).toHaveFocus());
+
+      fireEvent.click(pill);
+      const popover = screen.getByRole("dialog", { name: "Switch folder or checkout" });
+      const checkoutBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>("button")).find(
+        (btn) => btn.textContent?.includes("main"),
+      )!;
+      checkoutBtn.focus();
+      fireEvent.click(checkoutBtn);
+      expect(selectCheckout).toHaveBeenCalledWith("wt-main");
+      await waitFor(() => expect(pill).toHaveFocus());
+
+      fireEvent.click(pill);
+      const switchBtn = screen.getByRole("button", { name: /Switch folder/ });
+      switchBtn.focus();
+      fireEvent.click(switchBtn);
+      expect(switchFolder).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(external).toHaveFocus());
+    } finally {
+      external.remove();
+    }
   });
 });
