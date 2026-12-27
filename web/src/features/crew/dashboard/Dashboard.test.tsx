@@ -180,11 +180,12 @@ describe("a repository with few or no merges", () => {
     expect(within(list).getAllByText("Passed")).toHaveLength(5);
   });
 
-  it("shows no zeros as results when there are no merges", async () => {
+  it("shows no zeros as results when there are no merges and links Reviewer activity with project context (UX-238)", async () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=orbyn-engine");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull();
     expect(document.body.textContent).not.toContain("not in the beta");
   });
 });

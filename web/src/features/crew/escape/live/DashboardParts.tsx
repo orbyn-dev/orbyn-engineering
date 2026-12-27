@@ -29,7 +29,7 @@ const Pair = ({ name, value }: { name: string; value: number }) => (
 
 /**
  * The weekly chart: a bar for every week the report sends, oldest first, empty weeks as zeros. A bar is the week's merges,
- * its dark part the confirmed escapes. Possible escapes are listed under the chart, never in the bar, and a dismissed one is
+ * its bottom segment the confirmed escapes. Possible escapes are listed under the chart, never in the bar, and a dismissed one is
  * in no weekly column.
  */
 export function WeeksCard({ report }: { report: EscapeReport }) {
@@ -67,7 +67,7 @@ export function WeeksCard({ report }: { report: EscapeReport }) {
         </div>
       ) : null}
       <span className="cx-t10f">
-        Bar height is the week’s merges; the dark part is its confirmed escapes. Possible escapes are listed here, not in the bar. A dismissed escape is in no weekly column.
+        Bar height is the week’s merges; the bottom segment is its confirmed escapes. Possible escapes are listed here, not in the bar. A dismissed escape is in no weekly column.
         {zeros ? " Weeks with no merges are drawn as zeros, as the report sends them." : ""} {count(report.weeks.length)} {pluralWord(report.weeks.length, "week", "weeks")}, each starting on a UTC Monday.
       </span>
     </div>
