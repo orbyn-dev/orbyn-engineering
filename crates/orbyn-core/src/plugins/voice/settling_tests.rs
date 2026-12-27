@@ -279,7 +279,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
     let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
     let (events_tx, _) = tokio::sync::broadcast::channel(16);
-    let (backend, _handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+    let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
     let live = Arc::new(super::LiveTalkerController::new());
     live.start_with_io(
         Box::new(backend),
@@ -309,6 +309,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     };
 
     // Muted: both LiveTalkerController::announce and direct wrapped TTS (used by LocalHybridBackend) stay silent.
+    let prior_stops = fake_tts.stop_count();
     service.set_tts_muted(true);
     live.announce(
         ev("Silent while muted"),
@@ -318,9 +319,13 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
         &service.inner.tts_generation,
     );
     service.inner.tts.speak("LocalHybrid muted", None).unwrap();
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fake_tts.stop_count() == prior_stops || handle.sent_texts().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mute must stop playback and allow the announcement to reach the backend");
     assert!(fake_tts.spoken_texts().is_empty());
 
     // Unmuted: announcements and wrapped TTS speak normally.
@@ -339,13 +344,113 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     })
     .await
     .expect("expected live announcement TTS after unmute");
-    assert!(
-        fake_tts
-            .spoken_texts()
-            .iter()
-            .any(|t| t.contains("Spoken after unmute"))
+    assert_eq!(fake_tts.spoken_texts(), ["Spoken after unmute"]);
+    service
+        .inner
+        .tts
+        .speak("LocalHybrid unmuted", None)
+        .unwrap();
+    assert_eq!(
+        fake_tts.spoken_texts(),
+        ["Spoken after unmute", "LocalHybrid unmuted"]
     );
     let _ = live.stop(&service.inner.tts).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn local_hybrid_drops_muted_and_superseded_announcements_before_playback() {
+    use orbyn_voice::live::{FakeLiveTalkerBackend, LiveTalkerProvider};
+    let dir = TempDir::new();
+    let service = super::VoiceService::new_with_tts(
+        dir.path(),
+        Arc::new(orbyn_voice::tts::FakeTtsEngine::new()),
+    );
+    let live = &service.inner.live;
+    let (backend, handle) = FakeLiveTalkerBackend::new(LiveTalkerProvider::LocalHybrid);
+    live.start_with_io(
+        Box::new(backend),
+        Default::default(),
+        false,
+        None,
+        None,
+        None,
+        service.inner.events_tx.clone(),
+        Arc::clone(&service.inner.tts),
+        true,
+        None,
+        Arc::new(orbyn_voice::NoopAudioOutputSink),
+    )
+    .await
+    .unwrap();
+    let announce = |text: &str| {
+        service.announce_live_event(
+            None,
+            super::LiveAnnouncement::RunCompleted {
+                thread_id: "thread".into(),
+                run_id: "run".into(),
+                summary: text.into(),
+            },
+        )
+    };
+    let slot = live.active_session_snapshot().unwrap().backend.unwrap();
+    let guard = slot.lock().await;
+    announce("before mute");
+    tokio::task::yield_now().await;
+    service.set_tts_muted(true);
+    announce("during mute");
+    service.set_tts_muted(false);
+    announce("after mute");
+    let mut activity = handle.subscribe_activity();
+    drop(guard);
+    tokio::time::timeout(Duration::from_secs(2), activity.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(handle.sent_texts(), ["after mute"]);
+    let _ = live.stop(&service.inner.tts).await;
+}
+
+#[test]
+fn delayed_mute_stop_cannot_cancel_new_speech_after_immediate_unmute() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let dir = TempDir::new();
+    let fake = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(dir.path(), fake.clone());
+    runtime.block_on(async {
+        // Occupy the only worker so neither mute stop can run before the new speech.
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            let _ = gate.recv_timeout(Duration::from_secs(5));
+        });
+        ready.await.unwrap();
+        let tts = &service.inner.tts;
+        tts.speak("before", None).unwrap();
+        for _ in 0..2 {
+            service.set_tts_muted(true);
+            tts.speak("muted", None).unwrap();
+            service.set_tts_muted(false);
+        }
+        assert_eq!(fake.stop_count(), 0);
+        let generation = service.inner.tts_generation.load(Ordering::Acquire);
+        tts.speak("after", None).unwrap();
+        assert_eq!(fake.stop_count(), 1);
+        assert_eq!(fake.spoken_texts(), ["before", "after"]);
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+        assert_eq!(
+            service.inner.tts_generation.load(Ordering::Acquire),
+            generation
+        );
+        assert_eq!(fake.stop_count(), 1);
+        assert!(tts.is_speaking());
+    });
 }
 
 #[test]
