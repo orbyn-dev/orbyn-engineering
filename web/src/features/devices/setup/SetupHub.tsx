@@ -90,6 +90,9 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const [installFailed, setInstallFailed] = useState(initialInstall?.state === "failed");
   const [installError, setInstallError] = useState(initialInstall?.state === "failed" ? initialInstall.error ?? "" : "");
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(new Set());
+  const rootRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const prevStep = useRef<Step>(step);
   // One click, one write: the state disables the button, and this ref also stops a second click in the same tick.
   const writingInstall = useRef(false);
   const seen = usePlannedApiVersion();
@@ -188,6 +191,15 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     }
   };
 
+  useEffect(() => {
+    if (prevStep.current === step) return;
+    prevStep.current = step;
+    const active = document.activeElement;
+    if (active === null || active === document.body || (rootRef.current?.contains(active) ?? false)) {
+      titleRef.current?.focus();
+    }
+  }, [step]);
+
   const chooseStep = (next: 1 | 2 | 3) => {
     if (step === "done" || next > step) return;
     setStep(next);
@@ -196,10 +208,10 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   if (step === "done") {
     const summary = platform === "ios" ? "iOS Simulator is set up on this Mac." : platform === "android" ? "Android Emulator is set up on this computer." : "Devices are set up.";
     return (
-      <div className="dev-setup">
+      <div ref={rootRef} className="dev-setup">
         <Stepper step={step} onStep={chooseStep} />
         <section className="dev-setup-body" aria-label="Devices are ready">
-          <h3 className="dev-setup-title">Devices are ready</h3>
+          <h3 ref={titleRef} tabIndex={-1} className="dev-setup-title">Devices are ready</h3>
           <p className="dev-note">{summary}</p>
           <ul className="dev-tool-list">
             {listed.filter((tool) => tool.required).map((tool) => <ToolRow key={tool.id} tool={tool} />)}
@@ -214,11 +226,11 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   }
 
   return (
-    <div className="dev-setup">
+    <div ref={rootRef} className="dev-setup">
       <Stepper step={step} onStep={chooseStep} />
       {step === 1 ? (
         <section className="dev-setup-body" aria-label="Choose a platform">
-          <h3 className="dev-setup-title">Choose a platform</h3>
+          <h3 ref={titleRef} tabIndex={-1} className="dev-setup-title">Choose a platform</h3>
           <p className="dev-note">Devices run on the computer that runs Orbyn’s service, {mac ? "this Mac" : "this computer"}. You can add the other platform later.</p>
           <div className="dev-platform-cards" role="radiogroup" aria-label="Platform">
             <button type="button" role="radio" aria-checked={platform === "ios"} className="dev-platform" disabled={!ios} onClick={() => setPlatform("ios")}>
@@ -245,7 +257,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
         <section className="dev-setup-body" aria-label={`Tools for the ${platform === "ios" ? "iOS Simulator" : "Android Emulator"}`}>
           <div className="dev-setup-head">
             <div>
-              <h3 className="dev-setup-title">Tools for the {platform === "ios" ? "iOS Simulator" : "Android Emulator"}</h3>
+              <h3 ref={titleRef} tabIndex={-1} className="dev-setup-title">Tools for the {platform === "ios" ? "iOS Simulator" : "Android Emulator"}</h3>
               <p className="dev-note">Orbyn checks what is installed. Required tools must be ready before a device can start.</p>
             </div>
             <NativeButton size="sm" variant="ghost" onClick={() => void checkAgain()} disabled={checking || installing}>{checking ? "Checking…" : "Check again"}</NativeButton>
@@ -300,7 +312,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
 
       {step === 3 ? (
         <section className="dev-setup-body" aria-label="Agent access">
-          <h3 className="dev-setup-title">Agent access</h3>
+          <h3 ref={titleRef} tabIndex={-1} className="dev-setup-title">Agent access</h3>
           <p className="dev-note">Allow agents to open and interact with devices. Off by default.</p>
           <AgentAccessSetting />
           <div className="dev-setup-actions">

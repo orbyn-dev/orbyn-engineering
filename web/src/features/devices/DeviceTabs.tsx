@@ -33,13 +33,45 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusTabId = useRef<string | null>(null);
+  const pendingCloseFocus = useRef<{ closedId: string; nextTabId: string | null } | null>(null);
   const cancelled = useRef(false);
   const menuOpened = useRef(false);
 
+  const deviceOf = (id: string) => devices.find((device) => device.id === id);
+  const labelOf = (device: Device) => tabName(names[device.id], plain(device.name, 60));
+  const tabs = open.map(deviceOf).filter((device): device is Device => device !== undefined);
+  const openKey = tabs.map((device) => device.id).join("\0");
+
   const editingId = editing?.id;
   useEffect(() => {
-    if (editingId) input.current?.select();
+    if (editingId) {
+      input.current?.focus();
+      input.current?.select();
+      return;
+    }
+    const targetId = pendingFocusTabId.current;
+    if (!targetId) return;
+    pendingFocusTabId.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl === null || activeEl === document.body) {
+      tabRefs.current.get(targetId)?.focus();
+    }
   }, [editingId]);
+  useEffect(() => {
+    const pending = pendingCloseFocus.current;
+    if (!pending) return;
+    if (tabs.some((device) => device.id === pending.closedId)) return;
+    pendingCloseFocus.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl !== null && activeEl !== document.body) return;
+    const target = (pending.nextTabId ? tabRefs.current.get(pending.nextTabId) : null) ?? addButtonRef.current;
+    target?.focus();
+    // `openKey` tracks the exact ordered list of rendered tab ids.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKey]);
   useEffect(() => {
     if (!initialMenu || menuOpened.current || !active) return;
     menuOpened.current = true;
@@ -47,9 +79,6 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     setMenu({ x: rect && rect.width > 0 ? rect.right - 200 : 220, y: rect && rect.height > 0 ? rect.bottom + 4 : 140, id: active });
   }, [initialMenu, active]);
 
-  const deviceOf = (id: string) => devices.find((device) => device.id === id);
-  const labelOf = (device: Device) => tabName(names[device.id], plain(device.name, 60));
-  const tabs = open.map(deviceOf).filter((device): device is Device => device !== undefined);
   const pickable = devices.filter((device) => !open.includes(device.id));
   const chosen = menu ? deviceOf(menu.id) : undefined;
 
@@ -76,7 +105,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   return (
     <div className="dev-tabs">
       <div className="dev-tab-row" role="tablist" aria-label="Device tabs">
-        {tabs.map((device) => {
+        {tabs.map((device, index) => {
           const name = labelOf(device);
           const on = device.id === active;
           return (
@@ -91,13 +120,26 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                   disabled={busy}
                   onChange={(event) => setEditing({ id: device.id, value: event.target.value })}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") { event.preventDefault(); save(); }
-                    else if (event.key === "Escape") { event.preventDefault(); cancelled.current = true; setEditing(null); }
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      cancelled.current = true;
+                      pendingFocusTabId.current = device.id;
+                      save();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelled.current = true;
+                      pendingFocusTabId.current = device.id;
+                      setEditing(null);
+                    }
                   }}
                   onBlur={() => { if (cancelled.current) { cancelled.current = false; return; } save(); }}
                 />
               ) : (
                 <button
+                  ref={(node) => {
+                    if (node) tabRefs.current.set(device.id, node);
+                    else tabRefs.current.delete(device.id);
+                  }}
                   type="button"
                   role="tab"
                   className="dev-tab"
@@ -124,13 +166,24 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
                   <MoreHorizontal size={14} aria-hidden />
                 </button>
               ) : null}
-              <button type="button" className="dev-tab-close" aria-label={`Close ${name} tab`} disabled={busy} onClick={() => onClose(device.id)}>
+              <button
+                type="button"
+                className="dev-tab-close"
+                aria-label={`Close ${name} tab`}
+                disabled={busy}
+                onClick={() => {
+                  const nextTab = tabs[index + 1] ?? tabs[index - 1] ?? null;
+                  pendingCloseFocus.current = { closedId: device.id, nextTabId: nextTab?.id ?? null };
+                  onClose(device.id);
+                }}
+              >
                 <X size={12} aria-hidden />
               </button>
             </div>
           );
         })}
         <button
+          ref={addButtonRef}
           type="button"
           className="dev-tab-add"
           aria-label="Open another device"

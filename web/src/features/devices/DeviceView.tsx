@@ -1,5 +1,5 @@
 import { Camera, ChevronLeft, FoldHorizontal, House, Loader2, Power, RotateCw, SlidersHorizontal, Square, UnfoldHorizontal } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ApiFailure } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
 import { IconButton } from "../../ui/controls";
@@ -52,6 +52,11 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const viewingShot = shot?.id === device.id && device.state === "booted";
   const [hingeOpen, setHingeOpen] = useState(false);
   const [draft, setDraft] = useState(90);
+  const hingeTriggerRef = useRef<HTMLButtonElement>(null);
+  const hingePanelRef = useRef<HTMLDivElement>(null);
+  const hingeSliderRef = useRef<HTMLInputElement>(null);
+  const restoreHingeFocusRef = useRef(false);
+  const startedInHingeRef = useRef(false);
   const [plannedAgent, setAgent] = useState<DeviceAgentState | null>(null);
   const held = useDeviceAgent(device.id);
   const agent = held.state ?? plannedAgent;
@@ -128,6 +133,8 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
 
   const run = async (body: DeviceAction, verb: string): Promise<void> => {
     if (pending.current) return;
+    const startedInHinge = hingePanelRef.current?.contains(document.activeElement) ?? false;
+    startedInHingeRef.current = startedInHinge;
     pending.current = true;
     busyRef.current = true;
     setBusy(true);
@@ -149,7 +156,13 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         if (src) setShot({ id: device.id, src });
         else fail("The service sent something that is not a usable screenshot.");
       }
-      if (body.type === "hinge" || body.type === "hinge_preset" || body.type === "fold" || body.type === "unfold") setHingeOpen(false);
+      if (body.type === "hinge" || body.type === "hinge_preset" || body.type === "fold" || body.type === "unfold") {
+        const active = document.activeElement;
+        if (startedInHinge && (active === null || active === document.body || (hingePanelRef.current?.contains(active) ?? false))) {
+          restoreHingeFocusRef.current = true;
+        }
+        setHingeOpen(false);
+      }
     } catch (error) {
       if (error instanceof ApiFailure && error.code === "device_not_found") {
         drop(device.id, error.message);
@@ -158,6 +171,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       const message = error instanceof ApiFailure ? plain(error.message, 200) : "Something went wrong.";
       fail(`Couldn’t ${verb} ${plain(device.name, 40)}. ${message}`);
     } finally {
+      startedInHingeRef.current = false;
       pending.current = false;
       busyRef.current = false;
       setBusy(false);
@@ -181,6 +195,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       const message = error instanceof ApiFailure ? plain(error.message, 200) : "Something went wrong.";
       setFailure({ text: `Couldn’t ${device.state === "crashed" ? "start" : "restart"} ${plain(device.name, 40)}. ${message}`, again: () => { void restart(); } });
     } finally {
+      startedInHingeRef.current = false;
       pending.current = false;
       busyRef.current = false;
       setBusy(false);
@@ -265,6 +280,38 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const frameAvailable = actions.includes("frame");
   const waitingForFrame = streaming || (device.state === "booted" && frameAvailable);
   const controls = controlsFor(device, actions);
+  const hingeVisible = !viewingShot && !stopped && controls.hinge && hingeOpen;
+  useEffect(() => {
+    if (!hingeVisible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const live = ":not([data-closing]):not([inert])";
+      if (document.querySelector(`dialog[open], [aria-modal='true'], [data-menu-root]${live}, [data-popover-root]${live}`)) return;
+      const active = document.activeElement;
+      const inHinge = active !== null && (hingePanelRef.current?.contains(active) ?? false);
+      const onTrigger = active !== null && active === hingeTriggerRef.current;
+      const lostWhileBusyInHinge = busyRef.current && startedInHingeRef.current && (active === null || active === document.body);
+      if (!inHinge && !onTrigger && !lostWhileBusyInHinge) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (hingeTriggerRef.current && !hingeTriggerRef.current.disabled) hingeTriggerRef.current.focus();
+      else restoreHingeFocusRef.current = true;
+      setHingeOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [hingeVisible]);
+  useEffect(() => {
+    if (hingeVisible) hingeSliderRef.current?.focus();
+  }, [hingeVisible]);
+  useEffect(() => {
+    if (hingeVisible || busy || !restoreHingeFocusRef.current) return;
+    restoreHingeFocusRef.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      hingeTriggerRef.current?.focus();
+    }
+  }, [hingeVisible, busy]);
   const offered = controls.buttons || controls.rotate || controls.screenshot || controls.powerOff || controls.fold || controls.hinge || controls.planned.length > 0;
   const fold = device.fold;
   const closed = fold?.posture === "closed";
@@ -277,8 +324,8 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     if (busy) return;
     restartLive();
   };
-  const tool = (label: string, icon: ReactNode, onClick: () => void, extra: { pressed?: boolean } = {}) => (
-    <IconButton key={label} label={label} onClick={onClick} disabled={busy} pressed={extra.pressed}>{icon}</IconButton>
+  const tool = (label: string, icon: ReactNode, onClick: () => void, extra: { pressed?: boolean; ref?: Ref<HTMLButtonElement> } = {}) => (
+    <IconButton key={label} ref={extra.ref} label={label} onClick={onClick} disabled={busy} pressed={extra.pressed}>{icon}</IconButton>
   );
   const overlay = device.state === "frozen" || device.state === "crashed" ? (
     <div className="dev-overlay" data-tone={device.state === "crashed" ? "danger" : undefined} role="alert">
@@ -399,13 +446,29 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
           {controls.fold ? <span className="dev-sep" aria-hidden /> : null}
           {controls.fold && fold?.posture !== "closed" ? tool("Fold", <FoldHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "fold" }, "fold")) : null}
           {controls.fold && (closed || fold?.posture == null) ? tool("Unfold", <UnfoldHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "unfold" }, "unfold")) : null}
-          {controls.hinge ? tool("Hinge angle", <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => setHingeOpen((open) => !open), { pressed: hingeOpen }) : null}
+          {controls.hinge ? tool("Hinge angle", <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => setHingeOpen((open) => !open), { pressed: hingeOpen, ref: hingeTriggerRef }) : null}
         </div>
       ) : null}
-      {!viewingShot && !stopped && controls.hinge && hingeOpen ? (
-        <div className="dev-hinge" role="dialog" aria-label="Hinge angle">
+      {hingeVisible ? (
+        <div
+          ref={hingePanelRef}
+          className="dev-hinge"
+          role="dialog"
+          aria-label="Hinge angle"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const active = document.activeElement;
+            if (active === null || active === document.body || (hingePanelRef.current?.contains(active) ?? false)) {
+              if (hingeTriggerRef.current && !hingeTriggerRef.current.disabled) hingeTriggerRef.current.focus();
+              else restoreHingeFocusRef.current = true;
+            }
+            setHingeOpen(false);
+          }}
+        >
           <div className="dev-hinge-head"><b>Hinge angle</b><span>{draft}°</span></div>
-          <input type="range" aria-label="Angle in degrees" min={HINGE_MIN} max={HINGE_MAX} step={1} value={draft} disabled={busy} onChange={(event) => setDraft(clampAngle(Number(event.target.value)))} />
+          <input ref={hingeSliderRef} type="range" aria-label="Angle in degrees" min={HINGE_MIN} max={HINGE_MAX} step={1} value={draft} disabled={busy} onChange={(event) => setDraft(clampAngle(Number(event.target.value)))} />
           <div className="dev-hinge-ends"><span>{HINGE_MIN}°</span><span>{HINGE_MAX}°</span></div>
           <div className="dev-presets">
             <NativeButton size="sm" disabled={busy} onClick={() => void run({ type: "hinge", angle: draft }, "set the hinge of")}>Set angle</NativeButton>
