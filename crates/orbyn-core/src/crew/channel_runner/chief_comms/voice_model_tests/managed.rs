@@ -3,7 +3,7 @@
 use super::*;
 use crate::agents::driver::harness::custom_probe::ProbePolicy;
 use crate::crew::channel_runner::tests::{setup_workspace_project_thread, test_bot, test_profile};
-use orbyn_contracts::{ActionKind, BotEffort, PermissionMode, RunState};
+use orbyn_contracts::{ActionKind, BotEffort, CrewThreadMode, PermissionMode, RunState};
 use orbyn_voice::live::ChiefHandoffReceipt;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -195,6 +195,11 @@ async fn journey(endpoint_url: String) {
             "tester",
         )
         .unwrap();
+    // A Team project default permits conversation. Keyed task admission also
+    // requires the explicit destination recorded by the channel handler.
+    core.store
+        .set_crew_thread_mode(&chat.id, CrewThreadMode::Team)
+        .unwrap();
     core.harness_connections
         .upsert_profile(UpsertProfileSpec {
             profile_id: "chat".into(),
@@ -292,6 +297,10 @@ async fn journey(endpoint_url: String) {
     assert_eq!(waiting.thread_id, chat.id);
     assert_eq!(waiting.session_id, CALL);
     let run = waiting.run_id.as_deref().unwrap();
+    assert_eq!(
+        core.store.active_run_mode(&chat.id).unwrap(),
+        Some(CrewThreadMode::Team)
+    );
     let pending = core.store.pending_for_thread(&chat.id).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].run_id, run);
