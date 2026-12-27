@@ -366,11 +366,12 @@ fn build_synthetic_text_probe_payload(protocol: ProviderProtocol, model_id: &str
 }
 
 fn tool_probe_for_endpoint(spec: &CustomEndpointSpec, route: &str, library_qwen: bool) -> Value {
-    let mut payload = build_synthetic_tool_probe_payload(spec.protocol, &spec.model_id);
+    let model_id = spec.model_id.trim();
+    let mut payload = build_synthetic_tool_probe_payload(spec.protocol, model_id);
     // Only the qualified local Ollama model spends the entire ping budget thinking.
     // Listing metadata tunes the synthetic request only, never admission.
     if library_qwen
-        && spec.model_id == "qwen3:0.6b"
+        && model_id == "qwen3:0.6b"
         && spec.protocol == ProviderProtocol::OpenAiChatCompletions
         && spec.auth_mode == AuthMode::NoneLocalTrusted
         && spec.explicit_local_trust

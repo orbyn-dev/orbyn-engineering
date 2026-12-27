@@ -480,6 +480,9 @@ fn only_trusted_local_ollama_library_qwen_gets_a_non_thinking_ping() {
     let payload = super::tool_probe_for_endpoint(&spec, route, page.library_qwen);
     assert_eq!(payload["reasoning_effort"], "none");
     assert_eq!(payload["max_tokens"], 64);
+    spec.model_id = "  qwen3:0.6b  ".into();
+    assert_eq!(super::tool_probe_for_endpoint(&spec, route, true), payload);
+    spec.model_id = "qwen3:0.6b".into();
     let unchanged = |s: &CustomEndpointSpec, url, listed| {
         assert_eq!(
             super::tool_probe_for_endpoint(s, url, listed),
