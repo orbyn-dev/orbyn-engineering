@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
@@ -7,7 +9,7 @@ import * as crewShell from "../../crew/shell";
 import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
-import { ThreadRow } from "./ThreadRow";
+import { placeHoverCard, ThreadRow } from "./ThreadRow";
 import { makeLifecycle as lifecycle, makeSidebarProject, makeSidebarThread as baseThread } from "./tests/test-support";
 
 installCrewShell(crewShell);
@@ -516,5 +518,34 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
     expect(specialist.container.querySelector(".thread-row-title")).toHaveTextContent("Audit auth headers");
     expect(specialist.container.querySelector(".thread-row-name")).toBeNull();
     expect(document.getElementById("thread-row-details-t-spec")).toHaveTextContent("Security Reviewer");
+  });
+
+  it("keeps the thread hover card inside phone and desktop viewports on both axes", () => {
+    const anchor = { left: 8, right: 253, top: 120, bottom: 156 };
+    // Desktop: fits beside the sidebar row.
+    expect(placeHoverCard(anchor, { width: 1280, height: 800 })).toEqual({ left: 257, top: 120 });
+
+    // 390 px phone drawer: falls back below the row and clamps horizontally instead of overflowing x257-577.
+    const phone = placeHoverCard(anchor, { width: 390, height: 844 });
+    expect(phone.left).toBe(8);
+    expect(phone.left + 320).toBeLessThanOrEqual(382);
+    expect(phone.top).toBe(160);
+
+    // Near bottom edge on phone: flips above the row so vertical bounds stay inside the viewport.
+    const bottomAnchor = { left: 8, right: 253, top: 720, bottom: 756 };
+    const flipped = placeHoverCard(bottomAnchor, { width: 390, height: 844 });
+    expect(flipped.left).toBe(8);
+    expect(flipped.top).toBe(556);
+
+    // Off-screen-left anchor: besideLeft < edge is rejected and left clamps to 8.
+    const offLeft = placeHoverCard({ left: -260, right: -20, top: 120, bottom: 156 }, { width: 1280, height: 800 });
+    expect(offLeft.left).toBe(8);
+    expect(offLeft.top).toBe(160);
+
+    // CSS contract: hover card caps width and height to the viewport.
+    const css = readFileSync(join(__dirname, "../../../product/ui/styles/popovers-toasts.css"), "utf8");
+    const block = css.match(/\.hover-card\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(block).toMatch(/width:\s*min\(320px,\s*calc\(100vw - 16px\)\);/);
+    expect(block).toMatch(/max-height:\s*calc\(100dvh - 16px\);/);
   });
 });

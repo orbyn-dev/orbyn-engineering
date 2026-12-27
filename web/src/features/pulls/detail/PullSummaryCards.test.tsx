@@ -1,4 +1,6 @@
 import { PullHost } from "./pullHost";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -402,4 +404,21 @@ it("focuses Description on open, cancels on Escape, guards duplicate saves, and 
   await act(async () => { finish(); });
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
   expect(outside).toHaveFocus();
+});
+
+it("wraps check row and failed-banner actions so View log, Re-run, and Fix in a thread stay inside phone viewports", () => {
+  const pagesCss = readFileSync(join(__dirname, "../styles/pulls-pages.css"), "utf8");
+  const checkRow = pagesCss.match(/\.pull-checks li\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(checkRow).toMatch(/flex-wrap:\s*wrap;/);
+  expect(checkRow).toMatch(/max-width:\s*100%;/);
+
+  const pullsCss = readFileSync(join(__dirname, "../pulls.css"), "utf8");
+  const banner = pullsCss.match(/\.pulls-banner\s*\{[^}]*\}/)?.[0] ?? "";
+  const bannerBody = pullsCss.match(/\.pulls-banner > span:not\(\.pulls-banner-end\)\s*\{[^}]*\}/)?.[0] ?? "";
+  const bannerEnd = pullsCss.match(/\.pulls-banner-end\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(banner).toMatch(/flex-wrap:\s*wrap;/);
+  expect(bannerBody).toMatch(/flex:\s*1 1 160px;/);
+  expect(bannerBody).toMatch(/min-width:\s*0;/);
+  expect(bannerBody).toMatch(/overflow-wrap:\s*anywhere;/);
+  expect(bannerEnd).toMatch(/flex-wrap:\s*wrap;/);
 });

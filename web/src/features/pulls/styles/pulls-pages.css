@@ -133,9 +133,17 @@
 }
 .pull-checks li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 24px;
+}
+.pull-checks li > span,
+.pull-checks li > small {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pull-comment {
   padding: 8px 0;

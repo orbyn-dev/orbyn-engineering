@@ -355,6 +355,13 @@ it("checks the resolved inherited profile and stored sizes, including per-image 
   expect(check(image(10 * mib + 1))).toMatch(/10 MiB/);
   expect(check(image(9 * mib, "image/png"), image(6 * mib, "image/webp"))).toBeNull();
   expect(check(image(9 * mib - 1), image(6 * mib + 1))).toMatch(/combined/);
+  // Equal raw bytes (15 MiB - 1) can differ after per-file base64 padding; error must explain the 20 MiB encoded limit.
+  const paddedOver = check(image(9 * mib + 1), image(6 * mib - 2));
+  expect(paddedOver).toMatch(/20 MiB/);
+  expect(paddedOver).toMatch(/encoding/);
+  expect(paddedOver).toMatch(/Your draft is kept/);
+  expect(paddedOver).not.toMatch(/under 15 MiB/i);
+  expect(check(image(9 * mib), image(6 * mib - 1))).toBeNull();
   expect(check(...Array(4).fill(image(1)))).toBeNull();
   expect(check(...Array(5).fill(image(1)))).toMatch(/four/);
 });
