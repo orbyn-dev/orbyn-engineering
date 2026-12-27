@@ -11,6 +11,7 @@ export interface Completion {
   insert: string;
   detail: string;
   kind: CompletionKind;
+  folder?: boolean;
 }
 
 export interface PathEntry {
@@ -28,6 +29,7 @@ export interface CompleteContext {
    * completed against it. Empty when the shell has not said, or has said a folder outside the worktree.
    */
   cwd?: string;
+  windows?: boolean;
 }
 
 export interface CompletionResult {
@@ -131,7 +133,7 @@ export function completeAt(line: string, cursor: number, context: CompleteContex
       if (word.before.length === 1) {
         for (const [sub, detail] of Object.entries(spec?.subs ?? {})) if (startsWith(sub, word.text)) items.push({ label: sub, insert: sub, detail, kind: "command" });
       }
-      if (spec?.paths || word.text.includes("/") || word.text.startsWith(".")) items.push(...pathItems(word.text, context));
+      if (spec?.paths || word.text.includes("/") || word.text.startsWith(".") || (context.windows && word.text.includes("\\"))) items.push(...pathItems(word.text, context));
     }
   }
   return items.length === 0 ? null : { from: word.from, to: cursor, items: items.slice(0, LIMIT) };
@@ -155,20 +157,26 @@ export function resolveDir(cwd: string, dir: string): string | null {
   return names.length === 0 ? "" : `${names.join("/")}/`;
 }
 
+/** Explorer keys always use forward slashes. Keep the shell's spelling for insertion. */
+export function completionPath(text: string, cwd: string, windows = false) {
+  const normalized = windows ? text.replace(/\\/g, "/") : text;
+  const end = normalized.lastIndexOf("/") + 1;
+  const dir = windows && /^[A-Za-z]:/.test(text) ? null : resolveDir(cwd, normalized.slice(0, end));
+  return { dir, prefix: text.slice(0, end), base: text.slice(end) };
+}
+
 function pathItems(text: string, context: CompleteContext): Completion[] {
-  const slash = text.lastIndexOf("/");
-  const dir = resolveDir(context.cwd ?? "", text.slice(0, slash + 1));
+  const { dir, prefix, base } = completionPath(text, context.cwd ?? "", context.windows);
   if (dir === null) return [];
-  const base = text.slice(slash + 1);
   const entries = context.listDir(dir);
   if (!entries) return [];
-  const prefix = text.slice(0, slash + 1);
+  const separator = context.windows && !prefix.endsWith("/") ? "\\" : "/";
   return entries
     .filter((entry) => startsWith(entry.name, base) && (base.startsWith(".") || !entry.name.startsWith(".")))
     .map((entry) => {
       const folder = entry.kind === "directory";
-      const insert = `${prefix}${entry.name}${folder ? "/" : ""}`;
-      return { label: `${entry.name}${folder ? "/" : ""}`, insert, detail: folder ? "Folder" : entry.kind === "symlink" ? "Link" : "File", kind: "path" as const };
+      const label = entry.name + (folder ? separator : "");
+      return { label, insert: prefix + label, folder, detail: folder ? "Folder" : entry.kind === "symlink" ? "Link" : "File", kind: "path" as const };
     });
 }
 
@@ -176,7 +184,7 @@ function pathItems(text: string, context: CompleteContext): Completion[] {
 export function applyCompletion(line: string, result: CompletionResult, item: Completion): { line: string; cursor: number } {
   const tail = line.slice(result.to);
   // A folder stays open for the next name; anything else gets a space unless one follows.
-  const space = item.insert.endsWith("/") || tail.startsWith(" ") ? "" : " ";
+  const space = item.folder || tail.startsWith(" ") ? "" : " ";
   const head = `${line.slice(0, result.from)}${item.insert}${space}`;
   return { line: head + tail, cursor: head.length };
 }
