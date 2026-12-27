@@ -124,6 +124,25 @@ describe("thread layouts", () => {
 });
 
 describe("saved preferences", () => {
+  it("recovers valid draft text when another thread has a malformed saved draft", async () => {
+    const key = "orbyn.drafts.v1";
+    const saved = JSON.stringify({ "new-thread": { text: "bad" }, broken: 42, kept: "  unfinished  " });
+    localStorage.setItem(key, saved);
+    vi.resetModules();
+    const fresh = (await import("./ui")).useUi;
+    expect(fresh.getState().drafts).toEqual({ kept: "  unfinished  " });
+    expect(localStorage.getItem(key)).toBe(saved);
+    fresh.getState().setDraft("new-thread", "new draft");
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ kept: "  unfinished  ", "new-thread": "new draft" });
+  });
+
+  it("does not turn an array of saved drafts into numbered thread entries", async () => {
+    localStorage.setItem("orbyn.drafts.v1", JSON.stringify(["wrong shape"]));
+    vi.resetModules();
+    const fresh = (await import("./ui")).useUi;
+    expect(fresh.getState().drafts).toEqual({});
+  });
+
   it("keeps Devices tabs, names, the last device and float as clean per-person state", async () => {
     localStorage.setItem("orbyn.prefs.v1", JSON.stringify({
       devices: {
