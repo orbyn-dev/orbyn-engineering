@@ -7,6 +7,7 @@ mod model_settings;
 pub use model_settings::HarnessModelSettings;
 mod recovery;
 mod revision;
+mod scheduled;
 mod secrets;
 mod types;
 
@@ -300,7 +301,7 @@ impl HarnessConnectionsManager {
             return Err(HarnessConnectionError::NotFound(profile_id.to_owned()));
         };
         self.retire_revision(removed.revision)?;
-        state.selections.retain(|_, sel| sel.profile_id != trimmed);
+        state.remove_profile_selections(trimmed);
         self.save_state(&state)?;
 
         let canonical = canonical_harness_credential_ref(&removed.profile_id);
@@ -564,6 +565,9 @@ fn resolve_from_state(
             continue;
         };
         let Some(p) = state.profiles.get(&sel.profile_id) else {
+            if matches!(candidate, EffectiveScope::ScheduledTask { .. }) {
+                return None;
+            }
             continue;
         };
         let model_id = sel
