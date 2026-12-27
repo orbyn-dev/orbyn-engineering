@@ -176,6 +176,9 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   const active = useRef<Pending | null>(null);
   const marker = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
+  const deleteBtnRef = useRef<HTMLButtonElement>(null);
+  const keepDeleteRef = useRef<HTMLButtonElement>(null);
+  const deleteFocusIntent = useRef<"keep" | "delete" | null>(null);
   const offline = useConnection((state) => state.offline);
   const serviceDown = useConnection((state) => state.serviceDown);
   const disconnected = offline || serviceDown;
@@ -262,6 +265,19 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     else marker.current?.focus();
     revising.current = false;
   }, [selected, record?.status]);
+
+  useEffect(() => {
+    const intent = deleteFocusIntent.current;
+    if (!intent) return;
+    deleteFocusIntent.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl !== document.documentElement && activeEl.isConnected) return;
+    if (intent === "keep" && confirmDelete && !running) {
+      keepDeleteRef.current?.focus();
+    } else if (intent === "delete" && !confirmDelete && !running) {
+      deleteBtnRef.current?.focus();
+    }
+  }, [confirmDelete, running]);
 
   // A cancel can overtake a long-running start. A late start response must never undo it.
   const perform = useCallback(async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
@@ -404,6 +420,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
             busy={busy}
             disconnected={disconnected}
             error={decisionsError}
+            fallbackFocusRef={historyHeading}
             onSupersede={supersedeRule}
             onDelete={deleteRule}
           />
@@ -499,12 +516,18 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
           {confirmDelete ? <>
             <span>Delete this experiment and its saved decision?</span>
             <div className="futures-actions">
-              <Button small disabled={busy} onClick={() => setConfirmDelete(false)}>Keep</Button>
+              <Button ref={keepDeleteRef} small disabled={busy} onClick={() => {
+                deleteFocusIntent.current = "delete";
+                setConfirmDelete(false);
+              }}>Keep</Button>
               <Button small tone="danger" disabled={busy} onClick={() => remove(record.id)}>Delete permanently</Button>
             </div>
           </> : <>
-            <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
-              onClick={() => setConfirmDelete(true)}>Delete</Button>
+            <Button ref={deleteBtnRef} small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
+              onClick={() => {
+                deleteFocusIntent.current = "keep";
+                setConfirmDelete(true);
+              }}>Delete</Button>
             {(record.status === "proposed" || canDecide) &&
               <Button small tone="quiet" disabled={busy} onClick={() => void perform("cancel", () => api.cancel(record.id), update)}>Cancel experiment</Button>}
             {record.status !== "proposed" &&

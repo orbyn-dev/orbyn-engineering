@@ -219,7 +219,7 @@ describe("Review capacity on the real routes", () => {
     answers.save = { status: 200, body: state({ limit: 10, sampling: "one_in_four", pause_enabled: true }) };
     render(<LiveCapacity view="settings" />);
     await user.click(await screen.findByRole("button", { name: "Change the limit" }));
-    await user.click(screen.getByRole("button", { name: "One change more" }));
+    expect(screen.getByRole("spinbutton", { name: "How many changes you can review" })).toHaveFocus(); await user.click(screen.getByRole("button", { name: "One change more" }));
     await user.click(screen.getByRole("button", { name: "One change more" }));
     await user.click(screen.getByRole("switch", { name: "Pause new Low-priority starts" }));
     await user.click(screen.getByRole("radio", { name: "Review a sample" }));
@@ -228,7 +228,7 @@ describe("Review capacity on the real routes", () => {
     const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
     expect(writes).toHaveLength(1);
     expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({ project: "p-app", limit: 10, sampling: "one_in_four", pause_enabled: true });
-    expect(await screen.findByText("10 changes")).toBeInTheDocument();
+    expect(await screen.findByText("10 changes")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Change the limit" })).toHaveFocus();
     expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(screen.getByText("Pause new Low-priority starts")).toBeInTheDocument();
     expect(screen.getByText("Review a sample")).toBeInTheDocument();
@@ -241,7 +241,7 @@ describe("Review capacity on the real routes", () => {
     await user.click(await screen.findByRole("button", { name: "Change the limit" }));
     await user.click(screen.getByRole("button", { name: "One change more" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("8 changes")).toBeInTheDocument();
+    expect(screen.getByText("8 changes")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Change the limit" })).toHaveFocus();
     expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(sent().filter((call) => !call.startsWith("GET "))).toEqual([]);
   });

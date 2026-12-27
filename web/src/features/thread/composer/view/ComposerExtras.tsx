@@ -1,5 +1,5 @@
 import { TriangleAlert, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { offerCompact } from "./compactOffer";
 import { useCompacting } from "../../useCompacting";
 import type { ThreadItem } from "../../../../product/timeline/types";
@@ -446,23 +446,56 @@ export function ComposerBanners({ engine }: { engine: EngineStatus | null }) {
   );
 }
 
+function isFocusLost(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement || !active.isConnected;
+}
+
+function useComposerPanelFocus(onClose: () => void) {
+  const panelRef = useRef<HTMLElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement && !panelRef.current?.contains(active)) openerRef.current = active;
+  }, []);
+  const handleClose = () => {
+    const shouldRestore = Boolean(panelRef.current?.contains(document.activeElement)) || isFocusLost();
+    onClose();
+    if (shouldRestore && openerRef.current?.isConnected) openerRef.current.focus();
+  };
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    handleClose();
+  };
+  return { panelRef, openerRef, handleClose, handleKeyDown };
+}
+
+function stashDeleteLabel(text: string): string {
+  const compact = text.trim().replace(/\s+/g, " ");
+  if (!compact) return "Delete stash";
+  return `Delete stash: ${compact.length > 48 ? `${compact.slice(0, 47)}…` : compact}`;
+}
+
 /** The `/usage-limits` result, above the composer until dismissed. */
 export function InlineLimits({ threadId, onClose }: { threadId: string; onClose(): void }) {
   const limits = useAsync(`thread-limits:${threadId}`, (signal, context) => readLimits(limitsKey(engineOf(threadId), threadId), (force) => api.threadLimits(threadId, signal, force), { force: context.force, signal }), { fresh: true, keepOnManual: true, refreshOn: limitsRefreshOn(topics("limits", `limits:${engineOf(threadId)}`), () => limitsKey(engineOf(threadId), threadId)) });
   const windows = limits.data?.windows ?? [];
   const checked = useLimitsChecked(limitsKey(engineOf(threadId), threadId), limits);
+  const { panelRef, handleClose, handleKeyDown } = useComposerPanelFocus(onClose);
   return (
-    <section className="composer-panel" aria-label="Usage limits">
+    <section ref={panelRef} className="composer-panel" aria-label="Usage limits" onKeyDown={handleKeyDown}>
       <header>
         <strong>Usage limits</strong>
         <LimitsAge checked={checked} />
         <LimitsRefresh checked={checked} onRefresh={() => void limits.reloadNow()} />
-        <IconButton label="Close usage limits" onClick={onClose}>
+        <IconButton label="Close usage limits" onClick={handleClose}>
           <X size={14} aria-hidden />
         </IconButton>
       </header>
-      {limits.status === "loading" ? <p>Checking limits...</p> : null}
-      {limits.status === "error" && !limits.data ? <p>Couldn't read limits. {limits.error.message}</p> : null}
+      {limits.status === "loading" ? <p role="status">Checking limits...</p> : null}
+      {limits.status === "error" && !limits.data ? <p role="alert">Couldn't read limits. {limits.error.message}</p> : null}
       {limits.status === "ready" && windows.length === 0 ? <p>No limits reported.</p> : null}
       {windows.map((window, at) => (
         <p key={at}>
@@ -486,21 +519,38 @@ export function StashDrawer({
   onDelete(id: string): void;
   onClose(): void;
 }) {
+  const { panelRef, openerRef, handleClose, handleKeyDown } = useComposerPanelFocus(onClose);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingDeleteIdxRef = useRef<number | null>(null);
+  const entryIdsKey = entries.map((entry) => entry.id).join("\0");
+
+  useEffect(() => {
+    if (pendingDeleteIdxRef.current === null) return;
+    const idx = pendingDeleteIdxRef.current;
+    pendingDeleteIdxRef.current = null;
+    if (!isFocusLost()) return;
+    const ids = entryIdsKey ? entryIdsKey.split("\0") : [];
+    const targetId = ids[Math.min(idx, ids.length - 1)];
+    if (targetId) rowRefs.current.get(targetId)?.focus();
+    else (closeBtnRef.current?.isConnected ? closeBtnRef.current : openerRef.current?.isConnected ? openerRef.current : null)?.focus();
+  }, [entryIdsKey, openerRef]);
+
   return (
-    <section className="composer-panel" aria-label="Stashed prompts">
+    <section ref={panelRef} className="composer-panel" aria-label="Stashed prompts" onKeyDown={handleKeyDown}>
       <header>
         <strong>Stashed prompts</strong>
-        <IconButton label="Close stash" onClick={onClose}>
+        <IconButton ref={closeBtnRef} label="Close stash" onClick={handleClose}>
           <X size={14} aria-hidden />
         </IconButton>
       </header>
       <ul>
-        {entries.map((entry) => (
+        {entries.map((entry, index) => (
           <li key={entry.id}>
-            <button type="button" className="stash-restore" onClick={() => onRestore(entry.id)}>
+            <button ref={(el) => { if (el) rowRefs.current.set(entry.id, el); else rowRefs.current.delete(entry.id); }} type="button" className="stash-restore" onClick={() => onRestore(entry.id)}>
               {entry.text}
             </button>
-            <IconButton label="Delete stash" onClick={() => onDelete(entry.id)}>
+            <IconButton label={stashDeleteLabel(entry.text)} onClick={() => { pendingDeleteIdxRef.current = index; onDelete(entry.id); }}>
               <X size={14} aria-hidden />
             </IconButton>
           </li>

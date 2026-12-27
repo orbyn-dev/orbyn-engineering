@@ -106,7 +106,7 @@ function checkReviewedSelection(renderField: () => HTMLTextAreaElement) {
       await user.clear(field);
       await user.type(field, "updated");
       field.setSelectionRange(1, 3, "forward");
-      await user.click(screen.getByRole("button", { name }));
+      await user.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
       expect(field).toHaveValue(`upd${name === "Keep as text" ? pasted : "Intro"}ated`);
     },
   );
@@ -118,7 +118,7 @@ function checkReviewedSelection(renderField: () => HTMLTextAreaElement) {
     field.setSelectionRange(2, 5);
     expect(pasteText(field, `Intro\n${SYNTHETIC_OPENAI}`)).toBe(false);
     field.setSelectionRange(7, 7);
-    await user.click(screen.getByRole("button", { name: "Remove from message" }));
+    await user.click(screen.getByRole("button", { name: /^Remove from message/ }));
     expect(field).toHaveValue("a Intro b");
   });
 }
@@ -173,7 +173,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     expect(review.querySelector("select")).toBeNull();
 
     // Remove from message preserves surrounding prose and returns focus to the field.
-    await user.click(within(review).getByRole("button", { name: "Remove from message" }));
+    await user.click(within(review).getByRole("button", { name: /^Remove from message/ }));
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "API key paste review" })).toBeNull());
     expect(field).toHaveValue("Use this key for local test:\nThanks!");
@@ -197,7 +197,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     expect(localStorage.getItem("orbyn.drafts.v1") ?? "").not.toContain(SYNTHETIC_OPENAI);
     expect(screen.getByRole("region", { name: "API key paste review" })).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Remove from message" }));
+    await user.click(screen.getByRole("button", { name: /^Remove from message/ }));
 
     // After removal, the cleaned >32 KiB text uploads as pasted-text.txt without the secret.
     await waitFor(() =>
@@ -255,7 +255,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
       ),
     );
 
-    const storeBtn = within(review).getByRole("button", { name: "Store in connection keychain" });
+    const storeBtn = within(review).getByRole("button", { name: /^Store in connection keychain/ });
     const overwriteBox = within(review).getByRole("checkbox", {
       name: /Confirm overwriting the existing keychain secret for OpenAI · Personal/i,
     });
@@ -368,7 +368,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
 
     pasteText(field, `Fixture token: ${SYNTHETIC_OPENAI}`);
     const review = screen.getByRole("region", { name: "API key paste review" });
-    await user.click(within(review).getByRole("button", { name: "Keep as text" }));
+    await user.click(within(review).getByRole("button", { name: /^Keep as text/ }));
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "API key paste review" })).toBeNull());
     expect(field).toHaveValue(`Fixture token: ${SYNTHETIC_OPENAI}`);
@@ -390,13 +390,13 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
       name: "Destination connection for sk-••••1234",
     });
     expect(selectBtn).toHaveTextContent("Select destination…");
-    expect(within(review).getByRole("button", { name: "Store in connection keychain" })).toBeDisabled();
+    expect(within(review).getByRole("button", { name: /^Store in connection keychain/ })).toBeDisabled();
     expect(within(review).getByRole("button", { name: "Store selected in keychain" })).toBeDisabled();
 
     // Selecting a destination explicitly enables Store.
     await user.click(selectBtn);
     await user.click(screen.getByRole("option", { name: "Cursor" }));
-    expect(within(review).getByRole("button", { name: "Store in connection keychain" })).toBeEnabled();
+    expect(within(review).getByRole("button", { name: /^Store in connection keychain/ })).toBeEnabled();
   });
 
   it("prevents batch Store selected from silently overwriting key 1 when two keys target the same empty destination", async () => {
@@ -426,7 +426,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
         name: /Confirm overwriting the existing keychain secret for OpenAI · Atlas Team/i,
       }),
     ).not.toBeChecked();
-    expect(within(review).getByRole("button", { name: "Store in connection keychain" })).toBeDisabled();
+    expect(within(review).getByRole("button", { name: /^Store in connection keychain/ })).toBeDisabled();
   });
 
   it.each(["rejected", "remove_failed"] as const)(
@@ -448,7 +448,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
           name: /Confirm overwriting the existing keychain secret for OpenAI · Personal/i,
         }),
       ).not.toBeChecked();
-      expect(within(review).getByRole("button", { name: "Store in connection keychain" })).toBeDisabled();
+      expect(within(review).getByRole("button", { name: /^Store in connection keychain/ })).toBeDisabled();
     },
   );
 
@@ -470,9 +470,9 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
 
     const review = screen.getByRole("region", { name: "API key paste review" });
     await waitFor(() =>
-      expect(within(review).getByRole("button", { name: "Store in connection keychain" })).toBeEnabled(),
+      expect(within(review).getByRole("button", { name: /^Store in connection keychain/ })).toBeEnabled(),
     );
-    await user.click(within(review).getByRole("button", { name: "Store in connection keychain" }));
+    await user.click(within(review).getByRole("button", { name: /^Store in connection keychain/ }));
 
     // Switch threads while saveKey is still in-flight.
     rerender(<Composer thread={otherThread} engine={steerEngine} showContext />);
@@ -483,6 +483,19 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     await Promise.resolve();
     expect(useUi.getState().drafts[otherThread.id] ?? "").toBe("");
     expect(useUi.getState().drafts[baseThread.id] ?? "").toBe("");
+  });
+
+  it("disambiguates multi-key buttons with cand.masked and moves focus to the next candidate on resolve", async () => {
+    const user = userEvent.setup();
+    render(<Composer thread={baseThread} engine={steerEngine} showContext />);
+    pasteText(screen.getByRole("textbox"), `Keys:\n${SYNTHETIC_OPENAI}\n${SYNTHETIC_ANTHROPIC}`);
+    const review = screen.getByRole("region", { name: "API key paste review" });
+    const removeFirst = within(review).getByRole("button", { name: "Remove from message (sk-••••1234)" });
+    expect(within(review).getByRole("button", { name: "Remove from message (sk-ant-••••9876)" })).toBeVisible();
+    expect(within(review).getByRole("button", { name: "Keep as text (sk-••••1234)" })).toBeVisible();
+    expect(within(review).getByRole("button", { name: "Store in connection keychain (sk-ant-••••9876)" })).toBeVisible();
+    await user.click(removeFirst);
+    expect(within(review).getByRole("button", { name: "Destination connection for sk-ant-••••9876" })).toHaveFocus();
   });
 
   it("preserves the active review session when a repeat secret-bearing paste arrives", () => {
@@ -566,7 +579,7 @@ describe("PasteKeyGuard in new-thread DraftView (#4285)", () => {
     expect(wireWrites().filter((call) => call.path === "/api/threads")).toHaveLength(0);
 
     // Remove key -> prose commits and review closes
-    await user.click(screen.getByRole("button", { name: "Remove from message" }));
+    await user.click(screen.getByRole("button", { name: /^Remove from message/ }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "API key paste review" })).toBeNull());
     expect(field).toHaveValue("Start with:");
 

@@ -21,7 +21,10 @@ export function EngineSelect({
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const pendingFocusIndex = useRef<number | null>(null);
   const chosen = engines.find((engine) => engine.id === value);
+  const chosenLabel = chosen?.name ?? "Choose an engine";
 
   useEffect(() => {
     if (!open) return;
@@ -32,16 +35,49 @@ export function EngineSelect({
     return () => document.removeEventListener("pointerdown", away, true);
   }, [open]);
 
+  useEffect(() => {
+    if (!open || pendingFocusIndex.current === null) return;
+    const idx = pendingFocusIndex.current;
+    pendingFocusIndex.current = null;
+    optionRefs.current[idx]?.focus();
+  }, [open]);
+
   const close = () => {
     setOpen(false);
     button.current?.focus();
   };
 
+  const focusOption = (index: number) => {
+    if (engines.length === 0) return;
+    const clamped = ((index % engines.length) + engines.length) % engines.length;
+    optionRefs.current[clamped]?.focus();
+  };
+
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!open || event.key !== "Escape") return;
+    if (open && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (disabled || engines.length === 0) return;
+    const selectedIdx = engines.findIndex((engine) => engine.id === value);
+    if (!open) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      pendingFocusIndex.current = selectedIdx >= 0 ? selectedIdx : event.key === "ArrowUp" ? engines.length - 1 : 0;
+      setOpen(true);
+      return;
+    }
+    const activeIdx = optionRefs.current.findIndex((el) => el === document.activeElement);
+    const next =
+      event.key === "ArrowDown" ? (activeIdx >= 0 ? activeIdx + 1 : selectedIdx >= 0 ? selectedIdx : 0) :
+      event.key === "ArrowUp" ? (activeIdx >= 0 ? activeIdx - 1 : selectedIdx >= 0 ? selectedIdx : engines.length - 1) :
+      event.key === "Home" ? 0 :
+      event.key === "End" ? engines.length - 1 : null;
+    if (next === null) return;
     event.preventDefault();
-    event.stopPropagation();
-    close();
+    focusOption(next);
   };
 
   return (
@@ -54,20 +90,23 @@ export function EngineSelect({
             type="button"
             className="transcript-engine-button"
             role="combobox"
-            aria-label="Engine"
+            aria-label={`Engine: ${chosenLabel}`}
             aria-haspopup="listbox"
             aria-expanded={open}
             disabled={disabled}
             onClick={() => setOpen((current) => !current)}
           >
-            <span>{chosen?.name ?? "Choose an engine"}</span>
+            <span>{chosenLabel}</span>
             <ChevronDown size={14} aria-hidden />
           </button>
           {open ? (
             <div className="transcript-engine-menu" role="listbox" aria-label="Engine">
-              {engines.map((engine) => (
+              {engines.map((engine, index) => (
                 <button
                   key={engine.id}
+                  ref={(el) => {
+                    optionRefs.current[index] = el;
+                  }}
                   type="button"
                   role="option"
                   aria-selected={engine.id === value}
