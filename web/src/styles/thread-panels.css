@@ -541,6 +541,7 @@
 }
 
 @media (max-width: 599px) {
+  .thread-main .composer { padding-inline: 8px; }
   .composer {
     padding: 0 8px 4px;
   }
