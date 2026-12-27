@@ -13,7 +13,7 @@ test.describe("Chat and integrated Code", () => {
     await service?.stop();
   });
 
-  test("Code opens README.md without a conversation pane and returns to the same chat without reloading at wide and narrow widths", async ({ page }) => {
+  test("Code opens README.md with the chat dock hidden and returns to the same chat without reloading at wide and narrow widths", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.goto(`${service.page}#/new/${projectId}`);
@@ -44,12 +44,16 @@ test.describe("Chat and integrated Code", () => {
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(await overflow()).toBe(false);
 
+    await page.getByRole("button", { name: "Hide Chat pane" }).click();
+    const dock = page.locator(".ide-thread-pane");
     await explorer.locator('.code-row[title="README.md"]').click();
     const editorTab = stage.getByRole("tab", { name: "README.md" });
     await expect(editorTab).toHaveAttribute("aria-selected", "true");
     const editor = stage.getByRole("textbox", { name: "README.md" });
     await expect(editor).toContainText("# Repo");
-    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    await expect(dock).toHaveAttribute("inert", "");
+    await expect(dock).toBeHidden();
+    await expect(page.locator(".composer:visible, .transcript:visible")).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp("#/threads/" + threadId + "$"));
     expect(
       await page.evaluate(() => {
@@ -61,11 +65,17 @@ test.describe("Chat and integrated Code", () => {
 
     await page.setViewportSize({ width: 760, height: 860 });
     await expect(stage.locator(".code-grid")).toHaveAttribute("data-narrow", "true");
+    const tabs = page.getByRole("tablist", { name: "Code workspace views" });
+    await tabs.getByRole("tab", { name: "Explorer" }).click();
     await expect(explorer).toBeVisible();
-    await toolbar.getByRole("button", { name: "Explorer", exact: true }).click();
+    await tabs.getByRole("tab", { name: "Editor" }).click();
     await expect(editor).toBeVisible();
-    await expect(stage.getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
-    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    const terminal = tabs.getByRole("tab", { name: "Terminal" });
+    await expect(terminal).toBeVisible();
+    await expect(terminal).toBeDisabled();
+    await expect(dock).toHaveAttribute("inert", "");
+    await expect(dock).toBeHidden();
+    await expect(page.locator(".composer:visible, .transcript:visible")).toHaveCount(0);
     expect(await overflow()).toBe(false);
 
     await group.getByRole("button", { name: "Chat", exact: true }).click();
