@@ -238,8 +238,11 @@ the OS credential store may be shared. When finished, stop the old service and
 open the current version with its original data folder.
 
 If an older writer already saved over the original profiles, keep a private backup
-of the current state too. Compare the enabled IDs and limits against your earlier
-records. Reconnect the intended provider in Settings, fetch its current models,
-reapply verified limits and test each model again before enabling tools. Never
-transplant saved probe results or assume a reused model or profile ID has the
-same destination or credentials.
+of the current state too. A matching connection saved by this version can recover
+limits and restrictions. Old tool approvals expire. Check the destination and
+credentials in Settings, then run a text or tool test for each model before
+editing its settings. These tests can incur charges. A fresh listing can restore
+compatible preferences. Reapply missing settings manually if the connection
+changed, the model was removed or the service omits its capabilities. Saving
+new model settings or clearing them replaces the pending backup for that model.
+Never transplant saved probe results.

@@ -5,6 +5,7 @@ mod evidence;
 pub use evidence::{ModelEvidence, ProbeBinding};
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
+mod recovery;
 mod revision;
 mod secrets;
 mod types;
@@ -48,6 +49,8 @@ struct PersistedConnectionsState {
     profiles: BTreeMap<String, ManagedProviderProfile>,
     #[serde(default)]
     selections: BTreeMap<String, ScopeModelSelection>,
+    #[serde(skip)]
+    pending: recovery::Pending,
 }
 
 /// Persistent manager for direct harness provider profiles and scoped defaults.
@@ -234,6 +237,9 @@ impl HarnessConnectionsManager {
             managed.tools_permitted = managed.capabilities.tools_verified(managed.verification);
         }
 
+        state
+            .pending
+            .edited(&managed.profile_id, spec.model_settings.as_ref());
         model_settings::apply_settings(
             &mut managed,
             &mut spec,
@@ -416,6 +422,14 @@ impl HarnessConnectionsManager {
                     ));
                 }
                 Some(entry) if ok || policy.allow_metered_tool_probe => {
+                    if matches!(
+                        outcome.status,
+                        ProbeStatus::TextVerified | ProbeStatus::ToolsVerified
+                    ) {
+                        state
+                            .pending
+                            .recheck(entry, &model_id, &outcome.model_details);
+                    }
                     entry.record_probe(
                         &model_id,
                         ok,
@@ -538,26 +552,6 @@ impl HarnessConnectionsManager {
         self.write_lock
             .lock()
             .map_err(|_| HarnessConnectionError::Storage("connections lock poisoned".into()))
-    }
-
-    fn load_state(&self) -> Result<PersistedConnectionsState, HarnessConnectionError> {
-        match self
-            .store
-            .setting(STORAGE_KEY)
-            .map_err(|e| HarnessConnectionError::Storage(e.to_string()))?
-        {
-            Some(json) => serde_json::from_str(&json)
-                .map_err(|e| HarnessConnectionError::Storage(e.to_string())),
-            None => Ok(PersistedConnectionsState::default()),
-        }
-    }
-
-    fn save_state(&self, state: &PersistedConnectionsState) -> Result<(), HarnessConnectionError> {
-        let json = serde_json::to_string(state)
-            .map_err(|e| HarnessConnectionError::Storage(e.to_string()))?;
-        self.store
-            .set_setting(STORAGE_KEY, &json)
-            .map_err(|e| HarnessConnectionError::Storage(e.to_string()))
     }
 }
 

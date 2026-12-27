@@ -79,8 +79,11 @@ Deletion first records the largest retired revision in a separate setting.
 New profiles start above that number, so old session bindings stay invalid
 after restart and ID reuse. Older clients rewriting just the profile list
 preserve the setting, though they cannot enforce it during a downgrade.
-An old service rewriting the profiles JSON can strip model settings, verification
-and generation fields. See [rollback precautions](cli.md#protect-harness-settings-before-testing-an-older-build).
+The registry and a versioned preference backup share one SQLite transaction.
+If a legacy write stripped the generation, Core forgets tool approvals and
+recovers only restrictions for enabled models with matching profile, route,
+headers, credential reference and revision. A new probe can restore compatible
+preferences from fresh declarations. See [rollback precautions](cli.md#protect-harness-settings-before-testing-an-older-build).
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,

@@ -521,6 +521,9 @@ fn model_settings_reject_mismatched_or_inflated_declarations_before_save() {
     }
 }
 
+#[path = "recovery_tests.rs"]
+mod recovery_tests;
+
 #[path = "evidence_tests.rs"]
 mod evidence_tests;
 
