@@ -51,10 +51,12 @@ fn put<K: Eq + Hash, V>(m: &Mutex<HashMap<K, V>>, k: K, v: V) {
 }
 
 fn has_blocking_env() -> bool {
-    std::env::vars_os().any(|(k, _)| {
-        let u = k.to_string_lossy().to_ascii_uppercase();
-        u == "GIT_CONFIG" || u.starts_with("GIT_CONFIG_") || u == "GIT_CEILING_DIRECTORIES"
-    })
+    std::env::vars_os().any(|(k, _)| blocks_cache(&k))
+}
+
+fn blocks_cache(key: &std::ffi::OsStr) -> bool {
+    let u = key.to_string_lossy().to_ascii_uppercase();
+    u == "GIT_CONFIG" || u.starts_with("GIT_CONFIG_") || u == "GIT_CEILING_DIRECTORIES"
 }
 
 fn read_bounded(path: &Path, max: u64) -> Option<BytesOpt> {
@@ -249,6 +251,27 @@ mod tests {
 
     #[tokio::test]
     async fn cache_security_invariants() {
+        // CI can inject Git config that intentionally disables caching. Isolate the
+        // cacheable case without changing the environment of concurrent tests.
+        if has_blocking_env() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            for (key, _) in std::env::vars_os().filter(|(key, _)| blocks_cache(key)) {
+                child.env_remove(key);
+            }
+            let output = child
+                .args([
+                    "--exact",
+                    "git::hardening_cache::tests::cache_security_invariants",
+                ])
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}"
+            );
+            return;
+        }
         let check = |res: (Vec<String>, u8), st, k: &str| {
             assert!(res.1 == st && res.0.windows(2).any(|w| w == ["-c", k]));
         };
@@ -269,6 +292,7 @@ mod tests {
         w(&cfg, &sw.replace("aaaa", "evil"));
         let f = std::fs::File::options().write(true).open(&cfg).unwrap();
         f.set_modified(mt).unwrap();
+        drop(f); // Git must be able to replace the config on Windows.
         check(c.overrides(p, r).await, MISS, "filter.evil.clean=");
         let (extra, sub) = (p.join(".git/extra.cfg"), p.join("sub"));
         run_git(p, &["config", "include.path", "extra.cfg"]);
