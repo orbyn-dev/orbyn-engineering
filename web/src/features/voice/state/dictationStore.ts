@@ -90,6 +90,20 @@ function failBrowserRec(error: string): void {
   else useDictationStore.setState({ active: false, paused: false, mode: "idle", error });
 }
 
+// Some browsers never report a recognition error for a blocked microphone.
+// Check after synchronous start so the user gesture still reaches the recognizer.
+async function checkBrowserPermission(seq: number, rec: SpeechRec): Promise<void> {
+  let permission: PermissionStatus | undefined;
+  try {
+    permission = await navigator.permissions?.query({ name: "microphone" });
+  } catch {
+    return; // The browser may support recognition but not this permission query.
+  }
+  if (permission?.state === "denied" && seq === dictationSeq && activeRec === rec) {
+    rec.onerror?.({ error: "not-allowed" });
+  }
+}
+
 function startBrowserRec(seq: number): void {
   if (typeof window === "undefined") return;
   const win = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
@@ -172,6 +186,7 @@ function startBrowserRec(seq: number): void {
     };
     activeRec = rec;
     rec.start();
+    void checkBrowserPermission(seq, rec);
   } catch (err) {
     const detail = err instanceof Error && err.message.trim() ? err.message.trim() : "Speech recognition failed to start.";
     if (seq === dictationSeq && useDictationStore.getState().active) {
