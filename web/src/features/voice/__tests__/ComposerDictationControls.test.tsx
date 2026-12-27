@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -403,6 +403,68 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
     expect(screen.getByTestId("composer-dictate-btn")).toHaveAttribute("aria-label", "Stop dictation and insert");
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Click Resume to continue, or Done to insert");
+  });
+
+  it.each(["with text", "empty", "editing"])("recovers focus after a microphone failure (%s)", async outcome => {
+    const user = userEvent.setup();
+    const recs = installFakeSpeechRec();
+    const insert = vi.fn();
+    render(<form>
+      <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />
+      <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={insert} />
+      <textarea aria-label="Message" />
+    </form>);
+    screen.getByTestId("composer-dictate-btn").focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Pause dictation" })).toHaveFocus();
+    const editor = screen.getByRole("textbox");
+    if (outcome === "editing") editor.focus();
+    act(() => {
+      if (outcome !== "empty") recs[0]!.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
+      recs[0]!.onerror?.({ error: "audio-capture" });
+    });
+    const action = outcome === "empty" ? "Cancel dictation" : "Insert dictation";
+    expect(outcome === "editing" ? editor : screen.getByRole("button", { name: action })).toHaveFocus();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it.each(["keyboard", "pointer"])("keeps text for explicit insertion after losing the mic during a %s hold", input => {
+    vi.useFakeTimers();
+    try {
+      const recs = installFakeSpeechRec();
+      const insert = vi.fn();
+      const send = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+      render(<div className="composer">
+        <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />
+        <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={insert} />
+      </div>);
+      const mic = screen.getByTestId("composer-dictate-btn");
+      const keys = { key: "d", code: "KeyD", ...modKeyInit() };
+      if (input === "keyboard") fireEvent.keyDown(document, keys);
+      else fireEvent.pointerDown(mic, { button: 0 });
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(useDictationStore.getState().mode).toBe("hold");
+      const rec = recs[0]!;
+      const late = rec.onresult!;
+      act(() => {
+        late({ results: [{ 0: { transcript: "Keep this" } }] });
+        rec.onerror?.({ error: "audio-capture" });
+      });
+      if (input === "keyboard") fireEvent.keyUp(window, keys);
+      else { fireEvent.pointerUp(mic); fireEvent.click(mic); }
+      expect(insert).not.toHaveBeenCalled();
+      expect(rec.abort).toHaveBeenCalledOnce();
+      expect(useDictationStore.getState()).toMatchObject({ active: false, interimText: "Keep this" });
+      fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      expect(insert).toHaveBeenCalledExactlyOnceWith("Keep this");
+      fireEvent.click(mic);
+      act(() => late({ results: [{ 0: { transcript: "Late" } }] }));
+      expect(recs).toHaveLength(2);
+      expect(useDictationStore.getState()).toMatchObject({ active: true, interimText: "", error: null });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("displays fatal errors honestly, hides Pause, salvages transcript via Done or ⌘D, and isolates other threads", async () => {

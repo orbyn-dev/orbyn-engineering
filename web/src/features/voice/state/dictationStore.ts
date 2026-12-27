@@ -83,6 +83,12 @@ function stopBrowserRec(abort = false): void {
   try { if (abort) rec.abort(); else rec.stop(); } catch { /* ignore */ }
 }
 
+function failBrowserRec(error: string): void {
+  stopBrowserRec(true);
+  if (pending) pending.complete(error);
+  else useDictationStore.setState({ active: false, paused: false, mode: "idle", error });
+}
+
 function startBrowserRec(seq: number): void {
   if (typeof window === "undefined") return;
   const win = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
@@ -96,7 +102,6 @@ function startBrowserRec(seq: number): void {
     rec.continuous = true;
     rec.interimResults = true;
     let runText = "";
-    let fatal = false;
     let sawAbort = false;
     rec.onresult = (event) => {
       if (seq !== dictationSeq || activeRec !== rec) return;
@@ -120,19 +125,11 @@ function startBrowserRec(seq: number): void {
         sawAbort = true;
         consecutiveAborts += 1;
         if (consecutiveAborts < BROWSER_MAX_CONSECUTIVE_ABORTS) return;
-        fatal = true;
-        activeRec = null;
-        rec.onresult = rec.onerror = rec.onend = null;
-        useDictationStore.setState({ error: "Speech recognition aborted repeatedly. Check microphone access." });
+        failBrowserRec("Speech recognition aborted repeatedly. Check microphone access.");
         return;
       }
       const msg = fatalSpeechError(event);
-      if (!msg) return;
-      fatal = true;
-      activeRec = null;
-      rec.onresult = rec.onerror = rec.onend = null;
-      useDictationStore.setState({ active: false, mode: "idle", error: msg });
-      pending?.complete(msg);
+      if (msg) failBrowserRec(msg);
     };
     rec.onend = () => {
       if (seq !== dictationSeq || activeRec !== rec) return;
@@ -140,7 +137,7 @@ function startBrowserRec(seq: number): void {
       rec.onresult = rec.onerror = rec.onend = null;
       const s = useDictationStore.getState();
       if (pending) { pending.complete(); return; }
-      if (fatal || !s.active || s.paused || s.error) return;
+      if (!s.active || s.paused || s.error) return;
       if (runText) {
         const committed = joinDictationText(s.committedPrefix, runText);
         nonProgressRestarts = 0;
@@ -152,7 +149,7 @@ function startBrowserRec(seq: number): void {
         if (!sawAbort) consecutiveAborts = 0;
         nonProgressRestarts += 1;
         if (nonProgressRestarts >= BROWSER_MAX_NON_PROGRESS_RESTARTS) {
-          useDictationStore.setState({ error: "Speech recognition stopped responding. Tap the mic to try again." });
+          failBrowserRec("Speech recognition stopped responding. Check your microphone.");
           return;
         }
       }
@@ -171,11 +168,9 @@ function startBrowserRec(seq: number): void {
     activeRec = rec;
     rec.start();
   } catch (err) {
-    activeRec = null;
-    clearBrowserRestartTimer();
     const detail = err instanceof Error && err.message.trim() ? err.message.trim() : "Speech recognition failed to start.";
     if (seq === dictationSeq && useDictationStore.getState().active) {
-      useDictationStore.setState({ active: false, paused: false, mode: "idle", error: detail });
+      failBrowserRec(detail);
     }
   }
 }
