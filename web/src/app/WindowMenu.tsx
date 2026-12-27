@@ -11,42 +11,190 @@ const shellItem = (label: string, id: string, shortcut?: string): MenuItem => ({
   onSelect: () => runWindowMenuItem(id),
 });
 
-/** An Edit item the page runs itself. */
-const pageItem = (label: string, command: string): MenuItem => ({
+type ExecCommandFn = (command: string, showUI?: boolean, value?: string) => boolean;
+
+function execDocumentCommand(command: string, value?: string): boolean {
+  const exec = (document as Document & { execCommand?: ExecCommandFn }).execCommand;
+  if (typeof exec !== "function") return false;
+  return value === undefined
+    ? exec.call(document, command) === true
+    : exec.call(document, command, false, value) === true;
+}
+
+function isContentEditableElement(element: HTMLElement): boolean {
+  if (element.isContentEditable === true) return true;
+  if (element.isContentEditable === false) return false;
+  // jsdom leaves isContentEditable undefined; resolve contenteditable attribute inheritance.
+  let node: HTMLElement | null = element;
+  while (node) {
+    const attr = node.getAttribute("contenteditable");
+    if (attr !== null) {
+      const normalized = attr.toLowerCase();
+      if (normalized === "" || normalized === "true" || normalized === "plaintext-only") return true;
+      if (normalized === "false") return false;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function captureRangeIn(element: HTMLElement): Range | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  return element.contains(range.commonAncestorContainer) ? range.cloneRange() : null;
+}
+
+function restoreRangeIn(element: HTMLElement, range: Range | null): void {
+  if (!range || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
+  const selection = window.getSelection();
+  if (!selection) return;
+  selection.removeAllRanges();
+  selection.addRange(range.cloneRange());
+}
+
+function insertTextAtSelection(element: HTMLElement, text: string): boolean {
+  const selection = window.getSelection();
+  if (!selection) return false;
+  let range: Range;
+  if (selection.rangeCount > 0 && element.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    range = selection.getRangeAt(0);
+  } else {
+    range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(false);
+  }
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const inputEvent =
+    typeof InputEvent === "function"
+      ? new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text })
+      : new Event("input", { bubbles: true });
+  element.dispatchEvent(inputEvent);
+  return true;
+}
+
+type PasteTarget = (() => boolean | Promise<boolean>) | null;
+
+interface EditTarget {
+  restore(): boolean;
+  paste: PasteTarget;
+}
+
+/** An Edit item the page runs itself after restoring focus to the prior target. */
+const pageItem = (label: string, command: string, target: EditTarget | null): MenuItem => ({
   label,
   onSelect: () => {
-    const exec = (document as Document & { execCommand?: (command: string) => boolean }).execCommand;
-    if (typeof exec === "function") exec.call(document, command);
+    if (target && !target.restore()) return;
+    execDocumentCommand(command);
   },
 });
 
-type PasteTarget = (() => boolean) | null;
-
-function pasteTarget(from: EventTarget | null): PasteTarget {
-  if (!(from instanceof HTMLTextAreaElement || from instanceof HTMLInputElement)) return null;
-  const { selectionStart, selectionEnd, selectionDirection } = from;
+function editTarget(from: EventTarget | null): EditTarget | null {
+  if (
+    !(from instanceof HTMLElement) ||
+    from === document.body ||
+    from === document.documentElement ||
+    from.closest("[data-menu-root]")
+  ) {
+    return null;
+  }
   const route = window.location.href;
-  return () => {
-    if (!from.isConnected || from.disabled || from.readOnly || window.location.href !== route) return false;
-    from.focus({ preventScroll: true });
-    if (document.activeElement !== from) return false;
-    if (selectionStart !== null && selectionEnd !== null) {
-      from.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
-    }
-    return document.execCommand?.("paste") === true;
+  if (from instanceof HTMLTextAreaElement || from instanceof HTMLInputElement) {
+    const { selectionStart, selectionEnd, selectionDirection } = from;
+    const restore = () => {
+      if (!from.isConnected || window.location.href !== route) return false;
+      from.focus({ preventScroll: true });
+      if (document.activeElement !== from) return false;
+      if (selectionStart !== null && selectionEnd !== null) {
+        try {
+          from.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+        } catch {
+          // Non-text input types (e.g. checkbox, button) do not support setSelectionRange.
+        }
+      }
+      return true;
+    };
+    return {
+      restore,
+      paste: () => {
+        if (from.disabled || from.readOnly || !restore()) return false;
+        return execDocumentCommand("paste");
+      },
+    };
+  }
+  if (isContentEditableElement(from)) {
+    const savedRange = captureRangeIn(from);
+    const restore = () => {
+      if (!from.isConnected || window.location.href !== route) return false;
+      from.focus({ preventScroll: true });
+      if (document.activeElement !== from) return false;
+      restoreRangeIn(from, savedRange);
+      return true;
+    };
+    return {
+      restore,
+      paste: () => {
+        if (!isContentEditableElement(from) || !restore()) return false;
+        try {
+          if (execDocumentCommand("paste")) return true;
+        } catch {
+          // Fall through to async clipboard read when scripted paste is rejected.
+        }
+        const readText = navigator.clipboard?.readText;
+        if (typeof readText !== "function") return false;
+        return readText.call(navigator.clipboard).then(
+          (text) => {
+            if (!isContentEditableElement(from) || !restore()) return false;
+            if (!text) return true;
+            try {
+              if (execDocumentCommand("insertText", text)) return true;
+            } catch {
+              // Fall through to direct selection insertion when insertText is unavailable.
+            }
+            return insertTextAtSelection(from, text);
+          },
+          () => false,
+        );
+      },
+    };
+  }
+  return {
+    restore: () => {
+      if (!from.isConnected || window.location.href !== route) return false;
+      from.focus({ preventScroll: true });
+      return document.activeElement === from;
+    },
+    paste: null,
   };
+}
+
+function pushPasteToast() {
+  useUi.getState().pushToast("Couldn’t paste from the menu. Focus the field and press Ctrl+V.");
 }
 
 function pasteInto(target: PasteTarget) {
   try {
-    if (target?.()) return;
+    const result = target?.();
+    if (result === true) return;
+    if (result && typeof result === "object" && "then" in result) {
+      void result.then((ok) => {
+        if (!ok) pushPasteToast();
+      }, pushPasteToast);
+      return;
+    }
   } catch {
     // WebView2 can reject scripted paste by throwing or returning false.
   }
-  useUi.getState().pushToast("Couldn’t paste from the menu. Focus the field and press Ctrl+V.");
+  pushPasteToast();
 }
 
-const groups = (code: boolean, target: PasteTarget): { heading: string; items: MenuItem[] }[] => [
+const groups = (code: boolean, target: EditTarget | null): { heading: string; items: MenuItem[] }[] => [
   {
     heading: "File",
     items: [
@@ -66,13 +214,13 @@ const groups = (code: boolean, target: PasteTarget): { heading: string; items: M
   {
     heading: "Edit",
     items: [
-      pageItem("Undo", "undo"),
-      pageItem("Redo", "redo"),
-      pageItem("Cut", "cut"),
-      pageItem("Copy", "copy"),
-      { label: "Paste", onSelect: () => pasteInto(target) },
+      pageItem("Undo", "undo", target),
+      pageItem("Redo", "redo", target),
+      pageItem("Cut", "cut", target),
+      pageItem("Copy", "copy", target),
+      { label: "Paste", onSelect: () => pasteInto(target?.paste ?? null) },
       shellItem("Paste as Text", "paste-text", "Ctrl+Shift+V"),
-      pageItem("Select All", "selectAll"),
+      pageItem("Select All", "selectAll", target),
       ...(code ? [
         shellItem("Find", "ide-find", "Ctrl+F"),
         shellItem("Replace", "ide-replace"),
@@ -116,7 +264,7 @@ const groups = (code: boolean, target: PasteTarget): { heading: string; items: M
 ];
 
 const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Toggle Focus View", "Command Palette"]);
-const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(code, target).flatMap(({ heading, items }, group) =>
+const menuItems = (code: boolean, target: EditTarget | null): MenuItem[] => groups(code, target).flatMap(({ heading, items }, group) =>
   items.filter(item => !code || !codeOmissions.has(item.label)).map((item, index) => ({
     ...item,
     heading: index === 0 ? heading : undefined,
@@ -131,20 +279,30 @@ const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(cod
  */
 export function WindowMenu({ code = false }: { code?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const previous = useRef<PasteTarget>(null);
-  const [at, setAt] = useState<{ x: number; y: number; target: PasteTarget } | null>(null);
+  const previous = useRef<EditTarget | null>(null);
+  const pointerCaptured = useRef(false);
+  const [at, setAt] = useState<{ x: number; y: number; target: EditTarget | null } | null>(null);
+
+  const captureFrom = (candidate: EventTarget | null) => {
+    if (candidate === trigger.current) return;
+    previous.current = editTarget(candidate);
+  };
 
   const toggle = () => {
+    pointerCaptured.current = false;
     if (at) {
       trigger.current?.focus();
       setAt(null);
       return;
     }
+    const captured =
+      previous.current ??
+      (document.activeElement !== trigger.current ? editTarget(document.activeElement) : null);
     const box = trigger.current?.getBoundingClientRect();
     // Taken before the Menu mounts, so Escape and choosing an item return here even when the
     // opener was not focused by a synthetic click.
     trigger.current?.focus();
-    setAt({ x: box?.left ?? 8, y: box ? box.bottom + 4 : 8, target: previous.current });
+    setAt({ x: box?.left ?? 8, y: box ? box.bottom + 4 : 8, target: captured });
     previous.current = null;
   };
 
@@ -156,8 +314,23 @@ export function WindowMenu({ code = false }: { code?: boolean }) {
         className="window-menu-trigger"
         aria-haspopup="menu"
         aria-expanded={!!at}
+        // Capture before pointer focus can collapse a contenteditable selection.
+        onPointerDown={(event) => {
+          if (at || !event.isPrimary || event.button !== 0) return;
+          captureFrom(document.activeElement);
+          pointerCaptured.current = true;
+        }}
+        onPointerUp={() => { pointerCaptured.current = false; }}
+        onPointerCancel={() => { pointerCaptured.current = false; }}
+        onBlur={() => { pointerCaptured.current = false; }}
         // Focus moves to this button before click, whether by pointer or Tab.
-        onFocus={(event) => { previous.current = pasteTarget(event.relatedTarget); }}
+        onFocus={(event) => {
+          if (pointerCaptured.current) {
+            pointerCaptured.current = false;
+            return;
+          }
+          captureFrom(event.relatedTarget);
+        }}
         onClick={toggle}
       >
         Menu

@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
-import { createLibraryMock } from "../../../mock/library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLibraryMock, libraryFixtures } from "../../../mock/library";
+import { EnvSetPage } from "./Pages";
 import { ValueForm } from "./ValueForm";
 import { setLibraryApi } from "./api";
+import type { EnvSet } from "./contract";
 
 afterEach(() => { setLibraryApi(null); vi.restoreAllMocks(); });
 const SET = "01je0000000000000000000001";
@@ -137,6 +139,16 @@ it("Cancel closes without a write", async () => {
   expect(mock.writes).toEqual([]);
 });
 
+it("focuses the input on mount and closes on Escape without a write", async () => {
+  const mock = createLibraryMock();
+  setLibraryApi(mock);
+  const { cancel } = mount();
+  expect(document.activeElement).toBe(field());
+  await userEvent.setup().keyboard("{Escape}");
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(mock.writes).toEqual([]);
+});
+
 it("answers keychain_unavailable as the Planned state with the service's message, not as an error, and shows no value", async () => {
   const mock = createLibraryMock();
   setLibraryApi(mock);
@@ -151,4 +163,205 @@ it("answers keychain_unavailable as the Planned state with the service's message
   expect(done).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(field().value).toBe("");
+});
+
+function mountEnvSetPage(envSet: EnvSet = libraryFixtures().envSets[0]!) {
+  const onChanged = vi.fn();
+  const onEdit = vi.fn();
+  const onDelete = vi.fn();
+  const onCopy = vi.fn();
+  const user = userEvent.setup();
+  const rendered = render(
+    <div>
+      <input aria-label="Outside search" />
+      <EnvSetPage
+        set={envSet}
+        repo={false}
+        threadId="t1"
+        hasThread
+        onChanged={onChanged}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onCopy={onCopy}
+        busyCopy={false}
+      />
+    </div>,
+  );
+  return { user, envSet, onChanged, onEdit, onDelete, onCopy, ...rendered };
+}
+
+describe("EnvSetPage inline value editor focus", () => {
+  it("moves focus immediately to the value input on Add value and restores focus to Add value on Cancel", async () => {
+    const { user } = mountEnvSetPage();
+    const addButton = screen.getByRole("button", { name: "Add value" });
+    addButton.focus();
+    await user.keyboard("{Enter}");
+
+    const input = screen.getByLabelText("Value for API_TOKEN");
+    expect(document.activeElement).toBe(input);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByRole("button", { name: "Remove value" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+  });
+
+  it("moves focus immediately to the value input on Replace value, keeps Remove value out of the focus path, and restores focus on Cancel", async () => {
+    const { user } = mountEnvSetPage();
+    const replaceButton = screen.getByRole("button", { name: "Replace value" });
+    const removeButton = screen.getByRole("button", { name: "Remove value" });
+
+    replaceButton.focus();
+    await user.keyboard("{Enter}");
+
+    const input = screen.getByLabelText("New value for API_BASE");
+    expect(document.activeElement).toBe(input);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(removeButton).toBeDisabled();
+
+    // Tabbing from the value input reaches Cancel, never Remove value.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).not.toBe(removeButton);
+
+    // Shift+Tab returns to the input without landing on Remove value.
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(input);
+    expect(document.activeElement).not.toBe(removeButton);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("New value for API_BASE")).toBeNull();
+    expect(document.activeElement).toBe(replaceButton);
+  });
+
+  it("closes on Escape and restores focus to the matching opener button", async () => {
+    const mock = createLibraryMock();
+    setLibraryApi(mock);
+    const { user } = mountEnvSetPage();
+
+    const addButton = screen.getByRole("button", { name: "Add value" });
+    await user.click(addButton);
+    expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+
+    const replaceButton = screen.getByRole("button", { name: "Replace value" });
+    await user.click(replaceButton);
+    expect(document.activeElement).toBe(screen.getByLabelText("New value for API_BASE"));
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("New value for API_BASE")).toBeNull();
+    expect(document.activeElement).toBe(replaceButton);
+    expect(mock.writes).toEqual([]);
+  });
+
+  it("allows immediate typing on open and restores focus to the opener button after saving", async () => {
+    const mock = createLibraryMock();
+    setLibraryApi(mock);
+    const { user, onChanged } = mountEnvSetPage();
+
+    const addButton = screen.getByRole("button", { name: "Add value" });
+    await user.click(addButton);
+    expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
+
+    await user.keyboard("secret-value-123{Enter}");
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("does not steal focus when the user clicks another control during an in-flight async save", async () => {
+    const mock = createLibraryMock();
+    let resolveSave!: (value: { name: string; present: boolean }) => void;
+    mock.setKey = () => new Promise((resolve) => { resolveSave = resolve; });
+    setLibraryApi(mock);
+    const { user, onChanged } = mountEnvSetPage();
+
+    await user.click(screen.getByRole("button", { name: "Add value" }));
+    await user.keyboard("secret-value-123{Enter}");
+
+    const outsideSearch = screen.getByLabelText("Outside search");
+    await user.click(outsideSearch);
+    expect(document.activeElement).toBe(outsideSearch);
+
+    resolveSave({ name: "API_TOKEN", present: true });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
+    expect(document.activeElement).toBe(outsideSearch);
+  });
+
+  it("restores focus cleanly on onPlanned when focus stayed in the editor", async () => {
+    const mock = createLibraryMock();
+    mock.failNext("keychain_unavailable", "There is no usable keychain on this computer yet.");
+    setLibraryApi(mock);
+    const { user, onChanged } = mountEnvSetPage();
+
+    const addButton = screen.getByRole("button", { name: "Add value" });
+    await user.click(addButton);
+    await user.keyboard("secret-value-123{Enter}");
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("falls back to the next opener or heading when the edited key is removed before close", async () => {
+    const envSet = libraryFixtures().envSets[0]!;
+    const { user, rerender, onChanged, onEdit, onDelete, onCopy } = mountEnvSetPage(envSet);
+
+    await user.click(screen.getByRole("button", { name: "Add value" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
+
+    // Remove API_TOKEN while its editor is open; API_BASE remains.
+    const withoutToken: EnvSet = { ...envSet, keys: [envSet.keys[0]!] };
+    rerender(
+      <div>
+        <input aria-label="Outside search" />
+        <EnvSetPage
+          set={withoutToken}
+          repo={false}
+          threadId="t1"
+          hasThread
+          onChanged={onChanged}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onCopy={onCopy}
+          busyCopy={false}
+        />
+      </div>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Replace value" }));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Now open Replace value for API_BASE, remove all keys, and cancel -> falls back to heading.
+    await user.click(screen.getByRole("button", { name: "Replace value" }));
+    const withoutAnyKeys: EnvSet = { ...envSet, keys: [] };
+    rerender(
+      <div>
+        <input aria-label="Outside search" />
+        <EnvSetPage
+          set={withoutAnyKeys}
+          repo={false}
+          threadId="t1"
+          hasThread
+          onChanged={onChanged}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onCopy={onCopy}
+          busyCopy={false}
+        />
+      </div>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "work-laptop" }));
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });
