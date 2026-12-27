@@ -217,4 +217,95 @@ describe("pull request chip across a thread's repositories", () => {
     expect(within(sheet).getByRole("button", { name: "Close" })).toBeVisible();
     expect(await within(sheet).findByRole("button", { name: "orbyn-planner #31 Pull 31" })).toBeVisible();
   });
+
+  it("focuses Retry when opening a multi-repo thread whose repositories all failed with zero rows", async () => {
+    setReposApi(createReposMock({ threads: { t: two() } }));
+    vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    await open();
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const retry = within(dialog).getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await waitFor(() => expect(retry).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe("pull request chip error focus", () => {
+  it("focuses Retry when opening into a single-repo zero-row error state, and Escape restores focus to the chip", async () => {
+    setReposApi(createReposMock({ threads: { t: [repo("p1", "orbyn-engineering")] } }));
+    vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<PullChip thread={thread} />);
+    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const retry = within(dialog).getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await waitFor(() => expect(retry).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(chip).toHaveFocus());
+  });
+
+  it("restores focus to Retry when an async retry fails into zero-row error after focus drops to document.body, but never steals focus moved outside the popover", async () => {
+    setReposApi(createReposMock({ threads: { t: [repo("p1", "orbyn-engineering")] } }));
+    const deferred = () => {
+      let reject!: (reason: Error) => void;
+      const promise = new Promise<PullRequest[]>((_res, rej) => { reject = rej; });
+      return { promise, reject };
+    };
+    const firstReopen = deferred();
+    const secondRetry = deferred();
+    vi.spyOn(pullsApi, "linked")
+      .mockRejectedValueOnce(new Error("no"))
+      .mockImplementationOnce(() => firstReopen.promise)
+      .mockImplementationOnce(() => secondRetry.promise);
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Outside control</button>
+        <PullChip thread={thread} />
+      </>,
+    );
+    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const retry = within(dialog).getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeDisabled());
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => firstReopen.reject(new Error("no")));
+    await waitFor(() => expect(retry).toBeEnabled());
+    await waitFor(() => expect(retry).toHaveFocus());
+
+    await user.click(retry);
+    await waitFor(() => expect(retry).toBeDisabled());
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    act(() => outside.focus());
+    expect(outside).toHaveFocus();
+    await act(async () => secondRetry.reject(new Error("no")));
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(outside).toHaveFocus();
+  });
+
+  it("still focuses the first pull request row when healthy rows exist and restores focus on Escape", async () => {
+    setReposApi(createReposMock({ threads: { t: [repo("p1", "orbyn-engineering")] } }));
+    serve({ primary: [pull(142), pull(3)] });
+    const user = userEvent.setup();
+    render(<PullChip thread={thread} />);
+    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    await user.click(chip);
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const firstRow = await within(dialog).findByRole("button", { name: "#3 Pull 3" });
+    await waitFor(() => expect(firstRow).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(chip).toHaveFocus());
+  });
 });
