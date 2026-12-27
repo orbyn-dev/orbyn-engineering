@@ -291,6 +291,7 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         let resolved = super::resolution::resolve(&managed, &model);
+        super::media::check(spec, managed.model_settings.get(&model))?;
         let effort = resolved.effort(spec.effort.as_deref())?;
         let profile = resolved.constrain(managed_to_provider_profile(&managed));
         return admit_profile(

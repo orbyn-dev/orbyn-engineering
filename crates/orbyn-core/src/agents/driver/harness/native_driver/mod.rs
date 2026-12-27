@@ -10,6 +10,7 @@ mod crew;
 mod crew_tests;
 mod crew_worker;
 mod crew_worker_host;
+mod media;
 mod resolution;
 pub(super) use resolution::validate_preference;
 mod routing;
@@ -392,6 +393,12 @@ impl EngineDriver for OrbynHarnessDriver {
 
         let mut input = translate_run_spec(&spec, self.limits.clone());
         input.model = Some(admitted.plan.requested_model.clone());
+        if !spec.attachments.is_empty() {
+            if admitted.source != routing::RouteSource::ManagedProfile {
+                media::check(&spec, None)?;
+            }
+            input.images = media::load(&self.store, &spec).await?;
+        }
 
         let prior = coding::reconcile_prior_run(&self.store, &spec.thread_id, &spec.run_id)?;
         if let Some(notice) = prior.context_notice.as_deref() {

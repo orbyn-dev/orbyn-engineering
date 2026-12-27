@@ -69,6 +69,14 @@ Each stateless request keeps the prompt and ordered images together in one
 user message before tool continuations. Chat and Responses carry inline data
 URLs. Messages carries base64 image blocks. Text-only wire shapes stay stable.
 
+The native Harness admits images only when the exact selected model declares
+image input and no known input list excludes it. It checks current-turn paths
+against that thread’s stored uploads at execution, including queued turns, and
+decodes PNG, JPEG or WebP with limits of four images, 10 MiB each, 20 MiB
+combined base64, 8192 pixels per side and 16 megapixels each. It never injects
+these paths into generated context or silently resends earlier turns’ images.
+Missing, unsupported and invalid files stop the turn before provider dispatch.
+
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status

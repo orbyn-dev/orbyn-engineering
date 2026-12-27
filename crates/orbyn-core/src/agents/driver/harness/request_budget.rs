@@ -95,9 +95,13 @@ fn estimate_input(body: &Value, images: &[TurnImage]) -> Result<u64, String> {
         .len() as u64;
     for image in images {
         let encoded = (image.byte_len() as u64).div_ceil(3) * 4;
-        // Allow one 32x32 patch per 1,024 pixels at the 16 MP intake limit,
-        // rounded up for framing. This is not a provider token count.
-        bytes = bytes.saturating_sub(encoded).saturating_add(16_384);
+        // Estimate two tokens per started 32px square plus framing. Count
+        // partial rows and columns, even for narrow or highly compressed images.
+        let vision = image.dimensions().map_or(16_384, |(width, height)| {
+            let patches = u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(32));
+            256 + 2 * patches
+        });
+        bytes = bytes.saturating_sub(encoded).saturating_add(vision);
     }
     Ok(bytes)
 }
@@ -119,6 +123,39 @@ mod tests {
         assert!((1..6144).contains(&body["max_tokens"].as_u64().unwrap()));
         let image = TurnImage::from_bytes(b"GIF89a".to_vec()).unwrap();
         assert!(budget.apply(&mut body, "max_tokens", &[image]).is_err());
+    }
+
+    #[test]
+    fn decoded_footprint_controls_vision_reserve_even_for_compressed_pngs() {
+        use base64::Engine;
+        for side in [4, 2048] {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_luma8(side, side)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            let bytes = png.into_inner();
+            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let image = TurnImage::from_decoded_bytes(bytes, side, side).unwrap();
+            let mut body = json!({"messages":[{"content":[{"type":"image_url","image_url":{"url":format!("data:image/png;base64,{data}")}}]}]});
+            let budget = RequestBudget {
+                context: Some(8192),
+                output: Some(65536),
+                ..Default::default()
+            };
+            let result = budget.apply(
+                &mut body,
+                "max_completion_tokens",
+                std::slice::from_ref(&image),
+            );
+            if side == 4 {
+                result.unwrap();
+                let reserve = body["max_completion_tokens"].as_u64().unwrap();
+                assert!(reserve > 4096);
+                assert!(reserve + estimate_input(&body, &[image]).unwrap() <= 8192);
+            } else {
+                assert!(result.unwrap_err().contains("Estimated input"));
+            }
+        }
     }
 
     #[test]

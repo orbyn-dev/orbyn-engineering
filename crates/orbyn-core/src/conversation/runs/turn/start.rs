@@ -200,8 +200,8 @@ impl RunManager {
             crate::agents::agent_access::write_token(run_dir, token)?;
             crate::agents::agent_access::write_shim(run_dir)?;
         }
-        // The engine reads an attached text file itself, so it is given a masked copy in the run's
-        // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
+        // Harness consumes authorized bytes and must not receive paths in either context builder.
+        let harness = thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         let channel_bot = matches!(&crew, Some(c) if c.is_channel_bot_thread(&thread.id));
@@ -236,7 +236,7 @@ impl RunManager {
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
             coauthor_attribution: self.coauthor_attribution_for(&thread.project_id),
-            files: &files,
+            files: if harness { &[] } else { &files },
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
             computer_use: cu.as_deref(),
