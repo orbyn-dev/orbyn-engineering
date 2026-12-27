@@ -118,7 +118,20 @@ pub(super) fn apply_settings(
         old.revision == profile.revision && old.extra_headers == profile.extra_headers
     });
     let enabled = |id: &String| profile.allowed_models.contains(id);
-    profile.model_settings = if let Some(entries) = spec.model_settings.take() {
+    // An omitted map preserves existing entries. An empty map resets all.
+    // Nonempty maps replace named entries only, including an explicit {} reset.
+    let mut settings = BTreeMap::new();
+    if let Some(old) = same_route
+        && !spec.model_settings.as_ref().is_some_and(BTreeMap::is_empty)
+    {
+        settings.extend(
+            old.model_settings
+                .iter()
+                .filter(|(id, _)| enabled(id))
+                .map(|(id, entry)| (id.clone(), entry.clone())),
+        );
+    }
+    if let Some(entries) = spec.model_settings.take() {
         if entries.len() > 8192
             || entries
                 .iter()
@@ -133,16 +146,18 @@ pub(super) fn apply_settings(
                 return Err(invalid());
             }
         }
-        entries
-    } else if let Some(old) = same_route {
-        old.model_settings
-            .iter()
-            .filter(|(id, _)| enabled(id))
-            .map(|(id, s)| (id.clone(), s.clone()))
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+        for (id, entry) in entries {
+            if entry == HarnessModelSettings::default() {
+                settings.remove(&id);
+            } else {
+                settings.insert(id, entry);
+            }
+        }
+        if settings.len() > 8192 {
+            return Err(invalid());
+        }
+    }
+    profile.model_settings = settings;
     if previous.is_some() && (same_route.is_none() || secret.is_some()) {
         profile.clear_detected_models();
     }
