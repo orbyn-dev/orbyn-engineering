@@ -332,7 +332,7 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
         Some(OPENAI_REALTIME_SAMPLE_RATE_HZ as u64)
     );
 
-    // Exhausted ASR restart policy notifies /api/voice/live/stop so daemon doesn't hang active.
+    // Exhausted ASR restart policy notifies /api/voice/live/stop-session so daemon doesn't hang active.
     let mut exhausted_samples = FakeAudioSource::sine_wave_ms(440.0, 0.25, 160);
     exhausted_samples.extend(FakeAudioSource::silence_ms(520));
     let fail_starts = Arc::new(AtomicUsize::new(0));
@@ -353,7 +353,7 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
         Some((fail_eng, fail_init)),
         fail_tr.clone(),
     ));
-    assert_eq!(fail_tr.at("/api/voice/live/stop").len(), 1);
+    assert_eq!(fail_tr.at("/api/voice/live/stop-session").len(), 1);
 
     // Dual-mic race guard: install_checked rejects installation if Dictation preempted lease.
     let arb = Arc::new(AudioArbiter::new());
@@ -586,7 +586,7 @@ fn repeated_finish_turn_errors_trigger_fatal_stop() {
     );
     assert!(stopped);
     assert_eq!(finish_calls.load(Ordering::Acquire), 5);
-    assert_eq!(transport.at("/api/voice/live/stop").len(), 1);
+    assert_eq!(transport.at("/api/voice/live/stop-session").len(), 1);
 }
 
 #[path = "live_capture_grace_tests.rs"]
