@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -6,6 +6,7 @@ import type { Project } from "../../../../generated/Project";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
+import { FLOW_REFRESH_MS } from "../../flow/live/useFlow";
 import { BackgroundTab } from "./Background";
 import { WATCH_SCREENS } from "./watchScreens";
 
@@ -174,6 +175,90 @@ describe("watches in the Background list", () => {
     expect(within(panel).getByRole("heading", { name: "Passing" })).toBeVisible();
     expect(within(panel).getByText(/nothing is raised and no run starts/)).toBeVisible();
     expect(within(panel).getByText(/was a baseline: recorded, never raised/)).toBeVisible();
+  });
+
+  it("restores keyboard focus to the opener watch button when returning via Back", async () => {
+    const user = await openBackground("crew-background-watch");
+    const opener = screen.getByRole("button", { name: "Open the Main build watch" });
+    opener.focus();
+    expect(opener).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("region", { name: "Main build watch" });
+    const back = within(panel).getByRole("button", { name: "Background crews" });
+    back.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByRole("button", { name: "Open the Main build watch" })).toHaveFocus();
+  });
+
+  it("falls back to the first remaining watch row when the opened watch is removed on refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = await openBackground("crew-background-watch");
+      const opener = screen.getByRole("button", { name: "Open the Redirect tests watch" });
+      opener.focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("region", { name: "Redirect tests watch" });
+
+      // Simulate a refresh where Redirect tests was removed from the project's background crews.
+      const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        const res = await baseFetch(input, init);
+        if (url.startsWith("/api/crew/background?")) {
+          const body = await res.json();
+          const remaining = body.crews.filter((crew: { name: string }) => crew.name !== "Redirect tests");
+          return new Response(JSON.stringify({ ...body, crews: remaining, total: remaining.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return res;
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(FLOW_REFRESH_MS); });
+
+      await screen.findByRole("table", { name: "Background crews" });
+      expect(screen.queryByRole("button", { name: "Open the Redirect tests watch" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Open the Docs links watch" })).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not steal focus from an external control when a watch disappears on refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mock.reset("crew-background-watch");
+      const user = userEvent.setup();
+      render(
+        <>
+          <button type="button">Outside control</button>
+          <BackgroundTab />
+        </>,
+      );
+      await screen.findByRole("table", { name: "Background crews" });
+      await user.click(screen.getByRole("button", { name: "Open the Redirect tests watch" }));
+      await screen.findByRole("region", { name: "Redirect tests watch" });
+
+      const outside = screen.getByRole("button", { name: "Outside control" });
+      outside.focus();
+      expect(outside).toHaveFocus();
+
+      const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        const res = await baseFetch(input, init);
+        if (url.startsWith("/api/crew/background?")) {
+          const body = await res.json();
+          const remaining = body.crews.filter((crew: { name: string }) => crew.name !== "Redirect tests");
+          return new Response(JSON.stringify({ ...body, crews: remaining, total: remaining.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return res;
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(FLOW_REFRESH_MS); });
+
+      await screen.findByRole("table", { name: "Background crews" });
+      expect(outside).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
