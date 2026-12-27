@@ -6,6 +6,7 @@ import { UnifiedFilePreview, classifyFilePreview, previewKind } from "../../../p
 import { rawUrl } from "../../../product/media/media";
 import { projectImageCandidateUrl } from "../../../product/projects/projectImages";
 import { Button } from "../../../ui/controls";
+import { radioKeys } from "../../../ui/tabKeys";
 import { FileTypeIcon, Markdown, Mermaid } from "../../content";
 import { nameOf, type CodeSession, type Document } from "../session/codeSession";
 import type { FileHandoff } from "../tools/useFileHandoff";
@@ -136,11 +137,18 @@ export function IdePreviewToggle({
 }) {
   if (doc.file.binary || doc.file.truncated || !previewKind(doc.file.path)) return null;
   return (
-    <div className="file-modes segment code-preview-toggle" role="radiogroup" aria-label="View">
-      <button type="button" role="radio" aria-checked={!active} onClick={() => { if (active) onToggle(doc.file.path); }}>
+    <div
+      className="file-modes segment code-preview-toggle"
+      role="radiogroup"
+      aria-label="View"
+      onKeyDown={(event) => radioKeys(event, (index) => {
+        if ((index === 1) !== active) onToggle(doc.file.path);
+      })}
+    >
+      <button type="button" role="radio" aria-checked={!active} tabIndex={!active ? 0 : -1} onClick={() => { if (active) onToggle(doc.file.path); }}>
         Code
       </button>
-      <button type="button" role="radio" aria-checked={active} onClick={() => { if (!active) onToggle(doc.file.path); }}>
+      <button type="button" role="radio" aria-checked={active} tabIndex={active ? 0 : -1} onClick={() => { if (!active) onToggle(doc.file.path); }}>
         Preview
       </button>
     </div>

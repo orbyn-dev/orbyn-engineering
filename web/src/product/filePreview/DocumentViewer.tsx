@@ -17,6 +17,7 @@ import {
   type XlsxDocument,
 } from "./office";
 import { formatBytes } from "../../lib/format";
+import { radioKeys, tabKeys } from "../../ui/tabKeys";
 
 /**
  * The Word and spreadsheet formats this viewer opens, by name. `.docm` and
@@ -136,11 +137,16 @@ function DocxBody({ document, path }: { document: DocxDocument; path: string }) 
   const [mode, setMode] = useState<"preview" | "source">("preview");
   return (
     <div className="office-doc">
-      <div className="file-modes segment" role="radiogroup" aria-label="Document view">
-        <button type="button" role="radio" aria-checked={mode === "preview"} onClick={() => setMode("preview")}>
+      <div
+        className="file-modes segment"
+        role="radiogroup"
+        aria-label="Document view"
+        onKeyDown={(event) => radioKeys(event, (index) => setMode(index === 0 ? "preview" : "source"))}
+      >
+        <button type="button" role="radio" aria-checked={mode === "preview"} tabIndex={mode === "preview" ? 0 : -1} onClick={() => setMode("preview")}>
           Preview
         </button>
-        <button type="button" role="radio" aria-checked={mode === "source"} onClick={() => setMode("source")}>
+        <button type="button" role="radio" aria-checked={mode === "source"} tabIndex={mode === "source" ? 0 : -1} onClick={() => setMode("source")}>
           Source
         </button>
       </div>
@@ -206,9 +212,14 @@ function BookBody({ book }: { book: XlsxDocument }) {
   const width = sheet.rows.reduce((widest, row) => Math.max(widest, row.length), 0);
   return (
     <div className="office-book">
-      <div className="segment office-tabs" role="tablist" aria-label="Sheets">
+      <div
+        className="segment office-tabs"
+        role="tablist"
+        aria-label="Sheets"
+        onKeyDown={(event) => tabKeys(event, (at) => setSelected(at))}
+      >
         {book.sheets.map((each, at) => (
-          <button key={at} type="button" role="tab" aria-selected={each === sheet} onClick={() => setSelected(at)}>
+          <button key={at} type="button" role="tab" aria-selected={each === sheet} tabIndex={each === sheet ? 0 : -1} onClick={() => setSelected(at)}>
             {each.name}
           </button>
         ))}

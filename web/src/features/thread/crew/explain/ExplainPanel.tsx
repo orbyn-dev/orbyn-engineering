@@ -31,6 +31,7 @@ import {
 } from "./toolGroups";
 import { QuestionList } from "../questions/QuestionList";
 import { questionOutlineOf } from "../questions/questionOutline";
+import { tabKeys } from "../../../../ui/tabKeys";
 import "./explain.css";
 
 type TabId = "context" | "questions" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
@@ -297,7 +298,12 @@ export function ExplainPanel({
       </button>
       {open ? (
         <div className="crew-explain-body">
-          <div className="crew-explain-tabs" role="tablist" aria-label="Execution details">
+          <div
+            className="crew-explain-tabs"
+            role="tablist"
+            aria-label="Execution details"
+            onKeyDown={(event) => tabKeys(event, (at) => { const next = TABS[at]; if (next) setTab(next.id); })}
+          >
             {TABS.map((entry) => (
               <button
                 key={entry.id}
@@ -306,6 +312,7 @@ export function ExplainPanel({
                 id={baseId + "-tab-" + entry.id}
                 aria-selected={tab === entry.id}
                 aria-controls={baseId + "-panel"}
+                tabIndex={tab === entry.id ? 0 : -1}
                 className={"crew-explain-tab" + (tab === entry.id ? " active" : "")}
                 onClick={() => setTab(entry.id)}
               >

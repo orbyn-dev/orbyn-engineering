@@ -7,6 +7,7 @@ import type { VaultStorageBackend } from "../../../generated/VaultStorageBackend
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
+import { tabKeys } from "../../../ui/tabKeys";
 import { deleteVaultItem, listVaultItems, revealVaultItem } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { SecretsSection } from "./SecretsSection";
@@ -114,7 +115,7 @@ export function VaultSection() {
         {read.error && !data ? <SettingsBanner tone="err" actions={<Button small onClick={read.reload}>Try again</Button>}>Vault could not be read. {read.error.message}</SettingsBanner> : null}
         {items.length > 0 ? (
           <div className="vault-controls">
-            <div className="vault-tabs" role="tablist" aria-label="Vault categories" data-vault-categories="5">{TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={category === t.id} className="vault-tab" onClick={() => setCategory(t.id)}><span>{t.label}</span><span className="vault-tab-count">{counts[t.id]}</span></button>)}</div>
+            <div className="vault-tabs" role="tablist" aria-label="Vault categories" data-vault-categories="5" onKeyDown={(event) => tabKeys(event, (at) => setCategory(TABS[at]?.id ?? "all"))}>{TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={category === t.id} tabIndex={category === t.id ? 0 : -1} className="vault-tab" onClick={() => setCategory(t.id)}><span>{t.label}</span><span className="vault-tab-count">{counts[t.id]}</span></button>)}</div>
             <div className="vault-search"><Search size={13} className="vault-search-icon" aria-hidden /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter vault items…" aria-label="Filter vault items" /></div>
           </div>
         ) : null}

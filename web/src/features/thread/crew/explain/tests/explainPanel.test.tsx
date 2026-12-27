@@ -411,4 +411,30 @@ describe("ExplainPanel", () => {
     expect(secondPanel).toHaveTextContent("Previous committed checkpoint 10:01 · 1,800 → 900 tokens");
     expect(secondPanel).toHaveTextContent("No activity since checkpoint 10:01.");
   });
+
+  it("navigates execution detail tabs with roving tabIndex and Arrow/Home/End keys", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+
+    const tabs = within(screen.getByRole("tablist", { name: "Execution details" })).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs.slice(1).every((t) => t.getAttribute("tabindex") === "-1")).toBe(true);
+
+    tabs[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveAttribute("tabindex", "0");
+    expect(tabs[0]).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{End}");
+    const last = tabs[tabs.length - 1]!;
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+  });
 });
