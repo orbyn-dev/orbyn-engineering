@@ -16,7 +16,7 @@ use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::credentials::resolve_for_dispatch;
-use crate::agents::driver::harness::native_driver::{RoutedTransport, managed_to_provider_profile};
+use crate::agents::driver::harness::native_driver::{RoutedTransport, managed_turn};
 use crate::app::Core;
 use crate::util::new_id;
 
@@ -46,15 +46,10 @@ impl Core {
             .ok()
             .flatten()
             .ok_or(Outcome::Unavailable)?;
-            if !profile.is_usable() || !profile.allowed_models.contains(&req.model_id) {
-                return Err(Outcome::Unavailable);
-            }
-            let plan = AdmittedProviderPlan::from_profile(
-                &managed_to_provider_profile(&profile),
-                &req.model_id,
-                0,
-            )
-            .map_err(|_| Outcome::Unavailable)?;
+            let (provider, policy) =
+                managed_turn(&profile, &req.model_id, None).map_err(|_| Outcome::Unavailable)?;
+            let plan = AdmittedProviderPlan::from_profile(&provider, &req.model_id, 0)
+                .map_err(|_| Outcome::Unavailable)?;
             if !route_allowed(&plan.normalized_route, req.allow_remote) {
                 return Err(Outcome::Unavailable);
             }
@@ -65,7 +60,7 @@ impl Core {
                 return Err(Outcome::Unavailable);
             }
             let transport =
-                RoutedTransport::from_plan(&plan, pinned, vec![], &plan.normalized_route)
+                RoutedTransport::from_plan(&plan, pinned, vec![], &plan.normalized_route, &policy)
                     .map_err(|_| Outcome::Unavailable)?;
             suggest(&transport, &req, start + BUDGET).await
         };

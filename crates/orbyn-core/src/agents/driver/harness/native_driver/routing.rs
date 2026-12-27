@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::super::request_budget::RequestBudget;
 use super::OrbynHarnessConfig;
+use super::TurnPolicy;
 use super::catalog::{anthropic_thinking_budget_for_effort, normalize_effort};
 use super::coding::CodingModePolicy;
 use crate::agents::driver::RunSpec;
@@ -70,6 +70,7 @@ pub(crate) enum RouteSource {
 
 pub(crate) struct AdmittedRoute {
     pub plan: AdmittedProviderPlan,
+    pub policy: TurnPolicy,
     pub source: RouteSource,
     pub raw_endpoint_url: String,
     pub transport: Arc<RoutedTransport>,
@@ -99,8 +100,21 @@ impl RoutedTransport {
         credentials: Arc<dyn HarnessCredentialResolver>,
         tools: Vec<ToolDefinition>,
         raw_url: &str,
+        policy: &TurnPolicy,
     ) -> Result<Self> {
-        Self::from_plan_with_effort(plan, credentials, tools, raw_url, None)
+        let mut tr = Self::from_plan_with_effort(
+            plan,
+            credentials,
+            tools,
+            raw_url,
+            policy.effort.as_deref(),
+        )?;
+        match &mut tr.inner {
+            TransportKind::OpenAiChat(t) => t.budget = policy.budget,
+            TransportKind::OpenAiResponses(t) => t.budget = policy.budget,
+            TransportKind::AnthropicMessages(t) => t.budget = policy.budget,
+        }
+        Ok(tr)
     }
 
     pub(super) fn from_plan_with_effort(
@@ -290,10 +304,8 @@ pub(crate) fn resolve_admitted_route(
             prior_binding.as_ref(),
         )?
     {
-        let resolved = super::resolution::resolve(&managed, &model);
         super::media::check(spec, Some((&managed, &model)))?;
-        let effort = resolved.effort(spec.effort.as_deref())?;
-        let profile = resolved.constrain(managed_to_provider_profile(&managed));
+        let (profile, policy) = super::managed_turn(&managed, &model, spec.effort.as_deref())?;
         return admit_profile(
             &profile,
             &model,
@@ -303,8 +315,7 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            effort.as_deref(),
-            RequestBudget::for_model(&managed, &model, resolved.context),
+            policy,
         );
     }
 
@@ -324,8 +335,10 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            spec.effort.as_deref(),
-            RequestBudget::default(),
+            TurnPolicy {
+                effort: spec.effort.clone(),
+                ..Default::default()
+            },
         );
     }
 
@@ -345,8 +358,7 @@ fn admit_profile(
     coding_policy: &CodingModePolicy,
     verification_profiles: &[ApprovedVerificationProfile],
     crew_delegation_enabled: bool,
-    effort: Option<&str>,
-    budget: RequestBudget,
+    policy: TurnPolicy,
 ) -> Result<AdmittedRoute> {
     let tools_permitted = profile.capabilities.tools_verified(profile.verification);
     let mut tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
@@ -362,15 +374,10 @@ fn admit_profile(
             ))
         },
     )?;
-    let mut transport =
-        RoutedTransport::from_plan_with_effort(&plan, credentials, tools, raw_url, effort)?;
-    match &mut transport.inner {
-        TransportKind::OpenAiChat(t) => t.budget = budget,
-        TransportKind::OpenAiResponses(t) => t.budget = budget,
-        TransportKind::AnthropicMessages(t) => t.budget = budget,
-    }
+    let transport = RoutedTransport::from_plan(&plan, credentials, tools, raw_url, &policy)?;
     let transport = Arc::new(transport);
     Ok(AdmittedRoute {
+        policy,
         plan,
         source,
         raw_endpoint_url: raw_url.to_owned(),
@@ -430,7 +437,8 @@ pub(crate) fn resolve_chat_profile(
     project_id: &str,
     model: Option<&str>,
     resume: Option<&str>,
-) -> Option<(ProviderProfile, String)> {
+    effort: Option<&str>,
+) -> Option<(ProviderProfile, String, TurnPolicy)> {
     let prior = match resume {
         Some(raw) => Some(decode_session_binding(raw)?),
         None => None,
@@ -448,13 +456,8 @@ pub(crate) fn resolve_chat_profile(
             inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
         }
     };
-    let resolved = super::resolution::resolve(&managed, &selected);
-    resolved.text.then(|| {
-        (
-            resolved.constrain(managed_to_provider_profile(&managed)),
-            selected,
-        )
-    })
+    let (profile, policy) = super::managed_turn(&managed, &selected, effort).ok()?;
+    Some((profile, selected, policy))
 }
 
 fn resolve_managed_selection(

@@ -228,7 +228,7 @@ fn engine_manager_registers_harness_by_default_without_local_endpoint() {
     assert!(desc.capabilities.managed);
 }
 
-fn local_profile_spec(
+pub(super) fn local_profile_spec(
     id: &str,
     url: &str,
     model: &str,
@@ -389,8 +389,8 @@ fn routing_session_binding_and_revocation_fail_closed() {
     )
     .unwrap();
     let voice = |model: Option<&str>, session: Option<&str>| {
-        super::routing::resolve_chat_profile(&mgr, "project", model, session)
-            .map(|(profile, model)| (profile.profile_id, model))
+        super::routing::resolve_chat_profile(&mgr, "project", model, session, None)
+            .map(|(profile, model, _)| (profile.profile_id, model))
     };
     assert_eq!(voice(None, None), Some(("p2".into(), "m-project".into())));
     assert_eq!(

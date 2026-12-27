@@ -14,7 +14,8 @@ mod media;
 mod resolution;
 pub(super) use resolution::validate_preference;
 mod routing;
-pub(crate) use routing::{RoutedTransport, managed_to_provider_profile, resolve_chat_profile};
+pub(crate) use resolution::{TurnPolicy, managed_turn};
+pub(crate) use routing::{RoutedTransport, resolve_chat_profile};
 
 pub use coding::{edit_file_tool_definition, run_verification_tool_definition};
 pub use crew::{
@@ -439,6 +440,7 @@ impl EngineDriver for OrbynHarnessDriver {
                         run_dir: spec.run_dir.clone(),
                         data_dir,
                         admitted_plan: admitted.plan.clone(),
+                        turn_policy: admitted.policy.clone(),
                         raw_endpoint_url: admitted.raw_endpoint_url.clone(),
                         credentials: Arc::clone(&self.credentials),
                         limits: self.limits.clone(),
