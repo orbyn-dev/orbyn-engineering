@@ -130,3 +130,36 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
             .filter(|n| !n.trim().is_empty()),
     }
 }
+
+pub(in crate::agents::driver::harness) fn validate_preference(
+    profile: &ManagedProviderProfile,
+    id: &str,
+) -> bool {
+    let resolved = resolve(profile, id);
+    resolved
+        .preferred
+        .as_deref()
+        .is_none_or(|e| resolved.effort(Some(e)).is_ok())
+}
+
+#[test]
+fn compatible_gateway_paths_do_not_select_deepseek() {
+    for (protocol, path) in [
+        (ProviderProtocol::OpenAiChatCompletions, "chat/completions"),
+        (ProviderProtocol::AnthropicMessages, "anthropic/v1/messages"),
+    ] {
+        for origin in [
+            "https://gateway.example",
+            "https://other.deepseek.com",
+            "https://api.deepseek.com.example",
+            "https://api.deepseek.com@other.example",
+            "http://api.deepseek.com",
+        ] {
+            assert!(!is_deepseek_route(protocol, &format!("{origin}/{path}")));
+        }
+        assert!(is_deepseek_route(
+            protocol,
+            &format!("https://api.deepseek.com/{path}")
+        ));
+    }
+}

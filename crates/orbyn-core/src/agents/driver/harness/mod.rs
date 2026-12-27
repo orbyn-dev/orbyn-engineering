@@ -12,6 +12,7 @@ pub mod native_driver;
 pub mod profiles;
 pub mod qualification;
 pub mod receipts;
+mod request_budget;
 pub mod responses_transport;
 pub mod transport;
 pub mod verify_cmd;

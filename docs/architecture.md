@@ -41,6 +41,11 @@ drops its settings. Profile context is inherited unless set or explicitly cleare
 Declarations cannot authorize tools. A probe publishes only against the route and
 capability revision it tested. Catalog and admission resolve the same per-model effort
 choices and context ceiling. Only the probed model can use verified tools.
+
+The managed native chat transports check each serialized request before dispatch,
+including tool continuations and image reserves. Estimated input and reserved output
+must fit known limits. Thinking consumes the output allowance once.
+
 An explicit connection test can name an enabled model. Omitting the ID tests the
 primary model. Settings includes the revision, credential generation and
 capability version shown at confirmation. Core checks that binding on the
