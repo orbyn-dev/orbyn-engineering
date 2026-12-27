@@ -1,5 +1,5 @@
 import { CircleCheck, Target } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LocalServer, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { relativeTime } from "../../../lib/format";
@@ -25,12 +25,24 @@ export function GoalLine({ thread, canPause }: { thread: Thread; canPause: boole
   const goal = thread.goal;
   const refreshThread = useWorkspace((store) => store.refreshThread);
   const pushToast = useUi((store) => store.pushToast);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (!goal) return null;
-  const send = (prompt: string) => {
-    (thread.active_run ? api.enqueue(thread.id, prompt, []) : api.startRun(thread.id, prompt)).then(
-      () => void refreshThread(thread.id),
-      (failure: unknown) => pushToast(`Couldn't change the goal. ${toFailure(failure).message}`),
-    );
+  const send = async (prompt: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await (thread.active_run ? api.enqueue(thread.id, prompt, []) : api.startRun(thread.id, prompt));
+      void refreshThread(thread.id);
+    } catch (failure: unknown) {
+      pushToast(`Couldn't change the goal. ${toFailure(failure).message}`);
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
   const paused = goal.status === "paused";
   return (
@@ -41,11 +53,11 @@ export function GoalLine({ thread, canPause }: { thread: Thread; canPause: boole
         {goal.status === "active" ? "" : ` (${goal.status.replace(/_/g, " ")})`}
       </span>
       {canPause ? (
-        <button type="button" className="text-action" onClick={() => send(paused ? "/goal resume" : "/goal pause")}>
+        <button type="button" className="text-action" disabled={busy} aria-busy={busy || undefined} onClick={() => void send(paused ? "/goal resume" : "/goal pause")}>
           {paused ? "Resume" : "Pause"}
         </button>
       ) : null}
-      <button type="button" className="text-action" onClick={() => send("/goal clear")}>
+      <button type="button" className="text-action" disabled={busy} aria-busy={busy || undefined} onClick={() => void send("/goal clear")}>
         Clear
       </button>
     </p>

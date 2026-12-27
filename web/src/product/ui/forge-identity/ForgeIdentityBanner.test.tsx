@@ -227,6 +227,34 @@ describe("GitActionDialog pre-write identity guard", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("SA-PAN-14: moves focus to Close when transitioning from form to result without stealing external focus", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    vi.spyOn(api, "gitAction").mockResolvedValue({ notice: null, phases: [{ name: "commit", ok: true, message: null, url: null }] });
+    const view = render(<GitActionDialog thread={THREAD} plan={commitPlan} onClose={vi.fn()} />);
+    const submit = screen.getByRole("button", { name: commitPlan.title });
+    submit.focus();
+    submit.click();
+    const closeBtn = await screen.findByRole("button", { name: "Close" });
+    expect(closeBtn).toHaveFocus();
+    view.unmount();
+
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      let resolveAction!: (value: Awaited<ReturnType<typeof api.gitAction>>) => void;
+      vi.spyOn(api, "gitAction").mockReturnValue(new Promise((resolve) => { resolveAction = resolve; }));
+      render(<GitActionDialog thread={THREAD} plan={commitPlan} onClose={vi.fn()} />);
+      screen.getByRole("button", { name: commitPlan.title }).click();
+      outside.focus();
+      resolveAction({ notice: null, phases: [{ name: "commit", ok: true, message: null, url: null }] });
+      await screen.findByRole("button", { name: "Close" });
+      expect(outside).toHaveFocus();
+    } finally {
+      outside.remove();
+    }
+  });
 });
 
 describe("MergeDialog pre-write identity guard", () => {

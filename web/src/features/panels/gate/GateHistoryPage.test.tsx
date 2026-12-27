@@ -128,10 +128,10 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(within(errorRow).queryByRole("button", { name: "Verify provider sign-in guard" })).toBeNull();
 
     // Toggle inline log and copy it.
-    const viewLogBtn = within(blockedRow).getByRole("button", { name: "View log" });
+    const viewLogBtn = within(blockedRow).getByRole("button", { name: "View log: Fix redirect host check" });
     expect(viewLogBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(viewLogBtn);
-    expect(within(blockedRow).getByRole("button", { name: "Hide log" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(blockedRow).getByRole("button", { name: "Hide log: Fix redirect host check" })).toHaveAttribute("aria-expanded", "true");
     const logPre = within(blockedRow).getByLabelText("Fix redirect host check log");
     expect(logPre).toHaveTextContent("FAIL auth/redirect.test.ts");
     expect(logPre).toHaveAttribute("tabindex", "0");
@@ -142,7 +142,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(writeText).toHaveBeenCalledWith(sampleHistory.entries[0]!.log);
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Log copied"));
 
-    await user.click(within(blockedRow).getByRole("button", { name: "Hide log" }));
+    await user.click(within(blockedRow).getByRole("button", { name: "Hide log: Fix redirect host check" }));
     expect(within(blockedRow).queryByLabelText("Fix redirect host check log")).toBeNull();
 
     // Navigate to thread from run title.
@@ -374,5 +374,20 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     view.unmount();
     expect(signals[2]!.aborted).toBe(true);
     resolveThird(null);
+  });
+
+  it("SA-PAN-13: wires roving tabIndex and keyboard navigation on gate-hist-tabs", async () => {
+    const user = userEvent.setup();
+    setGateApi({ read: async () => null, readHistory: async () => sampleHistory });
+    render(<GateHistoryPage embeddedInReviews />);
+    await screen.findByText("Fix redirect host check");
+    const pullsTab = screen.getByRole("tab", { name: "Pull requests" });
+    const gateTab = screen.getByRole("tab", { name: "Review gate" });
+    expect(pullsTab).toHaveAttribute("tabindex", "-1");
+    expect(gateTab).toHaveAttribute("tabindex", "0");
+    gateTab.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(pullsTab).toHaveFocus();
+    expect(window.location.hash).toBe("#/pulls");
   });
 });

@@ -23,9 +23,26 @@ export function AnswerActions({ entry, onOpen, onDismiss }: { entry: AttentionEn
   const [text, setText] = useState("");
   const working = busy !== null;
   const field = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const answerButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   useEffect(() => {
-    if (typing) field.current?.focus();
+    if (typing) {
+      field.current?.focus();
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || active === document.documentElement) {
+        answerButton.current?.focus();
+      }
+    }
   }, [typing]);
+  const cancel = () => {
+    const active = document.activeElement;
+    restoreFocus.current = !active || active === document.body || active === document.documentElement || Boolean(form.current?.contains(active));
+    setTyping(false);
+    setText("");
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (text.trim() === "") return;
@@ -36,13 +53,23 @@ export function AnswerActions({ entry, onOpen, onDismiss }: { entry: AttentionEn
   };
   if (entry.kind === "question" && typing) {
     return (
-      <form className="ta-form" onSubmit={(event) => void submit(event)}>
+      <form
+        ref={form}
+        className="ta-form"
+        onSubmit={(event) => void submit(event)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || working) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancel();
+        }}
+      >
         <Field label="Type what you would type in the terminal" hint={SENT_AS_TYPED}>
           {(props) => <input {...props} className="ta-input" type="text" autoComplete="off" ref={field} value={text} disabled={working} onChange={(event) => setText(event.target.value)} />}
         </Field>
         <div className="ta-acts">
           <Button type="submit" tone="primary" busy={busy === "text"} disabled={working || text.trim() === ""}>Send to the terminal</Button>
-          <Button tone="quiet" disabled={working} onClick={() => { setTyping(false); setText(""); }}>Cancel</Button>
+          <Button tone="quiet" disabled={working} onClick={cancel}>Cancel</Button>
         </div>
       </form>
     );
@@ -55,7 +82,7 @@ export function AnswerActions({ entry, onOpen, onDismiss }: { entry: AttentionEn
           <Button busy={busy === "no"} disabled={working} onClick={() => void send({ yes_no: "no" }, "no")}>No</Button>
         </>
       ) : null}
-      {entry.kind === "question" ? <Button tone="primary" disabled={working} onClick={() => setTyping(true)}>Answer here</Button> : null}
+      {entry.kind === "question" ? <Button ref={answerButton} tone="primary" disabled={working} onClick={() => setTyping(true)}>Answer here</Button> : null}
       <Button onClick={onOpen}>Open terminal</Button>
       <Button tone="quiet" onClick={onDismiss}>Dismiss</Button>
       {entry.kind === "yes_no" ? (
