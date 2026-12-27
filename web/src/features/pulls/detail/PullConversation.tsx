@@ -83,14 +83,16 @@ function Comment({
       (failure: unknown) => pushToast(`Couldn't react. ${toFailure(failure).message}`),
     );
   };
+  const author = comment.author ?? "someone";
   return (
-    <article className="pull-comment" aria-label={`Comment by ${comment.author ?? "someone"}`}>
+    <article className="pull-comment" aria-label={`Comment by ${author}`}>
       <header>
         <strong>{comment.author ?? "Unknown"}</strong>
         {comment.created_at ? <time>{relativeTime(comment.created_at)}</time> : null}
         <span className="pull-comment-actions">
           {editable && allows(detail, "react") ? <IconButton
-            label="React"
+            label={`React to comment by ${author}`}
+            title="React"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               setMenu({ x: rect.left, y: rect.bottom + 4 });
@@ -98,7 +100,7 @@ function Comment({
           >
             <SmilePlus size={14} aria-hidden />
           </IconButton> : null}
-          {editable && allows(detail, "edit_comment") ? <IconButton ref={editBtn} label="Edit comment" onClick={() => setDraft(comment.body)}>
+          {editable && allows(detail, "edit_comment") ? <IconButton ref={editBtn} label={`Edit comment by ${author}`} title="Edit comment" onClick={() => setDraft(comment.body)}>
             <Pencil size={14} aria-hidden />
           </IconButton> : null}
         </span>
@@ -184,6 +186,7 @@ function Thread({
   const act = (work: Promise<void>, failed: string) => {
     work.then(onChanged, (failure: unknown) => pushToast(`${failed} ${toFailure(failure).message}`));
   };
+  const location = `${thread.path ?? "conversation"}${thread.line ? `:${thread.line}` : ""}`;
   return (
     <DisclosureRow
       className="pull-thread"
@@ -227,6 +230,7 @@ function Thread({
       <div className="pull-form-actions">
         {allows(detail, "reply") ? <Button
           small
+          aria-label={`Reply on ${location}`}
           icon={<CornerDownRight size={14} aria-hidden />}
           disabled={entry?.sending || stale || rejected || !reply?.text.trim() || !first}
           onClick={() => void send()}
@@ -235,6 +239,7 @@ function Thread({
         </Button> : null}
         {allows(detail, "resolve") ? <Button
           small
+          aria-label={`${thread.resolved ? "Unresolve" : "Resolve"} ${location}`}
           icon={<Check size={14} aria-hidden />}
           onClick={() => act(api.resolve(projectId, number, thread.id, !thread.resolved), "Couldn't change that.")}
         >

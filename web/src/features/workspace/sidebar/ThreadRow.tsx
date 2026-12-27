@@ -327,7 +327,7 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Wake chat now"
+                aria-label={`Wake chat now: ${thread.title}`}
                 title="Wake chat now"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
@@ -342,7 +342,7 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Un-settle chat"
+                aria-label={`Un-settle chat: ${thread.title}`}
                 title="Un-settle chat"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
@@ -358,7 +358,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Snooze chat"
+                  aria-label={`Snooze chat: ${thread.title}`}
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();
@@ -371,7 +371,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Settle chat"
+                  aria-label={`Settle chat: ${thread.title}`}
                   title="Settle"
                   onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                   onClick={(event) => {
@@ -394,7 +394,7 @@ export const ThreadRow = memo(function ThreadRow({
     <button
       type="button"
       className="row-woke"
-      aria-label="Dismiss Woke"
+      aria-label={`Woke, dismiss for ${thread.title}`}
       title="This chat woke early. Dismiss"
       onClick={(event) => {
         event.preventDefault();
@@ -412,7 +412,7 @@ export const ThreadRow = memo(function ThreadRow({
     <button
       type="button"
       className="row-pin"
-      aria-label="Unpin chat"
+      aria-label={`Unpin chat: ${thread.title}`}
       title="Unpin chat"
       onClick={(event) => {
         event.preventDefault();

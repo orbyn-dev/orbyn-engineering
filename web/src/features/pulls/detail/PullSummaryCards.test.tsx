@@ -47,7 +47,8 @@ describe("the checks card", () => {
     expect(screen.getAllByRole("img", { name: "Pending" })).toHaveLength(3);
     expect(screen.getByText("login ignores unsafe next values")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open e2e (macOS)" })).toHaveAttribute("href", "https://example.com/log");
-    expect(screen.getAllByRole("button", { name: "Approve workflow" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Approve workflow:/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Approve workflow: fork workflow" })).toBeInTheDocument();
     expect(server.calls("GET", "/api/projects/p/pulls/7/checks")).toHaveLength(1);
   });
 
@@ -82,7 +83,7 @@ describe("the checks card", () => {
     ];
     const user = userEvent.setup();
     render(<Checks projectId="p" number={7} />);
-    await user.click(await screen.findByRole("button", { name: "Approve workflow" }));
+    await user.click(await screen.findByRole("button", { name: "Approve workflow: Deploy" }));
     expect(server.calls("POST", "/api/projects/p/workflows/9911/approve")).toHaveLength(1);
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Workflow approved"]);
     await waitFor(() => expect(server.calls("GET", "/api/projects/p/pulls/7/checks")).toHaveLength(2));
@@ -100,9 +101,9 @@ describe("the checks card", () => {
     server.fail("POST", "/api/projects/p/workflows/404/approve", 403, "forbidden", "GitHub said no.");
     const user = userEvent.setup();
     render(<Checks projectId="p" number={7} />);
-    await user.click(await screen.findByRole("button", { name: "Approve workflow" }));
+    await user.click(await screen.findByRole("button", { name: "Approve workflow: Deploy" }));
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't approve it. GitHub said no."]);
-    expect(screen.getByRole("button", { name: "Approve workflow" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve workflow: Deploy" })).toBeInTheDocument();
   });
 
   it("confirms once before re-running a failing workflow run, reloads checks, and handles errors", async () => {
@@ -113,8 +114,8 @@ describe("the checks card", () => {
     const user = userEvent.setup();
     render(<Checks projectId="p" number={7} />);
     expect(await screen.findByText("e2e")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Re-run" })).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: "Re-run" }));
+    expect(screen.getAllByRole("button", { name: /^Re-run / })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Re-run e2e" }));
     expect(server.calls("POST", "/api/projects/p/pulls/7/checks/rerun")).toHaveLength(0);
     const dialog = screen.getByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Re-run e2e?")).toBeInTheDocument();
@@ -124,7 +125,7 @@ describe("the checks card", () => {
     await waitFor(() => expect(server.calls("GET", "/api/projects/p/pulls/7/checks")).toHaveLength(2));
 
     server.fail("POST", "/api/projects/p/pulls/7/checks/rerun", 403, "forbidden", "Refused.", { once: true });
-    await user.click(screen.getByRole("button", { name: "Re-run" }));
+    await user.click(screen.getByRole("button", { name: "Re-run e2e" }));
     await user.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Re-run" }));
     expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't re-run it. Refused.");
   });
@@ -133,7 +134,7 @@ describe("the checks card", () => {
     server.forges = [signedOutForge()];
     server.checks = [check({ name: "e2e", state: "fail", url: "https://github.com/o/r/actions/runs/555" })];
     render(<Checks projectId="p" number={7} />);
-    const button = await screen.findByRole("button", { name: "Re-run" });
+    const button = await screen.findByRole("button", { name: "Re-run e2e" });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("title", "Sign in to the forge to re-run checks");
   });
@@ -152,7 +153,7 @@ describe("the checks card", () => {
     server.createdThread = { id: "t-check", project_id: "p" } as never;
     const user = userEvent.setup();
     render(<Checks projectId="p" number={7} pull={{ title: "Fix login" } as PullRequest} />);
-    await user.click(await screen.findByRole("button", { name: "Fix in a thread" }));
+    await user.click(await screen.findByRole("button", { name: "Fix in a thread: unit" }));
     expect(server.lastCall("POST", "/api/threads")?.body).toEqual(
       expect.objectContaining({ project_id: "p", engine: "codex", title: "Fix unit on #7" }),
     );
@@ -169,7 +170,7 @@ describe("the checks card", () => {
     server.checks = [check({ name: "unit", state: "fail" })];
     const user = userEvent.setup();
     render(<Checks projectId="p" number={7} />);
-    await user.click(await screen.findByRole("button", { name: "Fix in a thread" }));
+    await user.click(await screen.findByRole("button", { name: "Fix in a thread: unit" }));
     expect(server.calls("POST", "/api/threads")).toHaveLength(0);
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Install an engine first."]);
   });
@@ -189,14 +190,15 @@ describe("the checks card", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
     render(<Checks projectId="p" number={7} />);
-    const viewButtons = await screen.findAllByRole("button", { name: "View log" });
+    const viewButtons = await screen.findAllByRole("button", { name: /^View log:/ });
     expect(viewButtons).toHaveLength(1);
+    expect(viewButtons[0]).toHaveAccessibleName("View log: e2e");
     expect(viewButtons[0]).toHaveAttribute("aria-expanded", "false");
     expect(server.calls("GET", "/api/projects/p/pulls/7/checks/log")).toHaveLength(0);
 
     await user.click(viewButtons[0]!);
     expect(server.lastCall("GET", "/api/projects/p/pulls/7/checks/log")?.query.get("check")).toBe("e2e");
-    const hideButton = screen.getByRole("button", { name: "Hide log" });
+    const hideButton = screen.getByRole("button", { name: "Hide log: e2e" });
     expect(hideButton).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("status")).toHaveTextContent("Loading e2e log");
 
@@ -214,10 +216,10 @@ describe("the checks card", () => {
 
     await user.click(hideButton);
     expect(screen.queryByLabelText("e2e log")).toBeNull();
-    expect(screen.getByRole("button", { name: "View log" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "View log: e2e" })).toHaveAttribute("aria-expanded", "false");
 
     // Load failure shows the error and Try again; retrying with an empty log shows the fallback message.
-    await user.click(screen.getByRole("button", { name: "View log" }));
+    await user.click(screen.getByRole("button", { name: "View log: e2e" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not read log.");
     await user.click(within(alert).getByRole("button", { name: "Try again" }));
@@ -238,7 +240,7 @@ describe("the checks card", () => {
         <Checks projectId="p" number={7} />
       </PullRepoScope>,
     );
-    const buttons = await screen.findAllByRole("button", { name: "View log" });
+    const buttons = await screen.findAllByRole("button", { name: /^View log:/ });
     await user.click(buttons[0]!);
     const first = server.calls("GET", "/api/projects/p/pulls/7/checks/log")[0]!;
     expect(first.query.get("check")).toBe("unit");
@@ -360,10 +362,10 @@ it("uses only verified Forgejo job selectors and explains dependent reruns", asy
   server.checkLogs["job-17"] = { check: "unit", log: "One failure" };
   const user = userEvent.setup();
   render(<PullHost.Provider value={{ forge: "forgejo" } as PullRequestDetail}><Checks projectId="p" number={7} /></PullHost.Provider>);
-  await user.click(await screen.findByRole("button", { name: "View log" }));
+  await user.click(await screen.findByRole("button", { name: "View log: unit" }));
   expect(server.lastCall("GET", "/api/projects/p/pulls/7/checks/log")?.query.get("check")).toBe("job-17");
-  expect(screen.queryByRole("button", { name: "Approve workflow" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Re-run" }));
+  expect(screen.queryByRole("button", { name: /^Approve workflow/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Re-run unit" }));
   const dialog = screen.getByRole("dialog", { hidden: true });
   expect(within(dialog).getByText(/jobs that depend on unit/)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Re-run" }));
