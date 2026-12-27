@@ -6,7 +6,7 @@ import { supportsVoiceFeature } from "../../state/voiceCapabilities";
 import { useVoiceStore } from "../../state/voiceStore";
 import { useDictationStore } from "../../state/dictationStore";
 import { insertSpeech, refineSpeech, replaceSpeech, SMART_DICTATION_TIMEOUT_MS } from "../../state/smartDictation";
-import { readSmartPrefs, resolveSmartChat, resolveSmartModel, watchSmartPrefs, type SmartPrefs } from "../../state/smartDictationPrefs";
+import { captureSmartPrefsRevision, readSmartPrefs, resolveSmartChat, resolveSmartModel, watchSmartPrefs, type SmartPrefs } from "../../state/smartDictationPrefs";
 import { SpeechReview, SpeechStatus, type ReviewPhase } from "./SpeechReview";
 
 interface Owner {
@@ -42,6 +42,7 @@ export function useSmartDictation(owner: Owner) {
   const inflight = useRef<AbortController | null>(null);
   const writing = useRef(false);
   const changed = useRef(false);
+  const capture = useRef<{ prefsCurrent: () => boolean; inheritsChat: boolean } | null>(null);
   const selection = useRef<{ start: number; end: number } | null>(null);
   const active = useRef(false);
 
@@ -49,6 +50,11 @@ export function useSmartDictation(owner: Owner) {
     active.current = true;
     const stop = useDictationStore.subscribe((next, prior) => {
       if (!next.active || prior.active || next.threadId !== id) return;
+      // A later opt-in or provider change applies only to the next recording.
+      capture.current = project ? {
+        prefsCurrent: captureSmartPrefsRevision(project),
+        inheritsChat: readSmartPrefs(project).model === null,
+      } : null;
       inflight.current?.abort();
       setReview(null);
       const el = field.current;
@@ -69,9 +75,16 @@ export function useSmartDictation(owner: Owner) {
       stop();
       watch();
       inflight.current?.abort();
+      capture.current = null;
       selection.current = null;
     };
   }, [id, project, field]);
+
+  // Final recognition can still hold the previous render's insert callback.
+  // Invalidate the shared recording even when the chat switches away and back.
+  useLayoutEffect(() => {
+    if (capture.current?.inheritsChat) capture.current = null;
+  }, [engine, model]);
 
   useLayoutEffect(() => {
     setReview(null);
@@ -157,7 +170,9 @@ export function useSmartDictation(owner: Owner) {
 
   const insert = (text: string) => {
     if (!active.current || !text.trim()) return;
-    const prefs = project ? readSmartPrefs(project) : null;
+    const recording = capture.current;
+    capture.current = null;
+    const prefs = project && recording?.prefsCurrent() ? readSmartPrefs(project) : null;
     if (!useVoiceStore.getState().voiceEnabled || !prefs?.enabled) {
       if (plain) return plain(text);
       const existing = current().trimEnd();
