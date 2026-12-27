@@ -29,6 +29,27 @@ afterEach(() => {
 });
 
 describe("the setup dialog", () => {
+  it.each([
+    "Cmd+Shift+K is already used by Quick Launcher. Previous shortcut remains active.",
+    "Another app uses Option+Space.",
+  ])("keeps both shortcut warnings accurate until retry succeeds — %s", async (message) => {
+    mock.setState(macState({ shortcut_registered: false, shortcut_message: message }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    const fallback = "You can still use Point and Chat from the File menu or the composer.";
+    expect(within(dialog).getByText(`${message} ${fallback}`)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    const activeHint = "Press it in any app to capture. At least one modifier key.";
+    expect(screen.queryByText(activeHint)).toBeNull();
+    expect(screen.getByText("Choose another shortcut or try again.")).toBeVisible();
+    expect(screen.getByText(fallback)).toHaveTextContent(`${message} ${fallback}`);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(activeHint)).toBeVisible();
+    expect(screen.queryByText(fallback)).toBeNull();
+  });
+
   it("calls snapshot_setup and only shows what the shell reads back", async () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();

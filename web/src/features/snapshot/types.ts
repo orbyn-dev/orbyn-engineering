@@ -274,6 +274,8 @@ export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   return keys;
 }
 
+export const SHORTCUT_FALLBACK = "You can still use Point and Chat from the File menu or the composer.";
+
 /** The chord in one line, for a toast, a tooltip or a message. */
 export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatform): string {
   const caps = shortcutKeys(shortcut, platform);
