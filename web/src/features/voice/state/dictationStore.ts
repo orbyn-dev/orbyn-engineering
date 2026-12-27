@@ -43,6 +43,7 @@ const BROWSER_MAX_CONSECUTIVE_ABORTS = 3;
 const INTERRUPTED_CAPTURE = "Microphone capture was interrupted. Check the text before inserting it.";
 
 let activeRec: SpeechRec | null = null;
+let releasePermissionListener: (() => void) | null = null;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let nonProgressRestarts = 0;
 let consecutiveAborts = 0;
@@ -71,16 +72,20 @@ function fatalSpeechError(event?: { error?: string; message?: string }): string 
   return event?.message?.trim() || `Speech recognition error (${code}).`;
 }
 
+function detachBrowserRec(rec: SpeechRec): void {
+  releasePermissionListener?.();
+  releasePermissionListener = null;
+  activeRec = null;
+  rec.onresult = rec.onerror = rec.onend = null;
+}
+
 function stopBrowserRec(abort = false): void {
   clearBrowserRestartTimer();
   nonProgressRestarts = 0;
   consecutiveAborts = 0;
   if (!activeRec) return;
   const rec = activeRec;
-  activeRec = null;
-  rec.onresult = null;
-  rec.onerror = null;
-  rec.onend = null;
+  detachBrowserRec(rec);
   try { if (abort) rec.abort(); else rec.stop(); } catch { /* ignore */ }
 }
 
@@ -99,9 +104,18 @@ async function checkBrowserPermission(seq: number, rec: SpeechRec): Promise<void
   } catch {
     return; // The browser may support recognition but not this permission query.
   }
-  if (permission?.state === "denied" && seq === dictationSeq && activeRec === rec) {
-    rec.onerror?.({ error: "not-allowed" });
+  if (!permission || seq !== dictationSeq || activeRec !== rec) return;
+  // The prompt can still be open when query resolves, or access may be revoked mid-draft.
+  const check = () => {
+    if (permission.state === "denied" && seq === dictationSeq && activeRec === rec) {
+      rec.onerror?.({ error: "not-allowed" });
+    }
+  };
+  if (permission.state !== "denied" && typeof permission.addEventListener === "function") {
+    permission.addEventListener("change", check);
+    releasePermissionListener = () => permission.removeEventListener("change", check);
   }
+  check();
 }
 
 function startBrowserRec(seq: number): void {
@@ -152,8 +166,7 @@ function startBrowserRec(seq: number): void {
     };
     rec.onend = () => {
       if (seq !== dictationSeq || activeRec !== rec) return;
-      activeRec = null;
-      rec.onresult = rec.onerror = rec.onend = null;
+      detachBrowserRec(rec);
       const s = useDictationStore.getState();
       if (pending) { pending.complete(sawAbort ? INTERRUPTED_CAPTURE : undefined); return; }
       if (!s.active || s.paused || s.error) return;
