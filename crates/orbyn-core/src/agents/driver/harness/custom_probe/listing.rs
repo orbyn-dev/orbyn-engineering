@@ -120,33 +120,75 @@ fn details(row: &Value, id: &str, secret: Option<&str>) -> HarnessModelDetails {
     }
 }
 
-pub(super) fn parse_discovered_models(
+pub(super) const MAX_MODELS: usize = 8192;
+
+#[cfg(test)]
+fn parse_discovered_models(
     body: &str,
     secret: Option<&RedactedSecret>,
 ) -> Result<Vec<HarnessModelDetails>, String> {
+    parse_page(body, secret).map(|(rows, _)| rows)
+}
+
+pub(super) fn parse_page(
+    body: &str,
+    secret: Option<&RedactedSecret>,
+) -> Result<(Vec<HarnessModelDetails>, Option<String>), String> {
     let val = serde_json::from_str::<Value>(body)
         .map_err(|_| "models endpoint returned invalid JSON".to_owned())?;
     let secret = secret.map(RedactedSecret::expose).filter(|s| !s.is_empty());
     let mut seen = BTreeSet::new();
     let mut models = Vec::new();
-    for row in val["data"].as_array().into_iter().flatten() {
+    let rows = val["data"]
+        .as_array()
+        .ok_or("Model listing is missing its data array.")?;
+    if val.get("has_more").is_some_and(|v| !v.is_boolean()) {
+        return Err("Model listing has an invalid continuation.".into());
+    }
+    for row in rows {
         let Some(id) = label(&row["id"], secret) else {
             continue;
         };
         if seen.insert(id) {
-            if models.len() == 8192 {
+            if models.len() == MAX_MODELS {
                 return Err("Model listing exceeds 8192 unique models.".into());
             }
             models.push(details(row, id, secret));
         }
     }
-    Ok(models)
+    let cursor = if val["has_more"] == true {
+        // Only a sanitized model ID from this page may return to the provider.
+        let last = label(&val["last_id"], secret)
+            .filter(|id| {
+                rows.last()
+                    .is_some_and(|row| row["id"].as_str() == Some(*id))
+            })
+            .ok_or("Model listing has an invalid continuation.")?;
+        Some(last.to_owned())
+    } else {
+        None
+    };
+    Ok((models, cursor))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rejects_missing_data_and_untrusted_continuations() {
+        let secret = RedactedSecret::new("secret-value");
+        for body in [
+            json!({"has_more":false}),
+            json!({"data":[],"has_more":"true"}),
+            json!({"data":[{"id":"first"}],"has_more":true,"last_id":"different"}),
+            json!({"data":[{"id":"secret-value"}],"has_more":true,"last_id":"secret-value"}),
+        ] {
+            let err = parse_page(&body.to_string(), Some(&secret)).unwrap_err();
+            assert!(!err.contains("secret-value"));
+        }
+    }
 
     #[test]
     fn reads_messages_capabilities_without_guessing_missing_levels() {
