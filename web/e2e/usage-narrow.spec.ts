@@ -320,7 +320,7 @@ for (const width of [640, 390, 320]) {
     await page.getByRole("tab", { name: "Limits" }).click();
 
     // The check is held: Claude Code's row stays and Codex shows its placeholder spinner.
-    // The narrow frame drops the group intro line that a wide window shows.
+    // The narrow frame visually hides the group intro line while keeping it in the accessibility tree.
     await held.waiting();
     const asking = page.locator(".usage-body.limits");
     await expect(asking).toBeVisible();
@@ -328,7 +328,12 @@ for (const width of [640, 390, 320]) {
     await expect(asking.getByText("Weekly limit")).toBeVisible();
     await expect(page.getByRole("meter")).toHaveCount(0);
     await expectSpinner(asking.locator(".limit-win[aria-hidden] .spin"), "asking spinner");
-    expect(await asking.locator(".limit-intro").evaluate((element) => getComputedStyle(element).display), "intro hidden in the narrow frame").toBe("none");
+    const introStyle = await asking.locator(".limit-intro").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { display: style.display, position: style.position, width: style.width, height: style.height, overflow: style.overflow, clipPath: style.clipPath };
+    });
+    expect(introStyle.display, "intro stays in the accessibility tree in the narrow frame").not.toBe("none");
+    expect(introStyle, "intro visually hidden in the narrow frame").toMatchObject({ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
     await expect(page.getByText("Not reported")).toBeVisible();
     const checking = await usageFrames(page);
     expectNoSidewaysScroll(checking);

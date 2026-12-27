@@ -369,7 +369,7 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
       summaryProps={{
         "aria-label": withState(
           [lead, detail, outcomes ? `· ${outcomes.text}` : null, !detail && label.note ? `· ${label.note}` : null, duration].filter(Boolean).join(" "),
-          state,
+          outcomes?.failed && state === "failed" ? "done" : state,
         ),
         ...(isLarge && !open ? { "data-find-unmounted": "true" } : {}),
       }}

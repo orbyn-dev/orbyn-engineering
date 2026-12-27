@@ -111,7 +111,7 @@ export function HarnessStatusCard({
 
   return (
     <section
-      id="harness-default-model"
+      id="harness-status"
       tabIndex={-1}
       className="oh-card oh-status-card"
       aria-label="Orbyn Harness status and default model"

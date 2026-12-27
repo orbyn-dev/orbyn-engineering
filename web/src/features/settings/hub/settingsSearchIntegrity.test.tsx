@@ -10,6 +10,7 @@ import { setIssuesApi } from "../../issues/api";
 import { useQuickLauncher } from "../../launcher/runtime";
 import { DEFAULT_QUICK_LAUNCHER_SHORTCUT } from "../../launcher/types";
 import { SettingsPage } from "../SettingsPage";
+import { rowKeyForSettingId } from "../settingsLink";
 import { SETTINGS, searchSettings } from "../settingsSearch";
 
 function RoutedSettings() {
@@ -103,6 +104,33 @@ describe("Settings search ranking, anchor integrity, and Providers copy", () => 
     await pickSearch(user, query, optionLabel);
     await expectAnchored(id);
     if (withTrackers) expect(screen.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("gives Default model and Orbyn Harness status distinct row addresses, anchors each independently, and preserves legacy links (UX-228)", async () => {
+    const seenAddresses = new Map<string, string>();
+    for (const item of SETTINGS) {
+      const rowKey = rowKeyForSettingId(item.id);
+      if (!rowKey) continue;
+      const address = `${item.section}/${rowKey}`;
+      expect(seenAddresses.has(address), `Duplicate settings address "${address}" for ${item.id} and ${seenAddresses.get(address)}`).toBe(false);
+      seenAddresses.set(address, item.id);
+    }
+
+    const user = userEvent.setup();
+    installMockFetch();
+    const { unmount } = await openSettings("#/settings/general");
+    await pickSearch(user, "Default model", "Default model · Providers & Models");
+    await expectAnchored("projects-default-model");
+    expect(window.location.hash).toBe("#/settings/providers/default-model");
+
+    await pickSearch(user, "Orbyn Harness status", "Orbyn Harness status · Providers & Models");
+    await expectAnchored("harness-status");
+    expect(window.location.hash).toBe("#/settings/providers/status");
+    unmount();
+
+    await openSettings("#/settings/providers/harness-default-model");
+    await expectAnchored("harness-status");
+    expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
   });
 
   it("audits every SETTINGS entry against valid sections, rendered DOM anchors, and Providers copy", async () => {

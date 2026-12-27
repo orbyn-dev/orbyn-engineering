@@ -63,11 +63,19 @@ export function SettingsPage({ section, unknown, row, onClose }: { section: AnyS
   return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
+/** Legacy row addresses preserved after id disambiguation. */
+const LEGACY_ADDRESS_ROWS: readonly [string, string][] = [
+  ["providers/harness-default-model", "harness-status"],
+];
+
 /** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
-const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => {
-  const rowKey = rowKeyForSettingId(item.id);
-  return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
-}));
+const ADDRESS_ROWS = new Map<string, string>([
+  ...LEGACY_ADDRESS_ROWS,
+  ...SETTINGS.flatMap((item) => {
+    const rowKey = rowKeyForSettingId(item.id);
+    return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
+  }),
+]);
 
 /** Conditional child rows fall back to their controlling parent row when hidden by the active mode/theme. */
 const FALLBACK_TARGETS: Readonly<Record<string, string>> = {
