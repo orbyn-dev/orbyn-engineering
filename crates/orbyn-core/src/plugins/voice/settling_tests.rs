@@ -279,7 +279,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
     let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
     let (events_tx, _) = tokio::sync::broadcast::channel(16);
-    let (backend, _handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+    let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
     let live = Arc::new(super::LiveTalkerController::new());
     live.start_with_io(
         Box::new(backend),
@@ -309,6 +309,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     };
 
     // Muted: both LiveTalkerController::announce and direct wrapped TTS (used by LocalHybridBackend) stay silent.
+    let prior_stops = fake_tts.stop_count();
     service.set_tts_muted(true);
     live.announce(
         ev("Silent while muted"),
@@ -318,9 +319,13 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
         &service.inner.tts_generation,
     );
     service.inner.tts.speak("LocalHybrid muted", None).unwrap();
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fake_tts.stop_count() == prior_stops || handle.sent_texts().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mute must stop playback and allow the announcement to reach the backend");
     assert!(fake_tts.spoken_texts().is_empty());
 
     // Unmuted: announcements and wrapped TTS speak normally.
@@ -339,11 +344,15 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     })
     .await
     .expect("expected live announcement TTS after unmute");
-    assert!(
-        fake_tts
-            .spoken_texts()
-            .iter()
-            .any(|t| t.contains("Spoken after unmute"))
+    assert_eq!(fake_tts.spoken_texts(), ["Spoken after unmute"]);
+    service
+        .inner
+        .tts
+        .speak("LocalHybrid unmuted", None)
+        .unwrap();
+    assert_eq!(
+        fake_tts.spoken_texts(),
+        ["Spoken after unmute", "LocalHybrid unmuted"]
     );
     let _ = live.stop(&service.inner.tts).await;
 }
