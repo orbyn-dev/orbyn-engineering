@@ -24,6 +24,10 @@ export const explanations: Record<FuturesOperation["kind"], string> = {
   combine: "Select at least two requirements. See which can coexist when the device goes offline.",
   stress: "Miss one update at a time and restart twice from the same saved state. Find the first stale result.",
 };
+export const previewExplanations: Record<FuturesOperation["kind"], string> = {
+  ...explanations,
+  combine: "See which selected requirements can coexist when the device goes offline.",
+};
 export const behaviors: Record<FuturesBehavior, string> = {
   explicitOverride: "Keep personal choices", followPolicy: "Follow the organization default",
   offlineAccess: "Allow offline access", immediatePolicy: "Enforce policy immediately",

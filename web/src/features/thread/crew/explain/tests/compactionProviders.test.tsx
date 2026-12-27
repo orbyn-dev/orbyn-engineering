@@ -192,6 +192,22 @@ describe("Explain Compaction provider states", () => {
     expect(within(noToken).getByText("no estimate in this DSH local session-log row")).toBeInTheDocument();
     expect(within(noToken).queryByText("Not reported by this provider")).toBeNull();
     expect(within(noToken).queryByText(/~\d/)).toBeNull();
+    expect(within(noToken).getByText("Counts read from local session log; no covered token estimate is available.")).toBeInTheDocument();
+    expect(within(noToken).queryByText(/covered tokens are estimated/i)).toBeNull();
+  });
+
+  it("DeepSeek: reported non-estimated tokens say reported in the footer rather than estimated", async () => {
+    const panel = await openCompaction([
+      custom(1, "context.compacting", { trigger: "auto" }, at(10, 53, 0)),
+      custom(2, "context.compacted", {
+        trigger: "auto", coveredItems: 6, coveredItemsSource: "deepseek-session-log", coveredTokens: 3200, coveredTokensEstimated: false,
+      }, at(10, 53, 15)),
+    ]);
+    const card = panel.querySelector(".crew-explain-card[data-engine='deepseek']") as HTMLElement;
+    expect(within(card).getByText("3,200 tokens")).toBeInTheDocument();
+    expect(within(card).getByText("reported by DSH local session log")).toBeInTheDocument();
+    expect(within(card).getByText("Counts read from local session log; covered tokens are reported.")).toBeInTheDocument();
+    expect(within(card).queryByText(/covered tokens are estimated/i)).toBeNull();
   });
 
   it("DeepSeek: rows without local-log counts say not forwarded over ACP, never provider-none", async () => {
@@ -206,6 +222,8 @@ describe("Explain Compaction provider states", () => {
     expect(within(card).queryByText("Not reported by this provider")).toBeNull();
     expect(within(card).getByText("Covered tokens")).toBeInTheDocument();
     expect(within(card).queryByText(/\d+ history items|\d+ tokens/)).toBeNull();
+    expect(within(card).getByText("Counts live in DSH's local session log; no covered token estimate is available.")).toBeInTheDocument();
+    expect(within(card).queryByText(/covered tokens are estimated/i)).toBeNull();
   });
 
   it("Claude/Codex/ACP provider-none rows keep Not reported by this provider", async () => {

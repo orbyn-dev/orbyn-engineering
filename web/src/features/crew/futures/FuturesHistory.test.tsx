@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
 import type { CrewDecision } from "../../../generated/CrewDecision";
+import type { FuturesExperiment } from "../../../generated/FuturesExperiment";
 import { FuturesAction } from "./Futures";
 
 afterEach(() => vi.restoreAllMocks());
@@ -50,4 +51,59 @@ it("restores focus across inline Delete/Keep and ProjectDecisions Revise/Delete 
   expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Keep" }));
   expect(screen.getByRole("button", { name: "Delete" })).toHaveFocus();
+});
+
+it("offers Create new preview on a stale experiment and keeps Run replay for execution", async () => {
+  const proposed: FuturesExperiment = {
+    projectId: "p1", id: "ex1", status: "proposed", operation: { kind: "paradox", fixture: "theme" },
+    revision: "a1b2c3", digest: "proof1", createdAt: "2026-12-13T01:00:00Z", updatedAt: "2026-12-13T01:00:00Z",
+    dna: { available: true, profile: "limited", skills: [] },
+  };
+  const stale: FuturesExperiment = { ...proposed, status: "stale" };
+  const calls = vi.spyOn(client, "request")
+    .mockResolvedValueOnce({ enabled: true, experiments: [stale] })
+    .mockResolvedValueOnce({ projectId: "p1", decisions: [] })
+    .mockResolvedValueOnce(stale)
+    .mockResolvedValueOnce(proposed);
+  const user = userEvent.setup();
+  render(<FuturesAction projectId="p1" threadId="t1" />);
+  await user.click(screen.getByRole("button", { name: "Explore consequences" }));
+  await user.click(await screen.findByRole("button", { name: /Workspace theme.*Inputs changed/ }));
+  expect(screen.getByText("The original inputs changed. Create a new preview to continue.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "New replay" })).toBeNull();
+  const createPreview = screen.getByRole("button", { name: "Create new preview" });
+  expect(createPreview).toBeVisible();
+  await user.click(createPreview);
+  expect(calls).toHaveBeenCalledWith("POST", "/api/crew/projects/p1/futures/preview", { threadId: "t1", operation: stale.operation });
+  expect(await screen.findByRole("button", { name: "Run replay" })).toBeVisible();
+});
+
+it("reserves requirement selection instructions for setup and labels the static combine preview list Selected requirements", async () => {
+  const operation = { kind: "combine" as const, fixture: "notifications" as const, behaviors: ["offlineAccess" as const, "immediatePolicy" as const] };
+  const proposed: FuturesExperiment = {
+    projectId: "p1", id: "ex2", status: "proposed", operation,
+    revision: "a1b2c3", digest: "proof2", createdAt: "2026-12-13T01:00:00Z", updatedAt: "2026-12-13T01:00:00Z",
+    dna: { available: true, profile: "limited", skills: [] },
+  };
+  vi.spyOn(client, "request")
+    .mockResolvedValueOnce({ enabled: true, experiments: [] })
+    .mockResolvedValueOnce({ projectId: "p1", decisions: [] })
+    .mockResolvedValueOnce(proposed);
+  const user = userEvent.setup();
+  render(<FuturesAction projectId="p1" threadId="t1" />);
+  await user.click(screen.getByRole("button", { name: "Explore consequences" }));
+  await user.click(await screen.findByLabelText("Example"));
+  await user.click(screen.getByRole("option", { name: "Notifications" }));
+  await user.click(screen.getByLabelText("Experiment"));
+  await user.click(screen.getByRole("option", { name: "Combine behaviors" }));
+  expect(screen.getByText(/Select at least two requirements/)).toBeVisible();
+  await user.click(screen.getByLabelText("Keep personal choices"));
+  await user.click(screen.getByLabelText("Enforce policy immediately"));
+  await user.click(screen.getByRole("button", { name: "Preview experiment" }));
+  expect(await screen.findByText("Selected requirements")).toBeVisible();
+  expect(screen.queryByText(/Select at least two requirements/)).toBeNull();
+  const list = screen.getByRole("list", { name: "Selected requirements" });
+  expect(within(list).getByText("Allow offline access")).toBeVisible();
+  expect(within(list).getByText("Enforce policy immediately")).toBeVisible();
+  expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 });
