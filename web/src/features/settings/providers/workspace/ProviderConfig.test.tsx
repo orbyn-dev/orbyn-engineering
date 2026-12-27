@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -239,7 +241,7 @@ describe("config ownership and conflict", () => {
     // Plain user facts (no raw field names); no no-local note while a local admin file exists.
     expect(screen.getByText("Yes — used by Codex connections without an isolated home")).toBeVisible();
     expect(screen.getByText("No — this connection uses the shared Codex config")).toBeVisible();
-    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
     expect(screen.getByText("Codex admin requirements lock model, approval_policy, sandbox_mode; reasoning effort stays editable")).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
     // Backend notes are shown as plain text (markdown backticks stripped).
@@ -360,7 +362,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("No local admin file", { selector: "b" })).toBeVisible();
     expect(screen.getByText("No — this connection has its own isolated Codex home")).toBeVisible();
     expect(screen.getByText("Yes — edits here do not change the shared Codex config")).toBeVisible();
-    expect(screen.getByText("No — unmanaged keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.getByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
     expect(screen.getByRole("radio", { name: /Edit supported profile/ })).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
     const model = await screen.findByRole("textbox", { name: "Model value" });
@@ -442,6 +444,54 @@ describe("config ownership and conflict", () => {
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByText("Supported profile · preview and validate available")).toBeVisible();
+  });
+
+  it("UX-159: Read-only fact describes unlocked managed keys in mixed/editable profiles and non-editable managed keys when locked", async () => {
+    // Mixed profile: unlocked managed keys are described and enabled, locked keys are disabled.
+    mock.reset("providers-codex-ownership");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    const { unmount } = render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("No — unlocked managed keys can be edited; locked keys are never written")).toBeVisible();
+    expect(screen.queryByText(/unmanaged keys can be edited/i)).toBeNull();
+    unmount();
+
+    // Read-only profile: all managed keys are non-editable.
+    mock.reset("providers-codex-ownership-readonly");
+    await useWorkspace.getState().refreshEngines();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
+  });
+
+  it("UX-167: Preview changes labels each cell for narrow stacked layout so Effective before/after stay visible without horizontal scroll", async () => {
+    mock.reset("providers-codex-ownership-isolated");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const previewTable = await screen.findByRole("table", { name: "Preview changes" });
+    expect(previewTable).toHaveClass("pw-preview-table");
+    const cells = within(previewTable).getAllByRole("cell");
+    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual([
+      "Profile before",
+      "Profile after",
+      "Effective before",
+      "Effective after",
+    ]);
+    const css = readFileSync(join(import.meta.dirname, "providerAreas.css"), "utf8");
+    expect(css).toMatch(/@container\s*\(max-width:\s*640px\)/);
+    expect(css).toMatch(/\.pw-table-wrap:has\(\.pw-preview-table\)\s*\{[^}]*overflow-x:\s*visible;/);
+    expect(css).toMatch(/\.pw-table\.pw-preview-table\s+tbody\s+td::before\s*\{[^}]*content:\s*attr\(data-label\);/);
   });
 
 });

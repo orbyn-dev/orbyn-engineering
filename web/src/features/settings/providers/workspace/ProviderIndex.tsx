@@ -50,7 +50,7 @@ function accountLines(engine: EngineStatus | null, record: ReturnType<typeof use
   if (isSignedOut(engine)) {
     return ["—"];
   }
-  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
+  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : isCustomAdapter(engine) ? "No sign-in action" : "Sign-in unknown"];
   if (engine.auth === "not_applicable") return ["Sign-in not required"];
   return [authText(engine, record)];
 }

@@ -40,7 +40,7 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
       ["Shared config", own.shared === true ? (own.sharedFallback ? "Yes — this is the shared Codex config" : "Yes — used by Codex connections without an isolated home") : own.shared === false ? "No — this connection has its own isolated Codex home" : "Not reported by the service"],
       ["Isolated home", own.isolatedNote !== null ? "Yes — edits here do not change the shared Codex config" : own.shared === true ? (own.sharedFallback ? "No — this connection's own Codex home could not be isolated" : "No — this connection uses the shared Codex config") : "Not reported by the service"],
       ["Locks", locks],
-      ["Read-only", own.readOnly ? "Yes — edits are refused; all managed keys are non-editable" : "No — unmanaged keys can be edited; locked keys are never written"],
+      ["Read-only", own.readOnly ? "Yes — edits are refused; all managed keys are non-editable" : "No — unlocked managed keys can be edited; locked keys are never written"],
     );
     if (own.sharedFallback) {
       facts.push(["Edits", "Blocked — read-only shared config; nothing is written"]);
