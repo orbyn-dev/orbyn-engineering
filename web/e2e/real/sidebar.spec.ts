@@ -5,6 +5,7 @@ import { type Service, libraryReady, openPanelTab, startService, toggleTerminal 
 interface Thread {
   id: string;
   title: string;
+  engine: string;
   model: string | null;
   effort?: string | null;
   lifecycle: { pinned_at: string | null; settled_at: string | null; snoozed_until: string | null; position: number; permission_mode?: string };
@@ -175,45 +176,36 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   const id = ids.Delta ?? "";
   await page.goto(`${service.page}#/threads/${id}`);
   await expect(page.getByRole("textbox", { name: /^Message Delta/ })).toBeVisible();
-  await page.getByRole("button", { name: "Composer actions" }).click();
-  const trigger = page.locator(".composer-plus-menu [data-model-trigger]");
+  const trigger = page.getByRole("button", { name: /^Model: / });
   await expect(trigger).toBeVisible();
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
-  // Read the label from the Claude group's own first option: a global index can land in another engine's group.
-  const claudeFirst = picker.getByRole("group", { name: "Claude" }).getByRole("option").first();
-  await expect(claudeFirst).toBeVisible({ timeout: 15_000 });
-  const label = (await claudeFirst.locator(".model-row-text b").first().innerText()).trim();
+  // Default is stored as null. Choose a named model with an explicit effort level.
+  const fable = picker.getByRole("group", { name: "Claude" }).getByRole("option", { name: "Fable", exact: true });
+  await expect(fable).toBeVisible({ timeout: 15_000 });
   // The thread.jump shortcuts are listed in Keybindings and belong to the page: the open picker keeps them off it.
   await picker.getByRole("combobox", { name: "Search models" }).press("ControlOrMeta+2");
   await expect(picker).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
-  const claudeOption = picker
-    .getByRole("group", { name: "Claude" })
-    .getByRole("option")
-    .filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
-  await expect(claudeOption).toHaveCount(1);
-  await claudeOption.click();
-  await expect.poll(async () => (await thread(id)).model).not.toBeNull();
-  await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText(label === "Default" ? "Default model" : label.replace(/^(gpt-|claude[ -])/i, ""));
+  await fable.click();
+  await expect.poll(() => thread(id)).toMatchObject({ engine: "claude", model: "fable" });
 
-  const effort = page.getByRole("menuitem", { name: /^Effort:/ });
-  await expect(effort).toBeVisible();
-  await effort.click();
-  const value = page.getByRole("menuitemradio").first();
-  const name = (await value.locator("span").first().innerText()).trim();
-  await value.click();
-  await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
-  await expect.poll(async () => (await thread(id)).effort).not.toBeNull();
+  const actions = page.getByRole("button", { name: "Composer actions" });
+  await expect(trigger).toHaveAccessibleName("Model: Fable");
+  await actions.click();
+  await page.getByRole("menuitem", { name: /^Effort:/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Low/ }).click();
+  await expect.poll(async () => (await thread(id)).effort).toBe("low");
 
+  await actions.click();
+  await expect(page.getByRole("menuitem", { name: "Effort: Low", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Permissions: Full access", exact: true }).click();
   await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
-  await page.getByRole("menuitemradio", { name: "Supervised" }).click();
-  await expect
-    .poll(async () => (await thread(id)).lifecycle.permission_mode)
-    .toBe("supervised");
-  await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  const supervised = page.getByRole("menuitemradio", { name: "Supervised", exact: true });
+  await supervised.click();
+  await expect(supervised).toBeChecked();
+  await expect.poll(async () => (await thread(id)).lifecycle.permission_mode).toBe("supervised");
+  await page.keyboard.press("Escape");
   await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
 });
 
