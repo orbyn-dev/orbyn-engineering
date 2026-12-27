@@ -223,6 +223,8 @@ mod tests {
             next.queued_message_id
         );
         assert_eq!(core.store.list_queue(&tid).unwrap().len(), 1);
+        // Time each driver start independently while the second intent stays queued.
+        wait_for("first task", || prompts.lock().unwrap().len() == 1).await;
         release.notify_one();
         wait_for("second task", || prompts.lock().unwrap().len() == 2).await;
         wait_idle(&core).await;

@@ -29,14 +29,14 @@ pub(super) struct State {
     frame_timeouts: u64,
 }
 
-pub(super) struct Client {
-    writer: tokio::sync::Mutex<SplitSink<Socket, Message>>,
+pub(super) struct Client<S = Socket> {
+    writer: tokio::sync::Mutex<SplitSink<S, Message>>,
     state: Mutex<State>,
     pub changed: Notify,
     stopped: CancellationToken,
 }
 
-impl Client {
+impl<S> Client<S> {
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
@@ -152,7 +152,10 @@ impl Client {
         session: Option<String>,
         unless_dialog: bool,
         limit: Duration,
-    ) -> Result<Value> {
+    ) -> Result<Value>
+    where
+        S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>,
+    {
         let (reply, received) = oneshot::channel();
         let id = {
             let mut state = self.state();
@@ -232,12 +235,12 @@ impl Client {
 }
 
 /// Removes a reply slot on timeout, caller cancellation, failure and success.
-struct Slot<'a> {
-    client: &'a Client,
+struct Slot<'a, S> {
+    client: &'a Client<S>,
     id: u64,
 }
 
-impl Drop for Slot<'_> {
+impl<S> Drop for Slot<'_, S> {
     fn drop(&mut self) {
         self.client.state().pending.remove(&self.id);
     }
@@ -245,12 +248,12 @@ impl Drop for Slot<'_> {
 
 /// Fails the connection if a WebSocket write is cancelled or timed out mid-frame,
 /// preventing a partial frame from corrupting subsequent commands on the stream.
-struct WriteGuard<'a> {
-    client: &'a Client,
+struct WriteGuard<'a, S> {
+    client: &'a Client<S>,
     armed: bool,
 }
 
-impl Drop for WriteGuard<'_> {
+impl<S> Drop for WriteGuard<'_, S> {
     fn drop(&mut self) {
         if self.armed {
             self.client
@@ -260,13 +263,19 @@ impl Drop for WriteGuard<'_> {
 }
 
 /// This owner lives only in BrowserSession. Frame futures cannot keep a browser alive.
-pub(super) struct Connection {
-    pub client: Arc<Client>,
+pub(super) struct Connection<S = Socket> {
+    pub client: Arc<Client<S>>,
     reader: tokio::task::JoinHandle<()>,
 }
 
-impl Connection {
-    pub fn new(socket: Socket) -> Self {
+impl<S> Connection<S>
+where
+    S: futures_util::Stream<Item = tokio_tungstenite::tungstenite::Result<Message>>
+        + futures_util::Sink<Message>
+        + Send
+        + 'static,
+{
+    pub fn new(socket: S) -> Self {
         let (writer, mut reader) = socket.split();
         let client = Arc::new(Client {
             writer: tokio::sync::Mutex::new(writer),
@@ -298,7 +307,7 @@ impl Connection {
     }
 }
 
-impl Drop for Connection {
+impl<S> Drop for Connection<S> {
     fn drop(&mut self) {
         self.client.stopped.cancel();
         self.client.fail("the browser session closed".into());
@@ -467,29 +476,15 @@ mod tests {
 
     #[tokio::test]
     async fn mid_write_timeout_fails_the_connection() {
-        let server_sock = tokio::net::TcpSocket::new_v4().unwrap();
-        let _ = server_sock.set_recv_buffer_size(4096);
-        server_sock.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let listener = server_sock.listen(1).unwrap();
-        let address = listener.local_addr().unwrap();
-        let (done_tx, done_rx) = oneshot::channel::<()>();
-        let server = tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.unwrap();
-            let _ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-            // Hold the socket open without reading so client writes stall on backpressure.
-            let _ = done_rx.await;
-        });
+        use tokio::io::AsyncReadExt;
+        use tokio_tungstenite::tungstenite::protocol::Role;
 
-        let client_sock = tokio::net::TcpSocket::new_v4().unwrap();
-        let _ = client_sock.set_send_buffer_size(4096);
-        let tcp = client_sock.connect(address).await.unwrap();
-        let (socket, _) =
-            tokio_tungstenite::client_async(format!("ws://{address}"), MaybeTlsStream::Plain(tcp))
-                .await
-                .unwrap();
+        // Keep the peer open without reading. A frame cannot fit in this transport,
+        // independent of how much data the OS buffers on a loopback TCP socket.
+        let (stream, mut peer) = tokio::io::duplex(64);
+        let socket = WebSocketStream::from_raw_socket(stream, Role::Client, None).await;
         let connection = Connection::new(socket);
-
-        let big = "x".repeat(8 * 1024 * 1024);
+        let big = "x".repeat(1024);
         let err = connection
             .client
             .send(
@@ -510,11 +505,20 @@ mod tests {
             "connection must be marked failed when SplitSink::send is dropped mid-write"
         );
 
-        let _ = done_tx.send(());
+        {
+            let state = connection.client.state();
+            assert_eq!(
+                state.failure.as_deref(),
+                Some("the browser connection write was interrupted")
+            );
+            assert!(state.pending.is_empty());
+        }
         drop(connection);
-        tokio::time::timeout(Duration::from_secs(1), server)
+        let mut written = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), peer.read_to_end(&mut written))
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(written.len(), 64, "the partial frame filled the transport");
     }
 }

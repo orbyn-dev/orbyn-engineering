@@ -174,6 +174,21 @@ async fn parallel_isolated_edits_with_barrier_and_dependent_verification_reconci
     let run_id = svc
         .admit(&thread, "Delegate alpha and beta concurrently then verify.")
         .await;
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &thread,
+            &run_id,
+            &data,
+            &server,
+            0,
+            "crew-parallel-done",
+        )
+        .await;
+        assert_eq!(rd(&repo, "alpha.txt"), "alpha-old\n");
+        assert_eq!(rd(&repo, "beta.txt"), "beta-old\n");
+        return;
+    }
     approve(&svc, "file_change").await;
     approve(&svc, "file_change").await;
     approve(&svc, "command").await;
@@ -270,7 +285,22 @@ async fn conflicting_writes_serialize_and_worker_failure_surfaces() {
     );
 
     let t2 = supervised_thread(&svc, &proj).await;
-    let _ = svc.admit(&t2, "Delegate failing verification.").await;
+    let prior = server.post_requests().len();
+    let run = svc.admit(&t2, "Delegate failing verification.").await;
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &t2,
+            &run,
+            &data,
+            &server,
+            prior,
+            "observed-worker-failure",
+        )
+        .await;
+        assert_eq!(rd(&repo, "shared.txt"), "v2\n");
+        return;
+    }
     approve(&svc, "command").await;
     assert_eq!(svc.finished(&t2).await, "completed");
     let ev2 = text_of(&svc.all_events(&t2).await);

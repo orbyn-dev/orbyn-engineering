@@ -108,6 +108,32 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     );
   });
 
+  it("gates spoken replies on playback support but lets users turn a saved preference off", async () => {
+    render(<PluginsPage plugin="streaming_voice" />);
+    const toggle = await screen.findByRole("switch", { name: "Spoken replies" });
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus).not.toBeNull());
+    const overview = usePluginsStore.getState().overview!;
+    const update = (capabilities?: string[], saved = false) => {
+      act(() => usePluginsStore.setState({
+        overview: { ...overview, voice: { ...overview.voice, tts_replies: saved } },
+        voiceStatus: { ready: false, engine: "os_native", model_installed: false, listening: false, capabilities },
+      }));
+    };
+    update();
+    expect(toggle).toBeDisabled();
+    update(["smart_dictation"]);
+    expect(toggle).toBeDisabled();
+    update(["tts_replies"]);
+    expect(toggle).toBeEnabled();
+    expect(screen.getByText(/Read completed assistant replies aloud/)).toBeVisible();
+    update([], true);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeEnabled();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeDisabled());
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
   it("requires an enabled service advertising Smart Dictation, independent of microphone readiness", async () => {
     render(<PluginsPage plugin="streaming_voice" />);
     await screen.findByRole("heading", { name: "Streaming Voice" });
@@ -167,19 +193,19 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
       Object.defineProperty(window.navigator, "platform", { configurable: true, value });
     try {
       const cases = [
-        ["MacIntel", "Local Speech + Apple Speech", /Apple AVSpeechSynthesizer/i, "Option+Shift+Space", /Option\+Shift\+Space or Command\+Shift\+V/, /Keychain, Passwords/],
-        ["Win32", "Local Speech + Windows Speech", /Windows Speech \(SAPI\)/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /Credential Manager/],
-        ["Linux x86_64", "Local Speech + System Speech", /operating system speech synthesizer/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /system keyrings/],
+        ["MacIntel", "Option+Shift+Space", /Option\+Shift\+Space or Command\+Shift\+V/, /Keychain, Passwords/],
+        ["Win32", "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /Credential Manager/],
+        ["Linux x86_64", "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /system keyrings/],
       ] as const;
-      for (const [platform, optionLabel, ttsPattern, placeholder, hintPattern, excludedPattern] of cases) {
+      for (const [platform, placeholder, hintPattern, excludedPattern] of cases) {
         cleanup();
         resetPluginsStore();
         useLiveVoiceCallStore.getState().reset();
         setPlatform(platform);
         render(<PluginsPage plugin="streaming_voice" />);
         expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
-        expect(screen.getByRole("button", { name: "Live provider" })).toHaveTextContent(optionLabel);
-        expect(screen.getByText(ttsPattern)).toBeVisible();
+        expect(screen.getByRole("button", { name: "Live provider" })).toHaveTextContent("Local Speech");
+        expect(screen.queryByText(/SAPI|AVSpeechSynthesizer|native Windows speech/i)).toBeNull();
         expect(screen.getByLabelText("Global & in-app shortcut")).toHaveAttribute("placeholder", placeholder);
         expect(screen.getByText(hintPattern)).toBeVisible();
         expect(screen.getByText(excludedPattern)).toBeVisible();

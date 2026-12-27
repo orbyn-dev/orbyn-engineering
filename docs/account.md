@@ -5,12 +5,14 @@ settings that follow the person across their computers. It is the design note th
 asks for. It changes no code. The implementation pull requests follow it, and each one updates
 [architecture.md](architecture.md) in the same commit as any rule it changes.
 
-The [threat model](account-threat-model.md) is part of this note. **Signing in stays off until Engineering 1 (the Engine
-owner) has reviewed it.**
+The [threat model](account-threat-model.md) and the Phase 1 decisions below record the original review requirements.
+For the current daemon defaults, see [Sign-in gate](#sign-in-gate). Enabling the client in code does not establish
+release approval, a live service or a signed-in session.
 
 ## Decisions D1 to D11
 
-Each decision comes from the plan. Status: **Confirmed**, **Clarified** (the decision stands, the note makes it
+These are the Phase 1 decisions. The [current Engine address](#the-engine-address) supersedes D2’s staging default.
+Status: **Confirmed**, **Clarified** (the decision stands, the note makes it
 precise) or **Corrected** (the decision as written does not hold against the code or the tools, with the reason).
 
 | # | Status | Decision and reason |
@@ -70,7 +72,7 @@ when a manifest or a source file names another one, or when the lock holds more 
     `TooLarge`, `InvalidKey`, `Server { retryable }`, `InvalidCode`, `DeletionScheduled`, `ProtectionAdvanced` and
     `AccountGone`.
 - **Engine pin.** See [Engine pin](#engine-pin). The app depends on the real client at `194ddb75` and
-  `account::engine` adapts it; real sign-in stays off.
+  `account::engine` adapts it. See [Sign-in gate](#sign-in-gate) for build defaults.
 
 ### Engine pin
 
@@ -85,8 +87,7 @@ sign-in approval is implied by this integration pin. Condition 2 remains open.
 
 ### The plan for the adapter
 
-Decided with the lead session. Built as `account::engine` (see [The adapter as built](#the-adapter-as-built)); real
-sign-in stays off.
+Built as `account::engine` (see [The adapter as built](#the-adapter-as-built)).
 
 - **Sync.** The Engine's per-record sync on `orbyn-engineering::Settings` is the source of truth for the merge. The app's
   whole-record `pull` and `push` with a base version are not carried over. The "offline edit lost" list is rebuilt by
@@ -119,8 +120,8 @@ sign-in stays off.
   nothing was changed, keeps the password typed, and offers Try again and Cancel.
 - **`last_seen`.** The Engine's `Device` has none. Neither the device list nor `AccountDevice` has one, and no screen
   that names a device (the device rows, pair phone, the paired-machine text) shows when it was last seen.
-- **Gate.** Real sign-in stays off: the gate is `Off` in release builds, the `LocalOnly` stand-in stays debug and test
-  only, and nothing makes a network call under `Off`.
+- **Gate.** The in-memory stand-in is for debug builds and tests only. Under `Off`, the account client makes no
+  network requests. See [Sign-in gate](#sign-in-gate) for release behavior.
 
 ### The `app` label is a hint
 
@@ -139,7 +140,7 @@ only, and `web` gains no lifecycle rule.
 | --- | --- |
 | `account` | `AccountCenter`: the one handle `Core` holds. Sign-up, sign-in, approvals, devices and sign-out, and the sign-in gate |
 | `account::engine_url` | The Engine address and its rules |
-| `account::keystore` | The `KeyStore` implementation: OS keychain items, and the sealed file for what is too big for one |
+| `account::engine` key storage | [Profile-specific keychain or file store and separate sealed snapshot](#the-device-and-its-keys) |
 | `account::outbox` | The local store tables and the queue of changes not yet uploaded |
 | `account::sync` | One worker per zone |
 | `account::settings_record` | The mapping between preferences, keybindings and the `engineering.settings` record |
@@ -204,31 +205,37 @@ How the client's errors become app behaviour:
 
 ## The device and its keys
 
-One data folder is one device. First run creates a random, non-secret profile id in the data folder. Keychain items
+One data folder is one device. First run creates a random, non-secret profile id in the data folder. Keychain items on macOS
 are named from it, so two data folders on one computer never share keys. The device registers with the `app` label
 `engineering` (Engine issue #73). Its name is chosen by the person.
 
-Secrets live in the OS keychain through the app's `KeyStore`, never in a plain file: the Ed25519 signing key, the X25519
-agreement key, the device id, the account id, the session token, and a 32-byte vault key. The client does no IO, so the
-app stores `Engine::snapshot` as a file in the data folder, sealed with XChaCha20-Poly1305 under the vault key. The
-snapshot holds the zone keys (the zone-key cache) and the sync cursors, so **the file is as secret as the keys**. It is
-not a keychain item because it can be larger than one Windows credential (2,560 bytes at most). It is sealed with an AEAD that binds the profile id, the purpose and the format version, and the vault-key item also keeps a counter and a hash of the latest snapshot, so an older file put back by an engine is refused. Sign-out, device removal and `Unauthorized` delete the device keys, the token, the vault key and the snapshot; only settings stay, so a removed device does not keep every zone key (D10). The [threat model](account-threat-model.md) says what each of these protects against.
+With the release gate `On`, [the account backend](../crates/orbyn-core/src/account/mod.rs) calls
+[`connect_engine`](../crates/orbyn-core/src/account/engine/mod.rs). The key store holds the device signing and
+agreement keys, device and account IDs, session token when present, and vault key.
 
-On a platform with no supported keychain (Linux in Phase 1), `KeyStore` reports itself unavailable and sign-in stays
-off. The account never falls back to a plain file.
+- On Windows and Linux, the account backend uses [a file store](../crates/orbyn-core/src/account/engine/keystore.rs)
+  for new profiles. The release file `account-keystore-<profile>.json` contains sensitive identity material.
+  It is written atomically as JSON. The snapshot encryption below does not encrypt this file.
+- On macOS, new profiles normally use the login keychain. The release [service name](../crates/orbyn-core/src/account/engine/keychain.rs)
+  is `app.orbyn.engineering.account`. A locked or refused keychain blocks new store selection.
+- [Profile selection](../crates/orbyn-core/src/account/engine/profile.rs) records the choice in
+  `account-keys-<profile>.store`. Without a marker, an absent or unusable keychain backend allows the file
+  store. With a working keychain, an existing file store is retained unless both stores hold an identity,
+  in which case selection fails. A blocked keychain prevents selection. An unreadable or invalid marker
+  also fails. A profile marked for the keychain never switches to a file when its keychain is missing or locked.
+  A missing file in a file-backed profile means there is no stored identity to load.
+
+The separate `account-snapshot-<profile>.sealed` holds zone keys and sync cursors. The app seals it with
+XChaCha20-Poly1305 under the vault key. The key store also keeps the counter and hash used to detect a stale
+or changed snapshot. Protect the whole data folder, including the key store, when handling backups or diagnostics.
 
 ## The Engine address
 
-- A built-in default: `https://api-staging.orbyn.dev`.
-- A development override from `ORBYN_ENGINE_URL`, read by `orbynd` into `CoreConfig` the way `ORBYN_ACP_REGISTRY_URL`
-  is today (`main.rs:136`). The local Engine stack answers at `http://127.0.0.1:8080`.
-- **Plain `http` is accepted only for a parsed IP literal in `127.0.0.0/8` or `::1`**, never the name `localhost`; every
-  other address must be `https`. The check runs on every request, and the client follows **no HTTP redirects**
-  (`reqwest` follows them by default, so the policy is set to none). The rule is one function in `account::engine_url`, tested with `http://evil.example`,
-  `http://127.0.0.1.evil.example`, a URL with user info, and IPv6 forms.
-- The address is not a secret and is shown in the status. It is not synced.
-- The Engine address is also a network request Orbyn makes unasked, so it is added to the
-  [outbound request list](../crates/orbyn-core/src/governance/network.rs) in the wiring pull request.
+Release builds with `engine-client` use [`DEFAULT_ENGINE_URL`](../crates/orbyn-core/src/account/mod.rs)
+(`https://api.orbyn.dev`). To use another Engine, set `ORBYN_ENGINE_URL` to an HTTPS origin or an HTTP
+loopback IP literal without credentials, query or path. The [release address checks](../crates/orbynd/src/routes/account/account_tests.rs)
+cover valid overrides and rejected URLs. Debug builds accept only loopback IP literals for this setting.
+The [local stack](deployment.md#local-orbyn-engine-staging) uses `http://127.0.0.1:8080`.
 
 ## The settings record
 
@@ -409,13 +416,20 @@ The rule also moved `default_engine`, `default_model`, `fallback_model`, `text_g
 
 ## Sign-in gate
 
-`CoreConfig` gets an account gate with three values: `Off` (the default: every sign-in and sign-up route answers
-`account_disabled` and no request goes to any Engine), `LocalOnly` (only a loopback Engine address, for D11) and `On`.
-The wiring pull request ships `Off` and `LocalOnly`. `On` is a separate small change that links the Engine owner's
-written review of the threat model.
+[`orbynd` startup](../crates/orbynd/src/core_config.rs) selects the gate. The daemon
+[enables `engine-client` by default](../crates/orbynd/Cargo.toml).
 
-**Real sign-in stays `Off` until all eight hold.** `LocalOnly` with throwaway accounts on the loopback stack is allowed
-now and does not wait for them.
+| Build | Account access |
+| --- | --- |
+| Release with `engine-client` | `On` with the [configured Engine](#the-engine-address). |
+| Release without `engine-client` | `Off`. A nonempty `ORBYN_ENGINE_URL` causes a startup error. |
+| Debug | `Off` by default. Choose `LocalOnly` with either `ORBYN_ACCOUNT_DEV=1` for the stand-in or `ORBYN_ENGINE_URL` with `engine-client` for a loopback Engine. |
+
+### Phase 1 review conditions
+
+The original plan requires all eight checks, including the Engine owner’s review of the threat model, before
+distribution with real sign-in. The statuses below record the review at that time. The gate in code does not
+establish that these conditions have been met. Use only throwaway accounts with the local stack.
 
 1. orbyn-engine#120 is merged: a recent sign-in is required to remove a device, sign out everywhere, turn two-factor
    off or change protection.
@@ -461,16 +475,12 @@ now and does not wait for them.
 8. The Engine reviewer approves these documents once more, this time against the built code.
    - *Status: packet ready, waiting on the Engine reviewer.* [account-review-packet.md](account-review-packet.md) maps each claim here to its code and test and lists what no test covers. The Engine reviewer's second approval has not been given.
 
-**Distributed builds are unsigned for now, so the gate stays `Off`.** There is no Apple Developer account, so no build we
-distribute is signed with a Developer ID or notarized. Item 5 is therefore not met and stays a hard condition: real
-sign-in stays `Off` in every build we distribute, `Settings > Account` stays hidden as this design says, and the beta
-ships with the gate `Off` for downloads. We do not weaken item 5 and we do not swap the Keychain for a file store to get
-around it. Development builds against the local loopback stack keep `LocalOnly`. What turns real sign-in on: a Developer
-ID, notarization of the release build, and the release check showing hardened runtime without `get-task-allow` or
-`disable-library-validation`, verified on that signed build, together with the other seven conditions. Items 4, 6, 7, 9
-and 10 and the loopback two-machine test need no signing and proceed now.
+Item 5 still requires Developer ID signing, notarization and verification of the hardened runtime without
+`get-task-allow` or `disable-library-validation` on the signed build. The daemon’s startup gate does not check
+signing or notarization. The Phase 1 plan keeps sign-in off for unsigned downloads and rules out substituting
+a file store for the Keychain to bypass this condition.
 
-Follow-ups before the gate can be turned on (tracked, not built in the wiring pull requests):
+Additional follow-ups from the wiring pull requests:
 
 9. When the real client lands: a test that only a loopback address is accepted under `LocalOnly`, and a test that
    the client follows no redirect.
@@ -504,8 +514,9 @@ Follow-ups before the gate can be turned on (tracked, not built in the wiring pu
     has none yet, so it is the email compared without case or edge spaces: a change of email on the Engine would
     count as another account and start the settings from nothing.
 
-`LocalOnly` is provisionally accepted by Engineering 1 for the local end-to-end test, on three conditions, which are
-the rule:
+Engineering 1 provisionally accepted `LocalOnly` for the Phase 1 local end-to-end test under the three
+conditions below. These record the original review requirements. The [current release configuration](#the-engine-address)
+allows a remote Engine. That implementation does not establish approval of any change to these conditions.
 
 1. **No non-loopback Engine in any release build.** `LocalOnly` accepts loopback hosts only and refuses every other
    address, whatever the build. A test covers refusal of a non-loopback address under `LocalOnly`.
@@ -533,7 +544,7 @@ action without one of its own. A service token held by an engine cannot reuse a 
 something else. Approving a device
 keeps its two-sided digits plus the password. Signing out only this device stays open. The Account page also says that
 on Windows any program you run can act as this device. Both the `"Confirm it's you"` prompt (`acct-reauth*`) and the
-Windows note (`DevicesNote`) are now built in `web/src/features/account`; only final placement checks against the frames wait while the sign-in gate stays `Off`.
+Windows note (`DevicesNote`) are now built in `web/src/features/account`; final placement checks against the frames remain separate.
 
 Autopilot's always-denied list now includes "changing account, device or sign-in state" ([crew.md](crew.md#autopilot)).
 Every account route that changes state must be refusable by that policy (Crew slice 4f).
@@ -601,7 +612,7 @@ the product shows, unless the owner says otherwise: no Security group (password,
 your password?", no passkey sign-in row. Two-factor sign-in with an authenticator or recovery code works;
 enrolling or turning it off is not in Orbyn Engineering.
 
-**Frames reference (built in `web/src/features/account`).** Originally recorded when the Designer merged the frames in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pull request #155 (`engineer-designs.html`); the built UI is summarised under **Status** above, while the sign-in gate remains `Off` in releases. The frames the UI maps to:
+**Frames reference (built in `web/src/features/account`).** Originally recorded when the Designer merged the frames in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pull request #155 (`engineer-designs.html`); the built UI is summarised under **Status** above. The frames the UI maps to:
 
 | Prefix | Frame ids |
 | --- | --- |
@@ -636,8 +647,10 @@ folded in above. These remain, with Engineering 1's security reviewer:
 ## The adapter as built
 
 `account::engine` puts one `DeviceClient` behind both app traits: `EngineAccount` answers `AccountApi` and `EngineZones`
-answers `DeviceApi`. It lives behind the cargo feature `engine-client`, which no normal or release build
-enables. In debug builds compiled with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only, exercised by `web/e2e/real/account-local-engine.spec.ts`) selects `LocalOnly` with `AccountBackendKind::Engine` and `KeychainKeyStore` (or `FileKeyStore` when no keychain is used); unit tests also exercise `connect` with an in-memory key store. Under `Off` nothing is constructed or called
+answers `DeviceApi`. The daemon includes the Cargo feature `engine-client` by default. In debug builds
+with that feature, `ORBYN_ENGINE_URL` selects a loopback Engine under `LocalOnly`. The daemon's
+[account initialization](../crates/orbyn-core/src/account/mod.rs) uses `engine::connect` for that path,
+with the keys and snapshot in memory. Under `Off` the account client is neither built nor called
 (tests: `under_the_off_gate_nothing_builds_or_calls_the_real_client`, `only_a_loopback_address_builds_the_real_client`).
 No sign-in condition is satisfied by this change.
 
@@ -653,15 +666,9 @@ Where the Engine's API differs from the traits the screens and the worker were w
   rules (`settings_record`, `policy`, `apply`) still apply on top.
 - **Snapshot.** The client does no IO. `SealedSnapshots` (`account/engine/sealed.rs`) seals it with XChaCha20-Poly1305
   under the vault key, binding the purpose, the profile id, the format version and a counter; the key store keeps the
-  counter and the hash of the newest file and an older or different file is refused. The keys live behind the `KeyStore`
-  trait. `KeychainKeyStore` (`account/engine/keychain.rs`) keeps the identity and the snapshot's anchor as one macOS
-  login-keychain item per profile, over the `security-framework` crate (MIT or Apache-2.0, already in the desktop
-  lock); it uses plain generic-password items, so it works unsigned, under the development service name
-  `app.orbyn.engineering.account.dev`. A failed delete blanks the item and returns the failure, and the next load,
-  save or clear finishes it. What waits for a Developer ID (condition 5) is the access list that trusts only `orbynd`
-  and the release service name. `FileKeyStore` (`account/engine/keystore.rs`) is the development fallback and the test
-  store; it exists in debug builds and tests only, so a release has no file key store. which store a profile uses is decided once and recorded in a marker in its data folder (`account-keys-<profile>.store`). With no marker the file store is chosen only when there is no keychain to ask (so no item can exist) or the profile already has a file store; a keychain that is locked, refused or failing is "unavailable, retry", never a reason to fall back, because a fallback would make a second identity and leave the keychain's to return on the next run. With a marker the choice is final. A wipe clears both stores, and the failure of the one in use is returned. `connect_local` does this in debug builds only; nothing selects it while sign-in is off. `connect` keeps the keys and the snapshot in memory;
-  `connect_sealed` uses the file pair. Sign-out, removing this device, `Unauthorized` and `AccountGone` call one wipe
+  counter and the hash of the newest file and an older or different file is refused. See [The device and its keys](#the-device-and-its-keys)
+  for the release store selection. A wipe returns the primary store's result and tries to clear the other store
+  on a best-effort basis. Sign-out, removing this device, `Unauthorized` and `AccountGone` call one wipe
   (`Shared::forget`): snapshot file, then keys, token, vault key and anchor.
 - **Invite.** The invite step calls `check_invite` (`POST /v1/invites/check`): a good code spends nothing, an unknown, used
   or expired one is `invite_required` (the drawn invite state) and too many wrong tries are `rate_limited` (the drawn
