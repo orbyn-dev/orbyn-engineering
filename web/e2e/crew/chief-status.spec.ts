@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 
 const message = "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.";
 
+// A cold dev server loads Crew and the thread workspace in separate chunks.
+test.setTimeout(90_000);
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript((message) => {
     localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ welcomeDone: true, foldersNotice: false, panelOpen: false }));
@@ -34,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 test("one failed worker has one fixed face, one reason and a path to its evidence", async ({ page }) => {
   await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/activity?project=p-app");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Open evidence for Researcher" }) });
-  await expect(row).toHaveCount(1);
+  await expect(row).toHaveCount(1, { timeout: 60_000 });
   await expect(row.getByText("Failed", { exact: true })).toHaveCount(1);
   await expect(row.getByText(/Free usage limit reached/)).toHaveCount(1);
   await expect(row).not.toContainText("Internal error");
@@ -53,17 +56,26 @@ test("one failed worker has one fixed face, one reason and a path to its evidenc
 test("a usage notice stays aligned with the composer at desktop and phone widths", async ({ page }) => {
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   const banner = page.getByRole("group", { name: "Limited" });
-  await expect(banner.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect(banner.getByRole("button", { name: "Resume" })).toBeVisible({ timeout: 60_000 });
+  await expect(banner).toContainText("Free usage limit reached. Switch models or connect a provider.");
   await expect(banner).not.toContainText("Internal error");
-  for (const width of [1280, 800, 390]) {
+  const log = page.getByRole("log", { name: "Thread messages" });
+  await expect(log.locator(".msg-assistant").first()).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  for (const width of [1280, 800, 600, 599, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await expect.poll(() => banner.evaluate((el) => {
       const panel = el.getBoundingClientRect();
       const box = document.querySelector(".composer-box")!.getBoundingClientRect();
       return Math.max(Math.abs(panel.left - box.left), Math.abs(panel.right - box.right));
     })).toBeLessThan(2);
+    if (width < 600) {
+      const box = await banner.boundingBox();
+      expect(box?.x).toBeCloseTo(8, 0);
+      expect(box?.width).toBeCloseTo(width - 16, 0);
+    }
     expect(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    const log = page.locator(".transcript");
+    await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80);
     await log.evaluate((node) => { node.scrollTop = 0; });
     const jump = page.getByRole("button", { name: "Jump to latest" });
     await expect(jump).toBeVisible();

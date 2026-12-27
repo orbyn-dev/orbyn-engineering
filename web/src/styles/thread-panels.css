@@ -541,9 +541,6 @@
 }
 
 @media (max-width: 599px) {
-  .composer {
-    padding: 0 8px 4px;
-  }
   .hero {
     padding: 0 16px 16px;
   }
