@@ -201,15 +201,15 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   const idle = busy === null;
   const actions = (variant: Variant): ReactNode => {
     if (!idle) return null;
-    if (row.choice === "opted_in_no_key") return <NativeButton size="sm" variant="ghost" onClick={() => void removeOptIn()}>Remove opt-in</NativeButton>;
+    if (row.choice === "opted_in_no_key") return <NativeButton size="sm" variant="ghost" aria-label={`Remove opt-in for ${name}`} onClick={() => void removeOptIn()}>Remove opt-in</NativeButton>;
     if (choice === "saved" || choice === "rejected" || choice === "remove_failed") {
       return <>
-        <NativeButton size="sm" variant="ghost" onClick={() => setStep("replace")}>Replace…</NativeButton>
-        {variant === "detail" ? <NativeButton size="sm" variant="ghost" onClick={() => setStep("remove")}>Remove…</NativeButton> : null}
+        <NativeButton size="sm" variant="ghost" aria-label={`Replace… ${name} API key`} onClick={() => setStep("replace")}>Replace…</NativeButton>
+        {variant === "detail" ? <NativeButton size="sm" variant="ghost" aria-label={`Remove… ${name} API key`} onClick={() => setStep("remove")}>Remove…</NativeButton> : null}
       </>;
     }
-    if (choice === "declined") return <NativeButton size="sm" onClick={() => setStep("ask")}>Use keychain…</NativeButton>;
-    if (choice === "not_asked") return <NativeButton size="sm" onClick={() => setStep("ask")}>Choose…</NativeButton>;
+    if (choice === "declined") return <NativeButton size="sm" aria-label={`Use keychain… for ${name}`} onClick={() => setStep("ask")}>Use keychain…</NativeButton>;
+    if (choice === "not_asked") return <NativeButton size="sm" aria-label={`Choose… key storage for ${name}`} onClick={() => setStep("ask")}>Choose…</NativeButton>;
     return null;
   };
   // A refused replace leaves the saved key where it was: the row stays Saved, the banner says so, and Remove… stays.
@@ -220,8 +220,8 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   return { name, choice, actions, dialogs, banner, notice, retry, busy: busy !== null };
 }
 
-function Banner({ text, onRetry, busy, label = "Try again" }: { text: string; onRetry: (() => void) | null; busy: boolean; label?: string }) {
-  return <SettingsBanner tone="err" actions={onRetry ? <NativeButton size="sm" busy={busy} onClick={onRetry}>{label}</NativeButton> : undefined}>{text}</SettingsBanner>;
+function Banner({ name, text, onRetry, busy, label = "Try again" }: { name: string; text: string; onRetry: (() => void) | null; busy: boolean; label?: string }) {
+  return <SettingsBanner tone="err" actions={onRetry ? <NativeButton size="sm" busy={busy} aria-label={`${label} for ${name}`} onClick={onRetry}>{label}</NativeButton> : undefined}>{text}</SettingsBanner>;
 }
 
 function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage): void }) {
@@ -234,7 +234,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
         <span role="cell" className="eh-chips"><HostPill chip={chipOf(entry.choice)} /></span>
         <span role="cell" className="row-actions">{entry.actions("list")}</span>
       </div>
-      {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
+      {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner name={entry.name} text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
       {entry.notice ? <div role="row" className="eh-row-error"><span role="cell"><p className="setting-line-desc" role="status">{entry.notice}</p></span></div> : null}
       {entry.dialogs}
     </>
@@ -260,7 +260,7 @@ function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; repla
   const entry = useEntry(row, replace, onChanged);
   return (
     <>
-      {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
+      {entry.banner ? <Banner name={entry.name} text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
       <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
         <HostPill chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
