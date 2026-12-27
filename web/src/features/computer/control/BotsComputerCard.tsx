@@ -1,5 +1,5 @@
 import { EyeOff, Pause, Play, ShieldCheck, Square } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { Button } from "../../../ui/controls";
 import { closeComputerUseGrantCompanion, openComputerUseGrantCompanion, type TccCompanionStatus } from "./computerTccBridge";
 import { useComputerControlStore } from "./useComputerControl";
@@ -17,6 +17,9 @@ const BLOCK_PATH = "M20 11H28L30 14H34L36 11H44L53 20V44L44 53H20L11 44V20Z";
 export function BotsComputerCard({ desktopSupported = false, enabled, accessibilityGranted, screenRecordingGranted, helperBundlePath, onWake, onTccUpdated, onControlChange }: BotsComputerCardProps): JSX.Element {
   const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
   const [opening, setOpening] = useState(false);
+  const grantButtonRef = useRef<HTMLButtonElement>(null);
+  const dismissButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingGuideActionRef = useRef<"open" | "dismiss" | null>(null);
   const accessibility = tccStatus?.accessibility ?? accessibilityGranted ?? false;
   const screenRecording = tccStatus?.screen_recording ?? screenRecordingGranted ?? false;
   const allGranted = accessibility && screenRecording, canLaunch = desktopSupported || tccStatus?.supported === true, companionOpen = tccStatus?.open === true && !allGranted;
@@ -25,7 +28,49 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
   useComputerPreview({ awake: isAwake, canCapture: canLaunch && screenRecording });
   const safeThumb = isAwake && !previewMasked && previewThumbnailUrl?.startsWith("data:image/") ? previewThumbnailUrl : null;
   const updateTcc = (next: TccCompanionStatus | null) => { if (!next) return; applyTccStatus(next); onTccUpdated?.(next); };
-  const handleGrantAccess = async () => { setOpening(true); try { updateTcc(await openComputerUseGrantCompanion(helperBundlePath ?? tccStatus?.helper_bundle_path)); } finally { setOpening(false); } };
+  const handleGrantAccess = async () => {
+    pendingGuideActionRef.current = "open";
+    setOpening(true);
+    try { updateTcc(await openComputerUseGrantCompanion(helperBundlePath ?? tccStatus?.helper_bundle_path)); } finally { setOpening(false); }
+  };
+  const handleDismissGuide = async () => {
+    pendingGuideActionRef.current = "dismiss";
+    try {
+      const next = await closeComputerUseGrantCompanion();
+      if (!next || next.open) pendingGuideActionRef.current = null;
+      updateTcc(next);
+    } catch {
+      pendingGuideActionRef.current = null;
+    }
+  };
+  useEffect(() => {
+    const action = pendingGuideActionRef.current;
+    if (!action || opening) return;
+    const active = document.activeElement;
+    const focusDropped =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      active === grantButtonRef.current ||
+      active === dismissButtonRef.current;
+    if (action === "open") {
+      pendingGuideActionRef.current = null;
+      if (!focusDropped) return;
+      if (companionOpen && dismissButtonRef.current && !dismissButtonRef.current.disabled) {
+        dismissButtonRef.current.focus({ preventScroll: true });
+      } else if (!companionOpen && grantButtonRef.current && !grantButtonRef.current.disabled) {
+        grantButtonRef.current.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (action === "dismiss" && !companionOpen) {
+      pendingGuideActionRef.current = null;
+      if (!focusDropped) return;
+      if (grantButtonRef.current && !grantButtonRef.current.disabled) {
+        grantButtonRef.current.focus({ preventScroll: true });
+      }
+    }
+  }, [opening, companionOpen, allGranted, canLaunch]);
   const runControl = (fn: () => Promise<void>) => { void fn().then(() => onControlChange?.()); };
 
   return (
@@ -80,8 +125,8 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
             ) : pausedByHuman && resumeMode !== "off" ? (
               <><Button small tone="primary" disabled={busy} icon={<Play size={13} aria-hidden />} onClick={() => runControl(() => resume())}>Resume</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => runControl(() => stopPanic())}>Stop</Button></>
             ) : null}
-            {!allGranted && canLaunch ? <Button small tone="primary" busy={opening} disabled={opening || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
-            {companionOpen ? <Button small tone="quiet" onClick={() => void closeComputerUseGrantCompanion().then(updateTcc)}>Dismiss guide</Button> : null}
+            {!allGranted && canLaunch ? <Button ref={grantButtonRef} small tone="primary" busy={opening} disabled={opening || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
+            {companionOpen ? <Button ref={dismissButtonRef} small tone="quiet" onClick={() => void handleDismissGuide()}>Dismiss guide</Button> : null}
             {!isAwake && !pausedByHuman && allGranted && onWake ? <Button small onClick={onWake}>Wake computer</Button> : null}
           </div>
         </div>

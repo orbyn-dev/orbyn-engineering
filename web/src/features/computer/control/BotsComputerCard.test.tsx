@@ -125,4 +125,40 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     unmount();
     expect(count("computer_preview_release")).toBe(3);
   });
+
+  it("preserves guide button focus when opening or dismissing the companion and never steals external focus", async () => {
+    const tcc = (open: boolean) => ({ supported: true, open, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 });
+    let resolveOpen: ((v: unknown) => void) | null = null;
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "open_computer_use_grant_companion") return new Promise((resolve) => { resolveOpen = resolve; });
+      if (cmd === "close_computer_use_grant_companion") return tcc(false);
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    const user = userEvent.setup();
+    render(<><button type="button">External action</button><BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} /></>);
+
+    const grantBtn = screen.getByRole("button", { name: "Grant Computer Access" });
+    await user.click(grantBtn);
+    expect(grantBtn).toBeDisabled();
+    act(() => { resolveOpen?.(tcc(true)); });
+
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    await waitFor(() => expect(document.activeElement).toBe(dismissBtn));
+
+    // Dismissing unmounts Dismiss guide and restores focus to Grant Computer Access.
+    await user.click(dismissBtn);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Dismiss guide" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Grant Computer Access" })));
+
+    // If user moves focus externally while opening is in flight, focus is not stolen.
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const external = screen.getByRole("button", { name: "External action" });
+    external.focus();
+    expect(document.activeElement).toBe(external);
+    act(() => { resolveOpen?.(tcc(true)); });
+    await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(external);
+  });
 });

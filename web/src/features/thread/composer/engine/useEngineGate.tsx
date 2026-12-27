@@ -17,6 +17,9 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
   const [overriding, setOverriding] = useState(false);
   const writing = useRef(false);
   const watchRef = useRef<MutationObserver | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const wasGateOpen = useRef(false);
   const engineId = engine?.id ?? thread.engine;
   const engineName = engine?.name ?? thread.engine;
   const savedMode = thread.lifecycle?.permission_mode ?? "full_access";
@@ -35,10 +38,37 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
     return disconnectWatch;
   }, [thread.engine]);
 
+  const gateOpen = noticeOpen || refused;
+
+  useEffect(() => {
+    const closed = wasGateOpen.current && !gateOpen;
+    wasGateOpen.current = gateOpen;
+    if (!closed) return;
+    const opener = openerRef.current;
+    const form = opener?.closest("form") ?? formRef.current;
+    openerRef.current = null;
+    formRef.current = null;
+    if (!opener && !form) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    if (opener && opener.isConnected && !opener.matches(":disabled")) {
+      opener.focus({ preventScroll: true });
+      return;
+    }
+    const fallback = form?.querySelector<HTMLElement>('textarea:not(:disabled), [role="textbox"]:not([aria-disabled="true"])');
+    fallback?.focus({ preventScroll: true });
+  }, [gateOpen]);
+
   /** A failed run start that this gate owns: true when it drew a card or a line, false when the composer's own error applies. */
   const onSendFailure = (failure: unknown): boolean => {
     const found = runRefusal(failure);
     if (!found) return false;
+    if (!gateOpen) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest("form")?.classList.contains("composer")) {
+        openerRef.current = active;
+      }
+    }
     if (found.kind === "notice") setNoticeOpen(true);
     else setRefused(true);
     return true;
@@ -47,6 +77,9 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
   /** One click, one write: the acknowledgement, then the message goes out. A second click while it runs does nothing. */
   const acknowledge = async (resend: () => void) => {
     if (writing.current) return;
+    if (document.activeElement instanceof HTMLElement) {
+      formRef.current = document.activeElement.closest("form");
+    }
     writing.current = true;
     setAcknowledging(true);
     try {
@@ -68,6 +101,9 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
    */
   const override = async (run: () => Promise<boolean>) => {
     if (writing.current) return;
+    if (document.activeElement instanceof HTMLElement) {
+      formRef.current = document.activeElement.closest("form");
+    }
     writing.current = true;
     setOverriding(true);
     try {

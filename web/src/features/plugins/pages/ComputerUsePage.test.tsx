@@ -509,14 +509,10 @@ describe("ComputerUsePage running-app picker", () => {
     const openPaneSpy = vi
       .spyOn(api, "openComputerPermissionPane")
       .mockResolvedValue({ opened: true, ok: true, pane: "accessibility" });
-    const restartSpy = vi.spyOn(api, "restartComputerHelper").mockResolvedValue({
-      installed: true,
-      running: true,
-      pid: 9912,
-      bundle_id: "com.orbyn.computer-use",
-      bundle_path: helperPath,
-      ad_hoc_signed: true,
-    });
+    const restartQueue: Array<{ resolve: (v: { installed: boolean; running: boolean; pid: number; bundle_id: string; bundle_path: string; ad_hoc_signed: boolean }) => void; reject: (e: Error) => void }> = [];
+    const restartSpy = vi.spyOn(api, "restartComputerHelper").mockImplementation(
+      () => new Promise((resolve, reject) => { restartQueue.push({ resolve, reject }); }),
+    );
 
     const user = userEvent.setup();
     render(<PluginsPage plugin="computer_use" />);
@@ -550,18 +546,23 @@ describe("ComputerUsePage running-app picker", () => {
     expect(invoke).not.toHaveBeenCalledWith("computer_permissions_open_pane", expect.anything());
     expect(invoke).not.toHaveBeenCalledWith("computer_permissions_start_poll", expect.anything());
 
-    // Clicking Restart helper calls api.restartComputerHelper() and refreshes permissions.
+    // Clicking Restart helper disables it while in flight, refreshes permissions, and restores focus if dropped.
     const permCallsBeforeRestart = permissionsSpy.mock.calls.length;
-    await user.click(within(helperRow).getByRole("button", { name: "Restart helper" }));
+    const restartBtn = within(helperRow).getByRole("button", { name: "Restart helper" });
+    await user.click(restartBtn); expect(restartBtn).toBeDisabled();
+    const tmp = document.createElement("button"); document.body.append(tmp); tmp.focus(); tmp.remove();
+    restartQueue.shift()?.resolve({ installed: true, running: true, pid: 9912, bundle_id: "com.orbyn.computer-use", bundle_path: helperPath, ad_hoc_signed: true });
     await waitFor(() => expect(restartSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(permissionsSpy.mock.calls.length).toBeGreaterThan(permCallsBeforeRestart));
+    await waitFor(() => expect(document.activeElement).toBe(restartBtn));
 
-    // If Restart helper fails, an inline error renders inside the helper block.
-    helperRunning = false;
-    restartSpy.mockRejectedValueOnce(new Error("Helper launch failed"));
-    await user.click(within(helperRow).getByRole("button", { name: "Restart helper" }));
+    // If Restart helper fails while focus moved externally, an inline error renders without stealing external focus.
+    helperRunning = false; await user.click(restartBtn);
+    const openSettingsBtn = screen.getByRole("button", { name: "Open System Settings for Accessibility" }); openSettingsBtn.focus();
+    restartQueue.shift()?.reject(new Error("Helper launch failed"));
     expect(await within(helperRow).findByTestId("computer-helper-error")).toBeVisible();
     await waitFor(() => expect(within(helperRow).getByText("Stopped")).toBeVisible());
+    expect(document.activeElement).toBe(openSettingsBtn);
 
     // Safety & interrupts exposes editable switches directly on Computer Use without calling Tauri safety configure on mount.
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
@@ -576,11 +577,23 @@ describe("ComputerUsePage running-app picker", () => {
     const consent = await screen.findByRole("region", { name: "Per-app consent" });
     expect(within(consent).getByText("0 rules")).toBeVisible();
     expect(within(consent).queryByText(/rule\(s\)/)).toBeNull();
-    usePluginsStore.setState({
-      grants: [
-        { app_id: "safari", bundle_or_aumid: "com.apple.Safari", display_name: "Safari", decision: "always_allow", updated_at: "2026-12-24T00:00:00Z" },
-      ],
-    });
+    usePluginsStore.setState({ grants: [{ app_id: "safari", bundle_or_aumid: "com.apple.Safari", display_name: "Safari", decision: "always_allow", updated_at: "2026-12-24T00:00:00Z" }] });
     expect(await within(consent).findByText("1 rule")).toBeVisible();
+  });
+
+  it("restores Computer Use mode radio focus after async save without stealing external focus", async () => {
+    const saves: Array<(cfg: { enabled: boolean; mode: "off" | "guide_only" | "controlled"; pointer_pause: boolean; double_esc_abort: boolean }) => void> = [];
+    vi.spyOn(api, "updateComputerConfig").mockImplementation(() => new Promise((r) => { saves.push(r); }));
+    const user = userEvent.setup();
+    render(<><button type="button">Outside</button><PluginsPage plugin="computer_use" /></>);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    const controlled = screen.getByRole("radio", { name: "Controlled" }); await user.click(controlled);
+    const tmp = document.createElement("button"); document.body.append(tmp); tmp.focus(); tmp.remove();
+    saves.shift()?.({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+    await waitFor(() => expect(controlled).toBeEnabled()); expect(document.activeElement).toBe(controlled);
+    const off = screen.getByRole("radio", { name: "Off" }); await user.click(off);
+    const outside = screen.getByRole("button", { name: "Outside" }); outside.focus();
+    saves.shift()?.({ enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true });
+    await waitFor(() => expect(off).toBeEnabled()); expect(document.activeElement).toBe(outside);
   });
 });
