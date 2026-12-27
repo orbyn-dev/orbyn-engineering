@@ -72,16 +72,14 @@ function nextStartupId(): number {
   return lastStartupId;
 }
 
-type ManualStart = { id?: number; cancel?: Promise<VoiceStopResponse | null> };
+type ManualStart = { id: number; cancel?: Promise<VoiceStopResponse | null> };
 let manualStart: ManualStart | null = null;
 
-// Keep the serialized Start pending until both IPCs
-// settle so a delayed cancellation cannot reach the next recording.
+// Only native startup has a request ID. An HTTP stop before Start succeeds
+// could cancel a different tab's capture, so let stopListening await Start.
 export function cancelManualStart(): void {
   if (!manualStart) return;
-  manualStart.cancel ??= (manualStart.id === undefined
-    ? stopHttpVoiceSession(true)
-    : invokeNativeVoiceStop(true, manualStart.id)).catch(() => null);
+  manualStart.cancel ??= invokeNativeVoiceStop(true, manualStart.id).catch(() => null);
 }
 
 /** Resets module-level voice bridge capture ownership state (used on store reset/tests). */
@@ -161,7 +159,7 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   const payload = buildVoiceStartPayload(req);
   const native = isNativeVoiceBridgeAvailable();
-  const start: ManualStart | null = payload.manual_stop ? { id: native ? nextStartupId() : undefined } : null;
+  const start: ManualStart | null = payload.manual_stop && native ? { id: nextStartupId() } : null;
   manualStart = start;
   let response: VoiceStartResponse | null;
   let cancelled: VoiceStopResponse | null = null;
@@ -212,7 +210,8 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
     activeCaptureOwner = null;
     return response;
   } catch (error) {
-    activeCaptureOwner = null;
+    // A failed HTTP stop does not transfer ownership to the desktop bridge.
+    if (owner === "http") throw error;
     if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
       try {
         const parsed = await invokeNativeVoiceStop(cancel);

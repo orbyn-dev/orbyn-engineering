@@ -150,9 +150,13 @@ describe("Voice UI components", () => {
     expect(useVoiceStore.getState().paused).toBe(true);
     expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 
-    act(() => {
-      useVoiceStore.setState({ phase: "listening", paused: false, partialText: "Review open PRs" });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValueOnce({
+      session_id: "vs-pill-2", listening: true, engine: "os_native", ready: true,
     });
+    stopSpy.mockResolvedValueOnce({ stopped: true, session_id: "vs-pill-2", last_transcript: "Review open PRs" });
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(useVoiceStore.getState().activeSessionId).toBe("vs-pill-2");
     await user.click(screen.getByRole("button", { name: "Stop" }));
     await act(async () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();

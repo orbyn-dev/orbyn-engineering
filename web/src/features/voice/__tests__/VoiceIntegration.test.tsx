@@ -313,7 +313,7 @@ describe("Voice shell & composer integration", () => {
       expect(deliver).not.toHaveBeenCalled();
     });
 
-    it("stops once when the key is released before the microphone answers", async () => {
+    it.each([false, true])("stops once after early release (buffered final=%s)", async (buffered) => {
       const { start, stop, deliver } = mountHold();
       let ready!: () => void;
       start.mockImplementationOnce(() => new Promise((resolve) => {
@@ -322,10 +322,61 @@ describe("Voice shell & composer integration", () => {
       await act(async () => {
         fireEvent.keyDown(document, shortcut);
         fireEvent.keyUp(document, shortcut);
+        if (buffered) {
+          stop.mockResolvedValueOnce({ stopped: true, session_id: "held", last_transcript: null });
+          const final = { source: "native" as const, is_final: true, vad_active: false };
+          useVoiceStore.getState().handleTranscriptEvent({ ...final, session_id: "held", text: "Review the draft" });
+          useVoiceStore.getState().handleTranscriptEvent({ ...final, session_id: "other", text: "private" });
+        }
         ready();
       });
       expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
       expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "Review the draft", []);
+    });
+
+    it("ignores another session's final during a native stop after early release", async () => {
+      let ready!: () => void;
+      let finish!: () => void;
+      const invoke = vi.fn((cmd: string) => {
+        if (cmd === "voice_start") return new Promise((resolve) => {
+          ready = () => resolve({ session_id: "held", listening: true, ready: true });
+        });
+        if (cmd === "voice_stop") return new Promise((resolve) => {
+          finish = () => resolve({ stopped: true, session_id: "held", last_transcript: null });
+        });
+        return null;
+      });
+      vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+      try {
+        const { deliver } = mountHold();
+        await act(async () => { fireEvent.keyDown(document, shortcut); });
+        await act(async () => { fireEvent.keyUp(document, shortcut); });
+        expect(invoke.mock.calls.some(([cmd]) => cmd === "voice_stop")).toBe(false);
+        await act(async () => { ready(); });
+        expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_stop")).toHaveLength(1);
+        await act(async () => {
+          useVoiceStore.getState().handleTranscriptEvent({
+            session_id: "other", source: "native", text: "private", is_final: true, vad_active: false,
+          });
+        });
+        await act(async () => { finish(); });
+        expect(deliver).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      { stopped: true, session_id: "other" },
+      { stopped: false, session_id: "held" },
+    ])("rejects stop text for stopped=$stopped and session=$session_id", async (reply) => {
+      const { stop, deliver } = mountHold();
+      stop.mockResolvedValueOnce({ ...reply, last_transcript: "private" });
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      expect(useVoiceStore.getState().activeSessionId).toBe("held");
+      await act(async () => { fireEvent.keyUp(document, shortcut); });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(deliver).not.toHaveBeenCalled();
     });
 
     it("does not send into another chat when a stop reply arrives late", async () => {
@@ -419,20 +470,66 @@ describe("Voice shell & composer integration", () => {
         }
     });
 
-    it("requests HTTP cancellation before startup settles and cleans up a late start", async () => {
+    it.each([false, true])("waits for a successful matching stop before delivering a held final (stopped=%s)", async (stopped) => {
+      const { stop, deliver } = mountHold();
+      stop.mockResolvedValueOnce({ stopped, session_id: "held", last_transcript: null });
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => {
+        useVoiceStore.getState().handleTranscriptEvent({
+          session_id: "held", source: "native", text: "held text", is_final: true, vad_active: false,
+        });
+      });
+      expect(deliver).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.keyUp(document, shortcut); });
+      if (stopped) expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "held text", []);
+      else expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("waits for HTTP ownership before cleaning up a late start", async () => {
       const { start, stop, deliver } = mountHold();
       let ready!: () => void;
       start.mockImplementationOnce(() => new Promise((resolve) => {
         ready = () => resolve({ session_id: "held", listening: true, engine: "os_native", ready: true });
       }));
-      stop.mockResolvedValueOnce({ stopped: false, session_id: null, last_transcript: null });
       await act(async () => { fireEvent.keyDown(document, shortcut); });
       await act(async () => { fireEvent.blur(window); });
       const immediate = stop.mock.calls.slice();
       await act(async () => { ready(); });
-      expect(immediate).toEqual([[{ cancel: true }]]);
-      expect(stop.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+      expect(immediate).toEqual([]);
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
       expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("leaves another tab's HTTP recording alone when a blurred start fails", async () => {
+      const { start, stop, deliver } = mountHold();
+      let fail!: () => void;
+      start.mockImplementationOnce(() => new Promise((_, reject) => {
+        fail = () => reject(new Error("Microphone unavailable"));
+      }));
+      // The HTTP stop endpoint targets whichever capture is currently active.
+      stop.mockResolvedValueOnce({ stopped: true, session_id: "other-tab", last_transcript: "private" });
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => { fireEvent.blur(window); });
+      await act(async () => { fail(); });
+      expect(stop).not.toHaveBeenCalled();
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("keeps HTTP cancellation on its owner when the desktop bridge becomes available", async () => {
+      const { stop, deliver } = mountHold();
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      stop.mockRejectedValueOnce(new Error("Disconnected"));
+      const invoke = vi.fn();
+      vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+      try {
+        await act(async () => { fireEvent.blur(window); });
+        await act(async () => { await useVoiceStore.getState().stopListening({ cancel: true }); });
+        expect(stop.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+        expect(invoke.mock.calls.some(([cmd]) => cmd === "voice_cancel")).toBe(false);
+        expect(deliver).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it.each([false, true])("discards late finals after a rejected stop (released=%s)", async (released) => {
