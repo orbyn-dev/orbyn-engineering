@@ -35,7 +35,7 @@ impl CaptureOwner {
             return;
         };
         let _lifecycle = owner.lifecycle.lock().await;
-        let tts = {
+        let driver = {
             let mut state = owner
                 .state
                 .lock()
@@ -43,12 +43,27 @@ impl CaptureOwner {
             if !state.active || state.session_id.as_ref() != Some(&self.session) {
                 return;
             }
-            let Some(tts) = state.tts.clone() else { return };
             state.active = false;
-            state.last_error = Some(LOST.into());
-            if let Some(driver) = &state.driver_task {
-                driver.abort();
+            state.driver_task.take()
+        };
+        // Abort only requests cancellation. Join before publishing the error so
+        // the driver's last Listening event cannot clear it. The driver never
+        // needs the lifecycle lock, but can take the state lock during shutdown.
+        if let Some(driver) = driver {
+            driver.abort();
+            let _ = driver.await;
+        }
+        let tts = {
+            let mut state = owner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Synchronous disable and backend closure can retire a call during the join.
+            if state.session_id.as_ref() != Some(&self.session) {
+                return;
             }
+            let Some(tts) = state.tts.clone() else { return };
+            state.last_error = Some(LOST.into());
             let _ = owner.events_tx.send(LiveTalkerEvent::Error {
                 message: LOST.into(),
             });
@@ -129,6 +144,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mic_loss_joins_the_driver_before_publishing_error_and_closed() {
+        struct LastListening(tokio::sync::broadcast::Sender<LiveTalkerEvent>);
+        impl Drop for LastListening {
+            fn drop(&mut self) {
+                let _ = self.0.send(LiveTalkerEvent::Listening);
+            }
+        }
+
+        let owner = Arc::new(LiveTalkerController::new());
+        let (id, _, _) = start(&owner, None).await;
+        let last = LastListening(owner.events_tx.clone());
+        let driver = tokio::spawn(async move {
+            let _last = last;
+            std::future::pending::<()>().await;
+        });
+        let original = owner
+            .state
+            .lock()
+            .unwrap()
+            .driver_task
+            .replace(driver)
+            .unwrap();
+        original.abort();
+        let _ = original.await;
+        let mut events = owner.subscribe();
+        CaptureOwner::new(&owner, id).lost().await;
+        assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+        assert_eq!(
+            events.try_recv().unwrap(),
+            LiveTalkerEvent::Error {
+                message: LOST.into()
+            }
+        );
+        assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Closed);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn daemon_mic_error_and_eof_retire_only_the_original_session() {
         for fail in [true, false] {
             let owner = Arc::new(LiveTalkerController::new());
@@ -143,7 +196,7 @@ mod tests {
                 let mut errors = 0;
                 loop {
                     match events.recv().await.unwrap() {
-                        LiveTalkerEvent::Listening => {}
+                        LiveTalkerEvent::Listening => assert_eq!(errors, 0),
                         LiveTalkerEvent::Error { message } => {
                             assert_eq!(message, LOST);
                             errors += 1;
