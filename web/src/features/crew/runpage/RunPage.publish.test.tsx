@@ -395,4 +395,19 @@ describe("the Run page's save or copy panel", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file…" }));
     expect(created).toHaveLength(1);
   });
+
+  it("runpage-publish-preview: keeps focus inside the dialog when switching between choose and preview views", async () => {
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
+    const preview = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(preview.contains(document.activeElement)).toBe(true);
+    expect(within(preview).getByRole("button", { name: "Back" })).toHaveFocus();
+
+    await user.click(within(preview).getByRole("button", { name: "Back" }));
+    const chooser = screen.getByRole("dialog", { name: "Save or copy this run" });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(chooser.contains(document.activeElement)).toBe(true);
+    expect(within(chooser).getByRole("checkbox", { name: "Route" })).toHaveFocus();
+  });
 });
