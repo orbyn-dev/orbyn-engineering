@@ -45,7 +45,9 @@ An explicit connection test can name an enabled model. Omitting the ID tests the
 primary model. Core records the result by exact ID, preserving the primary profile
 summary for legacy clients. Replacing credentials, headers or destination clears
 prior proof. A stale or competing probe cannot publish into a newer generation.
-Removing or reconfiguring a model drops its proof. Failed tool tests withdraw it.
+Removing a model or changing its tool permissions drops its proof. A failed or
+negative tool test withdraws it. An ordinary reachability or text check, renaming
+a model and changing its preferred effort preserve earlier tool proof.
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,

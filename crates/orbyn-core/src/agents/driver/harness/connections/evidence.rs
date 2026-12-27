@@ -18,18 +18,26 @@ pub struct ModelEvidence {
 }
 
 impl ManagedProviderProfile {
+    fn tool_declarations(&self, id: &str) -> [Option<bool>; 2] {
+        let entry = self.model_settings.get(id);
+        [
+            entry.and_then(|s| s.detected.as_ref()),
+            entry.and_then(|s| s.overrides.as_ref()),
+        ]
+        .map(|d| d.and_then(|f| f.supports_tools))
+    }
+
     pub(super) fn retain_evidence(&mut self, previous: &Self) {
         if self.probe_generation != previous.probe_generation {
             return;
         }
         for (id, entry) in &previous.model_evidence {
-            if self.allows_model(id)
-                && self.model_settings.get(id) == previous.model_settings.get(id)
+            if self.allows_model(id) && self.tool_declarations(id) == previous.tool_declarations(id)
             {
                 self.model_evidence.insert(id.clone(), entry.clone());
             }
         }
-        if self.model_settings.get(&self.model_id) != previous.model_settings.get(&self.model_id) {
+        if self.tool_declarations(&self.model_id) != previous.tool_declarations(&self.model_id) {
             self.reset_primary();
         }
     }
@@ -80,12 +88,7 @@ impl ManagedProviderProfile {
             caps.observed_tools = None;
             caps.observed_streaming = None;
         }
-        if let Some(s) = self.model_settings.get(id)
-            && [s.detected.as_ref(), s.overrides.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|f| f.supports_tools == Some(false))
-        {
+        if self.tool_declarations(id).contains(&Some(false)) {
             caps.observed_tools = Some(false);
         }
         (state, caps)
@@ -95,9 +98,24 @@ impl ManagedProviderProfile {
         &mut self,
         id: &str,
         success: bool,
+        tested_tools: bool,
         verification: VerificationState,
         observed: CustomEndpointCapabilities,
     ) {
+        // A lighter check is not a tool retest. Keep the original timestamp
+        // and version so a concurrent explicit tool refusal can still publish.
+        if success
+            && !tested_tools
+            && observed.tools == orbyn_harness::CapabilitySupport::Unverified
+        {
+            let prior = self.model_proof(id).0;
+            if prior == VerificationState::ToolsVerified
+                || (prior == VerificationState::TextVerified
+                    && verification == VerificationState::Reachable)
+            {
+                return;
+            }
+        }
         self.capabilities.version = self.capabilities.version.saturating_add(1);
         if !success {
             self.model_evidence.remove(id);
