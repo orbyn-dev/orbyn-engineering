@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
@@ -11,6 +11,40 @@ export function StepWatchSetup({ target, close }: { target: WatchTarget; close()
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
+  const movedInitialFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (movedInitialFocusRef.current) return;
+    const box = boxRef.current;
+    if (!box) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== box) {
+      movedInitialFocusRef.current = true;
+      return;
+    }
+    if (read.status === "ready") {
+      const firstField = box.querySelector<HTMLElement>(
+        'button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+      if (firstField) {
+        movedInitialFocusRef.current = true;
+        firstField.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (read.error) {
+      const retryBtn = box.querySelector<HTMLElement>("button:not(:disabled)");
+      if (retryBtn) {
+        movedInitialFocusRef.current = true;
+        retryBtn.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (active === null || active === document.body) {
+      box.focus({ preventScroll: true });
+    }
+  }, [read.status, read.error]);
   const plan = read.data?.plan;
   const open = plan?.steps.filter((step) => !step.completed) ?? [];
   const selected = open.find((step) => step.id === choice);
@@ -31,7 +65,7 @@ export function StepWatchSetup({ target, close }: { target: WatchTarget; close()
     }
   }
   const retry = () => { setChoice(""); setError(""); void read.reload(); };
-  return <div className="sw-box" role="group" aria-label={`Watch checks for PR #${target.number}`}>
+  return <div ref={boxRef} tabIndex={-1} className="sw-box" role="group" aria-label={`Watch checks for PR #${target.number}`}>
     <strong>Watch this step</strong>
     <span>Read-only. No agent starts. Checks pause when this device sleeps or Orbyn quits.</span>
     {read.status === "loading" && <span role="status">Reading session plan…</span>}

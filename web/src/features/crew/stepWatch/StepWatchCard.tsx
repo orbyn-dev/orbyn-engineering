@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { readAssignments } from "../../../api/endpoints/threads";
 import { blockedHelp, dependencyLabel, ready } from "../../../lib/sessionPlanSteps";
 import type { StepWatch } from "../../../generated/StepWatch";
@@ -93,6 +93,22 @@ async function reviewPlan(watch: StepWatch) {
 
 export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; inThread?: boolean }) {
   const [editing, setEditing] = useState(false);
+  const rebindRef = useRef<HTMLButtonElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (editing || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const target =
+      rebindRef.current ??
+      actionsRef.current?.querySelector<HTMLElement>(
+        'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+    target?.focus({ preventScroll: true });
+  }, [editing, watch.active, watch.coverage]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<{ watch: StepWatch; plan: Awaited<ReturnType<typeof reviewPlan>> } | null>(null);
@@ -150,11 +166,11 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
     {watch.active && watch.status === "failing" && watch.repo_id !== watch.project_id &&
       <span>Open this repository as the primary project to review a fix with Crew.</span>}
     {error && <span role="alert">{error}</span>}
-    {editing && watch.active ? <StepWatchSetup target={watch} close={() => setEditing(false)} /> :
-      <div className="sw-actions">
+    {editing && watch.active ? <StepWatchSetup target={watch} close={() => { returnFocusRef.current = true; setEditing(false); }} /> :
+      <div ref={actionsRef} className="sw-actions">
         {watch.active && !remote && <>
           {canReview && <Button small tone="primary" disabled={busy} onClick={() => void run("review")}>Review fix with Crew</Button>}
-          {watch.coverage === "stale" && <Button small disabled={busy} onClick={() => setEditing(true)}>Rebind step</Button>}
+          {watch.coverage === "stale" && <Button ref={rebindRef} small disabled={busy} onClick={() => setEditing(true)}>Rebind step</Button>}
           <Button small tone="quiet" disabled={busy} onClick={() => void run("stop")}>Stop watching</Button>
         </>}
         {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })}>Open session</a>}

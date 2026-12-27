@@ -201,3 +201,23 @@ it("keeps the global editor hidden until the requested project loads", async () 
   expect(await screen.findByRole("button", { name: "Applying settings for" })).toHaveTextContent("orbyn-web");
   expect(window.location.hash).toBe("#/settings/crew?repo=p-web");
 });
+
+it("preserves focus when opening/closing Add custom role and removing a custom role row", async () => {
+  const user = userEvent.setup();
+  render(<CrewSettingsPage />);
+
+  await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+  const bar = screen.getByRole("group", { name: "Add custom role" });
+  expect(bar.contains(document.activeElement)).toBe(true);
+
+  await user.click(within(bar).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "+ Add custom role" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+  await user.click(screen.getByRole("button", { name: "Add role" }));
+  expect(screen.getByRole("button", { name: "+ Add custom role" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: /^Remove / }));
+  expect(document.activeElement).not.toBe(document.body);
+  expect(screen.getByRole("table", { name: "Default team template" }).contains(document.activeElement)).toBe(true);
+});

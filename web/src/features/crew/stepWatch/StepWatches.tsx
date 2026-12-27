@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { StepWatch } from "../../../generated/StepWatch";
 import { Button } from "../../../ui/controls";
 import type { WatchTarget } from "./api";
@@ -10,11 +10,22 @@ export function PullStepWatch({ target, watch, legacy, offline }: {
   target: WatchTarget; watch?: StepWatch; legacy: boolean; offline: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (editing || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [editing, watch, legacy]);
+
   return <div className="pr-step-watch">
     {watch ? <StepWatchCard watch={watch} inThread /> :
-      editing && !legacy ? <StepWatchSetup target={target} close={() => setEditing(false)} /> :
+      editing && !legacy ? <StepWatchSetup target={target} close={() => { returnFocusRef.current = true; setEditing(false); }} /> :
         <>
-          <Button small tone="quiet" disabled={legacy || offline} onClick={() => setEditing(true)}>Watch this step</Button>
+          <Button ref={triggerRef} small tone="quiet" disabled={legacy || offline} onClick={() => setEditing(true)}>Watch this step</Button>
           {legacy && <span className="muted">Turn off Watch before watching checks only.</span>}
         </>}
   </div>;

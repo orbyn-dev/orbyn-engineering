@@ -268,7 +268,7 @@ export function RegistryProviderRow({
         ) : (
           <>
             {linkedOpenable && linked ? (
-              <NativeButton size="sm" onClick={() => onOpen(linked.id)}>Open</NativeButton>
+              <NativeButton size="sm" aria-label={`Open ${entry.name}`} onClick={() => onOpen(linked.id)}>Open</NativeButton>
             ) : null}
             {onOpenRegistry ? (
               <NativeButton size="sm" variant="ghost" aria-label={`Manage ${entry.name} in ACP registry`} onClick={onOpenRegistry}>

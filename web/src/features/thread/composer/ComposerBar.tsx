@@ -169,7 +169,7 @@ export function ComposerBar({
             type="button"
             className="composer-control composer-model-chip"
             data-model-trigger=""
-            aria-label={`Model: ${raw || modelValue}`}
+            aria-label={`Model: ${modelValue}`}
             title={raw && raw !== modelValue ? raw : undefined}
             aria-haspopup="dialog"
             aria-expanded={modelPicker?.trigger === modelButtonRef.current}

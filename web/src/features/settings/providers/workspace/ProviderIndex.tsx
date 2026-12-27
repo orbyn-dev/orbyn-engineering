@@ -125,15 +125,15 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   const account = accountLines(engine, record, allEngines, instances, limited);
   const quickFix = setup && record ? (
     setup.action === "sign_in" ? (
-      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} aria-label={`Sign in to ${title}`} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
         Sign in
       </NativeButton>
     ) : setup.action === "connections" ? (
-      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} aria-label={`Add key for ${title}`} onClick={() => onOpen(openId, { tab: "Account & Connection", signIn: true })}>
         Add key
       </NativeButton>
     ) : setup.action === "locate_executable" ? (
-      <NativeButton size="sm" variant="primary" data-provider-action={openId} onClick={() => onOpen(openId, { tab: "Advanced", dialog: "locate" })}>
+      <NativeButton size="sm" variant="primary" data-provider-action={openId} aria-label={`Locate ${title}`} onClick={() => onOpen(openId, { tab: "Advanced", dialog: "locate" })}>
         Locate
       </NativeButton>
     ) : null

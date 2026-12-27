@@ -547,6 +547,7 @@ export function ModelPickerTrigger({
   const raw = harnessParsed ? harnessParsed.modelName : (model?.label ?? selected.model);
   const name = triggerLabel ?? (raw ? shortModelName(raw) : (engine?.name ?? "No engine"));
   const display = triggerLabel ?? toolbarModel(name);
+  const accessibleLabel = showUnmanaged && isUnmanaged(engine) ? `${display} Unmanaged` : display;
 
   useCommand("modelPicker.toggle", () => {
     if (button.current?.disabled || button.current?.closest("[data-side-chat]")) return false;
@@ -559,7 +560,7 @@ export function ModelPickerTrigger({
         ref={button}
         type="button"
         className="composer-control"
-        aria-label={triggerLabel ?? (display === "Default model" ? display : model?.label ?? name)}
+        aria-label={accessibleLabel}
         title={display !== name ? display : undefined}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
