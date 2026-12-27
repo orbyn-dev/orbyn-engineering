@@ -301,18 +301,10 @@ async function createPassedTaskWithOpenPr(
   await h.service.api("POST", `/api/threads/${h.leadThread}/runs`, {
     prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
   });
-  await expect
-    .poll(
-      async () =>
-        (
-          await h.service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${h.leadThread}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
+  await expect.poll(async () => {
+    const lead = await h.service.api<{ last_run_state: string | null }>("GET", `/api/threads/${h.leadThread}`);
+    return lead.last_run_state;
+  }, { timeout: 30_000 }).toBe("completed");
 
   const board = await h.service.api<{
     columns: { cards: { id: string; name: string }[] }[];
@@ -328,13 +320,17 @@ async function createPassedTaskWithOpenPr(
 
   await expect
     .poll(
-      async () =>
-        (
-          await h.service.api<{ state: string }>(
-            "GET",
-            `/api/crew/flow/tasks/${taskId}/run`,
-          )
-        ).state,
+      async () => {
+        const { state } = await h.service.api<{ state: string }>(
+          "GET",
+          `/api/crew/flow/tasks/${taskId}/run`,
+        );
+        // These results are final. Failed and needs_person can still change.
+        if (state === "stopped" || state === "cancelled") {
+          throw new Error(`Crew setup ended before opening the pull request: ${state}`);
+        }
+        return state;
+      },
       { timeout: 90_000 },
     )
     .toBe("passed");
