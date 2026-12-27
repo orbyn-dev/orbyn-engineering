@@ -330,3 +330,14 @@ it("x-browser-device: the Device picker lists Fit panel and each preset with its
   await user.click(screen.getByRole("button", { name: "Rotate" }));
   await waitFor(() => expectSize(1180, 820));
 });
+
+it("moves focus into the device toolbar when opening it from the size pill", async () => {
+  const user = userEvent.setup();
+  serve();
+  await openToolbar(user);
+  await user.click(screen.getByRole("button", { name: "More page actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Hide device toolbar" }));
+  const pill = screen.getByRole("button", { name: /393 by 852/ });
+  await user.click(pill);
+  expect(screen.getByRole("button", { name: "Device" })).toHaveFocus();
+});

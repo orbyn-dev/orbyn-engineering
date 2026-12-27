@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps } from "react";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
-import { CommentForm, CommentList, useFileComments, type FileCommentTarget, type LineSelection } from "../FileComments";
+import { closeCommentForm, CommentForm, CommentList, useFileComments, type FileCommentTarget, type LineSelection } from "../FileComments";
 import { CommentPeek } from "./CommentPeek";
 import { ReadOnlyCodeView } from "./ReadOnlyCodeView";
 import "./reviewGutter.css";
@@ -52,6 +52,9 @@ function AnnotatedReader({ target, reader }: { target: FileCommentTarget; reader
         }}>{line}</button>
     </span>
   );
+  const lineTarget = (line: number | null | undefined) =>
+    (line != null ? body.current?.querySelector<HTMLElement>(`button.fv-ln[aria-label="Comment on line ${line}"]`) : null)
+    ?? body.current?.querySelector<HTMLElement>(".fv-code") ?? null;
   return <>
     <div className="fv-review-body" ref={body} onScrollCapture={(event) => {
       if (peek && event.target instanceof Element && event.target.classList.contains("fv-code")) close(false);
@@ -72,7 +75,7 @@ function AnnotatedReader({ target, reader }: { target: FileCommentTarget; reader
           }} />
       ) : null}
     </div>
-    {range ? <CommentForm {...target} text={reader.text.replace(/\r\n?/g, "\n")} selection={range} onDone={() => setRange(null)} /> : null}
-    <CommentList {...target} />
+    {range ? <CommentForm {...target} text={reader.text.replace(/\r\n?/g, "\n")} selection={range} onDone={() => closeCommentForm(() => setRange(null), () => lineTarget(range.anchor))} /> : null}
+    <CommentList {...target} fallbackFocus={(chip) => lineTarget(chip.line)} />
   </>;
 }
