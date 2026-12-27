@@ -49,13 +49,15 @@ describe("UsageBudgetEditor", () => {
     await user.tab();
     expect(useUi.getState().spendCaps).toMatchObject({ dailyCapUsd: 10, monthlyCapUsd: 50, alertAtPercent: 90 });
 
-    // Pressing Escape closes the inline editor cleanly.
+    // Pressing Escape closes the inline editor cleanly and returns focus to the trigger.
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("region", { name: "Edit local budget" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit budget" })).toHaveAttribute("aria-expanded", "false");
+    const restoredTrigger = screen.getByRole("button", { name: "Edit budget" });
+    expect(restoredTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(restoredTrigger).toHaveFocus();
   });
 
-  it("shows Set budget empty state when no caps are configured", async () => {
+  it("shows Set budget empty state when no caps are configured and returns focus on Escape", async () => {
     useUi.getState().setPrefs({ spendCaps: { ...defaultPrefs.spendCaps, monthlyCapUsd: null, dailyCapUsd: null, alertAtPercent: 80 } });
     const user = userEvent.setup();
     render(<UsageBudgetEditor engines={ENGINES} days={30} />);
@@ -63,5 +65,10 @@ describe("UsageBudgetEditor", () => {
     expect(screen.getByText(/No spend cap set yet/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Set budget" }));
     expect(screen.getByRole("region", { name: "Edit local budget" })).toBeVisible();
+    const daily = screen.getByRole("spinbutton", { name: "Daily cap ($)" });
+    daily.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: "Edit local budget" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set budget" })).toHaveFocus();
   });
 });

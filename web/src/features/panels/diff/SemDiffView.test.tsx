@@ -154,7 +154,7 @@ describe("SemDiffView", () => {
     await user.click(screen.getByRole("button", { name: /Jump to validateNextUrl at L14/ }));
     expect(jumps).toContainEqual(["web/src/auth/redirect.ts", 14]);
 
-    await user.click(screen.getAllByRole("button", { name: "Callers" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Callers for validateNextUrl" }));
 
     expect(server.semImpactCalls).toContainEqual(
       expect.objectContaining({
@@ -265,7 +265,7 @@ describe("SemDiffView", () => {
     render(<SemDiffView {...baseProps} />);
 
     expect(await screen.findByText("validateNextUrl")).toBeInTheDocument();
-    const firstCallersBtn = screen.getAllByRole("button", { name: "Callers" })[0]!;
+    const firstCallersBtn = screen.getByRole("button", { name: "Callers for validateNextUrl" });
     await user.click(firstCallersBtn);
     expect(await screen.findByText("Couldn’t load callers.")).toBeInTheDocument();
 

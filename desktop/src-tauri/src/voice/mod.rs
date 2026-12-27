@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 
 use orbyn_voice::{ModelDirResolver, VoiceEngineKind, VoiceModelManifest, resolve_voice_engine};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tauri_plugin_global_shortcut::Shortcut;
 
 pub use self::hotkey::DesktopVoiceHotkeyResult;
 pub use self::types::{
@@ -57,8 +56,7 @@ pub(super) struct VoiceRuntimeState {
     cancel_flag: Option<Arc<AtomicBool>>,
     done_signal: Option<Arc<(Mutex<bool>, Condvar)>>,
     audio_lease: Option<AudioLease>,
-    hotkey_shortcut: Option<Shortcut>,
-    hotkey_push_to_talk: bool,
+    hotkey: hotkey::HotkeyState,
 }
 
 impl Default for VoiceRuntimeState {
@@ -77,8 +75,7 @@ impl Default for VoiceRuntimeState {
             cancel_flag: None,
             done_signal: None,
             audio_lease: None,
-            hotkey_shortcut: None,
-            hotkey_push_to_talk: false,
+            hotkey: hotkey::HotkeyState::default(),
         }
     }
 }
@@ -354,6 +351,11 @@ impl DesktopVoiceState {
             hotkey,
             push_to_talk,
         )
+    }
+
+    /// Re-attempts global voice hotkey registration once after another owner releases a chord.
+    pub fn retry_if_unregistered(&self, app: &AppHandle) {
+        hotkey::retry_if_unregistered(&self.inner, &self.hotkey_apply_lock, app);
     }
 }
 

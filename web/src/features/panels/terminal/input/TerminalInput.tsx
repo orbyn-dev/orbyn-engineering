@@ -53,6 +53,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const [askedRun, setAskedRun] = useState<string | null>(null);
   const [dismissedProposal, setDismissedProposal] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const sending = useRef(false);
   const undoing = useRef(false);
@@ -202,6 +203,13 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     }
   };
 
+  const focusFieldIfInside = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || root.current?.contains(active)) {
+      field.current?.focus();
+    }
+  };
+
   const runProposal = () => {
     if (!offered || offered.proposal.secret || ranProposal.current === offered.key) return;
     const controls = controlsOf(keyOf);
@@ -210,6 +218,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     controls.write(`${offered.proposal.command}\r`);
     recordCommand(keyOf, offered.proposal.command);
     setDismissedProposal(offered.key);
+    focusFieldIfInside();
   };
   const editProposal = () => {
     if (!offered || offered.proposal.secret) return;
@@ -256,7 +265,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       event.preventDefault();
       if (picked >= 0 && completion) insert(picked);
       else submit();
-    } else if (event.key === "Tab" && !event.shiftKey) {
+    } else if (event.key === "Tab" && !event.shiftKey && (completion || line.trim() !== "")) {
       event.preventDefault();
       if (completion) insert(Math.max(picked, 0));
       else {
@@ -285,7 +294,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const plainEnglishChip = mode === "suggest" && route.target === "engine" && !route.confirm && held === null;
 
   return (
-    <div className="term-input" data-target={route.target}>
+    <div ref={root} className="term-input" data-target={route.target}>
       {sent ? (
         <div className="term-input-undo" role="status">
           <Sparkles size={14} aria-hidden />
@@ -329,7 +338,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           <span>
             Pasted {held.split("\n").length} lines, {held.length} characters
           </span>
-          <button type="button" aria-label="Remove the pasted text" className="text-action" onClick={() => { setHeld(null); setReviewing(false); }}>
+          <button type="button" aria-label="Remove the pasted text" className="text-action" onClick={() => { setHeld(null); setReviewing(false); focusFieldIfInside(); }}>
             <X size={14} aria-hidden />
           </button>
           <pre>{reviewing ? held : held.split("\n").slice(0, 2).join("\n")}</pre>
@@ -401,7 +410,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
         </div>
       ) : null}
       {offered && offered.key !== dismissedProposal ? (
-        <ProposalCard engine={engine.name} proposal={offered.proposal} busy={ranProposal.current === offered.key} onRun={runProposal} onEdit={editProposal} onCancel={() => setDismissedProposal(offered.key)} />
+        <ProposalCard engine={engine.name} proposal={offered.proposal} busy={ranProposal.current === offered.key} onRun={runProposal} onEdit={editProposal} onCancel={() => { setDismissedProposal(offered.key); focusFieldIfInside(); }} />
       ) : null}
       <p className="term-input-note" role="status" aria-live="polite">
         {route.note}
@@ -434,7 +443,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           )
         ) : null}
         {route.target === "blocked" && route.canRunInShell && route.why !== "secret" ? (
-          <button type="button" className="text-action" onClick={() => { setMode("shell"); }}>
+          <button type="button" className="text-action" onClick={() => { setMode("shell"); focusFieldIfInside(); }}>
             Run in the shell instead
           </button>
         ) : null}

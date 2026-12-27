@@ -22,7 +22,7 @@ export function NoticeSection({ notices, onOpenBot }: { notices: readonly Notice
             <b>{notice.title}</b>
             <small>{notice.body}</small>
             {notice.botId ? (
-              <button type="button" className="crew-sp-link" onClick={() => onOpenBot(notice.botId ?? "")}>
+              <button type="button" className="crew-sp-link" aria-label={`Open conversation: ${notice.title}`} onClick={() => onOpenBot(notice.botId ?? "")}>
                 Open conversation
               </button>
             ) : null}
@@ -63,7 +63,7 @@ export function RecoverySection({
               <span className="crew-sp-recovery-name">{row.name}</span>
               <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity not recorded"}</span>
               {row.botId ? (
-                <button type="button" className="crew-sp-link" onClick={() => onOpenBot(row.botId ?? "")}>
+                <button type="button" className="crew-sp-link" aria-label={`Open conversation: ${row.name}`} onClick={() => onOpenBot(row.botId ?? "")}>
                   Open conversation
                 </button>
               ) : null}

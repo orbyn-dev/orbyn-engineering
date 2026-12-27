@@ -76,4 +76,31 @@ describe("ReadOnlyCodeView", () => {
     expect(renderedRows).toBeLessThan(200);
     expect(screen.getByText(/2500 lines/)).toBeInTheDocument();
   });
+
+  it("moves activeLine with ArrowDown, ArrowUp, Home, and End on .fv-code, notifies onLineSelect, and scrolls into view", async () => {
+    const user = userEvent.setup();
+    const onLineSelect = vi.fn();
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrollIntoView, configurable: true, writable: true });
+    render(<ReadOnlyCodeView path="nav.ts" text={"a\nb\nc\nd"} onLineSelect={onLineSelect} />);
+
+    const region = screen.getByRole("region", { name: "Read nav.ts" });
+    region.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByText("Ln 2")).toBeInTheDocument();
+    expect(onLineSelect).toHaveBeenLastCalledWith(2);
+
+    await user.keyboard("{End}");
+    expect(screen.getByText("Ln 4")).toBeInTheDocument();
+    expect(onLineSelect).toHaveBeenLastCalledWith(4);
+
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByText("Ln 3")).toBeInTheDocument();
+    expect(onLineSelect).toHaveBeenLastCalledWith(3);
+
+    await user.keyboard("{Home}");
+    expect(screen.getByText("Ln 1")).toBeInTheDocument();
+    expect(onLineSelect).toHaveBeenLastCalledWith(1);
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
 });

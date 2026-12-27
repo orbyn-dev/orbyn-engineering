@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, it, vi, expect } from "vitest";
 import { ApiFailure, NETWORK_ERROR } from "../../api/client";
 import { MOTION } from "../../lib/motion";
-import { Empty, ErrorState, Loading, Splash } from "./states";
+import { setViewportWidth } from "../../test-support";
+import { Empty, ErrorState, Loading, NarrowBack, Splash } from "./states";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -83,5 +84,27 @@ it("renders semantic h1 data-page-title only when heading='h1' is passed to Erro
   for (const h of headings) {
     expect(h).toHaveAttribute("data-page-title");
     expect(h).toHaveAttribute("tabindex", "-1");
+  }
+});
+
+it("labels NarrowBack for plugins, pulls, issues, skills, and default threads on phone (UX-145)", () => {
+  setViewportWidth(390);
+  try {
+    const cases = [
+      { to: { name: "plugins" as const }, label: "Back to plugins", href: "#/plugins" },
+      { to: { name: "pulls" as const }, label: "Back to pull requests", href: "#/pulls" },
+      { to: { name: "issues" as const }, label: "Back to Issues", href: "#/issues" },
+      { to: { name: "skills" as const }, label: "Back to skills", href: "#/skills" },
+      { to: undefined, label: "Back to threads", href: "#/" },
+    ];
+    for (const item of cases) {
+      const { unmount } = render(<NarrowBack to={item.to} />);
+      const link = screen.getByRole("link", { name: item.label });
+      expect(link).toHaveAttribute("href", item.href);
+      expect(link).toHaveAttribute("title", item.label);
+      unmount();
+    }
+  } finally {
+    setViewportWidth(1200);
   }
 });

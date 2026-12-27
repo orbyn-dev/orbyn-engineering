@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -369,5 +371,45 @@ describe("the toolbar frames", () => {
     expect(sheet.getByRole("textbox", { name: "Search labels" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Show 2 pull requests" })).toBeInTheDocument();
+  });
+
+  it("truncates long project labels with title and reserves non-shrinking count space in the Project menu (UX-268)", async () => {
+    const user = userEvent.setup();
+    const longName = "extremely-long-monorepo-workspace-name-for-reviews";
+    render(
+      <PullsToolbar
+        openCount={14}
+        draftCount={0}
+        loading={false}
+        filters={{ ...noFilters }}
+        onFilters={vi.fn()}
+        sort={defaultSort}
+        onSort={vi.fn()}
+        text=""
+        onText={vi.fn()}
+        tokens={[]}
+        onTokens={vi.fn()}
+        onSubmit={vi.fn()}
+        projects={[{ id: "p-long", name: longName, color: "blue", count: 14 }]}
+        allCount={14}
+        authors={[]}
+        labels={[]}
+        shown={14}
+        phone={false}
+        oneRepo={false}
+        has={pullData}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "All projects" }));
+    const menu = within(screen.getByRole("menu", { name: "Project" }));
+    const item = menu.getByRole("menuitemradio", { name: new RegExp(longName) });
+    expect(item).toHaveAttribute("title", longName);
+    expect(item.querySelector(".pulls-mi-label")).toHaveTextContent(longName);
+    expect(item.querySelector(".pulls-k")).toHaveTextContent("14");
+
+    const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsToolbar.css"), "utf8");
+    expect(css).toMatch(/\.pulls-mi-label\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(css).toMatch(/\.pulls-k\s*\{[^}]*flex:\s*none;/s);
+    expect(css).toMatch(/\.pulls-dot\s*\{[^}]*flex:\s*none;/s);
   });
 });

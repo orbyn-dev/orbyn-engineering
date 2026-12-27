@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -313,5 +315,42 @@ describe("the escape Dashboard on the report", () => {
     render(<LiveEscapes view="dashboard" />);
     await user.click(await screen.findByRole("button", { name: "Copy the error" }));
     expect(rejected).toHaveBeenCalledWith("unreadable: Broken log.");
+  });
+
+  it("styles active WindowSwitch buttons in .cx-cwseg and marks only the chosen range pressed (UX-216)", async () => {
+    const css = readFileSync(resolve(__dirname, "../../shared/design.css"), "utf8");
+    expect(css).toMatch(/\.cx-cwseg\s+span\s*,\s*\.cx-cwseg\s+a\s*,\s*\.cx-cwseg\s+button\s*\{/);
+    expect(css).toMatch(/\.cx-cwseg\s+button\.cx-on/);
+    expect(css).toMatch(/\.cx-cwseg\s+button\[aria-pressed="true"\]/);
+
+    const user = userEvent.setup();
+    render(<LiveEscapes view="dashboard" />);
+    await screen.findByText(/of 38 merges/);
+    const group = screen.getByRole("group", { name: "Window" });
+    const b30 = within(group).getByRole("button", { name: "30 days" });
+    const b60 = within(group).getByRole("button", { name: "60 days" });
+    const b90 = within(group).getByRole("button", { name: "90 days" });
+    expect(b60).toHaveClass("cx-on");
+    expect(b60).toHaveAttribute("aria-pressed", "true");
+    expect(b30).not.toHaveClass("cx-on");
+    expect(b90).not.toHaveClass("cx-on");
+
+    await user.click(b90);
+    await waitFor(() => expect(b90).toHaveClass("cx-on"));
+    expect(b90).toHaveAttribute("aria-pressed", "true");
+    expect(b60).not.toHaveClass("cx-on");
+    expect(b60).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("uses theme-independent bottom-segment wording in the weekly escapes legend and keeps weekly text counts (UX-482)", async () => {
+    render(<LiveEscapes view="dashboard" />);
+    await screen.findByText(/of 38 merges/);
+    const chart = screen.getByRole("img", { name: "Merges and confirmed escapes per week" });
+    const describedById = chart.getAttribute("aria-describedby");
+    expect(describedById).toBeTruthy();
+    const description = document.getElementById(describedById!);
+    expect(description?.textContent).toMatch(/confirmed/);
+    expect(screen.getByText(/the bottom segment is its confirmed escapes/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/dark part/i);
   });
 });

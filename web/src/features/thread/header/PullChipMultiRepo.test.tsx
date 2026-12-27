@@ -86,7 +86,7 @@ describe("pull request chip across a thread's repositories", () => {
     const watch = vi.spyOn(pullsApi, "watch").mockResolvedValue(undefined);
     const unwatch = vi.spyOn(pullsApi, "unwatch").mockResolvedValue(undefined);
     const user = await open();
-    const switches = await screen.findAllByRole("switch", { name: "Watch" });
+    const switches = await screen.findAllByRole("switch", { name: /^Watch / });
     expect(switches).toHaveLength(2);
     expect(switches[0]).toBeChecked();
     expect(switches[1]).not.toBeChecked();
@@ -105,7 +105,7 @@ describe("pull request chip across a thread's repositories", () => {
     serve({ primary: [pull(12)], r2: [pull(31)] });
     const unlink = vi.spyOn(pullsApi, "unlink").mockResolvedValue(undefined);
     const user = await open();
-    await user.click(await screen.findByRole("button", { name: "Unlink #31" }));
+    await user.click(await screen.findByRole("button", { name: "Unlink #31 (orbyn-planner)" }));
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("t", 31, "r2"));
   });
 
@@ -129,7 +129,7 @@ describe("pull request chip across a thread's repositories", () => {
     await user.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     const survivor = await within(dialog).findByRole("button", { name: "orbyn-planner #7 Pull 7" });
-    await user.click(within(dialog).getAllByRole("button", { name: "Unlink #7" })[0]!);
+    await user.click(within(dialog).getByRole("button", { name: "Unlink #7 (orbyn-engineering)" }));
     await waitFor(() => expect(chip).toHaveTextContent("#7"));
     act(notify);
     expect(survivor).toHaveFocus();
@@ -197,7 +197,7 @@ describe("pull request chip across a thread's repositories", () => {
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     expect(await within(dialog).findByRole("button", { name: "#3 Pull 3" })).toBeVisible();
     expect(within(dialog).queryByRole("button", { name: /orbyn-engineering/ })).toBeNull();
-    await user.click(within(dialog).getAllByRole("switch", { name: "Watch" })[0]!);
+    await user.click(within(dialog).getAllByRole("switch", { name: /^Watch / })[0]!);
     await waitFor(() => expect(pullsApi.watch).toHaveBeenCalledWith("t", 3));
     await user.click(within(dialog).getByRole("button", { name: "Refresh" }));
     expect(pullsApi.refreshLinked).toHaveBeenCalledWith("t");

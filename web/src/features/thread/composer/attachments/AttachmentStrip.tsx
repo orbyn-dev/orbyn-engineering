@@ -1,8 +1,9 @@
 import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import { useLayoutEffect, useMemo, useRef, type Dispatch, type Ref, type SetStateAction } from "react";
 import { attachmentKindOf, attachmentMetaText } from "./attachmentMeta";
 import type { ConversionKind } from "./photoConversion";
 import { SnapshotDraftChip, useSnapshot, type SnapShotDraft } from "../../../snapshot";
+import { focusIfDropped, useListRemovalFocus } from "../../focus/focusRestore";
 
 /** A photo the service is converting or shrinking (parity B8, hidden until core does it): what it is doing and the line to say so. */
 export interface PhotoConversion {
@@ -28,11 +29,13 @@ export interface ShownAttachment {
 }
 
 function PhotoChip({
+  ref,
   file,
   retry,
   cancel,
   remove,
 }: {
+  ref?: Ref<HTMLLIElement>;
   file: ShownAttachment & { conversion: PhotoConversion };
   retry(): void;
   cancel(): void;
@@ -40,7 +43,7 @@ function PhotoChip({
 }) {
   const { phase, kind } = file.conversion;
   return (
-    <li data-photo="" data-conversion={phase} data-failed={phase === "failed" || undefined}>
+    <li ref={ref} data-photo="" data-conversion={phase} data-failed={phase === "failed" || undefined}>
       <span className="photo-box">
         {phase === "converting" ? (
           <i className="spin photo-spin" aria-label="Working" />
@@ -98,12 +101,27 @@ export function AttachmentStrip({
   /** Direct composer: name · size · kind with an image glyph when no thumbnail survived a reload. */
   showMeta?: boolean;
 }) {
-  const remove = (key: string) => setAttachments((current) => current.filter((entry) => entry.key !== key));
+  const listRef = useRef<HTMLUListElement>(null);
+  const keys = useMemo(() => attachments.map((entry) => entry.key), [attachments]);
+  const removeFocus = useListRemovalFocus(keys, "attachments", undefined, true);
+  const retryKeyRef = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const key = retryKeyRef.current;
+    if (!key) return;
+    const current = attachments.find((entry) => entry.key === key);
+    if (current && (current.failure !== null || current.conversion?.phase === "failed")) return;
+    retryKeyRef.current = null;
+    focusIfDropped(removeFocus.row(key)?.querySelector<HTMLElement>("button:not(:disabled)"));
+  }, [attachments, removeFocus]);
+
+  const retryEntry = (file: ShownAttachment) => { if (removeFocus.row(file.key)?.contains(document.activeElement)) retryKeyRef.current = file.key; startUpload(file); };
+  const remove = (key: string, index: number) => { removeFocus.arm(key, index, listRef.current); setAttachments((current) => current.filter((entry) => entry.key !== key)); };
   return (
-    <ul className="attachment-strip" aria-label="Attachments">
-      {attachments.map((file) =>
+    <ul ref={listRef} className="attachment-strip" aria-label="Attachments">
+      {attachments.map((file, index) =>
         file.snapshot ? (
-          <li key={file.key} className="attachment-snapshot">
+          <li key={file.key} ref={removeFocus.bind(file.key)} className="attachment-snapshot">
             <SnapshotDraftChip
               name={file.name}
               preview={file.preview}
@@ -111,7 +129,7 @@ export function AttachmentStrip({
               onRemove={() => {
                 void useSnapshot.getState().discard(file.snapshot!.captureId);
                 if (file.preview) URL.revokeObjectURL(file.preview);
-                remove(file.key);
+                remove(file.key, index);
               }}
               onRemoveText={() => onRemoveSnapshotText?.(file)}
             />
@@ -119,13 +137,14 @@ export function AttachmentStrip({
         ) : file.conversion ? (
           <PhotoChip
             key={file.key}
+            ref={removeFocus.bind(file.key)}
             file={{ ...file, conversion: file.conversion }}
-            retry={() => startUpload(file)}
-            cancel={() => (cancel ? cancel(file) : remove(file.key))}
-            remove={() => remove(file.key)}
+            retry={() => retryEntry(file)}
+            cancel={() => { removeFocus.arm(file.key, index, listRef.current); if (cancel) cancel(file); else setAttachments((current) => current.filter((entry) => entry.key !== file.key)); }}
+            remove={() => remove(file.key, index)}
           />
         ) : (
-          <li key={file.key} data-failed={file.failure !== null || undefined} data-photo={file.preview ? "" : undefined} data-kind={showMeta ? attachmentKindOf(file.file) : undefined}>
+          <li key={file.key} ref={removeFocus.bind(file.key)} data-failed={file.failure !== null || undefined} data-photo={file.preview ? "" : undefined} data-kind={showMeta ? attachmentKindOf(file.file) : undefined}>
             {file.preview ? (
               <img src={file.preview} alt="" className="attachment-thumb" width={28} height={28} />
             ) : showMeta && attachmentKindOf(file.file) === "image" ? (
@@ -138,7 +157,7 @@ export function AttachmentStrip({
                 <span className="attachment-failure" role="alert">
                   {file.failure}
                 </span>
-                <button type="button" aria-label={`Retry ${file.name}`} onClick={() => startUpload(file)}>
+                <button type="button" aria-label={`Retry ${file.name}`} onClick={() => retryEntry(file)}>
                   <RotateCcw size={12} aria-hidden />
                 </button>
               </>
@@ -147,7 +166,7 @@ export function AttachmentStrip({
                 Uploading
               </span>
             ) : null}
-            <button type="button" aria-label={`Remove ${file.name}`} onClick={() => remove(file.key)}>
+            <button type="button" aria-label={`Remove ${file.name}`} onClick={() => remove(file.key, index)}>
               <X size={12} aria-hidden />
             </button>
           </li>

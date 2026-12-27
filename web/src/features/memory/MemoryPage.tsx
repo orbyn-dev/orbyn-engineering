@@ -199,7 +199,9 @@ export function MemoryView({
                   <StatusPill tone="waiting" label={String(pendingEntries.length)} />
                 </div>
                 <ul className="mem-pending-list" aria-label="Pending memory suggestions">
-                  {pendingEntries.map((entry) => (
+                  {pendingEntries.map((entry) => {
+                    const cardLabel = entry.title.trim() || entry.id;
+                    return (
                     <li key={entry.id} className="mem-pending-card">
                       <button
                         type="button"
@@ -220,6 +222,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="secondary"
+                          aria-label={`Discard: ${cardLabel}`}
                           disabled={readOnly || busyId !== null}
                           onClick={() => void runPendingAction(entry, onDiscard)}
                         >
@@ -228,6 +231,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="primary"
+                          aria-label={`Save: ${cardLabel}`}
                           disabled={readOnly || busyId !== null}
                           busy={busyId === entry.id}
                           onClick={() => void runPendingAction(entry, onApprove)}
@@ -236,7 +240,8 @@ export function MemoryView({
                         </NativeButton>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}

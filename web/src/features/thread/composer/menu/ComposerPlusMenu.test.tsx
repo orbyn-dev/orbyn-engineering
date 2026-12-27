@@ -189,7 +189,7 @@ describe("composer + menu", () => {
     expect(supervised).toHaveAttribute("aria-checked", "true");
     expect(supervised).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("menuitemradio", { name: "Auto-accept edits" })).toHaveFocus();
+    expect(screen.getByRole("menuitemradio", { name: "Auto edits" })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull());
     expect(plus).toHaveFocus();

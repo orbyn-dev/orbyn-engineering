@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
@@ -250,7 +250,7 @@ it("approves a paused routine from the Activity briefing through the Person rout
   }) as never);
   render(<ProjectReturnBriefing projectId="p1" />);
   await screen.findByRole("region", { name: "Return Briefing" });
-  await user.click(screen.getByRole("button", { name: "Approve next step" }));
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
   await waitFor(() => expect(calls).toContainEqual([
     "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
   ]));
@@ -274,6 +274,46 @@ it("approves a paused routine from the Activity briefing through the Person rout
       boundPaths: ["export/csv.ts"],
       boundDesignFrames: ["crew-activity"],
     });
+  });
+
+  it("preserves register-feature inputs when the async write fails and resets after it succeeds", async () => {
+    const user = userEvent.setup();
+    const onRegisterFeature = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(onRegisterFeature).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Feature key")).toHaveValue("csv-export");
+    expect(screen.getByLabelText("Title")).toHaveValue("Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
+    expect(screen.getByLabelText("Title")).toHaveValue("");
+  });
+
+  it("blocks duplicate same-tick submits while a feature registration write is in flight", async () => {
+    const user = userEvent.setup();
+    let finish!: (ok: boolean) => void;
+    const onRegisterFeature = vi.fn(
+      () => new Promise<boolean>((resolve) => { finish = resolve; }),
+    );
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    const form = screen.getByRole("form", { name: "Register feature watcher" });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onRegisterFeature).toHaveBeenCalledTimes(1);
+
+    finish(true);
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
   });
 
 it("uses the configured bounds and ignores optional checks in the hard gate count", () => {

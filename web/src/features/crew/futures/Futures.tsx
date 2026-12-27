@@ -18,7 +18,7 @@ import { Button, Field, IconButton, Pill } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { futuresApi } from "./api";
-import { behaviors, choices, events, explanations, fixtures, modes, statuses } from "./labels";
+import { behaviors, choices, events, explanations, fixtures, modes, previewExplanations, statuses } from "./labels";
 import { CopyBrief } from "./CopyBrief";
 import {
   ProjectDecisions,
@@ -176,6 +176,9 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   const active = useRef<Pending | null>(null);
   const marker = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
+  const deleteBtnRef = useRef<HTMLButtonElement>(null);
+  const keepDeleteRef = useRef<HTMLButtonElement>(null);
+  const deleteFocusIntent = useRef<"keep" | "delete" | null>(null);
   const offline = useConnection((state) => state.offline);
   const serviceDown = useConnection((state) => state.serviceDown);
   const disconnected = offline || serviceDown;
@@ -262,6 +265,19 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     else marker.current?.focus();
     revising.current = false;
   }, [selected, record?.status]);
+
+  useEffect(() => {
+    const intent = deleteFocusIntent.current;
+    if (!intent) return;
+    deleteFocusIntent.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl !== document.documentElement && activeEl.isConnected) return;
+    if (intent === "keep" && confirmDelete && !running) {
+      keepDeleteRef.current?.focus();
+    } else if (intent === "delete" && !confirmDelete && !running) {
+      deleteBtnRef.current?.focus();
+    }
+  }, [confirmDelete, running]);
 
   // A cancel can overtake a long-running start. A late start response must never undo it.
   const perform = useCallback(async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
@@ -404,6 +420,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
             busy={busy}
             disconnected={disconnected}
             error={decisionsError}
+            fallbackFocusRef={historyHeading}
             onSupersede={supersedeRule}
             onDelete={deleteRule}
           />
@@ -451,9 +468,11 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
         {record.model && <ModelSummary model={record.model} />}
         {record.status === "stale" && <p>The original inputs changed. Create a new preview to continue.</p>}
         {record.status === "proposed" && !running && <section className="futures-note">
-          <p>{explanations[record.operation.kind]}</p>
-          {record.operation.kind === "combine" &&
-            <ul>{record.operation.behaviors.map((id) => <li key={id}>{behaviors[id]}</li>)}</ul>}
+          <p>{previewExplanations[record.operation.kind]}</p>
+          {record.operation.kind === "combine" && <>
+            <strong>Selected requirements</strong>
+            <ul aria-label="Selected requirements">{record.operation.behaviors.map((id) => <li key={id}>{behaviors[id]}</li>)}</ul>
+          </>}
           <p>Up to 60 seconds. You can stop the replay.</p>
         </section>}
         <Report record={record} key={`report-${record.id}`} />
@@ -499,16 +518,22 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
           {confirmDelete ? <>
             <span>Delete this experiment and its saved decision?</span>
             <div className="futures-actions">
-              <Button small disabled={busy} onClick={() => setConfirmDelete(false)}>Keep</Button>
+              <Button ref={keepDeleteRef} small disabled={busy} onClick={() => {
+                deleteFocusIntent.current = "delete";
+                setConfirmDelete(false);
+              }}>Keep</Button>
               <Button small tone="danger" disabled={busy} onClick={() => remove(record.id)}>Delete permanently</Button>
             </div>
           </> : <>
-            <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
-              onClick={() => setConfirmDelete(true)}>Delete</Button>
+            <Button ref={deleteBtnRef} small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
+              onClick={() => {
+                deleteFocusIntent.current = "keep";
+                setConfirmDelete(true);
+              }}>Delete</Button>
             {(record.status === "proposed" || canDecide) &&
               <Button small tone="quiet" disabled={busy} onClick={() => void perform("cancel", () => api.cancel(record.id), update)}>Cancel experiment</Button>}
             {record.status !== "proposed" &&
-              <Button small disabled={busy} onClick={() => void perform("preview", () => api.preview({operation: record.operation, threadId, ...(record.model ? {model: record.model} : {})}), update)}>New replay</Button>}
+              <Button small disabled={busy} onClick={() => void perform("preview", () => api.preview({operation: record.operation, threadId, ...(record.model ? {model: record.model} : {})}), update)}>Create new preview</Button>}
           </>}
         </div>}
       </>}

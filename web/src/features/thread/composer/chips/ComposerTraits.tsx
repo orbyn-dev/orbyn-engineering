@@ -128,7 +128,6 @@ function TraitsMenu({
                     type="button"
                     role="menuitemradio"
                     aria-checked={mode === access}
-                    aria-label={ACCESS[mode].label}
                     aria-disabled={dimmed || undefined}
                     title={ACCESS[mode].label}
                     onClick={() => {

@@ -54,7 +54,7 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-left: auto;
 }
 

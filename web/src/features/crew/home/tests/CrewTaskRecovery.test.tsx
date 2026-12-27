@@ -94,3 +94,26 @@ it("keeps Stop disabled until its follow-up read settles", async () => {
     await act(async () => held.release());
   }
 });
+
+it("traps Tab and Shift+Tab inside CrewTaskDetailDrawer without escaping to background controls", async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <button type="button">Background action</button>
+      {drawer("task-redirect")}
+    </>,
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Use next in the auth redirect" });
+  const closeBtn = within(dialog).getByRole("button", { name: "Close" });
+  const summary = dialog.querySelector<HTMLElement>("details summary");
+  expect(summary).not.toBeNull();
+  expect(closeBtn).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(summary).toHaveFocus();
+  expect(dialog.contains(document.activeElement)).toBe(true);
+
+  await user.tab();
+  expect(closeBtn).toHaveFocus();
+  expect(dialog.contains(document.activeElement)).toBe(true);
+});

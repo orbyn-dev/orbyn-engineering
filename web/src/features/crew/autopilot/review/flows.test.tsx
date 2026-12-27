@@ -35,8 +35,8 @@ describe("Review queue", () => {
     render(<ReviewQueue data={queueReverted} onOpen={vi.fn()} />);
     const card = screen.getByRole("article", { name: /Rename the legacy returnTo helper/ });
     expect(within(card).getByText("Reverted automatically · the fix brief is queued")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: "Revert" })).toBeNull();
-    expect(within(card).getByRole("button", { name: "Open the revert" })).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: /^Revert:/ })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Open the revert: Rename the legacy returnTo helper" })).toBeDisabled();
   });
 
   it("an overdue item is amber, says how late, and is a reminder with no block on its actions", () => {
@@ -44,16 +44,16 @@ describe("Review queue", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("1 review is overdue.");
     const card = screen.getByRole("article", { name: /Move session helpers/ });
     expect(within(card).getByText("Review overdue")).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "Comment" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Comment: Move session helpers to auth/session.ts" })).toBeEnabled();
   });
 
   it("Comment and Revert on a card open the item with that dialog; nothing is sent from the card", async () => {
     const open = vi.fn();
     render(<ReviewQueue data={queue} onOpen={open} />);
     const card = screen.getByRole("article", { name: /Use next in the auth redirect/ });
-    await userEvent.click(within(card).getByRole("button", { name: "Revert" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Revert: Use next in the auth redirect" }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: "redirect-impl" }), "revert");
-    await userEvent.click(within(card).getByRole("button", { name: "Comment" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Comment: Use next in the auth redirect" }));
     expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ id: "redirect-impl" }), "comment");
   });
 
@@ -61,7 +61,7 @@ describe("Review queue", () => {
     const good = vi.fn();
     render(<ReviewQueue data={queue} onOpen={vi.fn()} onLooksGood={good} />);
     const card = screen.getByRole("article", { name: /Use next in the auth redirect/ });
-    await userEvent.click(within(card).getByRole("button", { name: "Looks good" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Looks good: Use next in the auth redirect" }));
     expect(good).toHaveBeenCalledWith(expect.objectContaining({ id: "redirect-impl" }));
   });
 });

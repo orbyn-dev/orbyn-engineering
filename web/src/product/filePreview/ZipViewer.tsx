@@ -4,6 +4,7 @@ import { ApiFailure } from "../../api/client";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { useUi } from "../state/ui";
 import { IconButton } from "../../ui/controls";
+import { radioKeys } from "../../ui/tabKeys";
 import { ErrorState, Loading } from "../ui/states";
 import { BytesFallback } from "./FileMedia";
 import { rawUrl } from "../media/media";
@@ -237,11 +238,16 @@ export function ZipViewer({
           {view.status === "ready" && !view.binary ? (
             <>
               {previewKind(view.entry.path) ? (
-                <div className="file-modes segment" role="radiogroup" aria-label="Entry view">
-                  <button type="button" role="radio" aria-checked={mode === "preview"} onClick={() => setMode("preview")}>
+                <div
+                  className="file-modes segment"
+                  role="radiogroup"
+                  aria-label="Entry view"
+                  onKeyDown={(event) => radioKeys(event, (index) => setMode(index === 0 ? "preview" : "source"))}
+                >
+                  <button type="button" role="radio" aria-checked={mode === "preview"} tabIndex={mode === "preview" ? 0 : -1} onClick={() => setMode("preview")}>
                     Preview
                   </button>
-                  <button type="button" role="radio" aria-checked={mode === "source"} onClick={() => setMode("source")}>
+                  <button type="button" role="radio" aria-checked={mode === "source"} tabIndex={mode === "source" ? 0 : -1} onClick={() => setMode("source")}>
                     Source
                   </button>
                 </div>

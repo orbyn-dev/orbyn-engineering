@@ -274,6 +274,31 @@ describe("model favourites", () => {
     expect(stale.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
     expect(stale.querySelector("td.pw-model-order")).toHaveTextContent("—");
   });
+
+  it("UX-160: renders the favourite limit alert inline in the affected row, keeps focus on the star, and clears on retry", async () => {
+    const user = await show("providers-models-favourites-error", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const row = rowOf(table, "gpt-6-mini");
+    const star = within(row).getByRole("button", { name: "Favourite gpt-6-mini" });
+    await user.click(star);
+
+    // Single alert appears inside the affected row (not above the table) and describes the star button.
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    const alert = within(row).getByRole("alert");
+    expect(alert).toHaveAttribute("data-favourites-error");
+    expect(alert).toHaveTextContent("Keep at most 100 favourite models for one account.");
+    expect(star).toHaveAttribute("aria-describedby", alert.id);
+    await waitFor(() => expect(star).toHaveFocus());
+
+    // Removing a favourite and retrying clears the error and persists the new star.
+    mock.reset("providers-models-favourites");
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await user.click(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" }));
+    await waitFor(() => expect(within(rowOf(table, "gpt-6-mini")).getByText("Favourited")).toBeVisible());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("model favourites helpers", () => {

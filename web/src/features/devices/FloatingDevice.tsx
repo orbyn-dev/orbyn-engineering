@@ -15,6 +15,8 @@ import type { Device } from "./contract";
 
 const MIN_WIDTH = 280;
 const MAX_WIDTH = 720;
+const RESIZE_STEP = 16;
+const RESIZE_LARGE_STEP = 64;
 /**
  * The one device floating over the chat (H22). It is a person's own window: its place and width are kept in the
  * preference store and written with try/catch browser storage. Drag the title to move, drag the corner to resize,
@@ -117,7 +119,29 @@ function FloatWindow({ threadId }: { threadId: string }) {
       <span
         className="dev-float-resize"
         role="separator"
+        tabIndex={0}
         aria-label="Resize floating device"
+        aria-orientation="vertical"
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={MAX_WIDTH}
+        aria-valuenow={Math.round(width)}
+        aria-valuetext={`${Math.round(width)} px`}
+        onKeyDown={(event) => {
+          if (event.altKey || event.metaKey || event.ctrlKey || size.current || move.current) return;
+          const step = event.shiftKey ? RESIZE_LARGE_STEP : RESIZE_STEP;
+          const next =
+            event.key === "ArrowRight" || event.key === "ArrowUp" ? width + step
+            : event.key === "ArrowLeft" || event.key === "ArrowDown" ? width - step
+            : event.key === "Home" ? MIN_WIDTH
+            : event.key === "End" ? MAX_WIDTH
+            : null;
+          if (next === null) return;
+          event.preventDefault();
+          const clamped = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next)));
+          if (clamped === width && clamped === float.width) return;
+          setWidth(clamped);
+          commit({ x: left, y: top, width: clamped });
+        }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.currentTarget.setPointerCapture?.(event.pointerId);

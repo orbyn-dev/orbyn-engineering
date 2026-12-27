@@ -86,12 +86,12 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     const open = () => render(<PerBotEditorModal role={role} providerChoices={["codex", "claude"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={onUpdateRole} onEffortChange={onEffortChange} onClose={onClose} />);
     const c = open(), m = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
     expect(within(m).queryByRole("textbox", { name: /System instructions/ })).toBeNull(); expect(within(m).queryByRole("button", { name: /Permissions for/ })).toBeNull();
-    await user.click(within(m).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Create a routine" }));
+    await user.click(within(m).getByRole("button", { name: "Shades (Wayfarer sunglasses) for Chief of Staff" })); await user.click(within(m).getByRole("button", { name: "Create a routine" }));
     expect(onClose).toHaveBeenCalledTimes(1); expect(onUpdateRole).not.toHaveBeenCalled(); c.unmount();
     // Shades-only edit does not overwrite untouched Chief live voice preferences.
     useLiveVoiceCallStore.setState({ voiceId: "ember", speed: 1.25, language: "ja" });
     const sh = open(), shd = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });
-    await user.click(within(shd).getByRole("button", { name: "Toggle Wayfarer sunglasses for Chief of Staff" })); await user.click(within(shd).getByRole("button", { name: "Save bot" }));
+    await user.click(within(shd).getByRole("button", { name: "Shades (Wayfarer sunglasses) for Chief of Staff" })); await user.click(within(shd).getByRole("button", { name: "Save bot" }));
     expect(onUpdateRole).toHaveBeenCalledWith("chief", expect.objectContaining({ sunglasses: true })); expect(useLiveVoiceCallStore.getState()).toMatchObject({ voiceId: "ember", speed: 1.25, language: "ja" }); sh.unmount();
     // Explicit Chief voice edit syncs live into useLiveVoiceCallStore.
     const s = open(), d = await screen.findByRole("dialog", { name: /Per-Bot Editor · Chief of Staff/ });

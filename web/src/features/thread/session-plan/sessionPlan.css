@@ -91,6 +91,10 @@
   background: var(--color-background);
   overflow: hidden;
 }
+.session-plan .sp-steps :is(button, a, summary, [tabindex], input, select, textarea):focus-visible,
+.session-plan .sp-steps .sp-step[data-dialog-focus]:focus {
+  outline-offset: -2px;
+}
 .session-plan .sp-step.sp-saved-step {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;

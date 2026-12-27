@@ -214,7 +214,7 @@ export function FeedbackAction({ engine }: { engine: EngineStatus }) {
   return (
     <>
       <SettingRow title="Send feedback" description="About this provider in Orbyn">
-        <NativeButton size="sm" aria-label="Send feedback" onClick={() => { setError(null); setOpen(true); }}>
+        <NativeButton size="sm" aria-label="Open send feedback" onClick={() => { setError(null); setOpen(true); }}>
           Open
         </NativeButton>
       </SettingRow>

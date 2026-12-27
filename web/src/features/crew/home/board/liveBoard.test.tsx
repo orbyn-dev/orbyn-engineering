@@ -411,14 +411,17 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     await user.click(pauseBtn);
     await user.click(screen.getByRole("menuitem", { name: /Stop new work/i }));
     expect(onStopNewWork).toHaveBeenCalledOnce();
+    expect(pauseBtn).toHaveFocus();
 
     await user.click(pauseBtn);
     await user.click(screen.getByRole("menuitem", { name: /Stop worker \(pauses goal\)/i }));
     expect(onPauseWorkerInput).toHaveBeenCalledOnce();
+    expect(pauseBtn).toHaveFocus();
 
     await user.click(pauseBtn);
     await user.click(screen.getByRole("menuitem", { name: /Cancel run/i }));
     expect(onCancelRun).toHaveBeenCalledOnce();
+    expect(pauseBtn).toHaveFocus();
   });
 
   it("restricts keyboard navigation to visible columns when narrow stage filter is active", async () => {
@@ -492,6 +495,10 @@ describe("LiveCrewBoard & WorkerStrip UI", () => {
     await user.click(unpinBuilder);
     expect(within(codeCard).getByRole("button", { name: "Pin to compare" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText(/1\/2 pinned/)).toBeInTheDocument();
+
+    // Closing comparison returns focus to Pin 2 for comparison
+    await user.click(screen.getByRole("button", { name: "Close comparison" }));
+    expect(screen.getByRole("button", { name: "Pin 2 for comparison" })).toHaveFocus();
   });
 
   it("renders stale/disconnected, paused, empty states and freezes faces when stale", () => {

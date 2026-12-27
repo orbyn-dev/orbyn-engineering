@@ -431,4 +431,21 @@ describe("QueuedMessages", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
     expect(moveUp).toHaveFocus();
   });
+
+  it("restores focus to neighbor row or composer when a focused queued message is removed", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "removeQueued").mockResolvedValue(undefined as never);
+    const items = [queued("q1", "First"), queued("q2", "Second")];
+    const view = render(<div className="composer-stack"><QueuedMessages threadId="t1" running items={items} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    const removeFirst = screen.getByRole("button", { name: "Remove: First" });
+    removeFirst.focus();
+    await user.click(removeFirst);
+    view.rerender(<div className="composer-stack"><QueuedMessages threadId="t1" running items={[items[1]!]} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    expect(document.activeElement).not.toBe(document.body);
+    const removeSecond = screen.getByRole("button", { name: "Remove: Second" });
+    removeSecond.focus();
+    await user.click(removeSecond);
+    view.rerender(<div className="composer-stack"><QueuedMessages threadId="t1" running items={[]} onChange={vi.fn()} /><textarea aria-label="Message" /></div>);
+    expect(screen.getByLabelText("Message")).toHaveFocus();
+  });
 });

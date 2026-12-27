@@ -14,9 +14,11 @@ import "../../styles/explorer.css";
 import "./files/viewer/readOnlyCodeView.css";
 import "../../styles/pages.css";
 import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
 import { IconButton } from "../../ui/controls";
+import { captureFocusReturn } from "../../ui/focusReturn";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useFileTabNames } from "../workspace";
 import { FileTab } from "./files/FileTab";
@@ -50,6 +52,7 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
   const closeTab = useUi((state) => state.closePanelTab);
   const openFileTab = useUi((state) => state.openFileTab);
   const layout = useLayoutWidth();
+  const asideRef = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   // The chosen surface may be one of a thread's the panel cannot show here; the first file stands in.
   const tab = files.find((id) => id === chosen) ?? files[0] ?? null;
@@ -68,12 +71,26 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
     const target = parseFileTab(id);
     if (tab !== id && target) openFileTab(target);
   };
+  const closeWithFocus = (id: FileTabId) => {
+    const at = files.indexOf(id);
+    const neighbour = files[at + 1] ?? files[at - 1];
+    const neighbourEl = neighbour
+      ? list.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(neighbour)}"] [role="tab"]`)
+      : null;
+    const active = document.activeElement;
+    const shouldRestore = !active || active === document.body || Boolean(asideRef.current?.contains(active));
+    const back = shouldRestore && neighbourEl ? captureFocusReturn(neighbourEl) : null;
+    flushSync(() => closeTab(id));
+    if (!shouldRestore) return;
+    if (back) back.restore();
+    else document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
+  };
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const current = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab as FileTabId | undefined;
     if (!current) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      closeTab(current);
+      closeWithFocus(current);
       return;
     }
     const at = files.indexOf(tab);
@@ -101,7 +118,7 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
           onClick={closePanel}
         />
       ) : null}
-      <aside className="context" aria-label="Files" data-mode={mode} data-moves={!sheet && !readingDrawer ? "true" : undefined}
+      <aside ref={asideRef} className="context" aria-label="Files" data-mode={mode} data-moves={!sheet && !readingDrawer ? "true" : undefined}
         style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}>
         {sheet || readingDrawer ? null : <PanelResizer />}
         {sheet ? <h1 className="sr-only">{tabOf(tab).label}</h1> : null}
@@ -113,7 +130,7 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
           domId={fileDomId}
           panelPrefix="context-"
           onSelectTab={(id) => selectFile(id as FileTabId)}
-          onCloseTab={(id) => closeTab(id)}
+          onCloseTab={(id) => closeWithFocus(id as FileTabId)}
           onTabKey={onTabKey}
           endControls={
             <IconButton label="Close side panel" onClick={closePanel}>

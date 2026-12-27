@@ -34,7 +34,7 @@ export function WelcomeTrackers() {
               <span className="set-mark" aria-hidden>{TRACKER_BADGES[row.tracker]}</span>
               <span><b>{name}</b>{showLine ? <small>{trackerLine(row)}</small> : null}</span>
               <StatusChip status={status} />
-              {row.tracker !== "github" && status === "not_connected" ? <Button small aria-label={`Add a token for ${name}`} onClick={toSettings}>Add token…</Button> : null}
+              {row.tracker !== "github" && status === "not_connected" ? <Button small aria-label={`Add token for ${name}`} onClick={toSettings}>Add token…</Button> : null}
               {row.tracker !== "github" && (status === "saved" || status === "attention") ? <Button small tone="quiet" aria-label={`Replace the token for ${name}`} onClick={toSettings}>Replace…</Button> : null}
             </li>
           );

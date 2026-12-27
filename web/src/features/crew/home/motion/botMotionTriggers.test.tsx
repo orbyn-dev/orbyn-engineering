@@ -108,7 +108,7 @@ describe("waiting and failure triggers on Needs-you rows", () => {
     });
     render(<TeamWork team={grouped} />);
     const work = screen.getByRole("region", { name: "Working now" });
-    expect(within(work).getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+    expect(within(work).getAllByRole("button", { name: "Open session: Implement auth middleware" })).toHaveLength(1);
     expect(work).toHaveTextContent("Chief of Staff, Builder");
     expect(work.querySelectorAll(".ch-bot-avatars .bf-root")).toHaveLength(2);
   });
@@ -253,7 +253,7 @@ describe("failure and quota triggers in Activity", () => {
     );
     const row = screen.getByText("Build login").closest("article") as HTMLElement;
     expect(row.querySelector(".bf-root")).toHaveAttribute("data-reaction", "failure");
-    expect(within(row).getByRole("link", { name: "Change model" })).toBeVisible();
+    expect(within(row).getByRole("link", { name: "Change model: Build login" })).toBeVisible();
     expect(within(row).getByRole("alert")).toHaveTextContent("Usage limit reached");
 
     // A second poll of the same failed task does not replay the settle.

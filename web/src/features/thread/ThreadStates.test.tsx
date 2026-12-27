@@ -1,11 +1,13 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
 import type { Run, Thread } from "../../api/types";
 import { LimitBanner } from "./banners/ThreadBanners";
 import { TimelineRow } from "./timeline/items";
 import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
+import { GoalLine } from "./view/ThreadStatusLines";
 import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 
@@ -289,4 +291,39 @@ it("renders context.compacted notices and context-compaction activities as horiz
   render(<TimelineRow entry={failedAct} live={false} tools={[]} />);
   const sep = screen.getByRole("separator", { name: "Compaction failed · Context limit" });
   expect(sep).toHaveAttribute("data-state", "error");
+});
+
+it("SA-THR-13: disables ArchivedBanner Fork while in flight and prevents duplicate fork requests", async () => {
+  load([user("Prompt")]);
+  let resolveFork!: (child: Thread) => void;
+  const forkSpy = vi.spyOn(api, "forkThread").mockReturnValue(new Promise<Thread>((resolve) => { resolveFork = resolve; }));
+  render(<ArchivedBanner thread={thread} />);
+  const btn = screen.getByRole("button", { name: "Fork to new thread" });
+  fireEvent.click(btn);
+  fireEvent.click(btn);
+  expect(forkSpy).toHaveBeenCalledTimes(1);
+  expect(btn).toBeDisabled();
+  expect(btn).toHaveAttribute("aria-busy", "true");
+  await act(async () => { resolveFork({ ...thread, id: "child-1" }); });
+  await waitFor(() => expect(btn).toBeEnabled());
+  forkSpy.mockRestore();
+});
+
+it("SA-THR-13: disables GoalLine Pause and Clear while in flight and prevents duplicate goal commands", async () => {
+  let resolveRun!: (value: Run) => void;
+  const startSpy = vi.spyOn(api, "startRun").mockReturnValue(new Promise<Run>((resolve) => { resolveRun = resolve; }));
+  const goalThread: Thread = { ...thread, goal: { objective: "Ship fix", status: "active", tokens_used: 0n, token_budget: null, seconds_used: 0n } };
+  render(<GoalLine thread={goalThread} canPause />);
+  const pauseBtn = screen.getByRole("button", { name: "Pause" });
+  const clearBtn = screen.getByRole("button", { name: "Clear" });
+  fireEvent.click(pauseBtn);
+  fireEvent.click(pauseBtn);
+  fireEvent.click(clearBtn);
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  expect(pauseBtn).toBeDisabled();
+  expect(clearBtn).toBeDisabled();
+  await act(async () => { resolveRun(running); });
+  await waitFor(() => expect(pauseBtn).toBeEnabled());
+  expect(clearBtn).toBeEnabled();
+  startSpy.mockRestore();
 });

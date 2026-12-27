@@ -180,16 +180,16 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
                     <small className={tone === "fail" ? "is-failed" : undefined}>{[scheduleLabel(task.schedule), text, when].filter(Boolean).join(" · ")}</small>
                   </span>
                   <span className="end">
-                    <IconButton label={enabled ? "Pause" : "Resume"} disabled={blocked} onClick={() => void submitTaskAction(task.id, "toggle", () => toggle(task, !enabled))}>
+                    <IconButton label={enabled ? `Pause ${task.name}` : `Resume ${task.name}`} disabled={blocked} onClick={() => void submitTaskAction(task.id, "toggle", () => toggle(task, !enabled))}>
                       {enabled ? <Pause size={14} aria-hidden /> : <CirclePlay size={14} aria-hidden />}
                     </IconButton>
                     {task.schedule.kind === "webhook" ? null : (
-                      <IconButton label="Run now" disabled={blocked} onClick={() => void submitTaskAction(task.id, "run", () => run(task))}>
+                      <IconButton label={`Run now: ${task.name}`} disabled={blocked} onClick={() => void submitTaskAction(task.id, "run", () => run(task))}>
                         <Play size={14} aria-hidden />
                       </IconButton>
                     )}
                     <IconButton
-                      label="Edit"
+                      label={`Edit ${task.name}`}
                       disabled={actions.has(task.id)}
                       onClick={() => navigate({ name: "tasks", task: task.id, edit: true })}
                     >

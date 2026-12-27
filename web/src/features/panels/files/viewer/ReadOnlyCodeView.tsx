@@ -232,6 +232,30 @@ export function ReadOnlyCodeView({
         aria-label={`Read ${path}`}
         tabIndex={0}
         data-readonly="true"
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey) return;
+          const next =
+            event.key === "ArrowDown" ? Math.min(activeLine + 1, lines.length)
+            : event.key === "ArrowUp" ? Math.max(activeLine - 1, 1)
+            : event.key === "Home" ? 1
+            : event.key === "End" ? lines.length
+            : null;
+          if (next === null) return;
+          event.preventDefault();
+          setSelection({ path, line: next });
+          onLineSelect?.(next);
+          if (virtualized && codeRef.current) {
+            const top = (next - 1) * LINE_HEIGHT_PX;
+            const viewTop = codeRef.current.scrollTop;
+            const viewHeight = codeRef.current.clientHeight || FALLBACK_VIEWPORT_LINES * LINE_HEIGHT_PX;
+            if (top < viewTop || top + LINE_HEIGHT_PX > viewTop + viewHeight) {
+              codeRef.current.scrollTop = Math.max(0, (next - 5) * LINE_HEIGHT_PX);
+              setScrollTop(codeRef.current.scrollTop);
+            }
+          } else {
+            codeRef.current?.querySelector<HTMLElement>(`[data-line-number="${next}"]`)?.scrollIntoView?.({ block: "nearest" });
+          }
+        }}
         onScroll={
           virtualized
             ? (event) => {

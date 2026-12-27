@@ -83,6 +83,16 @@ describe("tool call rows", () => {
     const commands = callRuns([call("Bash", { command: "a" }), call("Bash", { command: "b" })])[0]!;
     expect(runLabel(commands, false).verb).toBe("Ran 2 commands");
     expect(runLabel(commands, true).verb).toBe("Running 2 commands");
+    expect(runLabel(commands, 1).verb).toBe("Running 1 of 2 commands");
+    expect(runLabel(commands, 2).verb).toBe("Running 2 commands");
+    expect(runLabel(commands, 0).verb).toBe("Ran 2 commands");
+    const fourCommands = callRuns([
+      call("Bash", { command: "a" }),
+      call("Bash", { command: "b" }),
+      call("Bash", { command: "c" }),
+      call("Bash", { command: "d" }),
+    ])[0]!;
+    expect(runLabel(fourCommands, 2).verb).toBe("Running 2 of 4 commands");
   });
 
   it("counts a group's unmet outcomes apart from the calls its count names", () => {

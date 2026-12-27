@@ -168,7 +168,7 @@ test("the commit picker and the header Git menu follow the repository picked in 
   // The header's Git menu acts on the same repository — one choice shared by the pickers and the menu — and Publish,
   // which belongs to the project's primary repository, is off with the reason as its title.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await page.getByRole("button", { name: /^Git(:|$)/ }).click();
   const gitMenu = page.getByRole("menu", { name: "Git actions" });
   // The loading footer shares the heading style. Wait for only the chosen repository to remain.
   await expect(gitMenu.locator(".menu-heading")).toHaveText([secondName]);
@@ -183,7 +183,7 @@ test("the commit picker and the header Git menu follow the repository picked in 
   await page.keyboard.press("Escape");
   await repositoryChip(page.locator(".repos-scope"), secondName).click();
   await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: primaryName, exact: true }).click();
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await page.getByRole("button", { name: /^Git(:|$)/ }).click();
   const primaryMenu = page.getByRole("menu", { name: "Git actions" });
   await expect(primaryMenu.locator(".menu-heading")).toHaveText([primaryName]);
   await expect(primaryMenu.getByRole("menuitem", { name: "Publish repository", exact: true })).not.toHaveAttribute("aria-disabled", "true");
@@ -272,7 +272,7 @@ test("the Git menu commits in the chosen repository only", async ({ page }) => {
   const primaryHead = git(primaryWorktree, "rev-parse", "HEAD");
   const primaryStatus = git(primaryWorktree, "status", "--porcelain");
   const subject = `From the picker ${randomUUID().slice(0, 6)}`;
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await page.getByRole("button", { name: /^Git(:|$)/ }).click();
   const actions = page.getByRole("menu", { name: "Git actions" });
   await expect(actions.locator(".menu-heading")).toHaveText([secondName]);
   await actions.getByRole("menuitem", { name: "Commit", exact: true }).click();

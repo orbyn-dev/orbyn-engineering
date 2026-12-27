@@ -413,7 +413,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
           >
             {connected ? <StatusPill tone="done" label="Connected" /> : null}
             {!connected && result?.authorization_url ? (
-              <LinkButton small href={result.authorization_url} target="_blank" rel="noreferrer">
+              <LinkButton small href={result.authorization_url} target="_blank" rel="noreferrer" aria-label={`Open MCP sign-in for ${entry.name}`}>
                 Open MCP sign-in
               </LinkButton>
             ) : null}
@@ -422,6 +422,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
                 size="sm"
                 busy={Boolean(mcpBusy[entry.name])}
                 disabled={Boolean(mcpBusy[entry.name])}
+                aria-label={`Sign in to ${entry.name}`}
                 onClick={() => void handleMcpSignIn(entry.name)}
               >
                 Sign in

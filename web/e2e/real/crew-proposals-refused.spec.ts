@@ -75,7 +75,7 @@ async function openReview(page: Page, area: string): Promise<SkillProposal> {
   await page.goto(`${service.page}#/settings/crew/lessons?repo=${encodeURIComponent(projectId)}`);
   const card = page.getByRole("region", { name: `Proposed skill ${skillNameFor(area)}`, exact: true });
   await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await card.getByRole("button", { name: "Review", exact: true }).click();
+  await card.getByRole("button", { name: `Review ${skillNameFor(area)}`, exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Crew › Proposed skill/ })).toBeVisible({ timeout: PAGE_READY });
   await expect(page.getByRole("textbox", { name: "Skill text" })).toHaveValue(proposal.text, { timeout: PAGE_READY });
   return proposal;

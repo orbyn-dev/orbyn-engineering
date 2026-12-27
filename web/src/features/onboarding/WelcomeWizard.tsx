@@ -1,5 +1,5 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { queryPreferences, scanHistory, updatePreferences } from "./api";
 import { listHarnessProfiles } from "../../api/endpoints/harness";
 import { toFailure } from "../../lib/useAsync";
@@ -29,16 +29,18 @@ export function ChiefStartCard({
   projectName,
   onStart,
   onCreate,
+  titleRef,
 }: {
   projectName: string | null;
   onStart(): void;
   onCreate(): void;
+  titleRef?: Ref<HTMLHeadingElement>;
 }) {
   return (
     <div className="onboard-wrap">
       <section className="onboard-card" aria-labelledby="onboard-title">
         <BotFace role="chief_of_staff" faceStyle={DEFAULT_BOT_FACE_STYLE} size={48} halo state="idle" label="Chief of Staff" />
-        <h1 id="onboard-title" tabIndex={-1} data-page-title>Chief of Staff</h1>
+        <h1 id="onboard-title" ref={titleRef} tabIndex={-1} data-page-title>Chief of Staff</h1>
         <p>{projectName ? `Coordinates tasks, code changes, and checks for ${projectName}.` : "Coordinates tasks, code changes, and checks for your projects."}</p>
         <div className="controls">
           <NativeButton variant="primary" size="sm" onClick={onStart}>Start chat</NativeButton><NativeButton variant="secondary" size="sm" onClick={onCreate}>Create my own</NativeButton>
@@ -443,6 +445,17 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     }
   };
   const onHistory = step === HISTORY_STEP;
+  const wizardRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const prevStep = useRef(step);
+  useEffect(() => {
+    if (prevStep.current === step) return;
+    prevStep.current = step;
+    const active = document.activeElement;
+    if (active === null || active === document.body || (wizardRef.current?.contains(active) ?? false)) {
+      titleRef.current?.focus();
+    }
+  }, [step]);
   useEffect(() => {
     if (onHistory && !scanned && !hasHistoryImportTask()) void scanAgain();
     // Runs when the step opens; scanAgain only reads state setters and the scan.
@@ -457,15 +470,15 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
       navigate({ name: "crew", tab: "setup", repo: project.id });
     };
     return (
-      <ChiefStartCard projectName={project?.name ?? null} onStart={start} onCreate={create} />
+      <ChiefStartCard projectName={project?.name ?? null} onStart={start} onCreate={create} titleRef={titleRef} />
     );
   }
   if (step === HISTORY_STEP && !scanned && !hasHistoryImportTask()) {
     // Reopened straight at this step: the scan has not been read yet, so say so rather than claim there is nothing.
     return (
-      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+      <section ref={wizardRef} className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
         <Stepper step={3} />
-        <h2 id="welcome-title">Bring in your agent history</h2>
+        <h2 id="welcome-title" ref={titleRef} tabIndex={-1}>Bring in your agent history</h2>
         <p role="status" className="welcome-quiet">
           Looking for past sessions…
         </p>
@@ -474,16 +487,16 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   }
   if (step === HISTORY_STEP) {
     return (
-      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+      <section ref={wizardRef} className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
         <Stepper step={3} />
         <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} onScanAgain={scanAgain} scanFailed={scanFailed} />
       </section>
     );
   }
   return (
-    <section className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
+    <section ref={wizardRef} className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
       <Stepper step={step} />
-      <h2 id="welcome-title">{STEPS[step]?.title}</h2>
+      <h2 id="welcome-title" ref={titleRef} tabIndex={-1}>{STEPS[step]?.title}</h2>
       <p className="welcome-lede" aria-live="polite">
         {step === 1 && none ? "Orbyn didn’t find an agent on this computer yet." : STEPS[step]?.lede}
       </p>

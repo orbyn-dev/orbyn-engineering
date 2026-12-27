@@ -4,7 +4,7 @@ import { HARNESS_PRESETS, type HarnessPreset, type HarnessPresetId } from "./har
 export interface HarnessPresetGridProps {
   selectedId?: HarnessPresetId | null;
   disabled?: boolean;
-  onSelect(preset: HarnessPreset): void;
+  onSelect(preset: HarnessPreset, trigger?: HTMLButtonElement): void;
 }
 
 export function HarnessPresetGrid({ selectedId = null, disabled = false, onSelect }: HarnessPresetGridProps) {
@@ -21,7 +21,7 @@ export function HarnessPresetGrid({ selectedId = null, disabled = false, onSelec
             data-active={active ? "true" : undefined}
             aria-pressed={active}
             disabled={disabled}
-            onClick={() => onSelect(preset)}
+            onClick={(event) => onSelect(preset, event.currentTarget)}
           >
             <span className="oh-logo-tile" aria-hidden="true">
               <ProviderLogo provider={preset.brand} size={20} decorative />

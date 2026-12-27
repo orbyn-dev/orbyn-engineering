@@ -298,6 +298,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
       expect(dialog.querySelector("pre")).toBeNull();
       expect(within(dialog).queryByText(WARNING)).toBeNull();
       expect(within(dialog).queryByRole("button", { name: "Remove text" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
       expect(within(dialog).getByText("com.apple.Safari")).toBeVisible();
       await user.click(within(dialog).getByRole("button", { name: "Done" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Point and Chat details" })).toBeNull());

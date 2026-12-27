@@ -107,6 +107,7 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
     expect(screen.getByLabelText("Command")).toHaveValue("");
     expect(screen.getByLabelText("Arguments (one per line)")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit docs" })).toHaveFocus();
   });
 
   it("drops the preview when leaving Config discards write-only inputs", async () => {

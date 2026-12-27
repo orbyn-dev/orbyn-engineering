@@ -253,3 +253,41 @@ it("issues-views-menu: on a phone the views sit at the top of the Filters sheet"
   const first = sheet.querySelector(".iss-views");
   expect(first?.compareDocumentPosition(within(sheet).getByRole("group", { name: "Tracker" })) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
+
+it("issues-views-row-menu: focuses first item, Escape closes only the row menu, and delete/cancel restore focus", async () => {
+  seed(view("Needs triage"), view("Other"));
+  const { user, openMenu } = await open();
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
+  const menu = await openMenu();
+
+  // Opening the row menu focuses its first menuitem; Escape closes only the row menu and restores focus to More actions.
+  const more = menu.getByRole("button", { name: "More actions for Needs triage" });
+  await user.click(more);
+  expect(menu.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(menu.queryByRole("menu", { name: "Needs triage actions" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Views" })).toBeVisible();
+  expect(more).toHaveFocus();
+
+  // Entering Delete confirmation moves focus into the confirmation; Cancel restores focus to More actions.
+  await user.click(more);
+  await user.click(menu.getByRole("menuitem", { name: "Delete" }));
+  expect(menu.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.click(menu.getByRole("button", { name: "Cancel" }));
+  expect(menu.getByRole("button", { name: "More actions for Needs triage" })).toHaveFocus();
+
+  // Cancelling Rename restores focus to More actions.
+  await user.click(menu.getByRole("button", { name: "More actions for Needs triage" }));
+  await user.click(menu.getByRole("menuitem", { name: "Rename" }));
+  await user.click(menu.getByRole("button", { name: "Cancel" }));
+  expect(menu.getByRole("button", { name: "More actions for Needs triage" })).toHaveFocus();
+
+  // Cancelling Save restores focus to Save current filters.
+  await user.click(menu.getByRole("button", { name: "Save current filters…" }));
+  await user.click(menu.getByRole("button", { name: "Cancel" }));
+  expect(menu.getByRole("button", { name: "Save current filters…" })).toHaveFocus();
+
+  // Second Escape (with no row menu open) closes the outer Views popover.
+  await user.keyboard("{Escape}");
+  await gone();
+});

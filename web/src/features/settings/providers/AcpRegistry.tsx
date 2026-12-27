@@ -462,7 +462,7 @@ export function AcpRegistryView({ onBack, backLabel }: { onBack(): void; backLab
                           size="sm"
                           variant="ghost"
                           aria-expanded={authOpen}
-                          aria-label={`Sign in options for ${entry.name}`}
+                          aria-label={authOpen ? `Hide sign in for ${entry.name}` : `Sign in for ${entry.name}`}
                           onClick={() => setOpenAuthId((prev) => (prev === entry.id ? null : entry.id))}
                         >
                           {authOpen ? "Hide sign in" : "Sign in"}

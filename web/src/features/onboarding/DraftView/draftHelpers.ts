@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { slugify } from "../../../lib/format";
 import { ACCESS } from "../../../product/composer/access";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -191,4 +191,18 @@ export function checkoutMenuItems({
       onSelect: () => setReused(purpose),
     })),
   ];
+}
+
+/** Returns focus to `target` once `active` clears after a user action, without stealing external focus. */
+export function useReturnFocusOnClear(active: boolean, target: RefObject<HTMLElement | null>) {
+  const pending = useRef(false);
+  useEffect(() => {
+    if (active || !pending.current) return;
+    pending.current = false;
+    const held = document.activeElement;
+    if (held === null || held === document.body || held === document.documentElement) {
+      target.current?.focus({ preventScroll: true });
+    }
+  }, [active, target]);
+  return () => { pending.current = true; };
 }

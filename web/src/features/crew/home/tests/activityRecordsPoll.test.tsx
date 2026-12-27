@@ -104,4 +104,42 @@ describe("Activity records across polling", () => {
     await waitFor(() => expect(opener()).toHaveFocus());
     expect(body.scrollTop).toBe(120);
   });
+
+  it("opens a bound decision from Feature health via keyboard and returns focus to the originating feature and Activity", async () => {
+    const user = userEvent.setup(); const mock = installMockFetch(); mock.reset("crew");
+    render(<CrewActivityTab project={project} bgRead={null} />);
+    const records = await screen.findByRole("region", { name: "Project records" });
+    await within(records).findByText(/Watcher paused · Evidence preserved/);
+    const body = records.closest(".ch-body") as HTMLElement; body.scrollTop = 90;
+    const opener = () => screen.getByRole("button", { name: "Open feature health detail" });
+    await user.click(opener());
+    const destination = await screen.findByRole("region", { name: "Feature health record" });
+    await within(destination).findByText("Preferences survive restart");
+
+    const rows = within(destination).getAllByRole("listitem");
+    expect(within(rows[0]!).getByRole("button", { name: "View bound decision: Preferences survive restart" })).toBeVisible();
+    expect(within(rows[1]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+    expect(within(rows[2]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+    const pausedDecisionButton = within(rows[3]!).getByRole("button", { name: "View bound decision: Smoke test passed" });
+    expect(pausedDecisionButton).toBeVisible();
+
+    pausedDecisionButton.focus();
+    await user.keyboard("{Enter}");
+    const decisionRegion = await screen.findByRole("region", { name: "Bound decision for Smoke test passed" });
+    expect(within(decisionRegion).getByRole("button", { name: "Back to Feature health" })).toHaveFocus();
+    expect(await within(decisionRegion).findByText("Theme rule")).toBeVisible();
+    expect(within(decisionRegion).getByText("Persist workspace theme preference across restarts.")).toBeVisible();
+
+    await user.keyboard("{Enter}");
+    const returned = await screen.findByRole("region", { name: "Feature health record" });
+    const returnedRows = within(returned).getAllByRole("listitem");
+    expect(within(returnedRows[3]!).getByRole("button", { name: "View bound decision: Smoke test passed" })).toHaveFocus();
+    expect(within(returnedRows[3]!).getByRole("button", { name: "Resume watcher: Smoke test passed" })).toBeVisible();
+
+    await user.click(within(returned).getByRole("button", { name: "Back to Activity" }));
+    expect(await screen.findByRole("region", { name: "Project records" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(opener()).toHaveFocus());
+    expect(body.scrollTop).toBe(90);
+  });
 });

@@ -385,11 +385,11 @@ describe("Composer", () => {
         title: "Redirect loop on logout",
       });
       expect(screen.getByTitle("Redirect loop on logout")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip: Redirect loop on logout" }));
       await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Chip copied"));
       expect(copied).toHaveLength(1);
       expect(copied[0]).toContain("Redirect loop on logout");
-      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip: Redirect loop on logout" }));
       expect(useComposerChips.getState().chips.t1).toHaveLength(0);
       expect(box()).toHaveValue("Also check ");
 
@@ -446,8 +446,8 @@ describe("Composer", () => {
       url: "https://github.com/o/r/pull/77",
     });
     expect(screen.getByTitle("#77 Tidy the docs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy pull chip" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip" }));
+    expect(screen.getByRole("button", { name: "Copy pull chip: #77 Tidy the docs" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip: #77 Tidy the docs" }));
     expect(useComposerChips.getState().chips.t1).toHaveLength(0);
     expect(box()).toHaveValue("see ");
     await userEvent.type(box(), "#7");
@@ -549,6 +549,21 @@ describe("Composer", () => {
     expect(screen.getAllByText("Unmanaged").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
+  });
+
+  it("keeps the composer model trigger aria-label aligned with its visible shortened label", () => {
+    const claudeEngine = { id: "claude", name: "Claude", installed: true, capabilities: { managed: true } } as EngineStatus;
+    const claudeThread = { ...thread, id: "t-claude", engine: "claude", model: "claude-sonnet-4-6" };
+    const catalog = {
+      engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, favorites: [], options: [], agents: [], output_styles: [],
+      models: [{ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] }],
+    };
+    useModelStore.setState({ byEngine: { claude: catalog }, loading: {}, errors: {} });
+    transport.threads[claudeThread.id] = claudeThread;
+    transport.models.claude = catalog;
+    render(<Composer thread={claudeThread} engine={claudeEngine} showContext />);
+    const trigger = screen.getByRole("button", { name: "Model: Sonnet 4.6" });
+    expect(trigger).toHaveTextContent("Sonnet 4.6");
   });
 });
 

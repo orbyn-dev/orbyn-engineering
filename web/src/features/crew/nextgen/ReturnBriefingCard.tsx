@@ -209,6 +209,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-primary"
+                aria-label={`Approve next step for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onApproveRoutine(routine, receipt)}
               >
@@ -219,6 +220,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn"
+                aria-label={`Keep paused for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onKeepRoutinePaused(routine, receipt)}
               >
@@ -229,6 +231,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-danger"
+                aria-label={`Stop routine ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onStopRoutine(routine)}
               >
@@ -257,10 +260,10 @@ export function ProjectReturnBriefing({
   const api = crewNextGenApi(projectId);
   const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
   const [error, setError] = useState(false);
-  const [writeError, setWriteError] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const [version, setVersion] = useState(0);
-  useEffect(() => { setBriefing(null); setError(false); setWriteError(false); }, [projectId]);
+  useEffect(() => { setBriefing(null); setError(false); setWriteError(null); }, [projectId]);
   useEffect(() => {
     const controller = new AbortController();
     void getBriefing(projectId, controller.signal).then((value) => {
@@ -270,18 +273,18 @@ export function ProjectReturnBriefing({
     }).catch(() => { if (!controller.signal.aborted) { setBriefing(null); setError(true); } });
     return () => controller.abort();
   }, [projectId, version]);
-  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
-  const write = (action: () => Promise<unknown>) => {
+  const retry = () => { setError(false); setWriteError(null); setVersion((count) => count + 1); };
+  const write = (action: () => Promise<unknown>, errorMessage: string) => {
     setPending((count) => count + 1);
-    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; }).finally(() => { setPending((count) => count - 1); });
+    return action().then(() => { setWriteError(null); setVersion((count) => count + 1); return true; }, () => { setWriteError(errorMessage); return false; }).finally(() => { setPending((count) => count - 1); });
   };
   if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
   if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
-  return <>{writeError ? <p className="cng-rec-alert" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+  return <>{writeError ? <p className="cng-rec-alert" role="alert">{writeError} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
     {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
       <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
-        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
-        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))} />
+        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }), "Could not approve routine.")}
+        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id), "Could not stop routine.")} />
     ) : (
       <>
         <p>No updates yet.</p>

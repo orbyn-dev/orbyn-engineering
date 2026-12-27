@@ -534,7 +534,7 @@ describe("phone header actions in ThreadHeaderMenu", () => {
 
     const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
     expect(await within(sheet).findByRole("button", { name: "planner #31 Planner PR" })).toBeVisible();
-    await user.click(within(sheet).getByRole("button", { name: "Unlink #31" }));
+    await user.click(within(sheet).getByRole("button", { name: "Unlink #31 (planner)" }));
     await waitFor(() => expect(unlinkSpy).toHaveBeenCalledWith("t", 31, "r2"));
     await waitFor(() => expect(within(sheet).queryByRole("button", { name: "planner #31 Planner PR" })).toBeNull());
     expect(within(sheet).getByRole("button", { name: /Link a pull request/ })).toHaveFocus();

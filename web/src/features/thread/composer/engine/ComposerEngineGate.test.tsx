@@ -322,7 +322,7 @@ describe("an engine that falls back instead", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
-    expect(screen.queryByRole("menuitemradio", { name: "Auto-accept edits" })).toBeNull();
+    expect(screen.queryByRole("menuitemradio", { name: "Auto edits" })).toBeNull();
     await act(async () => undefined);
     expect(document.querySelector(".access-refused")).toBeNull();
     expect(contextRow()).not.toHaveTextContent(/Orbyn cannot ask|does not ask before acting/);

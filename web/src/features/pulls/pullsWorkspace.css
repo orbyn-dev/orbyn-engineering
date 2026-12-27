@@ -150,7 +150,8 @@
   :is(.pulls-workspace-detail, .pulls-compact) .pull-page-tabs {
     flex: 1 1 auto;
     flex-wrap: nowrap;
-    padding-right: 12px;
+    padding-right: 16px;
+    scroll-padding-inline: 16px;
     overflow-x: auto;
     scrollbar-width: none;
     mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
@@ -307,12 +308,35 @@
   gap: 2px;
   min-width: 0;
 }
+.pulls-rail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .pulls-rail-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--color-text);
   font-size: var(--text-body);
   font-weight: 500;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pulls-rail-draft {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
 }
 .pulls-rail-meta {
@@ -336,19 +360,22 @@
   font-variant-numeric: tabular-nums;
 }
 .pulls-rail-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+  color: var(--color-textSoft);
 }
 .pulls-rail-check[data-tone="pass"] {
-  background: var(--color-textSoft);
+  color: var(--color-textSoft);
 }
 .pulls-rail-check[data-tone="fail"] {
-  background: var(--color-redSolid);
+  color: var(--color-redSolid);
 }
 .pulls-rail-check[data-tone="pending"] {
-  background: var(--color-amberSolid);
+  color: var(--color-amberSolid);
 }
 .pulls-workspace .pull-page-tabbar,
 .pulls-workspace .pull-page > .pull-page-tabs,
@@ -490,7 +517,8 @@
   .pull-page-tabs {
     flex: 1 1 auto;
     flex-wrap: nowrap;
-    padding-right: 12px;
+    padding-right: 16px;
+    scroll-padding-inline: 16px;
     overflow-x: auto;
     scrollbar-width: none;
     mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);

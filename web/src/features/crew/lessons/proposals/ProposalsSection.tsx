@@ -304,7 +304,13 @@ function ProposalCard({
             )}
           </b>
           {sources.length > 0 ? (
-            <button type="button" className="cx-pptoggle" aria-expanded={shown} onClick={() => setShown((open) => !open)}>
+            <button
+              type="button"
+              className="cx-pptoggle"
+              aria-expanded={shown}
+              aria-label={`${shown ? "Hide" : "Show"} the ${lessonsWord(shownCount)}: ${title}`}
+              onClick={() => setShown((open) => !open)}
+            >
               <Ic n={shown ? "down" : "right"} sm />
               <span>
                 {shown ? "Hide" : "Show"} the {lessonsWord(shownCount)}
@@ -332,7 +338,7 @@ function ProposalCard({
                   <button
                     type="button"
                     className="cx-ghost cx-sm"
-                    aria-label="Open this lesson"
+                    aria-label={`Open lesson: ${lesson.text}`}
                     onClick={() =>
                       navigate({ name: "settings", section: "crew", crewPage: "lesson", repo: project, id: lesson.id })
                     }
@@ -369,14 +375,14 @@ function ProposalCard({
         <span>{SCAN_NOTE}</span>
       </div>
       <div className="cx-ppacts">
-        <button type="button" className="cx-btn" onClick={onReview}>
+        <button type="button" className="cx-btn" aria-label={`Review ${title}`} onClick={onReview}>
           <Ic n="doc" sm />
           Review
         </button>
-        <button type="button" className="cx-ghost" disabled={!proposal.can_approve} onClick={onApprove}>
+        <button type="button" className="cx-ghost" aria-label={`Approve ${title}`} disabled={!proposal.can_approve} onClick={onApprove}>
           Approve
         </button>
-        <button type="button" className="cx-ghost cx-ppdismiss" onClick={onDismiss}>
+        <button type="button" className="cx-ghost cx-ppdismiss" aria-label={`Dismiss ${title}`} onClick={onDismiss}>
           Dismiss
         </button>
       </div>

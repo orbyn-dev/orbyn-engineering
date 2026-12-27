@@ -139,7 +139,7 @@ function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disable
             });
             setMessage(null);
           }} />
-        <Button small type="button" disabled={busy || !isHttpUrl(url.trim()) || check?.pending === true} onClick={() => test(signal.key)}>Test</Button>
+        <Button small type="button" aria-label={`Test ${signal.title}`} disabled={busy || !isHttpUrl(url.trim()) || check?.pending === true} onClick={() => test(signal.key)}>Test</Button>
       </SettingRow>;
     })}
     <div className="setting-line">

@@ -1,10 +1,11 @@
 /** Project-level saved workflows: list, expandable safe steps, delete with confirm, and use-workflow handoff. */
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { tabbables } from "../../../ui/focusReturn";
 import { deleteWorkflow, readWorkflows } from "./workflowApi";
 import {
   listFailureCopy,
@@ -28,6 +29,8 @@ export function WorkflowsDialog({ projectId, pendingSaveName, onClose, onUse, on
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmedSave, setConfirmedSave] = useState<string | null>(null);
   const confirmedRef = useRef<string | null>(null);
+  const pendingDeleteIndexRef = useRef<number | null>(null);
+  const dialogId = useId();
   const listId = useId();
   const workflows = useMemo(() => (read.status === "ready" ? read.data.workflows : []), [read.status, read.data]);
   const { reloadNow } = read;
@@ -50,16 +53,35 @@ export function WorkflowsDialog({ projectId, pendingSaveName, onClose, onUse, on
     });
   };
   const handleDelete = async (workflow: WorkflowView) => {
+    const deletedIndex = workflows.findIndex((item) => item.id === workflow.id);
     try {
       await deleteWorkflow(projectId, workflow.id);
       setNotice(`Deleted workflow “${workflow.name}”.`);
       setExpanded((current) => { const next = new Set(current); next.delete(workflow.id); return next; });
+      pendingDeleteIndexRef.current = deletedIndex >= 0 ? deletedIndex : 0;
       await reloadNow();
     } catch (failure) {
-      if (failure instanceof ApiFailure && failure.status === 404) await reloadNow();
+      if (failure instanceof ApiFailure && failure.status === 404) {
+        pendingDeleteIndexRef.current = deletedIndex >= 0 ? deletedIndex : 0;
+        await reloadNow();
+      }
       throw failure;
     }
   };
+  useLayoutEffect(() => {
+    if (deleting !== null || pendingDeleteIndexRef.current === null) return;
+    const index = pendingDeleteIndexRef.current;
+    pendingDeleteIndexRef.current = null;
+    const dialog = document.getElementById(dialogId);
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== dialog && dialog.contains(active)) return;
+    const toggles = dialog.querySelectorAll<HTMLButtonElement>(".crew-workflow-row-toggle");
+    const target = toggles.length > 0
+      ? toggles[Math.min(index, toggles.length - 1)]
+      : tabbables(dialog)[0];
+    target?.focus();
+  }, [deleting, workflows, dialogId]);
   const renderBody = () => {
     if (read.status === "loading") {
       return <p className="crew-workflow-state" role="status">Loading workflows…</p>;
@@ -121,7 +143,7 @@ export function WorkflowsDialog({ projectId, pendingSaveName, onClose, onUse, on
   };
   return (
     <>
-      <Dialog title="Workflows" onClose={onClose} className="crew-workflow-dialog">
+      <Dialog id={dialogId} title="Workflows" onClose={onClose} className="crew-workflow-dialog">
         <p className="crew-workflow-dialog-sub">Reusable plans saved in this project.</p>
         {confirmedSave ? <p className="crew-workflow-notice" role="status">Saved workflow “{confirmedSave}”.</p> : null}
         {notice ? <p className="crew-workflow-notice" role="status">{notice}</p> : null}

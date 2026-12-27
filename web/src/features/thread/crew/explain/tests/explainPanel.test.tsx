@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
 import type { SessionContext } from "../../../../../generated/SessionContext";
 import type { SessionQuestion } from "../../../../../generated/SessionQuestion";
@@ -172,7 +172,7 @@ describe("ExplainPanel", () => {
     expect(screen.getByRole("radio", { name: "This worker" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "All chats" })).toBeInTheDocument();
     expect(screen.getByText(/Switch to All chats to search whole messages across chats/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Jump to / })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(screen.getByText(/brief only/)).toBeInTheDocument();
     expect(screen.getByText(/unfinished turns, later messages, other workspaces, and inherited permissions/)).toBeInTheDocument();
@@ -410,5 +410,96 @@ describe("ExplainPanel", () => {
     const secondPanel = screen.getByRole("tabpanel", { name: "Timeline" });
     expect(secondPanel).toHaveTextContent("Previous committed checkpoint 10:01 · 1,800 → 900 tokens");
     expect(secondPanel).toHaveTextContent("No activity since checkpoint 10:01.");
+  });
+
+  it("navigates execution detail tabs with roving tabIndex and Arrow/Home/End keys", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+
+    const tabs = within(screen.getByRole("tablist", { name: "Execution details" })).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs.slice(1).every((t) => t.getAttribute("tabindex") === "-1")).toBe(true);
+
+    tabs[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveAttribute("tabindex", "0");
+    expect(tabs[0]).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{End}");
+    const last = tabs[tabs.length - 1]!;
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("counts only committed checkpoints in the Explain execution header across running, failed, cancelled, and mixed attempts", () => {
+    const cases: Array<{ label: string; events: WireThreadEvent[]; expected: string | null }> = [
+      { label: "running only", events: [custom(1, "context.compacting", {}, at(10, 0))], expected: null },
+      {
+        label: "failed only",
+        events: [custom(1, "context.compacting", {}, at(10, 0)), custom(2, "context.compaction_failed", { cancelled: false, message: "boom" }, at(10, 1))],
+        expected: null,
+      },
+      {
+        label: "cancelled only",
+        events: [custom(1, "context.compacting", {}, at(10, 0)), custom(2, "context.compaction_failed", { cancelled: true }, at(10, 1))],
+        expected: null,
+      },
+      {
+        label: "mixed committed + failed + running",
+        events: [
+          custom(1, "context.compacting", {}, at(10, 0)),
+          custom(2, "context.compacted", { beforeTokens: 1000, afterTokens: 500 }, at(10, 1)),
+          custom(3, "context.compacting", {}, at(10, 2)),
+          custom(4, "context.compaction_failed", { cancelled: false }, at(10, 3)),
+          custom(5, "context.compacting", {}, at(10, 4)),
+        ],
+        expected: "1 checkpoint",
+      },
+      {
+        label: "two committed",
+        events: [
+          custom(1, "context.compacting", {}, at(10, 0)),
+          custom(2, "context.compacted", { beforeTokens: 1000, afterTokens: 500 }, at(10, 1)),
+          custom(3, "context.compacting", {}, at(10, 2)),
+          custom(4, "context.compacted", { beforeTokens: 900, afterTokens: 400 }, at(10, 3)),
+        ],
+        expected: "2 checkpoints",
+      },
+    ];
+    for (const c of cases) {
+      const view = setup({ evidenceEvents: c.events });
+      const toggle = screen.getByRole("button", { name: /Explain execution/ });
+      if (c.expected) expect(toggle, c.label).toHaveTextContent(c.expected);
+      else expect(toggle.textContent, c.label).not.toMatch(/checkpoint/);
+      view.unmount();
+    }
+  });
+
+  it("scrolls the explain panel into view when opened or switched to Timeline without moving tab focus", async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const user = userEvent.setup();
+      setup();
+      await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      scrollIntoView.mockClear();
+
+      const timelineTab = screen.getByRole("tab", { name: "Timeline" });
+      await user.click(timelineTab);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      expect(timelineTab).toHaveFocus();
+      expect(screen.getByRole("tabpanel", { name: "Timeline" })).toBeInTheDocument();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

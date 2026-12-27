@@ -5,16 +5,29 @@ import type { PointChatAction, PointChatView } from "./model";
 type Sheet = "choose" | "discard" | number | null;
 type Props = { view: PointChatView; act: (action: PointChatAction) => void };
 
+function isFocusDropped(container: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement || active === container) {
+    return true;
+  }
+  return !!container?.contains(active) && active instanceof HTMLElement && "disabled" in active && Boolean((active as HTMLButtonElement).disabled);
+}
+
+function focusRecoveryTarget(node: HTMLElement): HTMLElement | null {
+  return (
+    node.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled), [data-selection-retry]:not(:disabled)") ??
+    node.querySelector<HTMLElement>("button:enabled")
+  );
+}
+
 export function Panel({ view, act }: Props) {
   const [question, setQuestion] = useState(view.prompt ?? "");
   const [sheet, setSheet] = useState<Sheet>(null);
   const panel = useRef<HTMLElement>(null);
   const [pending, setPending] = useState(false);
-  const retryingSelection = useRef(false);
   const { phase, picks, destinations, selected } = view;
   const busy = view.busy || pending;
   function submit(action: PointChatAction) {
-    if (action.kind === "add" && phase === "edit" && !picks.length) retryingSelection.current = true;
     setPending(true);
     act(action);
   }
@@ -33,19 +46,17 @@ export function Panel({ view, act }: Props) {
 
   useEffect(() => {
     const node = panel.current;
-    const focus = node?.querySelector<HTMLElement>("[data-initial], textarea") ??
+    const focus = node?.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled)") ??
       node?.querySelector<HTMLElement>("button:enabled");
-    (focus ?? node)?.focus();
+    (focus ?? node)?.focus({ preventScroll: true });
   }, [sheet, phase, view.collapsed]);
 
-  // A native retry hides the window and WebKit can drop focus from the disabled retry button.
+  // Restore focus when an action, selection change, or recovery unmounts or disables the active control.
   useEffect(() => {
-    if (busy || !retryingSelection.current) return;
-    retryingSelection.current = false;
-    if (document.activeElement === document.body || document.activeElement === panel.current) {
-      panel.current?.querySelector<HTMLElement>("textarea, [data-selection-retry]")?.focus();
-    }
-  }, [busy]);
+    const node = panel.current;
+    if (busy || !node || !isFocusDropped(node)) return;
+    focusRecoveryTarget(node)?.focus({ preventScroll: true });
+  }, [busy, view, sheet]);
 
   function dismiss() {
     if (sheet !== null) return setSheet(null);
@@ -108,6 +119,10 @@ export function Panel({ view, act }: Props) {
         </footer>
       </>;
     }
+    const statusText = [
+      picks.length > 1 ? `${picks.length} selections` : "",
+      destination?.notice?.trim() ?? "",
+    ].filter(Boolean).join(" · ");
     return <>
       <div className="pc-actions">
         {picks.map(({ label, image }, index) => <span key={index} className="pc-chip">
@@ -139,7 +154,7 @@ export function Panel({ view, act }: Props) {
           onClick={() => submit({ kind: "draft", prompt: question })}>Add to draft</button>
         <button className="pc-primary" disabled={!canSend} onClick={() => submit({ kind: "send", prompt: question })}>Send</button>
       </div>
-      <small role="status">{picks.length > 1 && `${picks.length} selections · `}{destination?.notice}</small>
+      {statusText && <small role="status">{statusText}</small>}
     </>;
   }
 
@@ -165,9 +180,10 @@ function Result({ view, act }: Props) {
   if (view.collapsed && !retry) return <button onClick={() => act({ kind: "expand" })}>
     {audience} · {status}
   </button>;
+  const hasPrompt = Boolean(view.prompt?.trim());
   return <>
     <h3>{audience}</h3>
-    <p className="pc-question">{view.prompt}</p>
+    {hasPrompt && <p className="pc-question">{view.prompt}</p>}
     {retry ? <p role="alert">{view.error ?? view.message ?? "Couldn’t confirm delivery."}</p> :
       <div role="status"><b>{status}</b><p>{view.message ?? (approval && "Review the requested action in the conversation.")}</p></div>}
     <footer>
@@ -176,7 +192,7 @@ function Result({ view, act }: Props) {
       <button className={retry ? "" : "pc-primary"} onClick={() => act({ kind: "open_thread" })}>
         {retry ? "Open in Orbyn" : approval ? "Review request" : "Open thread"}
       </button>
-      {retry && <button disabled={view.busy} className="pc-primary" onClick={() => act({ kind: "retry" })}>Try again</button>}
+      {retry && <button data-initial disabled={view.busy} className="pc-primary" onClick={() => act({ kind: "retry" })}>Try again</button>}
     </footer>
   </>;
 }

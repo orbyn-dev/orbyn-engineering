@@ -46,7 +46,7 @@ export function TwoFactorCard({ onDone, onCancel }: { onDone(): void; onCancel(t
 
   if (problem?.kind === "closed") {
     return (
-      <Card title="Sign-in closed" label="Sign in · two-factor">
+      <Card focus alert title="Sign-in closed" label="Sign in · two-factor">
         <Failure>Five codes in a row didn’t work, so this sign-in was closed. Nothing was changed on your account.</Failure>
         <p>Start again with your email and password. If you can’t use your authenticator, use one of your recovery codes.</p>
         <div className="ac-acts">

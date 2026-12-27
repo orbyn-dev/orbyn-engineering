@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import type { Thread } from "../../../../api/types";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { useLayoutWidth } from "../../../../lib/useLayout";
 import { useNow } from "../../../../lib/useNow";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
@@ -151,6 +152,11 @@ export function SessionPanel({
   goalActive?: boolean;
 }) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
+  const layout = useLayoutWidth();
+  const stopAllCopy =
+    layout === "phone"
+      ? "Close this sheet to use Stop all in the thread · open a worker to stop one."
+      : "Use Stop all in the thread · open a worker to stop one.";
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
   const wakeSuppressed = sessionWakeSuppressedOf(view?.wake_suppressed);
@@ -441,7 +447,7 @@ export function SessionPanel({
                 ) : null}
                 {parallelSummary.activeExecutingCount > 0 ? (
                   <small className="crew-sp-stop-scope" data-stop-scope="explicit">
-                    Stop all below · open a worker to stop one.
+                    {stopAllCopy}
                   </small>
                 ) : null}
               </div>

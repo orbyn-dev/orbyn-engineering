@@ -168,6 +168,9 @@
 .cb-out[data-faded] {
   padding-bottom: 12px;
 }
+.cb-block .cb-out:focus-visible {
+  outline-offset: -2px;
+}
 .cb-more,
 .cb-note,
 .cb-foot {

@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useRef, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { FileDiff } from "../../../api/types";
 import { ChangeLetter } from "../../workspace";
 import { Button } from "../../../ui/controls";
@@ -70,8 +70,29 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
   /** Called after a Git action in one repository, so the list reads again. */
   onRepoChanged?(): void;
 }) {
-  const groups = repos ? groupByRepo(files, repos) : [];
+  const groups = useMemo(() => (repos ? groupByRepo(files, repos) : []), [files, repos]);
   const list = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const prior = pendingReveal.current;
+    if (!prior) return;
+    const ordered = groups.length === 0 ? files : groups.flatMap((group) => group.files);
+    const firstNewIndex = ordered.findIndex((file) => !prior.has(fileKey(file)));
+    if (firstNewIndex < 0) {
+      if (more === 0) pendingReveal.current = null;
+      return;
+    }
+    pendingReveal.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !list.current?.contains(active)) return;
+    list.current?.querySelectorAll<HTMLElement>("button.fli")[firstNewIndex]?.focus();
+  }, [files, groups, more]);
+  const handleMore = () => {
+    const active = document.activeElement;
+    const focusInside = !active || active === document.body || active === document.documentElement || Boolean(list.current?.contains(active));
+    pendingReveal.current = focusInside ? new Set(files.map(fileKey)) : null;
+    onMore();
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
@@ -134,7 +155,7 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
           <div className="x2banner">
             <span>{more === 1 ? "1 more file not shown." : `${more} more files not shown.`}</span>
             <span className="sp" />
-            <Button small tone="quiet" onClick={onMore}>{more === 1 ? "Show 1 more file" : `Show ${more} more files`}</Button>
+            <Button small tone="quiet" onClick={handleMore}>{more === 1 ? "Show 1 more file" : `Show ${more} more files`}</Button>
           </div>
         ) : null}
       </div>

@@ -48,7 +48,8 @@ export function ScopedRows({ groups, query, inheritance }: {
   const scope = useSettingsScope();
   const showInheritance = inheritance ?? scope?.inheritance ?? false;
   const keys = groups.flatMap((group) => group.rows.map((row) => row.key));
-  const list = useAsync(JSON.stringify([query, keys]), (signal) =>
+  const scopeKey = JSON.stringify([query, keys]);
+  const list = useAsync(scopeKey, (signal) =>
     queryPreferences({ scope: query, keys }, signal), { keep: true });
   const [feedback, setFeedback] = useState<{ key: string; state: "saving" | "saved" } | null>(null);
   const [failures, setFailures] = useState<ReadonlyMap<string, FailedEdit>>(() => new Map());
@@ -72,7 +73,33 @@ export function ScopedRows({ groups, query, inheritance }: {
   }, [feedback]);
   const pending = useRef(false);
   const mounted = useRef(true);
+  const fieldsetRefs = useRef<Map<string, HTMLFieldSetElement>>(new Map());
+  const pendingRowFocus = useRef<{ key: string; kind: "inherit" | "reset" | "error" } | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { pendingRowFocus.current = null; }, [scopeKey]);
+  useEffect(() => {
+    const req = pendingRowFocus.current;
+    if (!req) return;
+    if (list.status === "error") { pendingRowFocus.current = null; return; }
+    if (list.status !== "ready" || busy || list.refreshing) return;
+    const row = list.data.rows.find((entry) => entry.key === req.key);
+    const isAll = list.data.catalog.selection.kind === "all_projects";
+    const stillVisible = req.kind === "inherit"
+      ? !isAll && Boolean(row?.members.some((member) => member.view.source === "project"))
+      : req.kind === "reset"
+        ? isAll && row?.environment.source === "global"
+        : failures.has(req.key);
+    if (stillVisible) return;
+    pendingRowFocus.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    const fieldset = fieldsetRefs.current.get(req.key);
+    if (!fieldset || fieldset.disabled) return;
+    const target = fieldset.querySelector<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    );
+    target?.focus({ preventScroll: true });
+  }, [list.status, list.data, list.refreshing, busy, failures]);
   if (list.status === "loading") return <Loading label="Loading settings" rows={3} />;
   if (list.status === "error") return <ErrorState title="Couldn't load settings" failure={list.error} onRetry={list.reload} />;
   const result = list.data;
@@ -110,6 +137,7 @@ export function ScopedRows({ groups, query, inheritance }: {
       const { message, status } = toFailure(failure);
       // A conflict needs fresh data. Action dialogs own their own drafts and confirmations.
       if (mounted.current) {
+        if (pendingRowFocus.current?.key === row.key) pendingRowFocus.current = null;
         setFeedback(null);
         setFailures((current) => new Map(current).set(row.key, {
           message, edit, revision: row.revision, membership: result.catalog.version,
@@ -154,9 +182,15 @@ export function ScopedRows({ groups, query, inheritance }: {
                 if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
               }} /> : null}
             {showInheritButton ? <NativeButton size="sm" variant="ghost" disabled={disabled}
-              aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Use inherited value</NativeButton> : null}
+              aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={(event) => {
+                if (event.currentTarget.contains(document.activeElement)) pendingRowFocus.current = { key: row.key, kind: "inherit" };
+                save(value, { op: "inherit" });
+              }}>Use inherited value</NativeButton> : null}
             {showResetButton ? <NativeButton size="sm" variant="ghost" disabled={disabled}
-              aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</NativeButton> : null}
+              aria-label={`Reset ${row.title} to default`} onClick={(event) => {
+                if (event.currentTarget.contains(document.activeElement)) pendingRowFocus.current = { key: row.key, kind: "reset" };
+                save(value, { op: "inherit" });
+              }}>Reset</NativeButton> : null}
           </div>
         ) : undefined;
         const controlDisabled = disabled || rowDisabled || (!all && !value.project_scoped);
@@ -165,10 +199,16 @@ export function ScopedRows({ groups, query, inheritance }: {
           muted={rowDisabled}
           tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
           error={failure && <>{failure.message} {retry
-            ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
-            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); bumpReset(row.key); list.reload(); }}>Reload</NativeButton>}</>}
+            ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={(event) => {
+              if (event.currentTarget.contains(document.activeElement)) pendingRowFocus.current = { key: row.key, kind: "error" };
+              save(value, retry);
+            }}>Retry</NativeButton>
+            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={(event) => {
+              if (event.currentTarget.contains(document.activeElement)) pendingRowFocus.current = { key: row.key, kind: "error" };
+              clearFailure(row.key); bumpReset(row.key); list.reload();
+            }}>Reload</NativeButton>}</>}
           actions={actions}>
-          <fieldset className="preference-control" disabled={controlDisabled} aria-busy={status?.state === "saving" || undefined}>
+          <fieldset ref={(el) => { if (el) fieldsetRefs.current.set(row.key, el); else fieldsetRefs.current.delete(row.key); }} className="preference-control" disabled={controlDisabled} aria-busy={status?.state === "saving" || undefined}>
             <ValueControl key={`${row.key}:${resetGen.get(row.key) ?? 0}`} row={row} value={displayed} control={{ disabled: controlDisabled, mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
           </fieldset>
 

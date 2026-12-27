@@ -59,10 +59,22 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
   const reviewed = handoff?.reviewed && !stale;
   const reviewNotice = useRef<HTMLParagraphElement>(null);
   const conflict = useRef<HTMLDivElement>(null);
+  const briefRef = useRef<HTMLTextAreaElement>(null);
+  const prevAttachRef = useRef(attach);
   useLayoutEffect(() => {
     if (stale) conflict.current?.focus();
     else if (reviewed) reviewNotice.current?.focus();
   }, [stale, reviewed]);
+  useLayoutEffect(() => {
+    const wasAttached = prevAttachRef.current;
+    prevAttachRef.current = attach;
+    if (wasAttached && !attach) {
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        briefRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [attach]);
   const [busy, setBusy] = useState(false);
   const [tooSoon, setTooSoon] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +188,7 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
         {(field) => (
           <textarea
             {...field}
+            ref={briefRef}
             rows={6}
             value={brief}
             maxLength={BRIEF_MAX}

@@ -210,10 +210,8 @@ describe("6-provider unified LimitsView and LimitsAsking", () => {
     const reportedRegion = screen.getByRole("region", { name: "Reported by each engine" });
     expect(within(reportedRegion).getByText("Antigravity")).toBeVisible();
     expect(within(reportedRegion).getByText("Muse")).toBeVisible();
-    const retryButtons = within(reportedRegion).getAllByRole("button", { name: "Try again" });
-    expect(retryButtons).toHaveLength(2);
-    fireEvent.click(retryButtons[0]!);
-    fireEvent.click(retryButtons[1]!);
+    fireEvent.click(within(reportedRegion).getByRole("button", { name: "Try again for Antigravity" }));
+    fireEvent.click(within(reportedRegion).getByRole("button", { name: "Try again for Muse" }));
     expect(onRetry).toHaveBeenCalledWith("antigravity");
     expect(onRetry).toHaveBeenCalledWith("muse");
   });
@@ -230,31 +228,37 @@ describe("6-provider unified LimitsView and LimitsAsking", () => {
     const reported = screen.getByRole("region", { name: "Reported by each engine" });
     expect(within(reported).getByText("Claude")).toBeVisible();
     expect(within(reported).getByText("Cursor")).toBeVisible();
-    const retries = within(reported).getAllByRole("button", { name: "Try again" });
-    expect(retries).toHaveLength(2);
-    fireEvent.click(retries[0]!);
-    fireEvent.click(retries[1]!);
+    fireEvent.click(within(reported).getByRole("button", { name: "Try again for Claude" }));
+    fireEvent.click(within(reported).getByRole("button", { name: "Try again for Cursor" }));
     expect(onRetry).toHaveBeenCalledWith("claude");
     expect(onRetry).toHaveBeenCalledWith("cursor");
   });
 
-  it("shows asking placeholders in LimitsAsking for installed metered non-Claude engines", () => {
-    const engines = [
-      engine("claude", "Claude"),
-      engine("codex", "Codex"),
-      engine("antigravity", "Antigravity"),
-      engine("opencode", "OpenCode"),
-      engine("muse", "Muse"),
-    ];
+  it("shows neutral asking placeholders in LimitsAsking for all installed metered engines including Claude (UX-197)", () => {
+    const engines = [engine("claude", "Claude"), engine("codex", "Codex"), engine("antigravity", "Antigravity"), engine("opencode", "OpenCode"), engine("muse", "Muse")];
     const nameOf = (id: string) => engines.find((e) => e.id === id)?.name ?? id;
 
-    render(<LimitsAsking nameOf={nameOf} engines={engines} />);
+    const { rerender } = render(<LimitsAsking nameOf={nameOf} engines={engines} />);
+    expect(screen.queryByText("Not reported")).toBeNull();
+    expect(screen.queryByText(/doesn’t report a limit/i)).toBeNull();
+    for (const label of ["Asking Claude…", "Asking Codex…", "Asking Antigravity…", "Asking OpenCode…", "Asking Muse…"]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
 
-    expect(screen.getByText("Not reported")).toBeVisible();
-    expect(screen.getByText("Asking Codex…")).toBeVisible();
-    expect(screen.getByText("Asking Antigravity…")).toBeVisible();
-    expect(screen.getByText("Asking OpenCode…")).toBeVisible();
-    expect(screen.getByText("Asking Muse…")).toBeVisible();
+    const future = new Date(Date.now() + 3 * 3600_000).toISOString();
+    rerender(
+      <LimitsView
+        nameOf={nameOf}
+        engines={engines}
+        data={{
+          pooled: [],
+          engines: [{ engine: "claude", checked_at: "2026-12-15T12:00:00Z", limits: null, plan: "Max", windows: [{ id: "five_hour", label: "5-hour window", used_percent: 34, window_minutes: 300, resets_at: future }], retained_last_good: false }],
+          unavailable: [],
+        }}
+      />,
+    );
+    expect(screen.queryByText("Asking Claude…")).toBeNull();
+    expect(screen.getByRole("group", { name: "5-hour window" })).toBeVisible();
   });
 });
 

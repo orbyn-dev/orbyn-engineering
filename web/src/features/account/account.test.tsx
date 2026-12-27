@@ -131,7 +131,7 @@ describe("sign in", () => {
       expect(await screen.findByText(new RegExp(`${left} ${left === 1 ? "try" : "tries"} left\\.`))).toBeVisible();
     }
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Sign-in closed")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Sign-in closed" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Start again" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
   });

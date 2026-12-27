@@ -55,7 +55,7 @@ function Row({ engine, result, line, running, final, retry }: { engine: EngineSt
           : <span className="sub">{done ? result.version ?? engine.latest ?? engine.version : engine.version}</span>}
       </span>
       <span className="set-update-end">
-        {failed ? <><StatusPill tone="failed" label="Failed" />{retry ? <NativeButton size="sm" onClick={retry}>Try again</NativeButton> : null}</>
+        {failed ? <><StatusPill tone="failed" label="Failed" />{retry ? <NativeButton size="sm" aria-label={`Try again for ${engine.name}`} onClick={retry}>Try again</NativeButton> : null}</>
           : running ? <StatusPill tone="working" label="Updating…" />
           : done ? <StatusPill tone="done" label={!final && result.version ? `Updated to ${result.version}` : "Updated"} />
           : null}

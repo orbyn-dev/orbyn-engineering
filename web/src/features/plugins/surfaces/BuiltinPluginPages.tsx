@@ -321,13 +321,13 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
             </div>
             {tools.data.tools.map((row) => (
               <div key={row.id} role="row" className="set-tr">
-                <span role="cell">
+                <span role="cell" data-label="Tool">
                   <strong>{row.name}</strong>
                 </span>
-                <span role="cell" className="t3">
+                <span role="cell" className="t3" data-label="Role">
                   {row.required ? "Required" : "Optional"}
                 </span>
-                <span role="cell">
+                <span role="cell" data-label="Status">
                   <StatusPill
                     tone={
                       row.state === "ready"
@@ -347,7 +347,7 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
                     }
                   />
                 </span>
-                <span role="cell" className="t3">
+                <span role="cell" className="t3" data-label="Details">
                   {row.note ?? (row.state === "ready" ? "Installed" : "Not installed")}
                 </span>
               </div>

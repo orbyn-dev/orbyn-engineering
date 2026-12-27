@@ -112,7 +112,7 @@ export function SemStatusPanel({
           ) : status && !status.available ? (
             <span className="sem-status-muted-pill">{unavailableBadgeLabel(status)}</span>
           ) : failed ? (
-            <span className="sem-status-muted-pill">Not bundled in dev</span>
+            <span className="sem-status-muted-pill">Check failed</span>
           ) : null}
           <Button small className="sem-status-verify" disabled={loading} onClick={load}>
             {loading ? "Verifying…" : "Verify"}

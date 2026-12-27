@@ -342,7 +342,7 @@ test("second repository PR generates and renders its own review guide without mi
       url.searchParams.get("repo_id") === secondRepoId
     );
   });
-  await guideSection.getByRole("button", { name: `Ask about ${GUIDE_STOP_TITLE}`, exact: true }).click();
+  await guideSection.getByRole("button", { name: `Ask about this stop: ${GUIDE_STOP_TITLE}`, exact: true }).click();
   const askRes = await askGuide;
   expect(askRes.status()).toBe(201);
   const asked = (await askRes.json()) as { thread: { id: string }; draft: string };

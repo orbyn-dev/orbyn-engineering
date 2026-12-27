@@ -304,7 +304,7 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
       expect(document.documentElement.dataset.platform).toBe("macos");
     });
 
-    const pill = screen.getByRole("button", { name: "Atlas · feat/nav" });
+    const pill = screen.getByRole("button", { name: "Atlas · feat/nav · feat-nav" });
     expect(pill).toBeVisible();
     expect((pill.textContent?.match(/Atlas/g) ?? []).length).toBe(1);
 
@@ -335,7 +335,7 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     expect(container.querySelector(".titlebar")).not.toHaveAttribute("data-code");
     expect(dragLayer).not.toHaveAttribute("data-hot");
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Atlas · feat/nav" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Atlas · feat/nav · feat-nav" })).toBeNull();
 
     // Returning to Code restores data-hot on the drag layer and clears any stale Chat tooltip.
     dragLayer.title = "Switch to Code";
@@ -387,7 +387,7 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
 
     // Inherits active Chat project & worktree automatically (zero stacked .code-title, zero Launchpad).
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Atlas · feat/nav" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Atlas · feat/nav · feat-nav" })).toBeVisible();
     });
     expect(container.querySelector(".code-title")).toBeNull();
     expect(screen.queryByText("What are we working on today?")).toBeNull();

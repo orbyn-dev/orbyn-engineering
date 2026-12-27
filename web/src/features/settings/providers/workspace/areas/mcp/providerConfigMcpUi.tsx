@@ -1,5 +1,5 @@
 /** Round-28: Codex MCP server editing in Config ownership. Reads/renders names and transports only; command/args/url are write-only and never prefilled or echoed. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Callout, TonePill } from "../../providerReadinessUi";
 import type { ConfigMcpChange } from "../../../../../../generated/ConfigMcpChange";
 import type { ConfigMcpEdit } from "../../../../../../generated/ConfigMcpEdit";
@@ -151,24 +151,42 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
 }) {
   const [form, setForm] = useState<McpForm | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
+  const formInputRef = useRef<HTMLInputElement>(null);
+  const editBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const discardBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingFocus = useRef<{ kind: "open-form" } | { kind: "close-form"; editName?: string } | { kind: "discard"; index: number; prevCount: number } | null>(null);
   useEffect(() => { onError(formError); }, [formError, onError]);
   useEffect(() => { if (edits.length === 0 && form === null) setFormError(null); }, [edits.length, form]);
+  useEffect(() => {
+    const req = pendingFocus.current;
+    if (!req) return;
+    const ready = req.kind === "open-form" ? form !== null : req.kind === "close-form" ? form === null : edits.length < req.prevCount;
+    if (!ready) return;
+    pendingFocus.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    const target = req.kind === "open-form" ? formInputRef.current
+      : req.kind === "close-form" ? ((req.editName ? editBtnRefs.current.get(req.editName) : null) ?? addBtnRef.current)
+        : (edits.length > 0 ? discardBtnRefs.current[Math.min(req.index, edits.length - 1)] : (addBtnRef.current ?? formInputRef.current));
+    target?.focus({ preventScroll: true });
+  }, [form, edits.length]);
   if (!mcp) return null;
   const canEdit = editing && !readOnly && mcp.editable && !mcp.structured;
   const lockedNote = mcp.locked_by ? `${mcp.locked_by} lock \`mcp_servers\`. Orbyn cannot change it here.` : null;
-  const openAdd = () => { setForm({ mode: "add", name: "", renameTo: "", transport: "stdio", command: "", argsText: "", url: "" }); setFormError(null); };
+  const openAdd = (trigger?: HTMLButtonElement) => { if (trigger?.contains(document.activeElement)) pendingFocus.current = { kind: "open-form" }; setForm({ mode: "add", name: "", renameTo: "", transport: "stdio", command: "", argsText: "", url: "" }); setFormError(null); };
   const openEdit = (server: ConfigMcpServerView) => { setForm({ mode: "edit", name: server.name, renameTo: "", transport: server.transport === "http" ? "http" : "stdio", command: "", argsText: "", url: "" }); setFormError(null); };
-  const closeForm = () => { setForm(null); setFormError(null); };
-  const queue = (edit: ConfigMcpEdit) => {
+  const closeForm = (trigger?: HTMLButtonElement) => { if (trigger?.contains(document.activeElement)) pendingFocus.current = { kind: "close-form", editName: form?.mode === "edit" ? form.name : undefined }; setForm(null); setFormError(null); };
+  const queue = (edit: ConfigMcpEdit, trigger?: HTMLButtonElement) => {
     const next = edits.filter((item) => item.name !== edit.name && !(edit.action === "update" && item.name === edit.rename_to));
     onEdits([...next, edit]);
-    closeForm();
+    closeForm(trigger);
   };
-  const save = () => {
+  const save = (trigger?: HTMLButtonElement) => {
     if (!form) return;
     const result = validateForm(mcp, edits, form);
     if (result.error) { setFormError(result.error); return; }
-    if (result.edit) queue(result.edit);
+    if (result.edit) queue(result.edit, trigger);
   };
   const removeServer = (server: ConfigMcpServerView) => {
     const next = edits.filter((item) => item.name !== server.name);
@@ -191,7 +209,7 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
                 <b>{server.name}</b><small>{server.transport}</small>
                 {canEdit ? (
                   <span className="pw-mcp-actions">
-                    <button type="button" className="pw-link-button" data-mcp-edit={server.name} disabled={server.transport === "unknown"} onClick={() => openEdit(server)}>Edit {server.name}</button>
+                    <button ref={(el) => { if (el) editBtnRefs.current.set(server.name, el); else editBtnRefs.current.delete(server.name); }} type="button" className="pw-link-button" data-mcp-edit={server.name} disabled={server.transport === "unknown"} onClick={() => openEdit(server)}>Edit {server.name}</button>
                     <button type="button" className="pw-link-button" data-mcp-remove={server.name} onClick={() => removeServer(server)}>Remove {server.name}</button>
                   </span>
                 ) : null}
@@ -202,21 +220,21 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
           <p className="pw-muted" data-mcp-empty="true">No MCP servers are configured in Codex config.toml.</p>
         )}
         <p className="pw-muted">{mcp.server_count} MCP server{mcp.server_count === 1 ? "" : "s"} · commands, arguments and URLs are write-only and never shown.</p>
-        {canEdit && form === null ? <button type="button" className="pw-link-button" data-mcp-add="true" onClick={openAdd}>Add MCP server</button> : null}
+        {canEdit && form === null ? <button ref={addBtnRef} type="button" className="pw-link-button" data-mcp-add="true" onClick={(event) => openAdd(event.currentTarget)}>Add MCP server</button> : null}
       </div>
       {canEdit && form ? (
         <div className="pw-box pw-mcp-form" data-mcp-form="true" data-mcp-mode={form.mode} role="group" aria-label={form.mode === "add" ? "Add MCP server" : `Edit MCP server ${form.name}`}>
           {form.mode === "add" ? (
             <div className="pw-field">
               <label htmlFor="pw-mcp-name">MCP server name</label>
-              <input id="pw-mcp-name" data-mcp-field="name" aria-label="MCP server name" value={form.name} spellCheck={false} autoComplete="off" onChange={(event) => { setForm({ ...form, name: event.target.value }); setFormError(null); }} />
+              <input ref={formInputRef} id="pw-mcp-name" data-mcp-field="name" aria-label="MCP server name" value={form.name} spellCheck={false} autoComplete="off" onChange={(event) => { setForm({ ...form, name: event.target.value }); setFormError(null); }} />
             </div>
           ) : (
             <>
               <p><b>Editing MCP server</b> <span className="pw-muted">{form.name} · {form.transport}</span></p>
               <div className="pw-field">
                 <label htmlFor="pw-mcp-rename">New name (optional)</label>
-                <input id="pw-mcp-rename" data-mcp-field="rename_to" aria-label="New name (optional)" value={form.renameTo} spellCheck={false} autoComplete="off" placeholder={`Keep ${form.name}`} onChange={(event) => { setForm({ ...form, renameTo: event.target.value }); setFormError(null); }} />
+                <input ref={formInputRef} id="pw-mcp-rename" data-mcp-field="rename_to" aria-label="New name (optional)" value={form.renameTo} spellCheck={false} autoComplete="off" placeholder={`Keep ${form.name}`} onChange={(event) => { setForm({ ...form, renameTo: event.target.value }); setFormError(null); }} />
               </div>
             </>
           )}
@@ -247,8 +265,8 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
           <p className="pw-muted" data-mcp-writeonly-note="true">Write-only fields are never prefilled or shown after saving. Leave them blank to keep the saved command, arguments or URL.</p>
           {formError ? <p className="pw-error" role="alert" data-mcp-error="true">{formError}</p> : null}
           <div className="pw-controls">
-            <button type="button" className="pw-link-button" data-mcp-save="true" onClick={save}>Save server</button>
-            <button type="button" className="pw-link-button" data-mcp-cancel="true" onClick={closeForm}>Cancel</button>
+            <button type="button" className="pw-link-button" data-mcp-save="true" onClick={(event) => save(event.currentTarget)}>Save server</button>
+            <button type="button" className="pw-link-button" data-mcp-cancel="true" onClick={(event) => closeForm(event.currentTarget)}>Cancel</button>
           </div>
         </div>
       ) : null}
@@ -256,12 +274,20 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
         <div className="pw-box" data-mcp-pending="true">
           <b>Pending MCP changes</b> <TonePill tone="wait" label="Not written" />
           <ul className="pw-mcp-list" aria-label="Pending MCP changes">
-            {edits.map((edit, index) => (
+            {edits.map((edit, index) => {
+              const summary = actionText(edit);
+              return (
               <li key={`${edit.action}:${edit.name}:${index}`} data-mcp-pending-action={edit.action} data-mcp-pending-name={edit.name}>
-                <b>{actionText(edit)}</b>
-                <button type="button" className="pw-link-button" data-mcp-discard={edit.name} onClick={() => onEdits(edits.filter((_, item) => item !== index))}>Discard</button>
+                <b>{summary}</b>
+                <button ref={(el) => { discardBtnRefs.current[index] = el; }} type="button" className="pw-link-button" data-mcp-discard={edit.name} aria-label={`Discard ${summary}`} onClick={(event) => {
+                  if (event.currentTarget.contains(document.activeElement)) {
+                    pendingFocus.current = { kind: "discard", index, prevCount: edits.length };
+                  }
+                  onEdits(edits.filter((_, item) => item !== index));
+                }}>Discard</button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       ) : null}

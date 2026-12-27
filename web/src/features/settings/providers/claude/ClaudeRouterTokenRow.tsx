@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { toFailure } from "../../../../lib/useAsync";
 import { NativeButton, StatusPill } from "../../../../ui/native";
 import { SettingRow } from "../../rows/SettingRow";
@@ -25,6 +25,9 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
   const [error, setError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<"input" | "trigger" | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -32,8 +35,29 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
     };
   }, []);
 
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    const active = document.activeElement;
+    const droppedToBody = !active || active === document.body || active === document.documentElement;
+    if (pending === "input") {
+      if (!editing) return;
+      pendingFocusRef.current = null;
+      if (droppedToBody && inputRef.current && !inputRef.current.disabled) {
+        inputRef.current.focus();
+      }
+      return;
+    }
+    if (editing || !loaded || busy) return;
+    pendingFocusRef.current = null;
+    if (droppedToBody && primaryButtonRef.current && !primaryButtonRef.current.disabled) {
+      primaryButtonRef.current.focus();
+    }
+  }, [editing, saved, loaded, busy]);
+
   useEffect(() => {
     const controller = new AbortController();
+    pendingFocusRef.current = null;
     setSaved(null);
     setLoaded(false);
     setEditing(false);
@@ -63,6 +87,7 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
     try {
       const res = await saveClaudeRouterToken(engineId, trimmed);
       if (!mountedRef.current) return;
+      pendingFocusRef.current = "trigger";
       setSaved(Boolean(res.saved));
       setToken("");
       setEditing(false);
@@ -80,6 +105,7 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
     try {
       const res = await deleteClaudeRouterToken(engineId);
       if (!mountedRef.current) return;
+      pendingFocusRef.current = "trigger";
       setSaved(Boolean(res.saved));
       setToken("");
       setEditing(false);
@@ -100,6 +126,7 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
   const editor = editing ? (
     <form className="claude-router-editor" onSubmit={(event) => void handleSave(event)}>
       <input
+        ref={inputRef}
         type="password"
         className="claude-auth-input"
         aria-label="Router auth token"
@@ -124,6 +151,7 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
         variant="ghost"
         disabled={busy}
         onClick={() => {
+          pendingFocusRef.current = "trigger";
           setEditing(false);
           setToken("");
           setError(null);
@@ -136,10 +164,12 @@ export function ClaudeRouterTokenRow({ engineId, compact = false }: ClaudeRouter
     <div className="claude-router-actions">
       {statusPill}
       <NativeButton
+        ref={primaryButtonRef}
         size="sm"
         variant="secondary"
         disabled={!loaded || busy}
         onClick={() => {
+          pendingFocusRef.current = "input";
           setEditing(true);
           setError(null);
         }}

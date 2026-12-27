@@ -31,7 +31,7 @@ import { useHarnessChatStatus } from "../harness/harnessStatus";
 import { ComposerBar } from "./ComposerBar";
 import { appendRoutinePrompt } from "./menu/composerQuickActions";
 import { ComposerContext } from "./ComposerContext";
-import { ComposerField } from "./ComposerField";
+import { ComposerField, composerHelpText, pendingDeclineNotice } from "./ComposerField";
 import {
   ComposerActionContributions,
   type ComposerActionContributionProps,
@@ -493,6 +493,7 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
+              pendingNotice={pendingDeclineNotice(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
               voiceShelf={
                 <>
                   {speechReview}
@@ -508,10 +509,10 @@ export function Composer({
               onRemoveSnapshotText={removeSnapshotText}
             />
             <span id={thread.lifecycle?.relation === "side_chat" ? "side-composer-help" : "composer-help"} className="sr-only">
-              Enter to send, Shift+Enter for a new line
+              {composerHelpText(pendingHere.length, Boolean(engine?.capabilities.decline_feedback))}
             </span>
             <ComposerBar
-              followUp={pendingHere.length ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
+              followUp={pendingHere.length > 1 ? "Review pending requests" : pendingHere.length === 1 ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
               field={
                 <ComposerField
                   field={field}

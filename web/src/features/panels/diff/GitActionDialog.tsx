@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { GitActionResult, GitPhase, Thread } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -48,6 +48,18 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
   const [identityBlocked, setIdentityBlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GitActionResult | null>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!result) return;
+    const close = closeButton.current;
+    if (!close) return;
+    const dialog = close.closest("dialog");
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && (!dialog || !dialog.contains(active))) {
+      return;
+    }
+    close.focus();
+  }, [result]);
   const needsRemoteWrite = plan.push || plan.pull;
   const branches = useAsync(`git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`, (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)));
   const bases = (branches.data ?? []).filter((branch) => !branch.remote && !branch.current);
@@ -74,7 +86,7 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
   };
   if (result) {
     return (
-      <Dialog title={plan.title} onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
+      <Dialog title={plan.title} onClose={onClose} footer={<Button ref={closeButton} onClick={onClose}>Close</Button>}>
         {result.notice ? <p role="status" className="muted">{result.notice}</p> : null}
         <ul className="git-phases" aria-label="Result">
           {result.phases.map((phase) => (

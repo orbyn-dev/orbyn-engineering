@@ -10,6 +10,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
+import { tabbables } from "../../../ui/focusReturn";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
 import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
@@ -217,10 +218,35 @@ export function CrewTaskDetailDrawer({
   useEffect(() => {
     if (!taskId) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (confirmRetry) return;
-      event.preventDefault();
-      handleClose();
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        if (confirmRetry) return;
+        event.preventDefault();
+        handleClose();
+        return;
+      }
+      if (event.key !== "Tab" || confirmRetry) return;
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const nestedDialog = event.target instanceof Element ? event.target.closest("dialog[open]") : null;
+      if (nestedDialog) return;
+      const items = tabbables(drawer);
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !drawer.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !drawer.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

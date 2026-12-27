@@ -1,6 +1,20 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../api/types";
+import { viewportBounds } from "../../../ui/usePopover";
+
+interface MenuPosition {
+  left: number;
+  top: number;
+  maxHeight: number;
+  placement: "below" | "above";
+}
+
+const MENU_MARGIN = 8;
+const MENU_GAP = 4;
+const MENU_MIN_WIDTH = 210;
+const MENU_MIN_HEIGHT = 80;
 
 /** The engines the project allows, the project's default marked, and one chosen for the imported thread. */
 export function EngineSelect({
@@ -19,17 +33,81 @@ export function EngineSelect({
   onChange(engine: string): void;
 }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<MenuPosition | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const pendingFocusIndex = useRef<number | null>(null);
   const chosen = engines.find((engine) => engine.id === value);
+  const chosenLabel = chosen?.name ?? "Choose an engine";
 
   useEffect(() => {
     if (!open) return;
     const away = (event: PointerEvent) => {
-      if (!wrap.current?.contains(event.target as Node | null)) setOpen(false);
+      const target = event.target as Node | null;
+      if (!wrap.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const updatePosition = () => {
+      const trigger = button.current;
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+      const bounds = viewportBounds();
+      const rect = trigger.getBoundingClientRect();
+      const btnRight = rect.right / bounds.scale;
+      const btnTop = rect.top / bounds.scale;
+      const btnBottom = rect.bottom / bounds.scale;
+      const spaceBelow = Math.max(0, bounds.height - btnBottom - MENU_GAP - MENU_MARGIN);
+      const spaceAbove = Math.max(0, btnTop - MENU_GAP - MENU_MARGIN);
+      const naturalHeight = Math.max(menu.scrollHeight, menu.offsetHeight, 120);
+      const placeAbove = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(
+        MENU_MIN_HEIGHT,
+        Math.min(bounds.height - MENU_MARGIN * 2, placeAbove ? spaceAbove : spaceBelow),
+      );
+      const renderedHeight = Math.min(naturalHeight, maxHeight);
+      const top = placeAbove
+        ? Math.max(MENU_MARGIN, btnTop - MENU_GAP - renderedHeight)
+        : Math.min(btnBottom + MENU_GAP, Math.max(MENU_MARGIN, bounds.height - MENU_MARGIN - renderedHeight));
+      const menuWidth = Math.max(menu.offsetWidth, MENU_MIN_WIDTH);
+      const maxLeft = Math.max(MENU_MARGIN, bounds.width - menuWidth - MENU_MARGIN);
+      const left = Math.min(Math.max(MENU_MARGIN, btnRight - menuWidth), maxLeft);
+      setPos({ left, top, maxHeight, placement: placeAbove ? "above" : "below" });
+    };
+    const dialog = wrap.current?.closest<HTMLDialogElement>("dialog[open]");
+    for (const motion of dialog?.getAnimations?.() ?? []) {
+      if (motion.playState === "running" && "transitionProperty" in motion && (motion.transitionProperty === "scale" || motion.transitionProperty === "translate")) {
+        motion.finish();
+      }
+    }
+    updatePosition();
+    const onScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && menuRef.current?.contains(target)) return;
+      updatePosition();
+    };
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, engines.length]);
+
+  useEffect(() => {
+    if (!open || pendingFocusIndex.current === null) return;
+    const idx = pendingFocusIndex.current;
+    pendingFocusIndex.current = null;
+    optionRefs.current[idx]?.focus();
   }, [open]);
 
   const close = () => {
@@ -37,12 +115,44 @@ export function EngineSelect({
     button.current?.focus();
   };
 
-  const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!open || event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    close();
+  const focusOption = (index: number) => {
+    if (engines.length === 0) return;
+    const clamped = ((index % engines.length) + engines.length) % engines.length;
+    optionRefs.current[clamped]?.focus();
   };
+
+  const key = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (open && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (open && event.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+    if (disabled || engines.length === 0) return;
+    const selectedIdx = engines.findIndex((engine) => engine.id === value);
+    if (!open) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      pendingFocusIndex.current = selectedIdx >= 0 ? selectedIdx : event.key === "ArrowUp" ? engines.length - 1 : 0;
+      setOpen(true);
+      return;
+    }
+    const activeIdx = optionRefs.current.findIndex((el) => el === document.activeElement);
+    const next =
+      event.key === "ArrowDown" ? (activeIdx >= 0 ? activeIdx + 1 : selectedIdx >= 0 ? selectedIdx : 0) :
+      event.key === "ArrowUp" ? (activeIdx >= 0 ? activeIdx - 1 : selectedIdx >= 0 ? selectedIdx : engines.length - 1) :
+      event.key === "Home" ? 0 :
+      event.key === "End" ? engines.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    focusOption(next);
+  };
+
+  const portalHost = open ? wrap.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body : null;
 
   return (
     <div className="transcript-engine" onKeyDown={key}>
@@ -54,37 +164,50 @@ export function EngineSelect({
             type="button"
             className="transcript-engine-button"
             role="combobox"
-            aria-label="Engine"
+            aria-label={`Engine: ${chosenLabel}`}
             aria-haspopup="listbox"
             aria-expanded={open}
             disabled={disabled}
             onClick={() => setOpen((current) => !current)}
           >
-            <span>{chosen?.name ?? "Choose an engine"}</span>
+            <span>{chosenLabel}</span>
             <ChevronDown size={14} aria-hidden />
           </button>
-          {open ? (
-            <div className="transcript-engine-menu" role="listbox" aria-label="Engine">
-              {engines.map((engine) => (
-                <button
-                  key={engine.id}
-                  type="button"
-                  role="option"
-                  aria-selected={engine.id === value}
-                  onClick={() => {
-                    onChange(engine.id);
-                    close();
-                  }}
+          {open && portalHost
+            ? createPortal(
+                <div
+                  ref={menuRef}
+                  className="transcript-engine-menu"
+                  role="listbox"
+                  aria-label="Engine"
+                  data-placement={pos?.placement ?? "below"}
+                  style={pos ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight } : undefined}
                 >
-                  <span className="transcript-engine-check" aria-hidden>
-                    {engine.id === value ? <Check size={14} /> : null}
-                  </span>
-                  <span className="transcript-engine-name">{engine.name}</span>
-                  {engine.id === defaultEngine ? <span className="transcript-engine-default">Project default</span> : null}
-                </button>
-              ))}
-            </div>
-          ) : null}
+                  {engines.map((engine, index) => (
+                    <button
+                      key={engine.id}
+                      ref={(el) => {
+                        optionRefs.current[index] = el;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={engine.id === value}
+                      onClick={() => {
+                        onChange(engine.id);
+                        close();
+                      }}
+                    >
+                      <span className="transcript-engine-check" aria-hidden>
+                        {engine.id === value ? <Check size={14} /> : null}
+                      </span>
+                      <span className="transcript-engine-name">{engine.name}</span>
+                      {engine.id === defaultEngine ? <span className="transcript-engine-default">Project default</span> : null}
+                    </button>
+                  ))}
+                </div>,
+                portalHost,
+              )
+            : null}
         </div>
       </div>
       {note ? <p className="transcript-engine-note">{note}</p> : null}

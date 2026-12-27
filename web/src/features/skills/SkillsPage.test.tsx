@@ -317,3 +317,11 @@ it("shows a desktop breadcrumb back to Skills on detail pages and keeps category
   expect(css).toMatch(/@media \(max-width: 599px\)\s*\{[^}]*\.skills-heading\s*\{\s*align-items:\s*center;\s*padding:\s*8px 16px 6px;/s);
   expect(css).toMatch(/\.skills-heading-detail,\s*\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*align-items:\s*stretch;\s*padding:\s*8px 16px 6px;/s);
 });
+
+it("keeps floating titlebar clearance and clean narrow wrapping on skill detail headings (UX-207)", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
+  expect(css).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading\s*\{\s*padding-right:\s*max\(32px,\s*calc\(var\(--bar-end-w,\s*0px\)\s*\+\s*26px\)\);/);
+  expect(css).not.toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*padding-right:\s*32px;/);
+  expect(css).toMatch(/\.skills-actions\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  expect(css).toMatch(/@media \(max-width: 599px\)[\s\S]*?\.skills-heading-detail\s+\.skills-actions\s*\{\s*margin-left:\s*0;\s*flex:\s*1 1 100%;\s*\}/s);
+});

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { Field } from "../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../ui/Dialog";
@@ -63,6 +63,25 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
   const [conflict, setConflict] = useState(false);
   const [taken, setTaken] = useState<string | null>(null);
   const [confirmMine, setConfirmMine] = useState(false);
+  const removeBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const addParamBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusIndex = useRef<number | null>(null);
+
+  useEffect(() => {
+    const index = pendingFocusIndex.current;
+    if (index === null) return;
+    pendingFocusIndex.current = null;
+    const nextBtn = removeBtnRefs.current[index] ?? removeBtnRefs.current[index - 1] ?? addParamBtnRef.current;
+    nextBtn?.focus();
+  }, [rows.length]);
+
+  const removeRow = (at: number) => {
+    const active = document.activeElement;
+    const btn = removeBtnRefs.current[at];
+    const hadFocus = !active || active === document.body || active === document.documentElement || active === btn;
+    if (hadFocus) pendingFocusIndex.current = at;
+    setRows((held) => held.filter((_, i) => i !== at));
+  };
 
   const same = kind === "workflow" ? library.workflows : kind === "prompt" ? library.prompts : library.envSets;
   const params = rows.map(paramOf);
@@ -171,12 +190,19 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
                   />
                   {row.kind === "choice" ? <input aria-label={`Parameter ${at + 1} choices`} placeholder="a, b, c" value={row.choices} autoComplete="off" onChange={(event) => setRow(at, { choices: event.target.value })} /> : null}
                   <input aria-label={`Parameter ${at + 1} default`} placeholder="default" value={row.default} autoComplete="off" onChange={(event) => setRow(at, { default: event.target.value })} />
-                  <ToggleSwitch className="lib-check" checked={row.required} onChange={(checked) => setRow(at, { required: checked })} label="Required" />
-                  <NativeButton size="sm" variant="ghost" onClick={() => setRows((held) => held.filter((_, i) => i !== at))}>Remove parameter {at + 1}</NativeButton>
+                  <ToggleSwitch className="lib-check" checked={row.required} onChange={(checked) => setRow(at, { required: checked })} label="Required" ariaLabel={`Required for parameter ${at + 1}`} />
+                  <NativeButton
+                    ref={(node) => { removeBtnRefs.current[at] = node; }}
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => removeRow(at)}
+                  >
+                    Remove parameter {at + 1}
+                  </NativeButton>
                 </div>
               ))}
               {base.params ? <p className="field-error" role="alert">{base.params}</p> : null}
-              <div><NativeButton size="sm" variant="secondary" disabled={rows.length >= LIMITS.params} onClick={() => setRows((held) => [...held, { name: "", label: "", kind: "text", default: "", required: false, choices: "" }])}>Add parameter</NativeButton></div>
+              <div><NativeButton ref={addParamBtnRef} size="sm" variant="secondary" disabled={rows.length >= LIMITS.params} onClick={() => setRows((held) => [...held, { name: "", label: "", kind: "text", default: "", required: false, choices: "" }])}>Add parameter</NativeButton></div>
             </div>
           </>
         )}

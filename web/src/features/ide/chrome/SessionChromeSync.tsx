@@ -32,6 +32,37 @@ interface SessionChromeSyncProps {
   refreshCheckout(): void;
 }
 
+function isFocusableNarrowTarget(el: HTMLElement | null): el is HTMLElement {
+  return Boolean(el && el.isConnected && !el.closest("[hidden], [inert]"));
+}
+
+export function restoreFocusAfterNarrowDismiss(): void {
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active.isConnected
+    ) {
+      return;
+    }
+    const selectors = [
+      ".code-editor .cm-content",
+      '.code-tabs [role="tab"][aria-selected="true"]',
+      '.code-tabs [role="tab"][tabindex="0"]',
+      '.ide-narrow-tabs [role="tab"][aria-selected="true"]',
+    ];
+    for (const selector of selectors) {
+      const match = Array.from(document.querySelectorAll<HTMLElement>(selector)).find(isFocusableNarrowTarget);
+      if (match) {
+        match.focus();
+        return;
+      }
+    }
+  });
+}
+
 function isInsideCodeEditor(event?: Event): boolean {
   if (typeof document === "undefined") return false;
   if (event?.target instanceof Element && event.target.closest(".code-workspace .code-editor")) {
@@ -276,6 +307,7 @@ export function SessionChromeSync({
 
   const dismissDrawer = () => {
     session.store.setState({ tool: null, terminal: false });
+    restoreFocusAfterNarrowDismiss();
   };
 
   return (

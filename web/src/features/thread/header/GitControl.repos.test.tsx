@@ -61,7 +61,7 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   const { branches, action } = spies();
   render(<GitActions thread={thread} />);
   expect(await chooser("app")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Git" }));
+  await user.click(screen.getByRole("button", { name: "Git: fix/login" }));
   await waitFor(() => expect(branches).toHaveBeenCalled());
   expect(branches.mock.calls.every((call) => call[2] === undefined)).toBe(true);
 
@@ -74,7 +74,7 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   await pickRepo(user, "app", "orbyn-planner");
   expect(await chooser("orbyn-planner")).toBeVisible();
   // The branch read for the Git menu is the chosen repository's: repo_id is the query of the read.
-  await user.click(screen.getByRole("button", { name: "Git" }));
+  await user.click(screen.getByRole("button", { name: "Git: fix/plan" }));
   await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   await user.click(screen.getByRole("menuitem", { name: "Push" }));
   const submit = within(screen.getByRole("dialog")).getByRole("button", { name: "Push" });
@@ -93,7 +93,7 @@ it("says in the menu that publishing is the primary repository's when another on
   spies();
   render(<GitActions thread={thread} />);
   await pickRepo(user, "app", "orbyn-planner");
-  await user.click(await screen.findByRole("button", { name: "Git" }));
+  await user.click(await screen.findByRole("button", { name: "Git: fix/plan" }));
   const publish = await screen.findByRole("menuitem", { name: "Publish repository" });
   expect(publish).toBeDisabled();
   expect(publish).toHaveAttribute("title", "Publishing applies to the project's primary repository.");
@@ -110,10 +110,10 @@ it("keeps the chooser when the chosen repository can't answer Git questions, so 
   render(<GitActions thread={thread} />);
   await pickRepo(user, "app", "orbyn-planner");
   expect(await chooser("orbyn-planner")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Git" }));
+  await user.click(screen.getByRole("button", { name: "Git: fix/plan" }));
   expect(await screen.findByRole("menuitem", { name: "Commit" })).toBeDisabled();
   await pickRepo(user, "orbyn-planner", "app");
-  await user.click(screen.getByRole("button", { name: "Git" }));
+  await user.click(screen.getByRole("button", { name: "Git: fix/login" }));
   await waitFor(() => expect(screen.getByRole("menuitem", { name: "Commit" })).toBeEnabled());
 });
 

@@ -11,6 +11,10 @@ export interface SearchPillProps {
   disabled?: boolean;
   className?: string;
   id?: string;
+  role?: "combobox";
+  ariaExpanded?: boolean;
+  ariaControls?: string;
+  ariaActiveDescendant?: string;
 }
 
 export function SearchPill({
@@ -23,6 +27,10 @@ export function SearchPill({
   disabled = false,
   className,
   id,
+  role,
+  ariaExpanded,
+  ariaControls,
+  ariaActiveDescendant,
 }: SearchPillProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const classes = className ? `native-search-pill ${className}` : "native-search-pill";
@@ -41,6 +49,10 @@ export function SearchPill({
         ref={inputRef}
         id={id}
         type="search"
+        role={role}
+        aria-expanded={ariaExpanded}
+        aria-controls={ariaControls}
+        aria-activedescendant={ariaActiveDescendant}
         value={value}
         disabled={disabled}
         placeholder={placeholder}

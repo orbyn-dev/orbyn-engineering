@@ -1,5 +1,5 @@
 import { Bell, Eye, Info, MapPin, Shield, Sun, Type, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -66,7 +66,13 @@ export function DeviceToolsButton({ device }: { device: Device }) {
   const [unavailable, setUnavailable] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const close = () => setOpen(false);
+  const drawerRef = useRef<HTMLElement>(null);
+  const close = useCallback(() => {
+    const active = document.activeElement;
+    const focusInsideDrawer = active === null || active === document.body || (drawerRef.current?.contains(active) ?? false);
+    setOpen(false);
+    if (focusInsideDrawer) trigger.current?.focus();
+  }, []);
   useEscapeClose(open, close, () => trigger.current);
 
   useEffect(() => { setUnavailable(false); }, [device.id]);
@@ -77,7 +83,7 @@ export function DeviceToolsButton({ device }: { device: Device }) {
   }, [open]);
 
   const drawer = open && host
-    ? <DeviceToolsDrawer device={device} onClose={close} floating={host === document.body} onAvailability={setUnavailable} />
+    ? <DeviceToolsDrawer drawerRef={drawerRef} device={device} onClose={close} floating={host === document.body} onAvailability={setUnavailable} />
     : null;
 
   return (
@@ -104,7 +110,7 @@ export function DeviceToolsButton({ device }: { device: Device }) {
  * is the one Planned unavailable note and no control. Writes are Person-only: without the desktop key every write
  * control is absent, while the read still draws its values.
  */
-export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, floating = false, onAvailability }: {
+export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, floating = false, onAvailability, drawerRef }: {
   device: Device;
   initialTab?: ToolTab;
   onClose(): void;
@@ -112,6 +118,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   floating?: boolean;
   /** Told whether `/api/devices/{id}/tools` returned 404 (unavailable). */
   onAvailability?(unavailable: boolean): void;
+  drawerRef?: Ref<HTMLElement>;
 }) {
   const toolsSeen = useDeviceToolsApiVersion();
   const plannedSeen = usePlannedApiVersion();
@@ -120,6 +127,9 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState("");
   const writing = useRef(false);
+  const backToToolsRef = useRef<HTMLButtonElement>(null);
+  const platformsInfoRef = useRef<HTMLButtonElement>(null);
+  const moveViewFocusRef = useRef(false);
   const read = useAsync(`device-tools:${toolsSeen}:${plannedSeen}:${device.id}`, (signal) => readTools(device.id, signal));
   const data = read.status === "ready" ? read.data : null;
   const state = data?.state ?? null;
@@ -131,6 +141,18 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   useEffect(() => { setTab(initialTab); }, [initialTab, device.id]);
   useEffect(() => { setWriteError(""); }, [tab, device.id]);
   useEffect(() => { onAvailability?.(unavailable); }, [onAvailability, unavailable]);
+  useEffect(() => {
+    if (!moveViewFocusRef.current) return;
+    moveViewFocusRef.current = false;
+    if (view === "platforms") backToToolsRef.current?.focus();
+    else platformsInfoRef.current?.focus();
+  }, [view]);
+
+  const toggleView = (next: "tools" | "platforms") => {
+    const active = document.activeElement;
+    moveViewFocusRef.current = active === backToToolsRef.current || active === platformsInfoRef.current || active === null || active === document.body;
+    setView(next);
+  };
 
   const apply = useCallback(async (change: DeviceToolChange) => {
     if (writing.current || !state || !canWrite) return;
@@ -163,7 +185,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   ) : null;
 
   return (
-    <section className={floating ? "dt-drawer dt-drawer-floating" : "dt-drawer"} role="region" aria-label="Device tools">
+    <section ref={drawerRef} className={floating ? "dt-drawer dt-drawer-floating" : "dt-drawer"} role="region" aria-label="Device tools">
       <div className="dt-tabs" role="tablist" aria-label="Device tools tabs">
         {view === "tools" ? TABS.map((one) => (
           <button
@@ -182,9 +204,9 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
         <span className="dt-spacer" />
         <b className="dt-name">{view === "platforms" ? "Platforms" : labelOf(tab)}</b>
         {view === "platforms" ? (
-          <button type="button" className="dt-back" onClick={() => setView("tools")}>Back to tools</button>
+          <button ref={backToToolsRef} type="button" className="dt-back" onClick={() => toggleView("tools")}>Back to tools</button>
         ) : (
-          <IconButton label="What each platform can do" onClick={() => setView("platforms")}><Info size={14} aria-hidden /></IconButton>
+          <IconButton ref={platformsInfoRef} label="What each platform can do" onClick={() => toggleView("platforms")}><Info size={14} aria-hidden /></IconButton>
         )}
         <IconButton label="Close tools" onClick={onClose}><X size={14} aria-hidden /></IconButton>
       </div>

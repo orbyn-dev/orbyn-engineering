@@ -169,9 +169,9 @@ it("marks cancelled runs before starting as No run started while keeping destina
   const table = await openHistory();
   const [beforeStart, afterStart] = within(table).getAllByRole("row").slice(1);
   expect(within(beforeStart!).getAllByRole("cell")[3]?.textContent).toBe("No run started");
-  expect(within(beforeStart!).queryByRole("button", { name: "Open thread" })).toBeNull();
+  expect(within(beforeStart!).queryByRole("button", { name: /^Open thread for run / })).toBeNull();
   expect(within(afterStart!).getAllByRole("cell")[3]?.textContent).toBe("Not recorded");
-  expect(within(afterStart!).getByRole("button", { name: "Open thread" })).toBeVisible();
+  expect(within(afterStart!).getByRole("button", { name: /^Open thread for run / })).toBeVisible();
 });
 
 it("blocks stale switches during recovery and serializes a resume across remount and refresh", async () => {

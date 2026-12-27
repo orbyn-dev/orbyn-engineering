@@ -76,12 +76,55 @@ describe("Review and comments tab", () => {
   it("edits and deletes a draft", () => {
     put([draft("a", "a.ts", 1, "old"), draft("b", "b.ts", 2, "keep")]);
     render(<ReviewPanel threadId="t1" />);
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit comment" })[0]!);
+    expect(screen.getByRole("button", { name: "Edit comment on b.ts:2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete comment on b.ts:2" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment on a.ts:1" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "new text" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((useComposerChips.getState().chips.t1![0] as ReviewChip).comment).toBe("new text");
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete comment" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete comment on a.ts:1" }));
     expect(useComposerChips.getState().chips.t1!.map((chip) => chip.id)).toEqual(["b"]);
+  });
+
+  it("restores focus on Cancel, Save, and Delete without stealing external focus", () => {
+    put([draft("a", "a.ts", 1, "first"), draft("b", "b.ts", 2, "second")], [draft("o1", "c.ts", 3, "sent")]);
+    render(<>
+      <button type="button">Outside</button>
+      <ReviewPanel threadId="t1" />
+    </>);
+
+    // Cancel restores focus to the row's Edit button.
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment on a.ts:1" }));
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    cancelBtn.focus();
+    fireEvent.click(cancelBtn);
+    expect(screen.getByRole("button", { name: "Edit comment on a.ts:1" })).toHaveFocus();
+
+    // Save restores focus to the row's Edit button.
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment on a.ts:1" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "updated" } });
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    saveBtn.focus();
+    fireEvent.click(saveBtn);
+    expect(screen.getByRole("button", { name: "Edit comment on a.ts:1" })).toHaveFocus();
+
+    // External focus is never stolen on Cancel.
+    fireEvent.click(screen.getByRole("button", { name: "Edit comment on a.ts:1" }));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(outside).toHaveFocus();
+
+    // Delete moves focus to the next draft's Edit button, then to the Open heading when no drafts remain.
+    const deleteFirst = screen.getByRole("button", { name: "Delete comment on a.ts:1" });
+    deleteFirst.focus();
+    fireEvent.click(deleteFirst);
+    expect(screen.getByRole("button", { name: "Edit comment on b.ts:2" })).toHaveFocus();
+
+    const deleteLast = screen.getByRole("button", { name: "Delete comment on b.ts:2" });
+    deleteLast.focus();
+    fireEvent.click(deleteLast);
+    expect(screen.getByRole("heading", { name: "Open · 1" })).toHaveFocus();
   });
 
   it("never sends on open: the confirm shows the one message and Cancel leaves every draft", async () => {
@@ -277,12 +320,24 @@ describe("Review and comments tab", () => {
     expect(within(dialog).queryAllByText(/Fix b/)).toHaveLength(0);
   });
 
-  it("offers no send when the filter shows no draft", () => {
-    put([draft("d1", "a.ts", 1, "Fix a")], [draft("o1", "b.ts", 3, "Sent b")]);
+  it("offers no send and omits empty groups when the file filter excludes them", () => {
+    put(
+      [draft("d1", "a.ts", 1, "Fix a"), draft("d2", "a.ts", 2, "Fix a2")],
+      [draft("o1", "b.ts", 3, "Sent b")],
+    );
     render(<ReviewPanel threadId="t1" />);
+    expect(screen.getByText("Drafts · 2")).toBeInTheDocument();
+    expect(screen.getByText("Open · 1")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Filter by file" }));
     fireEvent.click(screen.getByRole("option", { name: "b.ts" }));
     expect(screen.queryByRole("button", { name: /to engine/ })).toBeNull();
+    expect(screen.queryByText(/Drafts ·/)).toBeNull();
+    expect(screen.getByText("Open · 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter by file" }));
+    fireEvent.click(screen.getByRole("option", { name: "a.ts" }));
+    expect(screen.getByText("Drafts · 2")).toBeInTheDocument();
+    expect(screen.queryByText(/Open ·/)).toBeNull();
   });
 
   it("ignores a slow older forge read after the thread changes", async () => {

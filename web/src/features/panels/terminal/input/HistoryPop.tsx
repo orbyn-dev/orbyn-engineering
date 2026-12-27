@@ -20,11 +20,16 @@ export function HistoryPop({ shell, project, scope: first, onPick, onClose }: { 
   const found = searchHistory(entries, query);
   const row = found[at];
 
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onDialogKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       onClose();
-    } else if (event.ctrlKey && event.key.toLowerCase() === "r") {
+    }
+  };
+
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.ctrlKey && event.key.toLowerCase() === "r") {
       event.preventDefault();
       setScope(event.shiftKey ? "project" : "shell");
       setAt(0);
@@ -38,7 +43,7 @@ export function HistoryPop({ shell, project, scope: first, onPick, onClose }: { 
   };
 
   return (
-    <div className="term-input-pop" role="dialog" aria-label="Search history">
+    <div className="term-input-pop" role="dialog" aria-label="Search history" onKeyDown={onDialogKey}>
       <div className="term-input-scope">
         <button type="button" className="text-action" aria-label={scope === "shell" ? "This shell, widen to this project" : "This project, narrow to this shell"} onClick={() => { setScope(scope === "shell" ? "project" : "shell"); setAt(0); }}>
           {scope === "shell" ? "This shell" : "This project"}
@@ -48,7 +53,13 @@ export function HistoryPop({ shell, project, scope: first, onPick, onClose }: { 
       {found.length === 0 ? <p className="term-input-none">{entries.length === 0 ? (scope === "shell" ? "Nothing run from this editor yet." : "Nothing run from this project's editors yet.") : "No match."}</p> : null}
       <ul role="listbox" aria-label="History">
         {found.map((hit, index) => (
-          <li key={hit.entry.command} role="option" aria-selected={index === at}>
+          <li
+            key={hit.entry.command}
+            role="option"
+            aria-selected={index === at}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onPick(hit.entry.command)}
+          >
             {hit.entry.ok === null ? null : (
               <span className={hit.entry.ok ? "term-input-ok" : "term-input-bad"}>
                 {hit.entry.ok ? <Check size={12} aria-label="Succeeded" /> : <X size={12} aria-label="Failed" />}

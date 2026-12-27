@@ -550,3 +550,34 @@ it("does not call a rule custom when it sits on its own built-in key, as after U
   expect(within(menu).getByRole("menuitem", { name: "Remove shortcut" })).toBeEnabled();
   expect(within(menu).getByRole("menuitem", { name: /Reset to default/ })).toBeDisabled();
 });
+
+it("UX-448: scrolls the sticky conflict banner into view when resetting a row triggers a conflict and clears on Undo", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  mock.setKeybindings({
+    path: "keys.json",
+    issues: [],
+    conflicts: [],
+    rules: [
+      viewRule("mod+k", "sidebar.toggle", { custom: true, default_keys: ["mod+b"] }),
+      viewRule("mod+shift+p", "commandPalette.toggle", { when: "!terminalFocus", custom: true, default_keys: ["mod+k"] }),
+    ],
+  });
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scrollIntoView });
+
+  render(<><KeybindingsSection /><Toasts /></>);
+  await rowOf("Search chats");
+  expect(scrollIntoView).not.toHaveBeenCalled();
+
+  await resetToDefault("Search chats");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("kb-conflicts");
+  expect(alert).toHaveTextContent("Toggle sidebar and Search chats both use ⌘K");
+  await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" }));
+
+  const css = readFileSync(join(import.meta.dirname, "keybindings.css"), "utf8");
+  expect(css).toMatch(/\.kb-conflicts\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.queryByText(/Toggle sidebar and Search chats both use/)).toBeNull());
+});

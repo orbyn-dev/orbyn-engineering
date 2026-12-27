@@ -129,7 +129,7 @@ export function BotAvatarPicker({
           type="button"
           className="bf-shades-toggle"
           aria-pressed={sunglasses}
-          aria-label={`Toggle Wayfarer sunglasses for ${botName}`}
+          aria-label={`Shades (Wayfarer sunglasses) for ${botName}`}
           title="Optional Wayfarer sunglasses"
           onClick={toggleSunglasses}
         >

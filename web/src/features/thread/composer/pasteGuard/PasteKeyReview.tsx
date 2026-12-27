@@ -11,8 +11,12 @@ import "./pasteKeyReview.css";
  */
 export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
   const headingRef = useRef<HTMLDivElement>(null);
+  const candidateRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevActiveRef = useRef(false);
+  const prevIdsRef = useRef<string[]>([]);
+  const pendingIndexRef = useRef<number | null>(null);
   const idPrefix = useId();
+  const candidateIdsKey = guard.pendingCandidates.map((cand) => cand.id).join("\0");
 
   useEffect(() => {
     if (guard.hasPending && !prevActiveRef.current) {
@@ -20,6 +24,24 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
     }
     prevActiveRef.current = guard.hasPending;
   }, [guard.hasPending]);
+
+  useEffect(() => {
+    const currentIds = candidateIdsKey ? candidateIdsKey.split("\0") : [];
+    const prevIds = prevIdsRef.current;
+    prevIdsRef.current = currentIds;
+    const removedIdx = prevIds.findIndex((id) => !currentIds.includes(id));
+    if (removedIdx < 0 || currentIds.length === 0) {
+      pendingIndexRef.current = null;
+      return;
+    }
+    const targetIdx = Math.min(pendingIndexRef.current ?? removedIdx, currentIds.length - 1);
+    pendingIndexRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+    const nextCard = candidateRefs.current.get(currentIds[targetIdx]!);
+    const nextAction = nextCard?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (nextAction ?? headingRef.current)?.focus();
+  }, [candidateIdsKey]);
 
   if (!guard.hasPending) return null;
 
@@ -58,7 +80,7 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
         </div>
       ) : null}
 
-      {guard.pendingCandidates.map((cand) => {
+      {guard.pendingCandidates.map((cand, index) => {
         const selectedDest = guard.destinations.find((dest) => dest.id === cand.destinationId) ?? null;
         const needsOverwrite = Boolean(selectedDest?.hasExistingKey);
         const storeDisabled =
@@ -71,6 +93,10 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
         return (
           <div
             key={cand.id}
+            ref={(el) => {
+              if (el) candidateRefs.current.set(cand.id, el);
+              else candidateRefs.current.delete(cand.id);
+            }}
             className="paste-key-item"
             data-key-candidate={cand.providerHint}
           >
@@ -125,8 +151,9 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
                 type="button"
                 className="paste-key-btn primary"
                 data-key-action="store"
+                aria-label={cand.storing ? `Storing… (${cand.masked})` : `Store in connection keychain (${cand.masked})`}
                 disabled={storeDisabled}
-                onClick={() => void guard.storeCandidate(cand.id)}
+                onClick={() => { pendingIndexRef.current = index; void guard.storeCandidate(cand.id); }}
               >
                 {cand.storing ? "Storing…" : "Store in connection keychain"}
               </button>
@@ -134,8 +161,9 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
                 type="button"
                 className="paste-key-btn danger"
                 data-key-action="remove"
+                aria-label={`Remove from message (${cand.masked})`}
                 disabled={cand.storing || guard.busyStoring}
-                onClick={() => guard.removeCandidate(cand.id)}
+                onClick={() => { pendingIndexRef.current = index; guard.removeCandidate(cand.id); }}
               >
                 Remove from message
               </button>
@@ -143,8 +171,9 @@ export function PasteKeyReview({ guard }: { guard: PasteKeyGuardController }) {
                 type="button"
                 className="paste-key-btn"
                 data-key-action="keep"
+                aria-label={`Keep as text (${cand.masked})`}
                 disabled={cand.storing || guard.busyStoring}
-                onClick={() => guard.keepCandidate(cand.id)}
+                onClick={() => { pendingIndexRef.current = index; guard.keepCandidate(cand.id); }}
               >
                 Keep as text
               </button>

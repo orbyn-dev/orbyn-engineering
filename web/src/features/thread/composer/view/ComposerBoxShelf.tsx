@@ -18,6 +18,7 @@ export function ComposerBoxShelf({
   snapshotCapturing,
   attachments,
   overBy,
+  pendingNotice,
   voiceShelf,
   onSetDraft,
   onCancelSnapshot,
@@ -34,6 +35,7 @@ export function ComposerBoxShelf({
   snapshotCapturing: boolean;
   attachments: ShownAttachment[];
   overBy: number;
+  pendingNotice?: string | null;
   voiceShelf?: ReactNode;
   onSetDraft: (threadId: string, draft: string) => void;
   onCancelSnapshot: () => void;
@@ -74,6 +76,11 @@ export function ComposerBoxShelf({
           cancel={cancelUpload}
           onRemoveSnapshotText={onRemoveSnapshotText}
         />
+      ) : null}
+      {pendingNotice ? (
+        <p className="composer-decline-notice" role="status" data-composer-pending-notice="">
+          {pendingNotice}
+        </p>
       ) : null}
       {overBy > 0 ? (
         <p className="composer-over" role="alert">

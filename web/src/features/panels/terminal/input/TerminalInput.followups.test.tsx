@@ -361,3 +361,52 @@ describe("history across the project", () => {
     expect(screen.queryByText("npm test")).toBeNull();
   });
 });
+
+describe("SA-PAN-12: TerminalInput restores focus to textarea on transient button unmount", () => {
+  it("focuses the field after Remove pasted text, ProposalCard Run/Cancel, and Run in the shell instead, without stealing external focus", async () => {
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      const { field, user } = setup();
+      // 1. Remove the pasted text
+      fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne" } });
+      await user.click(screen.getByRole("button", { name: "Remove the pasted text" }));
+      expect(field).toHaveFocus();
+
+      // External focus guard on Remove the pasted text
+      fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne" } });
+      outside.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Remove the pasted text" }));
+      expect(outside).toHaveFocus();
+
+      // 2. ProposalCard Cancel
+      await user.type(field, "why is it slow?{Enter}");
+      await screen.findByText(/Undo stops the run that started/);
+      const run1 = startedRun();
+      act(() => offerProposal(THREAD, run1, { command: "git status" }));
+      await user.click(await screen.findByRole("button", { name: "Cancel" }));
+      expect(field).toHaveFocus();
+
+      // 3. ProposalCard Run
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+      await user.type(field, "{Enter}");
+      await screen.findByText(/Undo stops the run that started/);
+      const run2 = startedRun();
+      act(() => offerProposal(THREAD, run2, { command: "git diff" }));
+      await user.click(await screen.findByRole("button", { name: "Run" }));
+      expect(field).toHaveFocus();
+
+      // 4. Run in the shell instead (blocked engine)
+      useWorkspace.setState({
+        engines: { data: [{ id: "claude", name: "Claude", installed: true, auth: "logged_out", sign_in_command: "claude login" }] },
+      } as never);
+      await user.type(field, "why is it slow?");
+      await user.click(await screen.findByRole("button", { name: "Run in the shell instead" }));
+      expect(field).toHaveFocus();
+    } finally {
+      outside.remove();
+    }
+  });
+});

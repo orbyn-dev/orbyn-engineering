@@ -97,12 +97,12 @@ describe("the Skill proposals section of the Lessons page", () => {
     expect(within(region).getByText(/Not added until you approve\./)).toBeInTheDocument();
     expect(within(region).getByText(/Generated from a fixed template; editable before approval\./)).toBeInTheDocument();
     expect(within(region).getByText(/Scanned for secrets before saving\./)).toBeInTheDocument();
-    for (const name of ["Review", "Approve", "Dismiss"]) expect(within(region).getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Review redirect-checks", "Approve redirect-checks", "Dismiss redirect-checks"]) expect(within(region).getByRole("button", { name })).toBeInTheDocument();
     expect(screen.getByText("Skill proposals")).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
     // The three source lessons, from the lessons read, with their own words and the day they were learned.
     expect(within(region).getByText("Checks like a unit test failed on web/nav before: a redirect followed a target outside the app.")).toBeInTheDocument();
-    expect(within(region).getAllByRole("button", { name: "Open this lesson" })).toHaveLength(3);
+    expect(within(region).getAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(3);
     expect(writes(calls, "POST")).toHaveLength(0);
   });
 
@@ -136,12 +136,12 @@ describe("the Skill proposals section of the Lessons page", () => {
     );
     expect(within(region).getByText("2 active lessons now")).toBeInTheDocument();
     expect(within(region).getByText("(3 when it was proposed)")).toBeInTheDocument();
-    expect(within(region).getByRole("button", { name: "Approve" })).toBeDisabled();
-    expect(within(region).getByRole("button", { name: "Review" })).toBeEnabled();
-    expect(within(region).getByRole("button", { name: "Dismiss" })).toBeEnabled();
+    expect(within(region).getByRole("button", { name: "Approve redirect-checks" })).toBeDisabled();
+    expect(within(region).getByRole("button", { name: "Review redirect-checks" })).toBeEnabled();
+    expect(within(region).getByRole("button", { name: "Dismiss redirect-checks" })).toBeEnabled();
     // Only the two lessons still active are listed: the turned-off one is not part of the pattern any more.
-    expect(within(region).getByRole("button", { name: "Hide the 2 lessons" })).toBeInTheDocument();
-    expect(within(region).getAllByRole("button", { name: "Open this lesson" })).toHaveLength(2);
+    expect(within(region).getByRole("button", { name: "Hide the 2 lessons: redirect-checks" })).toBeInTheDocument();
+    expect(within(region).getAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(2);
     expect(within(region).queryByText(/a login link kept a returnTo from another host/)).toBeNull();
   });
 
@@ -195,26 +195,26 @@ describe("the Skill proposals section of the Lessons page", () => {
     const user = userEvent.setup();
     open();
     const region = await card();
-    expect(within(region).getByRole("button", { name: "Hide the 3 lessons" })).toHaveAttribute("aria-expanded", "true");
-    await user.click(within(region).getByRole("button", { name: "Hide the 3 lessons" }));
-    expect(within(region).getByRole("button", { name: "Show the 3 lessons" })).toHaveAttribute("aria-expanded", "false");
-    expect(within(region).queryAllByRole("button", { name: "Open this lesson" })).toHaveLength(0);
+    expect(within(region).getByRole("button", { name: "Hide the 3 lessons: redirect-checks" })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(region).getByRole("button", { name: "Hide the 3 lessons: redirect-checks" }));
+    expect(within(region).getByRole("button", { name: "Show the 3 lessons: redirect-checks" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(region).queryAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(0);
   });
 
   it("folds the lessons and previews 6 lines at a narrow width, while the wide card stays unfolded at 8", async () => {
     setViewportWidth(640);
     const narrow = open();
     const folded = await card();
-    expect(within(folded).getByRole("button", { name: "Show the 3 lessons" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(folded).getByRole("button", { name: "Show the 3 lessons: redirect-checks" })).toHaveAttribute("aria-expanded", "false");
     expect(within(folded).getByText("Proposed text (SKILL.md), first 6 of 14 lines")).toBeInTheDocument();
-    expect(within(folded).queryAllByRole("button", { name: "Open this lesson" })).toHaveLength(0);
+    expect(within(folded).queryAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(0);
     narrow.unmount();
     setViewportWidth(1200);
     open();
     const wide = await card();
-    expect(within(wide).getByRole("button", { name: "Hide the 3 lessons" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(wide).getByRole("button", { name: "Hide the 3 lessons: redirect-checks" })).toHaveAttribute("aria-expanded", "true");
     expect(within(wide).getByText("Proposed text (SKILL.md), first 8 of 14 lines")).toBeInTheDocument();
-    expect(within(wide).getAllByRole("button", { name: "Open this lesson" })).toHaveLength(3);
+    expect(within(wide).getAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(3);
   });
 
   it("draws the added line the review page hands over, once", async () => {
@@ -241,7 +241,7 @@ describe("the Skill proposals section of the Lessons page", () => {
     expect(within(region).getByText("Based on 0 active lessons now: needs 3.", { selector: "b.cx-pplead" })).toBeInTheDocument();
     // Nothing is left to fold out, so the toggle is not drawn at all.
     expect(within(region).queryByText(/^(Hide|Show) the /)).toBeNull();
-    expect(within(region).queryAllByRole("button", { name: "Open this lesson" })).toHaveLength(0);
+    expect(within(region).queryAllByRole("button", { name: /^Open lesson:/ })).toHaveLength(0);
   });
   it("approves through its confirm, sending the text as proposed once, and says the skill was added", async () => {
     answers.write = ({ method, url }) => {
@@ -255,7 +255,7 @@ describe("the Skill proposals section of the Lessons page", () => {
     const user = userEvent.setup();
     open();
     await card();
-    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await user.click(screen.getByRole("button", { name: "Approve redirect-checks" }));
     const box = await dialog();
     expect(within(box).getByText("Add redirect-checks to skills-local?")).toBeInTheDocument();
     expect(within(box).getByText(/You have not opened the full text yet\./)).toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("the Skill proposals section of the Lessons page", () => {
     const user = userEvent.setup();
     open();
     await card();
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await user.click(screen.getByRole("button", { name: "Dismiss redirect-checks" }));
     const box = await dialog();
     expect(within(box).getByText("Dismiss this proposal?")).toBeInTheDocument();
     expect(within(box).getByText(/No skill was added\./)).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe("the Skill proposals section of the Lessons page", () => {
     const user = userEvent.setup();
     open();
     await card();
-    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await user.click(screen.getByRole("button", { name: "Approve redirect-checks" }));
     const box = await dialog();
     await user.click(within(box).getByRole("button", { name: "Add to skills-local" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("skills-local is read only.");
@@ -341,7 +341,7 @@ describe("the Skill proposals section of the Lessons page", () => {
       .parentElement as HTMLElement;
     expect(note).not.toHaveTextContent(/needs 3/);
     expect(note).not.toHaveTextContent(/no longer has three/);
-    expect(within(region).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(region).getByRole("button", { name: "Approve redirect-checks" })).toBeDisabled();
   });
 
   it("sends the proposal's new revision when the person retries after a refused write", async () => {
@@ -363,7 +363,7 @@ describe("the Skill proposals section of the Lessons page", () => {
     const user = userEvent.setup();
     open();
     await card();
-    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await user.click(screen.getByRole("button", { name: "Approve redirect-checks" }));
     const box = await dialog();
     await user.click(within(box).getByRole("button", { name: "Add to skills-local" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("This proposal changed since you opened it.");

@@ -373,7 +373,7 @@ export function AddProviderView({
                         />
                       ) : null}
                       {openable ? (
-                        <NativeButton size="sm" onClick={() => onOpen(engine.id)}>Open</NativeButton>
+                        <NativeButton size="sm" aria-label={`Open ${engine.name}`} onClick={() => onOpen(engine.id)}>Open</NativeButton>
                       ) : null}
                       {canAddInstance ? (
                         <NativeButton

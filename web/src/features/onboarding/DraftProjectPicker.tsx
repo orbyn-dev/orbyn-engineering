@@ -65,6 +65,8 @@ export function DraftProjectPicker({
     >
       <input
         ref={input}
+        role="combobox"
+        aria-expanded={true}
         aria-label="Search projects"
         aria-controls={listId}
         aria-activedescendant={`${listId}-${active}`}
