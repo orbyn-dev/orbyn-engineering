@@ -155,6 +155,39 @@ fn write(path: std::path::PathBuf, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+// A usage read scans every engine. Keep explicit overrides and home fallbacks
+// inside this service's temporary directory, including on Windows.
+fn history_options(dir: &TempDir) -> Options {
+    let mut options = Options::default();
+    for (key, folder) in [
+        ("HOME", "home"),
+        ("USERPROFILE", "home"),
+        ("APPDATA", "roaming"),
+        ("LOCALAPPDATA", "local"),
+        ("XDG_CONFIG_HOME", "xdg-config"),
+        ("CLAUDE_CONFIG_DIR", "claude-home"),
+        ("CODEX_HOME", "codex-home"),
+        ("PI_CODING_AGENT_DIR", "pi-home"),
+        ("PI_CODING_AGENT_SESSION_DIR", "pi-sessions"),
+        ("XDG_DATA_HOME", "xdg-data"),
+        ("ORBYN_CURSOR_AUTH_DIR", "cursor-auth"),
+        ("ORBYN_SMOKE_SANDBOX", ""),
+    ] {
+        options.env.push((
+            key.into(),
+            dir.path().join(folder).to_string_lossy().into_owned(),
+        ));
+    }
+    // Empty directory lists use the isolated HOME and XDG_DATA_HOME above.
+    options.env.extend([
+        ("ORBYN_LAUNCH_PROFILE".into(), "smoke".into()),
+        ("ORBYN_NO_LOGIN_SHELL".into(), "1".into()),
+        ("ANTIGRAVITY_DATA_DIR".into(), String::new()),
+        ("OPENCODE_DATA_DIR".into(), String::new()),
+    ]);
+    options
+}
+
 #[tokio::test]
 async fn usage_comes_from_history_alone_and_never_from_credentials() {
     let dir = TempDir::new();
@@ -169,21 +202,7 @@ async fn usage_comes_from_history_alone_and_never_from_credentials() {
         r#"{"token":"SECRET-MARKER"}"#,
     );
     write(codex.join("auth.json"), r#"{"token":"SECRET-MARKER"}"#);
-    let options = Options {
-        env: vec![
-            (
-                "CLAUDE_CONFIG_DIR".into(),
-                claude.to_string_lossy().into_owned(),
-            ),
-            ("CODEX_HOME".into(), codex.to_string_lossy().into_owned()),
-            // A home that is not above `claude-home`, so the folder is named by its absolute path whatever TMPDIR is.
-            (
-                "HOME".into(),
-                dir.path().join("person").to_string_lossy().into_owned(),
-            ),
-        ],
-        ..Options::default()
-    };
+    let options = history_options(&dir);
     let (service, _) = setup(&dir, options, "codex").await;
     let report = service.json("/api/usage").await;
     assert!(!report.to_string().contains("SECRET-MARKER"));
@@ -241,13 +260,9 @@ async fn the_scan_read_reports_files_done_against_the_total_and_settles() {
             r#"{"timestamp":"2026-10-30T01:00:00Z","message":{"id":"m","model":"opus","usage":{"input_tokens":10,"output_tokens":2}}}"#,
         );
     }
-    let options = Options {
-        env: vec![(
-            "CLAUDE_CONFIG_DIR".into(),
-            claude.to_string_lossy().into_owned(),
-        )],
-        ..Options::default()
-    };
+    let sessions = dir.path().join("codex-home").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let options = history_options(&dir);
     let (service, _) = setup(&dir, options, "codex").await;
     let of = |scan: &Value, name: &str| {
         scan["engines"]
@@ -258,7 +273,8 @@ async fn the_scan_read_reports_files_done_against_the_total_and_settles() {
             .unwrap()
             .clone()
     };
-    service.json("/api/usage").await;
+    let report = service.json("/api/usage").await;
+    assert!(of(&report, "codex")["history_path"] == sessions.to_string_lossy().as_ref());
     let scan = service.json("/api/usage/scan").await;
     assert_eq!(scan["running"], false);
     let claude = of(&scan, "claude");
@@ -287,19 +303,7 @@ async fn history_service(dir: &TempDir) -> support::Service {
         ]
         .join("\n"),
     );
-    let options = Options {
-        env: vec![
-            (
-                "CLAUDE_CONFIG_DIR".into(),
-                claude.to_string_lossy().into_owned(),
-            ),
-            (
-                "CODEX_HOME".into(),
-                dir.path().join("codex-home").to_string_lossy().into_owned(),
-            ),
-        ],
-        ..Options::default()
-    };
+    let options = history_options(dir);
     setup(dir, options, "claude").await.0
 }
 
@@ -366,13 +370,7 @@ async fn muse_history_comes_from_its_session_logs_and_never_fabricates_spend() {
         session.join("telemetry.jsonl"),
         r#"{"input_tokens":999999}"#,
     );
-    let options = Options {
-        env: vec![(
-            "XDG_DATA_HOME".into(),
-            data_home.to_string_lossy().into_owned(),
-        )],
-        ..Options::default()
-    };
+    let options = history_options(&dir);
     let service = support::Service::start(&dir.path().join("data"), options);
     let muse = engine_of(&service.json("/api/usage").await, "muse");
     assert_eq!(muse["status"], "scanned", "{muse}");
@@ -395,14 +393,7 @@ async fn muse_history_comes_from_its_session_logs_and_never_fabricates_spend() {
 
     // No Muse home is no history, never zero spend.
     let dir = TempDir::new();
-    let empty = dir.path().join("empty");
-    let service = support::Service::start(
-        &dir.path().join("data"),
-        Options {
-            env: vec![("XDG_DATA_HOME".into(), empty.to_string_lossy().into_owned())],
-            ..Options::default()
-        },
-    );
+    let service = support::Service::start(&dir.path().join("data"), history_options(&dir));
     assert_eq!(
         engine_of(&service.json("/api/usage").await, "muse")["status"],
         "no_history"
@@ -462,18 +453,12 @@ async fn cost_splits_by_token_type_and_tier_and_a_tier_never_borrows_the_standar
 async fn limits_come_from_the_engine_and_only_where_it_reports_them() {
     let dir = TempDir::new();
     let launches = dir.path().join("launches");
-    let (service, _) = setup(
-        &dir,
-        Options {
-            env: vec![(
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launches.to_string_lossy().into_owned(),
-            )],
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let mut options = history_options(&dir);
+    options.env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".into(),
+        launches.to_string_lossy().into_owned(),
+    ));
+    let (service, _) = setup(&dir, options, "codex").await;
     let reads = || {
         std::fs::read_to_string(&launches)
             .unwrap()
@@ -669,33 +654,11 @@ async fn claude_stays_on_the_gate_in_every_mode() {
 async fn usage_route_supports_device_filter_and_peer_snapshots() {
     let dir = TempDir::new();
     let claude = dir.path().join("claude-home");
-    let codex = dir.path().join("codex-home");
-    let pi = dir.path().join("pi-home");
-    let xdg_data = dir.path().join("xdg-data");
-    let home = dir.path().join("home");
     write(
         claude.join("projects/p/s.jsonl"),
         r#"{"timestamp":"2026-12-05T01:00:00Z","message":{"id":"m-local","model":"opus","usage":{"input_tokens":10,"output_tokens":2}}}"#,
     );
-    let options = Options {
-        env: vec![
-            (
-                "CLAUDE_CONFIG_DIR".into(),
-                claude.to_string_lossy().into_owned(),
-            ),
-            ("CODEX_HOME".into(), codex.to_string_lossy().into_owned()),
-            (
-                "PI_CODING_AGENT_DIR".into(),
-                pi.to_string_lossy().into_owned(),
-            ),
-            (
-                "XDG_DATA_HOME".into(),
-                xdg_data.to_string_lossy().into_owned(),
-            ),
-            ("HOME".into(), home.to_string_lossy().into_owned()),
-        ],
-        ..Options::default()
-    };
+    let options = history_options(&dir);
     let (service, _) = setup(&dir, options, "codex").await;
 
     let res = service.get("/api/usage").send().await.unwrap();
