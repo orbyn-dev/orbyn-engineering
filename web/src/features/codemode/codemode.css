@@ -101,6 +101,10 @@
   outline-offset: -2px;
 }
 
+.cm-sec[tabindex]:focus-visible,
+.cm-c[tabindex]:focus-visible {
+  outline-offset: -2px;
+}
 .cm-sec,
 .cm-hits {
   display: flex;

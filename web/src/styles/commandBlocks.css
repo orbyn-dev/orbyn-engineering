@@ -165,6 +165,9 @@
   line-height: 1.65;
   white-space: pre;
 }
+.cb-out[tabindex]:focus-visible {
+  outline-offset: -2px;
+}
 .cb-out[data-faded] {
   padding-bottom: 12px;
 }
