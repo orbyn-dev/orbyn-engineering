@@ -127,13 +127,17 @@ fn parse_discovered_models(
     body: &str,
     secret: Option<&RedactedSecret>,
 ) -> Result<Vec<HarnessModelDetails>, String> {
-    parse_page(body, secret).map(|(rows, _)| rows)
+    parse_page(body, secret).map(|page| page.models)
 }
 
-pub(super) fn parse_page(
-    body: &str,
-    secret: Option<&RedactedSecret>,
-) -> Result<(Vec<HarnessModelDetails>, Option<String>), String> {
+#[derive(Debug)]
+pub(super) struct Page {
+    pub models: Vec<HarnessModelDetails>,
+    pub cursor: Option<String>,
+    pub library_qwen: bool,
+}
+
+pub(super) fn parse_page(body: &str, secret: Option<&RedactedSecret>) -> Result<Page, String> {
     let val = serde_json::from_str::<Value>(body)
         .map_err(|_| "models endpoint returned invalid JSON".to_owned())?;
     let secret = secret.map(RedactedSecret::expose).filter(|s| !s.is_empty());
@@ -168,7 +172,14 @@ pub(super) fn parse_page(
     } else {
         None
     };
-    Ok((models, cursor))
+    let library_qwen = rows.iter().any(|row| {
+        row["id"] == "qwen3:0.6b" && row["object"] == "model" && row["owned_by"] == "library"
+    });
+    Ok(Page {
+        models,
+        cursor,
+        library_qwen,
+    })
 }
 
 #[cfg(test)]

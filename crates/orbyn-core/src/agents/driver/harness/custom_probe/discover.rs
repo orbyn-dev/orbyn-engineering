@@ -87,7 +87,7 @@ pub async fn discover_models_for_endpoint(
         url: &models_url,
     };
     match listing.fetch(DEFAULT_PROBE_TIMEOUT).await {
-        Ok(Some(model_details)) => Ok(DiscoverModelsResult {
+        Ok(Some((model_details, _))) => Ok(DiscoverModelsResult {
             discovered_models: model_details.iter().map(|m| m.id.clone()).collect(),
             model_details,
             models_probe_url: Some(models_url),
@@ -118,13 +118,13 @@ impl ModelListing<'_> {
     pub async fn fetch(
         &self,
         timeout: std::time::Duration,
-    ) -> Result<Option<Vec<HarnessModelDetails>>, String> {
+    ) -> Result<Option<(Vec<HarnessModelDetails>, bool)>, String> {
         tokio::time::timeout(timeout, self.pages())
             .await
             .map_err(|_| "Model listing timed out.")?
     }
 
-    async fn pages(&self) -> Result<Option<Vec<HarnessModelDetails>>, String> {
+    async fn pages(&self) -> Result<Option<(Vec<HarnessModelDetails>, bool)>, String> {
         use reqwest::StatusCode;
         use std::collections::BTreeSet;
         let mut remaining = MAX_DISCOVER_MODELS_BODY_BYTES;
@@ -156,8 +156,8 @@ impl ModelListing<'_> {
             remaining = remaining
                 .checked_sub(body.len())
                 .ok_or("Model listing exceeds 4 MiB.")?;
-            let (rows, cursor) = super::listing::parse_page(&body, self.secret)?;
-            for row in rows {
+            let parsed = super::listing::parse_page(&body, self.secret)?;
+            for row in parsed.models {
                 if seen.insert(row.id.clone()) {
                     if models.len() == super::listing::MAX_MODELS {
                         return Err("Model listing exceeds 8192 unique models.".into());
@@ -168,8 +168,8 @@ impl ModelListing<'_> {
             if self.cancel.is_cancelled() {
                 return Err("probe cancelled".into());
             }
-            let Some(cursor) = cursor else {
-                return Ok(Some(models));
+            let Some(cursor) = parsed.cursor else {
+                return Ok(Some((models, parsed.library_qwen)));
             };
             if self.profile.protocol != ProviderProtocol::AnthropicMessages
                 || !cursors.insert(cursor.clone())
