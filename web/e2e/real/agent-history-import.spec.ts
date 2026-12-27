@@ -45,7 +45,7 @@ test("a saved Claude conversation goes from found to added, trusted, and importe
   await service.api("POST", `/api/projects/${project?.id}/trust`);
 
   await page.getByRole("button", { name: "Scan again" }).click();
-  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: `Import ${PROMPT}`, exact: true }).click();
   // Import opens the new thread itself.
   await expect(page).toHaveURL(/#\/threads\//, { timeout: 30_000 });
   const earlier = page.getByRole("region", { name: "Earlier messages" });
