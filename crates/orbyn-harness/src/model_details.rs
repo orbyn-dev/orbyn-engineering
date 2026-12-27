@@ -31,6 +31,12 @@ pub struct HarnessModelDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_thinking: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_disabled_thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_manual_thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_adaptive_thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messages_system_prompt_update: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messages_tool_update: Option<String>,

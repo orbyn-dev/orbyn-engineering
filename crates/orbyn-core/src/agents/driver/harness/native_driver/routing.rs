@@ -197,6 +197,7 @@ impl RoutedTransport {
                         ..Default::default()
                     });
                 }
+                t.effort = normalized_effort;
                 TransportKind::AnthropicMessages(t)
             }
         };

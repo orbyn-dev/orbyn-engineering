@@ -32,6 +32,7 @@ pub struct AnthropicMessagesTransport {
     plan: AdmittedProviderPlan,
     credentials: Arc<dyn HarnessCredentialResolver>,
     tools: Vec<ToolDefinition>,
+    pub(crate) effort: Option<String>,
     request_options: AnthropicRequestOptions,
     deepseek_options: Option<DeepSeekMessagesOptions>,
     client: Client,
@@ -74,6 +75,7 @@ impl AnthropicMessagesTransport {
             plan,
             credentials,
             tools,
+            effort: None,
             request_options: AnthropicRequestOptions::default(),
             deepseek_options: None,
             client,
@@ -166,6 +168,9 @@ impl AnthropicMessagesTransport {
             (payload, anthropic_version)
         } else {
             let mut effective_opts = self.request_options.clone();
+            self.budget
+                .messages
+                .configure(self.effort.as_deref(), &mut effective_opts);
             let anthropic_version = self.prepare_request_options(&mut effective_opts, input);
             let payload = build_anthropic_request(&self.plan, input, &self.tools, &effective_opts)?;
             (payload, anthropic_version)

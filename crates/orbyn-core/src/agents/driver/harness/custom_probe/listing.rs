@@ -46,7 +46,21 @@ fn tags(value: &Value, secret: Option<&str>) -> Option<Vec<String>> {
 fn details(row: &Value, id: &str, secret: Option<&str>) -> HarnessModelDetails {
     let messages = &row["api_capabilities"]["anthropic_messages"];
     let effort = &row["effort"];
-    let effort_levels = tags(&effort["supported_levels"], secret);
+    let caps = &row["capabilities"];
+    let thinking = &caps["thinking"];
+    let modes = &thinking["types"];
+    let levels = &caps["effort"];
+    let effort_levels = match levels["supported"].as_bool() {
+        Some(false) => Some(Vec::new()),
+        Some(true) => Some(
+            ["low", "medium", "high", "xhigh", "max"]
+                .into_iter()
+                .filter(|level| levels[*level]["supported"] == true)
+                .map(str::to_owned)
+                .collect(),
+        ),
+        None => tags(&effort["supported_levels"], secret),
+    };
     let default_effort = label(&effort["default_level"], secret)
         .filter(|v| {
             effort_levels
@@ -63,14 +77,25 @@ fn details(row: &Value, id: &str, secret: Option<&str>) -> HarnessModelDetails {
     };
     HarnessModelDetails {
         id: id.to_owned(),
-        name: label(&row["name"], secret).map(str::to_owned),
+        name: label(&row["name"], secret)
+            .or_else(|| label(&row["display_name"], secret))
+            .map(str::to_owned),
         context_window: capacity(&row["context_window"])
             .or_else(|| capacity(&row["context_length"])),
         max_input_tokens: capacity(&row["max_input_tokens"]),
         max_output_tokens: capacity(&row["max_output_tokens"])
             .or_else(|| capacity(&row["top_provider"]["max_completion_tokens"])),
         input_modalities: tags(&row["input_modalities"], secret)
-            .or_else(|| tags(&architecture["input_modalities"], secret)),
+            .or_else(|| tags(&architecture["input_modalities"], secret))
+            .or_else(|| {
+                caps["image_input"]["supported"].as_bool().map(|images| {
+                    if images {
+                        vec!["text".into(), "image".into()]
+                    } else {
+                        vec!["text".into()]
+                    }
+                })
+            }),
         output_modalities: tags(&row["output_modalities"], secret)
             .or_else(|| tags(&architecture["output_modalities"], secret)),
         effort_levels,
@@ -78,8 +103,14 @@ fn details(row: &Value, id: &str, secret: Option<&str>) -> HarnessModelDetails {
         supports_tools: supports("supports_tools", "tools"),
         supports_parallel_tools: supports("supports_parallel_tools", "parallel_tool_calls"),
         supports_streaming: row["supports_streaming"].as_bool(),
-        supports_structured_output: supports("supports_structured_output", "structured_outputs"),
-        supports_thinking: row["supports_thinking"].as_bool(),
+        supports_structured_output: supports("supports_structured_output", "structured_outputs")
+            .or_else(|| caps["structured_outputs"]["supported"].as_bool()),
+        supports_thinking: row["supports_thinking"]
+            .as_bool()
+            .or_else(|| thinking["supported"].as_bool()),
+        supports_adaptive_thinking: modes["adaptive"]["supported"].as_bool(),
+        supports_disabled_thinking: modes["disabled"]["supported"].as_bool(),
+        supports_manual_thinking: modes["enabled"]["supported"].as_bool(),
         messages_system_prompt_update: label(&messages["system_prompt_update"], secret)
             .filter(|s| matches!(*s, "in-history" | "leading-only"))
             .map(str::to_owned),
@@ -116,6 +147,22 @@ pub(super) fn parse_discovered_models(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reads_messages_capabilities_without_guessing_missing_levels() {
+        let row = json!({"display_name":"Example", "capabilities":{
+            "effort":{"supported":true,"xhigh":{"supported":false},"max":{"supported":true}},
+            "thinking":{"supported":true,"types":{"adaptive":{"supported":true},"enabled":{"supported":false}}},
+            "image_input":{"supported":true}
+        }});
+        let d = details(&row, "example", None);
+        assert_eq!(d.effort_levels.unwrap(), ["max"]);
+        assert_eq!(d.supports_adaptive_thinking, Some(true));
+        assert_eq!(d.supports_manual_thinking, Some(false));
+        assert_eq!(d.supports_disabled_thinking, None);
+        assert_eq!(d.input_modalities.unwrap(), ["text", "image"]);
+        assert_eq!(d.name.as_deref(), Some("Example"));
+    }
 
     #[test]
     fn retains_distinct_models_and_effort_without_certifying_tools() {

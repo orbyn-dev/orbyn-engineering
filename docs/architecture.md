@@ -7559,3 +7559,9 @@ Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src
   - `ComputerSafety` (`desktop/src-tauri/src/computer_safety/mod.rs`) and `PhysicalInputMonitorState` (`desktop/src-tauri/src/computer_safety/state.rs`) detect physical mouse or keyboard input from the person and immediately pause/abort automation for human takeover.
   - `HeldInputRelease` (`desktop/src-tauri/src/computer_safety/held_keys.rs`) guarantees any synthesized modifier keys or mouse buttons are released on pause, cancel, or crash recovery.
 - **Password redaction & hard-block (`crates/orbyn-core/src/governance/computer/redact.rs`):** Password managers and sensitive credential fields are hard-blocked from capture and input injection, and captured accessibility text is redacted before reaching any model context.
+
+Messages uses model-specific thinking modes from the Models API. Only exact
+Claude 4.6 Sonnet and 4.6–4.8 Opus IDs on the official HTTPS origin receive
+fallback adaptive controls. Discovered limits narrow those choices. Adaptive
+requests use output_config.effort without a manual token budget. The default
+omits both fields. Legacy gateways keep explicitly configured budget levels.

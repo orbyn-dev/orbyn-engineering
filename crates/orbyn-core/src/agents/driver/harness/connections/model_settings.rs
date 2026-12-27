@@ -56,6 +56,9 @@ fn compatible(a: &HarnessModelDetails, b: &HarnessModelDetails) -> bool {
         (a.supports_streaming, b.supports_streaming),
         (a.supports_structured_output, b.supports_structured_output),
         (a.supports_thinking, b.supports_thinking),
+        (a.supports_disabled_thinking, b.supports_disabled_thinking),
+        (a.supports_manual_thinking, b.supports_manual_thinking),
+        (a.supports_adaptive_thinking, b.supports_adaptive_thinking),
     ]
     .into_iter()
     .all(|pair| pair != (Some(false), Some(true)))

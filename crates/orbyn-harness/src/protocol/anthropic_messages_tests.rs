@@ -136,6 +136,33 @@ fn request_builder_enforces_protocol_tools_system_cache_control_and_input_schema
 }
 
 #[test]
+fn adaptive_messages_use_native_effort_without_inflating_max_tokens() {
+    let plan = anthropic_plan(true);
+    let build =
+        |opts: &AnthropicRequestOptions| build_anthropic_request(&plan, &turn_input(), &[], opts);
+    let mut opts = AnthropicRequestOptions::default();
+    assert!(build(&opts).unwrap().get("output_config").is_none());
+    opts.adaptive_thinking = Some(false);
+    assert_eq!(
+        build(&opts).unwrap()["thinking"],
+        json!({"type":"disabled"})
+    );
+    opts.adaptive_thinking = Some(true);
+    for level in ["max", "xhigh"] {
+        opts.output_effort = Some(level.into());
+        let value = build(&opts).unwrap();
+        assert_eq!(value["thinking"], json!({"type":"adaptive"}));
+        assert_eq!(value["output_config"], json!({"effort":level}));
+        assert_eq!(value["max_tokens"], 4096);
+    }
+    opts.thinking_budget_tokens = Some(4096);
+    assert!(build(&opts).is_err());
+    opts.thinking_budget_tokens = None;
+    opts.output_effort = Some("turbo".into());
+    assert!(build(&opts).is_err());
+}
+
+#[test]
 fn signed_block_redacts_debug_binds_route_model_and_orders_tool_results_first() {
     let plan = anthropic_plan(true);
     let valid = AnthropicSignedBlock::new(

@@ -6,6 +6,7 @@ use super::connections::ManagedProviderProfile;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RequestBudget {
+    pub(super) messages: super::messages_thinking::MessagesThinking,
     context: Option<u64>,
     input: Option<u64>,
     output: Option<u64>,
@@ -14,14 +15,17 @@ pub(crate) struct RequestBudget {
 
 impl RequestBudget {
     pub fn for_model(profile: &ManagedProviderProfile, id: &str, context: Option<u64>) -> Self {
+        let messages = super::messages_thinking::MessagesThinking::for_model(profile, id);
         let Some(settings) = profile.model_settings.get(id) else {
             return Self {
+                messages,
                 context,
                 ..Default::default()
             };
         };
         let facts = [settings.detected.as_ref(), settings.overrides.as_ref()];
         Self {
+            messages,
             context,
             input: facts
                 .into_iter()
@@ -167,6 +171,7 @@ mod tests {
             input: Some(input),
             output: Some(64),
             explicit: true,
+            ..Default::default()
         };
         budget.apply(&mut body, "max_tokens", &[]).unwrap();
         assert!(
@@ -200,6 +205,7 @@ mod tests {
             explicit: true,
             context: Some(2200),
             input: None,
+            ..Default::default()
         };
         budget.apply(&mut body, "max_tokens", &[]).unwrap();
         assert_eq!(body["max_tokens"], 2048);
