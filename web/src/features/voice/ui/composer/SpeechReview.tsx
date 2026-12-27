@@ -29,6 +29,18 @@ interface Props {
 
 export function SpeechReview({ phase, original, suggestion, act, field }: Props) {
   const section = useRef<HTMLElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const previousPhase = useRef(phase);
+  const hadFocusRef = useRef(false);
+  const copyTokenRef = useRef(0);
+  const [tracked, setTracked] = useState({ phase, suggestion });
+  const [compare, setCompare] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  if (tracked.phase !== phase || tracked.suggestion !== suggestion) {
+    setTracked({ phase, suggestion });
+    if (tracked.phase !== phase) setCompare(false);
+    setCopyStatus("");
+  }
   useLayoutEffect(() => {
     const controls = section.current;
     const composer = field.current;
@@ -36,29 +48,68 @@ export function SpeechReview({ phase, original, suggestion, act, field }: Props)
       if (controls?.contains(document.activeElement)) composer?.focus();
     };
   }, [field]);
-  const [compare, setCompare] = useState(false);
-  const [copyStatus, setCopyStatus] = useState("");
+  useLayoutEffect(() => {
+    copyTokenRef.current += 1;
+    return () => {
+      copyTokenRef.current += 1;
+    };
+  }, [phase, suggestion]);
+  useLayoutEffect(() => {
+    if (previousPhase.current === phase) return;
+    previousPhase.current = phase;
+    const controls = section.current;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.isConnected &&
+      controls?.contains(active) &&
+      !(active as HTMLButtonElement).disabled
+    ) {
+      return;
+    }
+    if (!hadFocusRef.current) return;
+    if (active !== null && active !== document.body && active !== document.documentElement) {
+      hadFocusRef.current = false;
+      return;
+    }
+    const target =
+      actions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+      controls?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    if (target) target.focus();
+    else hadFocusRef.current = false;
+  }, [phase]);
   const copy = async () => {
+    const token = ++copyTokenRef.current;
     try {
       if (!suggestion) return;
       await navigator.clipboard.writeText(suggestion);
-      setCopyStatus("Copied");
+      if (copyTokenRef.current === token) setCopyStatus("Copied");
     } catch {
-      setCopyStatus("Select the suggestion to copy it.");
+      if (copyTokenRef.current === token) setCopyStatus("Select the suggestion to copy it.");
     }
   };
   return (
-    <section ref={section} className="speech-review" aria-label="Smart Dictation">
+    <section
+      ref={section}
+      className="speech-review"
+      aria-label="Smart Dictation"
+      onFocus={() => { hadFocusRef.current = true; }}
+      onBlur={event => {
+        if (!section.current?.contains(event.relatedTarget as Node | null)) {
+          hadFocusRef.current = false;
+        }
+      }}
+    >
       <div>
         <strong>Smart Dictation</strong>
         <button className="speech-review-link" type="button" onClick={() => navigate({ name: "plugins", plugin: "streaming_voice" })}>Settings</button>
       </div>
-      {compare && <div className="speech-review-note"><small>Original</small><p>{original}</p></div>}
+      {phase === "review" && compare && <div className="speech-review-note"><small>Original</small><p>{original}</p></div>}
       {phase === "conflict" && <div className="speech-review-note"><small>{messages.conflict}</small><p>{suggestion}</p></div>}
       <div className="speech-review-status" aria-live="polite">
         {phase === "conflict" ? copyStatus : phase !== "review" && <span aria-hidden="true">{messages[phase]}</span>}
       </div>
-      <div>
+      <div ref={actions}>
         {phase === "pending" && <button type="button" onClick={() => act("stop")}>Stop correction</button>}
         {phase === "review" && <>
           <button type="button" aria-expanded={compare} onClick={() => setCompare(!compare)}>{compare ? "Hide original" : "Compare"}</button>
