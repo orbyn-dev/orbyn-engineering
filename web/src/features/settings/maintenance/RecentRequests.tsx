@@ -74,6 +74,7 @@ export function RecentRequestsGroup() {
     <SettingRow title="Recent requests" description={rows.length > 0 ? "100 most recent" : undefined}>
       <Button small aria-expanded={open} aria-label={open ? "Hide recent requests" : "Show recent requests"} onClick={toggle}>{open ? "Hide" : "Show"}</Button>
     </SettingRow>
+    {open && state.status === "loading" ? <p className="t3" role="status" style={{ fontSize: 12, padding: "6px 0" }}>Loading recent requests…</p> : null}
     {open && state.status === "error" ? <SettingsBanner tone="err" actions={<Button small onClick={load}>Try again</Button>}>
       Couldn’t read recent requests.
     </SettingsBanner> : null}

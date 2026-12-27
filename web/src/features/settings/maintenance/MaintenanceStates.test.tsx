@@ -287,6 +287,23 @@ it("says recent requests couldn’t be read, and Try again reads them", async ()
   expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toHaveLength(2);
 });
 
+it("shows a status message while recent requests are loading", async () => {
+  mock.setRecentRequests({ requests: [
+    { name: "GET /api/threads", duration_ms: 64, ended_at: localTime(0, 9, 40, 58), outcome: "succeeded" },
+  ] });
+  const slow = holdFetch("GET", "/api/diagnostics/trace");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await openDiagnostics(user);
+  await screen.findByRole("group", { name: "Service" });
+  await user.click(screen.getByRole("button", { name: "Show recent requests" }));
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("Loading recent requests…");
+  slow.release();
+  expect(await screen.findByRole("table", { name: "Recent requests" })).toBeVisible();
+  expect(screen.queryByText("Loading recent requests…")).toBeNull();
+});
+
 it("shows Stable as the only live update track, with Nightly dimmed and disabled without Planned pill", async () => {
   await setApp({}, { checked_at: hour(0) });
   render(<MaintenanceSection />);
