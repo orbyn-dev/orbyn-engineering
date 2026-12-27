@@ -164,6 +164,21 @@ pub(super) fn check_binding(
 }
 
 #[cfg(test)]
+pub(super) fn enqueue_build_for_test(core: &Core, tid: &str, session: &str) -> ChiefHandoffReceipt {
+    core.store
+        .set_crew_thread_mode(tid, CrewThreadMode::Team)
+        .unwrap();
+    enqueue(
+        core,
+        tid,
+        session,
+        &super::chief_turn_id(session, 0),
+        "Build the app",
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::task;
 

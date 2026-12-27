@@ -271,6 +271,64 @@ impl Store {
         })
     }
 
+    /// Competes with request_stop_if_original_prompt in the same writer transaction.
+    /// Record the start before delivery, even when the client reuses a message ID.
+    pub fn start_user_steer(&self, run_id: &str, message_id: &str) -> Result<()> {
+        self.commit(|tx, appended| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            let stopped: bool = tx.query_row(
+                "SELECT stop_requested FROM runs WHERE id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )?;
+            if stopped {
+                return Err(CoreError::RunClosed);
+            }
+            insert_event(
+                tx,
+                appended,
+                &guard.thread_id,
+                Some(run_id),
+                &AgUiEvent::TextMessageStart {
+                    message_id: message_id.to_owned(),
+                    role: "user".into(),
+                },
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Stop by instruction only while the original admission remains the sole
+    /// user request. Count starts in the event log, not the bounded, filtered
+    /// message history, so even an in-flight steer disqualifies the target.
+    pub fn request_stop_if_original_prompt(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        prompt: &str,
+    ) -> Result<bool> {
+        self.commit(|tx, _| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            if guard.thread_id != thread_id {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE runs SET stop_requested = 1
+                 WHERE id = ?1 AND thread_id = ?2 AND stop_requested = 0
+                   AND NOT EXISTS (SELECT 1 FROM queued_messages WHERE thread_id = ?2)
+                   AND EXISTS (SELECT 1 FROM thread_messages WHERE run_key = ?1
+                       AND thread_id = ?2 AND role = 'user' AND message_id = ?1 || ':prompt'
+                       AND text = ?3)
+                   AND 1 = (SELECT COUNT(*) FROM thread_events
+                       WHERE thread_id = ?2 AND run_id = ?1
+                       AND json_extract(event, '$.type') = 'TEXT_MESSAGE_START'
+                       AND json_extract(event, '$.role') = 'user')",
+                params![run_id, thread_id, prompt],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     pub fn active_runs(&self) -> Result<Vec<Run>> {
         let conn = self.reader();
         let mut statement = conn.prepare(&format!(
@@ -444,6 +502,25 @@ mod queued_link_tests {
     use orbyn_contracts::ModelSelection;
 
     use crate::tests::fixture;
+
+    #[test]
+    fn conditional_stop_checks_admission_and_fences_later_user_steers() {
+        let f = fixture();
+        let run = crate::tests::admit(&f.store, &f.thread).unwrap();
+        let stop = |thread, prompt| {
+            f.store
+                .request_stop_if_original_prompt(thread, &run.id, prompt)
+                .unwrap()
+        };
+        assert!(!stop("other", "hi"));
+        assert!(!stop(&f.thread, "changed"));
+        assert!(stop(&f.thread, "hi"));
+        assert!(matches!(
+            f.store.start_user_steer(&run.id, "late"),
+            Err(crate::error::CoreError::RunClosed)
+        ));
+        assert_eq!(f.store.run_messages(&run.id, 2).unwrap().len(), 1);
+    }
 
     #[test]
     fn run_for_queued_message_returns_exact_promoted_run() {
