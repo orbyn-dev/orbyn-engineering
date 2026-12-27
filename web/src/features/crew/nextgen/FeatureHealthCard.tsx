@@ -12,6 +12,7 @@ export interface FeatureHealthCardProps {
   onToggleAllWatchers?: (enabled: boolean) => void;
   onProposeRepair?: (feature: CrewFeatureHealth) => void;
   onViewDecision?: (feature: CrewFeatureHealth) => void;
+  onDecisionButtonReady?: (featureId: string, button: HTMLButtonElement) => void;
   onRegisterFeature?: (input: RegisterFeatureHealthRequest) => unknown | Promise<unknown>;
   disabled?: boolean;
 }
@@ -38,6 +39,7 @@ export function FeatureHealthCard({
   onToggleAllWatchers,
   onProposeRepair,
   onViewDecision,
+  onDecisionButtonReady,
   onRegisterFeature,
   disabled = false,
 }: FeatureHealthCardProps): JSX.Element {
@@ -177,6 +179,7 @@ export function FeatureHealthCard({
                     ) : null}
                     {feature.boundDecisionIds.length > 0 && onViewDecision ? (
                       <button
+                        ref={(button) => { if (button) onDecisionButtonReady?.(feature.id, button); }}
                         type="button"
                         className="cng-btn cng-btn-quiet"
                         aria-label={`View bound decision: ${feature.title}`}

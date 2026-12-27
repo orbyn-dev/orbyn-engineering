@@ -58,6 +58,7 @@ export function createCrewNextgenMock(): CrewNextgenMock {
   let routines: Array<Record<string, unknown>> = [];
   let paused: Array<Record<string, unknown>> = [];
   let features: Array<Record<string, unknown>> = [];
+  let decisions: Array<Record<string, unknown>> = [];
   let realityRuns: Array<Record<string, unknown>> = [];
   let continuity: CrewContinuityState = { projectId: "p-app", checkpoints: [], activeHolds: [], policies: [] };
   let workspaces: CrewWorkspacesState = { projectId: "p-app", workspaces: [], grants: [], takeovers: [] };
@@ -78,6 +79,16 @@ export function createCrewNextgenMock(): CrewNextgenMock {
       feature("feat-fixture", "previous-fixture", "Previous fixture changed", "invalidated", { repairAttemptsForRev: 1, boundDesignFrames: ["crew-reality-compare"] }),
       feature("feat-smoke", "smoke-test", "Smoke test passed", "restored", { boundCheckIds: ["chk-smoke"], boundDecisionIds: ["dec-theme"], verifiedRevision: "a41c9e2", evidenceUri: "artifact://smoke-a41c9e2", watcherEnabled: next === "crew-nextgen-receipts" }),
     ];
+    const themeV1 = {
+      id: "dec-theme-v1", decisionId: "dec-theme", versionNum: 1, ruleSummary: "Persist workspace theme preference across restarts.", choiceKind: "custom",
+      rationale: "Keeps Light, Dark, and Dim choices intact after reload.", assumptions: [], invalidationConditions: [], lifecycleState: "applicable", sourceKind: "person_direct",
+      originRevision: "a41c9e2", approvedBy: "person", createdAt: NG_NOW, scopes: [],
+      evidence: [{ id: "ev-theme-1", decisionVersionId: "dec-theme-v1", checkId: "chk-pref", checkKind: "project_test", testedRevision: "a41c9e2", configDigest: "cfg-theme", result: "pass", evidenceUri: "artifact://prefs-a41c9e2", recordedAt: NG_NOW }],
+    };
+    decisions = [{
+      id: "dec-theme", projectId: "p-app", domain: "preferences", settingKey: "theme", title: "Theme rule",
+      currentVersionId: themeV1.id, currentVersion: themeV1, versions: [themeV1], createdAt: NG_NOW, updatedAt: NG_NOW,
+    }];
     const candidate = (runId: string, id: string, label: string, branch: string, passed: boolean, extra: Record<string, unknown> = {}) => ({
       id, runId, projectId: "p-app", label, worktreeBranch: branch, status: passed ? "passed" : "queued", functionalPassed: passed, existingTestsPassed: passed, migrationCompatible: passed, securityPassed: passed, latencyP95Ms: passed ? 42 : undefined, memoryPeakMb: passed ? 96 : undefined, metrics: {}, createdAt: NG_NOW, updatedAt: NG_NOW, ...extra,
     });
@@ -183,6 +194,32 @@ export function createCrewNextgenMock(): CrewNextgenMock {
         return ok(run);
       }
       if (action === "cancel" && method === "POST") { run.status = "cancelled"; run.updatedAt = NG_NOW; return ok(run); }
+    }
+    if (head === "decisions") {
+      if (!id && method === "GET") return ok({ projectId, decisions });
+      const decision = decisions.find((row) => row.id === id);
+      if (!decision) return miss("Decision not found.");
+      if (action === "supersede" && method === "POST") {
+        const versions = (decision.versions as Array<Record<string, unknown>>) ?? [];
+        const prev = decision.currentVersion as Record<string, unknown> | undefined;
+        if (prev) prev.lifecycleState = "superseded";
+        const nextNum = versions.length + 1;
+        const nextVersion = {
+          id: `${decision.id}-v${nextNum}`, decisionId: decision.id, versionNum: nextNum, predecessorVersionId: prev?.id,
+          ruleSummary: String(data.ruleSummary ?? ""), choiceKind: String(data.choiceKind ?? "custom"), rationale: String(data.rationale ?? ""),
+          assumptions: [], invalidationConditions: [], lifecycleState: "recorded", sourceKind: "person_direct",
+          originRevision: String(data.originRevision ?? prev?.originRevision ?? "a41c9e2"), approvedBy: "person", createdAt: NG_NOW, scopes: [], evidence: [],
+        };
+        decision.currentVersionId = nextVersion.id;
+        decision.currentVersion = nextVersion;
+        decision.versions = [...versions, nextVersion];
+        decision.updatedAt = NG_NOW;
+        return ok(decision);
+      }
+      if (!action && method === "DELETE") {
+        decisions = decisions.filter((row) => row.id !== id);
+        return { status: 204 };
+      }
     }
     if (head === "continuity" && !id && method === "GET") return ok(continuity);
     if (head === "workspaces" && !id && method === "GET") return ok(workspaces);
