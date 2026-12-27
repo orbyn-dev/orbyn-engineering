@@ -111,7 +111,8 @@ test("Reviews offers GitHub sign-in in the desktop detail and on the phone", asy
     await expect(page.getByRole("button", { name: "Not now" })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await action.click();
-    await expect(page).toHaveURL(/#\/settings\/source-control$/);
+    await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);
+    await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   } finally {
     await service.stop();
   }
