@@ -255,17 +255,13 @@
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow-y: auto;
+  scroll-padding-bottom: 44px;
   padding: 5px;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow:
-    0 10px 30px var(--color-shadow),
-    0 0 0 1px var(--color-borderStrong);
+  box-shadow: 0 10px 30px var(--color-shadow), 0 0 0 1px var(--color-borderStrong);
   font-size: var(--text-nav);
-  transition:
-    opacity var(--m-base) var(--m-out),
-    translate var(--m-base) var(--m-out),
-    scale var(--m-base) var(--m-out);
+  transition: opacity var(--m-base) var(--m-out), translate var(--m-base) var(--m-out), scale var(--m-base) var(--m-out);
 }
 @starting-style {
   .pulls-pop {
@@ -378,12 +374,16 @@
   min-width: 0;
 }
 .pulls-mfoot {
+  position: sticky;
+  bottom: -5px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 4px 2px 0;
-  padding: 6px 4px 2px;
+  margin: 4px 0 -5px;
+  padding: 6px 6px 7px;
   border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 .pulls-mcount {
   margin-left: auto;
