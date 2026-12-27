@@ -57,7 +57,7 @@ export function SessionPlanFields({ plan, previous, onChange }: {
     onChange({ ...plan, steps: plan.steps.map((step) => step.id === id ? { ...step, ...change } : step) });
   return <>
     <Field label="Title" error={[...plan.title].length > 200 ? "Use up to 200 characters." : null}>
-      {(props) => <input {...props} required value={plan.title} onChange={(e) => onChange({ ...plan, title: e.target.value })} />}
+      {(props) => <input {...props} data-dialog-focus required value={plan.title} onChange={(e) => onChange({ ...plan, title: e.target.value })} />}
     </Field>
     <Field label="Markdown" error={bytes(plan.markdown) > 65536 ? "Keep the plan within 64 KiB." : null}>
       {(props) => <textarea {...props} rows={5} value={plan.markdown} onChange={(e) => onChange({ ...plan, markdown: e.target.value })} />}

@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Circle, GitBranch } from "lucide-react";
 import "../../../styles/thread-overlays.css";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
@@ -12,6 +12,7 @@ import type { PlanStepTarget } from "../../../product/state/planStep";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { tabbables } from "../../../ui/focusReturn";
 import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../../crew";
 import { readSessionPlan, updateSessionPlan } from "../api";
 import { botFaceRoleOf, botFaceStateOf } from "../crew/botMapping";
@@ -40,13 +41,82 @@ interface Props {
   onNavigate?(): void;
 }
 
+function shouldManageFocus(dialog: HTMLElement | null): boolean {
+  if (!dialog) return false;
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement || active === dialog || dialog.contains(active);
+}
+
+function focusViewTarget(dialog: HTMLElement | null): void {
+  if (!dialog) return;
+  const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
+  if (preferred && !preferred.matches(":disabled")) {
+    preferred.focus();
+    return;
+  }
+  const body = dialog.querySelector<HTMLElement>(".dialog-body");
+  const target = (body ? tabbables(body)[0] : undefined) ?? tabbables(dialog)[0] ?? null;
+  target?.focus();
+}
+
+function focusableButton(button: HTMLButtonElement | null): button is HTMLButtonElement {
+  return Boolean(button && button.isConnected && !button.disabled && !button.closest("[inert], [hidden]"));
+}
+
 export function SessionPlanDialog({ threadId, proposal, correction, target, bots, onClose, onNavigate }: Props) {
   const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal), {
     refreshOn: (what) => what === `session_plan:${threadId}`,
   });
+  const dialogId = useId();
   const admittedTarget = useRef<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const capturedOpener = useRef(false);
+  if (!capturedOpener.current) {
+    capturedOpener.current = true;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    openerRef.current = active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+      ? active
+      : null;
+  }
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const dialog = document.getElementById(dialogId);
+      const active = document.activeElement;
+      const shouldRestore = !active || active === document.body || active === document.documentElement
+        || (dialog !== null && (active === dialog || dialog.contains(active)));
+      if (!shouldRestore) return;
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          if (mounted.current) return;
+          const opener = openerRef.current;
+          if (!opener || !opener.isConnected || opener.closest("[inert], [hidden]")) return;
+          const style = getComputedStyle(opener);
+          if (style.display === "none" || style.visibility === "hidden") return;
+          const now = document.activeElement;
+          const pageTitle = document.querySelector<HTMLElement>("[data-page-title]");
+          if (now && now !== document.body && now !== document.documentElement && now !== pageTitle) return;
+          opener.focus();
+        });
+      });
+    };
+  }, [dialogId]);
+  const prevReadStatus = useRef(read.status);
+  useLayoutEffect(() => {
+    const previous = prevReadStatus.current;
+    prevReadStatus.current = read.status;
+    if (previous === read.status || read.status === "ready") return;
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === dialog) {
+      focusViewTarget(dialog);
+    }
+  }, [read.status, dialogId]);
   if (read.status !== "ready") {
-    return <Dialog title="Session plan" onClose={onClose}>
+    return <Dialog id={dialogId} title="Session plan" onClose={onClose}>
       {read.status === "error"
         ? <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>
         : <p role="status">Reading session plan…</p>}
@@ -56,13 +126,13 @@ export function SessionPlanDialog({ threadId, proposal, correction, target, bots
   if (target && admittedTarget.current !== targetKey) {
     if (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
         target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id)) {
-      return <Dialog title="Session plan" onClose={onClose}>
+      return <Dialog id={dialogId} title="Session plan" onClose={onClose}>
         <p role="alert">This step changed or is no longer available. Search again.</p>
       </Dialog>;
     }
     admittedTarget.current = targetKey;
   }
-  return <PlanView correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+  return <PlanView dialogId={dialogId} correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
 
 function blankPlan(proposal = ""): SessionPlan {
@@ -70,8 +140,9 @@ function blankPlan(proposal = ""): SessionPlan {
 }
 
 type View = "correction" | "fork" | "summary" | "edit" | "detach" | "history" | "conflict" | "merge";
+type SummaryTrigger = "history" | "fork" | "detach" | "edit";
 
-function PlanView({ threadId, initial, target, proposal, correction, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
+function PlanView({ dialogId, threadId, initial, target, proposal, correction, bots, onClose, onNavigate = onClose }: Props & { dialogId: string; initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
   const thread = useWorkspace((state) => state.threads[threadId]);
   const connection = useConnectionKind();
@@ -83,11 +154,52 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState<SessionPlan | null>(null);
   const writing = useRef(false);
+  const prevView = useRef<View | null>(null);
+  const returnTrigger = useRef<SummaryTrigger | null>(null);
+  const compareTriggerRef = useRef<HTMLButtonElement>(null);
+  const forkTriggerRef = useRef<HTMLButtonElement>(null);
+  const detachTriggerRef = useRef<HTMLButtonElement>(null);
+  const editTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (view === "summary" && initial.revision > current.revision) {
       setCurrent(initial);
     }
   }, [initial, current.revision, view]);
+  useLayoutEffect(() => {
+    const previous = prevView.current;
+    prevView.current = view;
+    if (previous === null || previous === view || view === "correction" || view === "merge") return;
+    if (previous === "merge" && view === "conflict") return;
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    if (view === "summary") {
+      const trigger = returnTrigger.current;
+      returnTrigger.current = null;
+      const targetButton = trigger === "history" ? compareTriggerRef.current
+        : trigger === "fork" ? forkTriggerRef.current
+        : trigger === "detach" ? detachTriggerRef.current
+        : trigger === "edit" ? editTriggerRef.current
+        : null;
+      if (focusableButton(targetButton)) {
+        targetButton.focus();
+      } else if (focusableButton(editTriggerRef.current)) {
+        editTriggerRef.current.focus();
+      } else {
+        focusViewTarget(dialog);
+      }
+      return;
+    }
+    focusViewTarget(dialog);
+  }, [view, dialogId]);
+  const handleSubviewStatus = useCallback(() => {
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    const active = document.activeElement;
+    const body = dialog?.querySelector<HTMLElement>(".dialog-body") ?? null;
+    if (!active || active === document.body || active === document.documentElement || active === dialog || body?.contains(active)) {
+      focusViewTarget(dialog);
+    }
+  }, [dialogId]);
   const plan = current.plan;
   const editing = view === "edit";
   const detaching = view === "detach";
@@ -99,9 +211,12 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
     setNotice("");
     setView(next);
   };
-  const edit = () => {
-    setDraft(plan ?? blankPlan(proposal));
-    show("edit");
+  const openFromSummary = (next: SummaryTrigger) => {
+    returnTrigger.current = next;
+    if (next === "edit") {
+      setDraft(plan ?? blankPlan(proposal));
+    }
+    show(next);
   };
   const save = async () => {
     if (writing.current || !canWrite || (correction && !correction.current())) return;
@@ -146,7 +261,7 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;
-  return <Dialog title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
+  return <Dialog id={dialogId} title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
     {view === "summary" && (
       <div className="sp-meta-row" aria-label="Session metadata">
         {thread?.worktree?.branch && (
@@ -202,32 +317,32 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
       </div> : <div className="sp-empty">
         <strong>No plan attached</strong>
         <p className="sp-note">Attach a plan manually, or let Chief of Staff create one.</p>
-        {canWrite ? <Button onClick={edit}>Attach plan</Button>
+        {canWrite ? <Button ref={editTriggerRef} onClick={() => openFromSummary("edit")}>Attach plan</Button>
           : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
       </div>} />
       {current.revision > 0 && <div className="sp-line">
-        {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
+        {current.revision > 1 && <Button ref={compareTriggerRef} onClick={() => openFromSummary("history")}>Compare revisions</Button>}
         <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />
-        {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}
+        {canWrite && plan && <Button ref={forkTriggerRef} small onClick={() => openFromSummary("fork")}>Fork plan…</Button>}
         {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
       </div>}
       {plan && (canWrite ? <div className="sp-line">
-        <Button tone="quiet" onClick={() => show("detach")}>Detach plan</Button>
-        <Button tone="primary" onClick={edit}>Revise plan</Button>
+        <Button ref={detachTriggerRef} tone="quiet" onClick={() => openFromSummary("detach")}>Detach plan</Button>
+        <Button ref={editTriggerRef} tone="primary" onClick={() => openFromSummary("edit")}>Revise plan</Button>
       </div> : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>)}
       <SessionSummary threadId={threadId} bots={bots} onClose={onNavigate} showHeader={false} showCheckpoint={false} />
       {thread && <SessionCheckpoint threadId={threadId} />}
     </>}
-    {view === "fork" && canWrite && plan && <SessionPlanFork threadId={threadId} plan={plan} revision={current.revision} onCancel={close} />}
+    {view === "fork" && canWrite && plan && <SessionPlanFork threadId={threadId} plan={plan} revision={current.revision} onCancel={close} onStatusChange={handleSubviewStatus} />}
     {view === "history" && <>
-      <SessionPlanHistory threadId={threadId} current={current} onRestore={canWrite ? (snapshot, revision) => {
+      <SessionPlanHistory threadId={threadId} current={current} onStatusChange={handleSubviewStatus} onRestore={canWrite ? (snapshot, revision) => {
         setDraft(snapshot);
         show("edit");
         setNotice(`Draft from revision ${revision}. Nothing has been saved.`);
       } : undefined} />
       <div><Button onClick={close}>Back to plan</Button></div>
     </>}
-    {conflict && <Conflict threadId={threadId} attempt={attempt} revision={current.revision} onCancel={close}
+    {conflict && <Conflict dialogId={dialogId} threadId={threadId} attempt={attempt} revision={current.revision} onCancel={close} onStatusChange={handleSubviewStatus}
       base={canWrite ? plan : null} reviewing={view === "merge"} onReview={() => show("merge")}
       onCombined={(latest, combined) => {
         setCurrent(latest);
@@ -365,18 +480,40 @@ function StepRelations({ title, steps }: { title: string; steps: SessionPlan["st
 }
 
 /** A conflict can be compared or cancelled. Only explicitly choosing latest discards the draft. */
-function Conflict({ threadId, attempt, revision, onCancel, onUseLatest, base, reviewing, onReview, onCombined }: {
+function Conflict({ dialogId, threadId, attempt, revision, onCancel, onUseLatest, base, reviewing, onReview, onCombined, onStatusChange }: {
+  dialogId: string;
   base: SessionPlan | null; reviewing: boolean; onReview(): void; onCombined(latest: SessionPlanState, plan: SessionPlan): void;
   threadId: string; attempt: SessionPlan | null; revision: number; onCancel(): void; onUseLatest(latest: SessionPlanState): void;
+  onStatusChange?: () => void;
 }) {
   const read = useAsync(`plan-conflict:${threadId}:${revision}`, (signal) => readSessionPlan(threadId, signal));
   const [compare, setCompare] = useState(false);
   const review = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const wasReviewing = useRef(false);
+  const prevStatus = useRef(read.status);
   useLayoutEffect(() => {
-    if (!reviewing && wasReviewing.current) review.current?.focus();
+    if (prevStatus.current === read.status) return;
+    prevStatus.current = read.status;
+    onStatusChange?.();
+  }, [read.status, onStatusChange]);
+  useLayoutEffect(() => {
+    if (!reviewing && wasReviewing.current) {
+      const dialog = document.getElementById(dialogId);
+      if (shouldManageFocus(dialog)) {
+        if (focusableButton(review.current)) review.current.focus();
+        else focusViewTarget(dialog);
+      }
+    }
     wasReviewing.current = reviewing;
-  }, [reviewing]);
+  }, [reviewing, dialogId]);
+  useLayoutEffect(() => {
+    if (!compare) return;
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    if (focusableButton(cancelRef.current)) cancelRef.current.focus();
+    else focusViewTarget(dialog);
+  }, [compare, dialogId]);
   const latest = read.status === "ready" ? read.data : null;
   const latestPlan = latest?.plan;
   const compatible = base?.id.trim() && attempt?.id === base.id && latest && latestPlan?.id === base.id && latest.revision > revision;
@@ -394,7 +531,7 @@ function Conflict({ threadId, attempt, revision, onCancel, onUseLatest, base, re
         : <div><Button onClick={() => setCompare(true)}>Compare revisions</Button></div>}
     </>}
     <div className="sp-line">
-      <Button onClick={onCancel}>Cancel</Button>
+      <Button ref={cancelRef} onClick={onCancel}>Cancel</Button>
       {compatible && <Button ref={review} onClick={onReview}>Review combined draft</Button>}
       {read.status === "ready" && <Button tone="primary" onClick={() => onUseLatest(read.data)}>Use latest revision</Button>}
     </div>

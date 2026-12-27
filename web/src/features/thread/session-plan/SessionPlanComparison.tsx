@@ -1,7 +1,7 @@
 import { explicitCheckClears } from "../../../lib/planChecks";
 import { StepCheckText } from "./SessionPlanFields";
 import { dependencyLabel } from "../../../lib/sessionPlanSteps";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { saveTextFile } from "../../../lib/download";
@@ -61,8 +61,14 @@ interface HistoryActions {
   onRestore?: (plan: SessionPlan, revision: number) => void;
 }
 
-export function SessionPlanHistory({ threadId, ...actions }: { threadId: string } & HistoryActions) {
+export function SessionPlanHistory({ threadId, onStatusChange, ...actions }: { threadId: string; onStatusChange?: () => void } & HistoryActions) {
   const read = useAsync(`session-plan-history:${threadId}`, (signal) => readPlanHistory(threadId, signal));
+  const prevStatus = useRef(read.status);
+  useLayoutEffect(() => {
+    if (prevStatus.current === read.status) return;
+    prevStatus.current = read.status;
+    onStatusChange?.();
+  }, [read.status, onStatusChange]);
   if (read.status === "loading") return <p role="status">Reading revisions…</p>;
   if (read.status === "error") return <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>;
   return <HistoryPicker states={read.data} {...actions} />;
