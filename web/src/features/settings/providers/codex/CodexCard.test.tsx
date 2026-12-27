@@ -154,6 +154,32 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
+it("keeps a new sign-in cancellable when the initial account check arrives late", async () => {
+  const user = userEvent.setup();
+  let finishCheck!: (value: Response) => void;
+  const initialCheck = new Promise<Response>((resolve) => {
+    finishCheck = resolve;
+  });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (input.endsWith("/codex-auth")) return initialCheck;
+    if (input.endsWith("/tools")) return json({ groups: [] });
+    if (input.endsWith("/codex-auth/start")) {
+      return json(authStatus({ phase: "waiting", flow_id: "new-flow", method: "chatgpt" }));
+    }
+    if (input.endsWith("/codex-auth/cancel")) return json(authStatus({ phase: "cancelled" }));
+    return json({}, 404);
+  }));
+
+  render(<CodexCard engine={stubEngine()} />);
+  await user.click(screen.getByRole("button", { name: "Sign in with ChatGPT" }));
+  expect(await screen.findByRole("button", { name: "Cancel" })).toBeVisible();
+  await act(async () => {
+    finishCheck(json(authStatus({ phase: "idle" })));
+  });
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
+});
+
 it("renders device code challenge with copy action, verification link, and cancel", async () => {
   const user = userEvent.setup();
   const copied = vi.fn(async () => undefined);

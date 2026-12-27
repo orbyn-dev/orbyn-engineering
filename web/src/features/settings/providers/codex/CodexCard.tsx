@@ -100,7 +100,8 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
 
     void codexAuthStatus(requestEngineId, controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted && isCurrentRequest(requestEngineId)) {
+        // A sign-in action may already have established a newer phase for this engine.
+        if (!controller.signal.aborted && isCurrentRequest(requestEngineId) && prevPhaseRef.current === null) {
           applyStatus(next, true);
         }
       })
