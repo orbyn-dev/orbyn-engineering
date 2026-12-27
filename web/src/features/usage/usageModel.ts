@@ -39,6 +39,39 @@ function unit(row: Prices, key: Component): string | null {
   return currency(key === "estimated_cost" ? row.cost_currency : row.reported_currency);
 }
 
+// Keep completely unlabeled legacy reports in USD, but never use that default
+// when the same component has conflicting labels. XXX denotes no currency.
+function legacyUnit(row: EngineUsage | ModelUsage, key: Component, parent?: EngineUsage) {
+  const field = key === "estimated_cost" ? "cost_currency" : "reported_currency";
+  if (row[field]?.trim()) return row[field];
+  const codes = new Set(row.days.flatMap((day) =>
+    valid(day[key]) && day[field]?.trim() ? [currency(day[field])] : []));
+  if (codes.has("USD")) {
+    if ("models" in row && row.models.some((model) => unit(model, key) !== "USD" ||
+      model.days.some((day) => valid(day[key]) && unit(day, key) !== "USD"))) return "XXX";
+    if (parent && unit(parent, key) !== "USD") return "XXX";
+  }
+  if (codes.size > 1) return "XXX";
+  if (codes.size === 1) return [...codes][0];
+  return parent ? unit(parent, key) ?? "XXX" : undefined;
+}
+
+function resolveCurrencies(report: EngineUsage): EngineUsage {
+  const engine = {
+    ...report,
+    cost_currency: legacyUnit(report, "estimated_cost"),
+    reported_currency: legacyUnit(report, "reported_cost"),
+  };
+  return {
+    ...engine,
+    models: report.models.map((model) => ({
+      ...model,
+      cost_currency: legacyUnit(model, "estimated_cost", engine),
+      reported_currency: legacyUnit(model, "reported_cost", engine),
+    })),
+  };
+}
+
 function usdPart(row: Prices, key: Component, parent?: Prices): number | null {
   if (row.costs_by_currency?.length) {
     return sumKnown(row.costs_by_currency.map((item) => currency(item.currency) === "USD" ? item[key] : null));
@@ -46,7 +79,7 @@ function usdPart(row: Prices, key: Component, parent?: Prices): number | null {
   const amount = row[key];
   if (!valid(amount)) return null;
   const code = key === "estimated_cost" ? row.cost_currency : row.reported_currency;
-  const resolved = !code && parent ? unit(parent, key) : currency(code);
+  const resolved = !code?.trim() && parent ? unit(parent, key) : currency(code);
   return resolved === "USD" ? amount : null;
 }
 
@@ -225,6 +258,7 @@ export function periodDates(days: number, today: Date): string[] {
 export function usageTotals(reports: readonly EngineUsage[], days: number, today: Date): UsageTotals {
   const engines = reports
     .filter((report) => report.status !== "no_history")
+    .map(resolveCurrencies)
     .map((report): EngineTotals => {
       const models = report.models
         .map((model) => ({ ...model, engine: report.engine, tokens: modelTokens(model) }))
@@ -303,8 +337,9 @@ export function usageSpendSummary(
   const todayCosts: number[] = [];
   let otherCurrencies = false;
 
-  for (const report of reports) {
-    if (report.status === "no_history") continue;
+  for (const raw of reports) {
+    if (raw.status === "no_history") continue;
+    const report = resolveCurrencies(raw);
     const { models, days } = report;
     const daily = dailyUsd(report);
     const todayCost = daily.get(todayKey);

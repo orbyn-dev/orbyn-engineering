@@ -238,6 +238,46 @@ describe("usageSpendSummary", () => {
     { currency: " usd ", tokens: 100, estimated_cost: null, reported_cost: 4 },
   ];
 
+  it("passes engine currencies to legacy models, tiers and days by component", () => {
+    const day = { date, tokens: 100, estimated_cost: 48, reported_cost: 4 };
+    const row = { ...model("a", 100, 48), reported_cost: 4, days: [day] };
+    const report = engine({
+      estimated_cost: 48, cost_currency: "EUR", reported_cost: 4, reported_currency: "USD",
+      models: [row], days: [day],
+    });
+    const totals = usageTotals([report], 1, now);
+    expect(totals.cost).toBe(4);
+    expect(totals.tiers[0]?.cost).toBeNull();
+    expect(totals.engines[0]?.dailyCost.get(date)).toBe(4);
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: 4, dailyCost: 4 });
+  });
+
+  it("does not reinterpret a foreign day as an unlabeled USD rollup", () => {
+    const day = { date, tokens: 100, estimated_cost: 48, cost_currency: "EUR" };
+    const report = engine({ estimated_cost: 48, days: [day] });
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: null, dailyCost: null });
+  });
+
+  it("excludes unlabeled model days when the engine splits estimates between currencies", () => {
+    const day = { date, tokens: 100, estimated_cost: 48 };
+    const report = engine({
+      costs_by_currency: [split[0]!, { ...split[1]!, estimated_cost: 3, reported_cost: null }],
+      models: [{ ...model("a", 100, 48), days: [day] }],
+    });
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: 3, dailyCost: null });
+  });
+
+  it("does not extend one USD day to unlabeled days with foreign model evidence", () => {
+    const day = { date, tokens: 100, estimated_cost: 48 };
+    const report = engine({
+      models: [{ ...model("eur", 100, 48), cost_currency: "EUR" }],
+      days: [day, { ...day, date: "2026-11-09", estimated_cost: 3, cost_currency: "USD" }],
+    });
+    const costs = usageTotals([report], 2, now).engines[0]?.dailyCost;
+    expect(costs?.has(date)).toBe(false);
+    expect(costs?.get("2026-11-09")).toBe(3);
+  });
+
   it("keeps the USD component once across provider, model, tier and daily rollups", () => {
     const daily = { date, tokens: 200, estimated_cost: 48, cost_currency: "EUR", reported_cost: 4, reported_currency: "USD" };
     const mixed = {
