@@ -337,7 +337,10 @@ export function createAccountMock() {
           if (!session) return fail(403, "reauth_required", "Sign in first.");
           return devicesDown ? fail(503, "account_offline", "Couldn't reach Orbyn.") : { status: 200, body: deviceList };
         case "POST /api/account/sign-out":
-          if (session) signedOut();
+          if (session) {
+            if (data.discard_unsynced === true) waiting = 0;
+            signedOut();
+          }
           return { status: 204 };
         case "POST /api/account/sign-out-everywhere": {
           const allowed = grant?.action === "sign_out_everywhere";
