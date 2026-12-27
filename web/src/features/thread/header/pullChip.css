@@ -264,8 +264,20 @@
 .pr-row:has(.pr-step-watch) .pr-watch { grid-row: 1; align-self: end; }
 .pr-row:has(.pr-step-watch) .pr-unlink { grid-column: 2; grid-row: 2; margin: 0; }
 .pr-row:hover .pr-unlink,
-.pr-row:focus-within .pr-unlink {
+.pr-row:focus-within .pr-unlink,
+.pr-pop[data-sheet] .pr-unlink {
   opacity: 1;
+}
+.pr-pop[data-sheet] .pr-row:not(:has(.pr-step-watch)) .pr-open {
+  padding-right: 64px;
+}
+@media (hover: none), (pointer: coarse) {
+  .pr-unlink {
+    opacity: 1;
+  }
+  .pr-row:not(:has(.pr-step-watch)) .pr-open {
+    padding-right: 64px;
+  }
 }
 .pr-unlink:hover,
 .pr-link:hover {
