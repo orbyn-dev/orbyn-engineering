@@ -8,9 +8,10 @@ import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import * as channel from "../crewChannelApi";
+import { rollbackSetupSelections } from "./crewSelectionActions";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { CrewSetupRoleTable } from "../CrewSetupRoleTable";
-import { useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
+import { saveTeamSetup, useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
 import { makeEngineStatus } from "../tests/test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 
@@ -248,6 +249,96 @@ describe("Crew setup selection save", () => {
     expect(putProfile).toHaveBeenCalledOnce();
     expect(putSelection).toHaveBeenCalledOnce();
     expect(window.location.hash).toContain("/crew/setup");
+  });
+
+  it("restores the saved Chief wake ceiling in the profile cache after a selection refusal", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const previous = await channel.getProjectCrewProfile("p-app");
+    await channel.putProjectCrewProfile("p-app", { ...previous, state: "ready", chief_wake_ceiling: 31 });
+    const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
+    const putSelection = vi
+      .spyOn(channel, "putBotSelection")
+      .mockRejectedValueOnce(new Error("selection refused by service"));
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await screen.findByText("Choose effort/model");
+    await waitFor(() => expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Choose effort"));
+    await user.click(screen.getByLabelText("Chief of Staff effort"));
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await user.click(screen.getByRole("button", { name: "Increase Chief wake ceiling" }));
+    await user.click(save);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("selection refused by service");
+    expect(alert).toHaveTextContent("The previous Team setup profile was restored.");
+    expect(putProfile.mock.calls.map(([, profile]) => profile.chief_wake_ceiling)).toEqual([32, 31]);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(31);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(31);
+    expect(screen.getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("32");
+    expect(putSelection).toHaveBeenCalledOnce();
+    expect(window.location.hash).toContain("/crew/setup");
+  });
+
+  it.each(["ready", "unconfigured"] as const)("skips a delayed %s rollback after a newer setup was saved", async (state) => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    await saveTeamSetup({ ...saved, status: "ready", chiefWakeCeiling: 44 });
+    const put = vi.spyOn(channel, "putProjectCrewProfile");
+    const remove = vi.spyOn(channel, "deleteProjectCrewProfile");
+    const clearSelection = vi.spyOn(channel, "deleteBotSelection");
+
+    const result = await rollbackSetupSelections("p-app", ["chief"], {}, { ...previous, state }, saved);
+
+    expect(put).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(clearSelection).not.toHaveBeenCalled();
+    expect(result.profileState).not.toContain("was restored");
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(44);
+  });
+
+  it("serializes a newer setup save behind an in-flight profile rollback", async () => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    const write = channel.putProjectCrewProfile;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = vi.spyOn(channel, "putProjectCrewProfile").mockImplementationOnce(async (...args) => {
+      await held;
+      return write(...args);
+    });
+    const rollback = rollbackSetupSelections("p-app", [], {}, { ...previous, state: "ready", chief_wake_ceiling: 31 }, saved);
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const newer = saveTeamSetup({ ...saved, status: "ready", chiefWakeCeiling: 44 });
+    await Promise.resolve();
+    release();
+    await Promise.all([rollback, newer]);
+
+    expect(put).toHaveBeenCalledTimes(2);
+    expect((await channel.getProjectCrewProfile("p-app")).chief_wake_ceiling).toBe(44);
+    expect(useCrewProfiles.getState().projects["p-app"]?.chiefWakeCeiling).toBe(44);
+  });
+
+  it("does not replace a newer cached profile when a rollback response arrives late", async () => {
+    const previous = await channel.getProjectCrewProfile("p-app");
+    const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = vi.spyOn(channel, "putProjectCrewProfile").mockImplementationOnce(async () => {
+      await held;
+      return previous;
+    });
+    const rollback = rollbackSetupSelections("p-app", [], {}, { ...previous, state: "ready" }, saved);
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const newer = { ...saved, chiefWakeCeiling: 44 };
+    useCrewProfiles.setState({ projects: { "p-app": newer } });
+    release();
+    expect((await rollback).errors).toEqual([]);
+    expect(useCrewProfiles.getState().projects["p-app"]).toBe(newer);
   });
 
   it("persists a safe legacy migration once on load and then edits with the live v2 ids", async () => {

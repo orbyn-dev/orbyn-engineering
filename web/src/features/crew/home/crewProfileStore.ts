@@ -199,7 +199,7 @@ function enqueueGlobalWrite(task: () => Promise<void>): void {
   globalWriteChain = globalWriteChain.then(task, task).catch(() => undefined);
 }
 
-function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Promise<void> {
+export function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Promise<void> {
   const prev = projectWriteChains.get(projectId) ?? Promise.resolve();
   const next = prev.then(task, task).catch(() => undefined);
   projectWriteChains.set(projectId, next);
@@ -257,13 +257,13 @@ function syncProject(
 }
 
 /** Setup keeps a private draft until the service accepts it. Retry from the edited form. */
-export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<boolean> {
-  let saved = false;
+export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<ProjectCrewProfile | undefined> {
+  let saved: ProjectCrewProfile | undefined;
   await syncProject(profile, useCrewProfiles.getState().global, (next) => {
     useCrewProfiles.setState((state) => ({
       projects: { ...state.projects, [profile.projectId]: next },
     }));
-    saved = true;
+    saved = next;
   }, false);
   return saved;
 }
