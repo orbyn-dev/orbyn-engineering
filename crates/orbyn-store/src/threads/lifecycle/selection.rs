@@ -35,6 +35,9 @@ pub(crate) fn apply_selection(
         if let Some(previous) = old {
             let switched = model
                 .is_some_and(|m| Some(m.trim()).filter(|v| !v.is_empty()) != previous.as_deref());
+            if switched {
+                reset_occupancy(tx, appended, id)?;
+            }
             if effort.is_some() || (switched && !changes.contains_key(alias)) {
                 changes.insert(alias.into(), String::new());
             }
@@ -72,5 +75,56 @@ pub(crate) fn apply_selection(
         )?;
         notify(tx, appended, id, "options")?;
     }
+    Ok(())
+}
+
+fn reset_occupancy(tx: &Transaction<'_>, appended: &mut Appended, id: &str) -> Result<()> {
+    // Clear the current meter and supersede earlier occupancy on replay.
+    // Run usage and request rows still belong to the prior model.
+    tx.execute("UPDATE threads SET usage = NULL WHERE id = ?1", [id])?;
+    insert_event(
+        tx,
+        appended,
+        id,
+        None,
+        &AgUiEvent::Custom {
+            name: "usage".into(),
+            value: Value::Null,
+        },
+    )?;
+    Ok(())
+}
+
+/// Engine changes replace the entire selection, including any explicit default.
+pub(crate) fn replace_engine_selection(
+    tx: &Transaction<'_>,
+    appended: &mut Appended,
+    id: &str,
+    engine: &str,
+    selection: &orbyn_contracts::ModelSelection,
+    handoff: &str,
+) -> Result<()> {
+    let reset: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1
+        AND (engine='orbyn-harness' OR ?2='orbyn-harness')
+        AND (engine IS NOT ?2 OR model IS NOT ?3))",
+        params![id, engine, selection.model],
+        |row| row.get(0),
+    )?;
+    if reset {
+        reset_occupancy(tx, appended, id)?;
+    }
+    tx.execute(
+        "UPDATE threads SET engine = ?2, model = ?3, effort = ?4, options = ?5,
+            engine_session = NULL, handoff = ?6 WHERE id = ?1",
+        params![
+            id,
+            engine,
+            selection.model,
+            selection.effort,
+            serde_json::to_string(&selection.options)?,
+            handoff
+        ],
+    )?;
     Ok(())
 }
