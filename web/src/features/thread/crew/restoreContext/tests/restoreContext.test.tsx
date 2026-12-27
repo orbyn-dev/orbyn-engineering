@@ -431,6 +431,35 @@ describe("K9-a worker action availability", () => {
     expect(await screen.findByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
   });
 
+  it.each(["access", "worker", "parent"])("does not reopen a stale dialog after a change of %s", async (change) => {
+    const user = userEvent.setup();
+    api.reset("crew-restore-context-pending");
+    const props = { threadId: "t-done", worker: targetWorker(), trusted: true };
+    const { rerender } = render(<RestoreContextAction {...props} />);
+    const trigger = () => screen.getByRole("button", { name: "Restore context…" });
+    await user.click(trigger());
+    expect(screen.getByRole("status")).toHaveTextContent("Pending");
+
+    if (change === "access") {
+      rerender(<RestoreContextAction {...props} trusted={false} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    api.reset("crew-restore-context-applied");
+    const worker = targetWorker();
+    if (change === "worker") worker.worker_thread_id = "w-other";
+    rerender(<RestoreContextAction {...props} threadId={change === "parent" ? "t-other" : props.threadId} worker={worker} />);
+    expect(trigger()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    await user.click(trigger());
+    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    expect(screen.queryByRole("button", { name: "Cancel selection" })).toBeNull();
+    // Native dialogs emit cancel on Escape. jsdom does not synthesize it from keydown.
+    act(() => { screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true })); });
+    await waitFor(() => expect(trigger()).toHaveFocus());
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not offer restoration when a worker has no completed compaction episode", async () => {
     api.reset("crew-restore-context");
     const worker = { worker_thread_id: "w-approval-build", bot_id: "build", context: {} };
