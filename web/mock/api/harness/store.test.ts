@@ -359,3 +359,20 @@ describe("createHarnessMock", () => {
     expect(readinessReset.stages.find((s) => s.step === "runtime_reachable")?.status).toBe("ready");
   });
 });
+
+it("preserves sibling model settings and context until explicitly cleared", () => {
+  const mock = createHarnessMock({ now: () => "2026-12-24T10:00:00Z", onCatalogChanged: () => {} });
+  const save = (patch: Record<string, unknown>) => mock.handle("POST", "/api/harness/profiles", new URLSearchParams(), {
+    profile_id: "local", name: "Local", protocol: "open_ai_chat_completions", url_mode: "base_url",
+    endpoint_url: "http://localhost:8080/v1", auth_mode: "none_local_trusted", explicit_local_trust: true,
+    model_id: "a", allowed_models: ["a", "b"], ...patch,
+  })?.body;
+  const a = { overrides: { id: "a", context_window: 2048 } };
+  save({ max_context_tokens: 4096, model_settings: { a, b: { preferred_effort: "high" } } });
+  const updated = save({ max_context_tokens: null, model_settings: { b: {} } });
+  expect(updated).toMatchObject({ capabilities: { max_context_tokens: 4096 } });
+  expect(updated).toHaveProperty("model_settings", { a });
+  const cleared = save({ clear_context_limit: true, model_settings: {} });
+  expect(cleared).toHaveProperty("model_settings", {});
+  expect(cleared).toHaveProperty("capabilities.max_context_tokens", null);
+});
