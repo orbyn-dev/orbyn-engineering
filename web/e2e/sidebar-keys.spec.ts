@@ -178,7 +178,7 @@ test.describe("quick jump", () => {
   const dialog = (page: Page) => page.getByRole("dialog", { name: "Search chats" });
   const field = (page: Page) => dialog(page).getByRole("combobox", { name: "Search" });
   const open = async (page: Page) => {
-    await page.getByRole("button", { name: "Search chats", exact: true }).click();
+    await page.getByRole("button", { name: "Quick jump, search chats", exact: true }).click();
     await expect(dialog(page)).toBeVisible();
     await expect(field(page)).toBeFocused();
   };
@@ -366,7 +366,7 @@ test("keeps Search chats on the collapsed rail and returns from Archive to the o
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
   await expect(shortcuts).toHaveCSS("width", "56px");
-  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  const search = shortcuts.getByRole("button", { name: "Quick jump, search chats" });
   await search.press("Enter");
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
   await page.keyboard.press("Escape");

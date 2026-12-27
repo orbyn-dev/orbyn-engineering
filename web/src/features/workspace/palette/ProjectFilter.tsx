@@ -82,10 +82,12 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
     navigate({ name: "settings", section: "projects" });
   };
 
+  const visibleLabel =
+    scoped.length > 1 ? `${scoped.length} projects` : scoped[0]?.name ?? "Projects";
   const label =
-    scoped.length > 0
-      ? `Filter chats by project: ${scoped.map((project) => project.name).join(", ")}`
-      : "Filter chats by project";
+    scoped.length > 1
+      ? `${visibleLabel}, filter chats by project: ${scoped.map((project) => project.name).join(", ")}`
+      : `${visibleLabel}, filter chats by project`;
 
   return (
     <div className="project-filter">
@@ -115,7 +117,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
           <ProjectBadge name={scoped[0].name} project={scoped[0]} />
         ) : null}
         <span className="project-scope-name">
-          {scoped.length > 1 ? scoped.length + " projects" : scoped[0]?.name ?? "Projects"}
+          {visibleLabel}
         </span>
         <ChevronDown size={13} aria-hidden />
       </NativeButton>
