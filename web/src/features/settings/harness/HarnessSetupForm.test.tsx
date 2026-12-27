@@ -187,3 +187,37 @@ it("refuses a default without text output", async () => {
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("accepts and returns text");
 });
+
+it("shows only transport options while retaining provider metadata", async () => {
+  const id = "qwen2.5-coder:14b";
+  const detected = { id, input_modalities: ["text", "image", "file", "audio", "video", "custom"], output_modalities: ["text", "image"] };
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({ ...result, discovered_models: [id], model_details: [detected] });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  const group = (name: string) => within(screen.getByRole("group", { name }));
+  expect(group("Input types").getAllByRole("checkbox")).toHaveLength(2);
+  expect(group("Input types").getByLabelText("Image")).toBeChecked();
+  expect(group("Output types").getAllByRole("checkbox")).toHaveLength(1);
+  expect(group("Output types").getByText(/Unavailable in Orbyn · image/)).toBeVisible();
+  await user.click(group("Input types").getByLabelText("Image"));
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save.mock.calls[0]?.[0].model_settings?.[id]).toMatchObject({
+    detected, overrides: { input_modalities: ["text"] },
+  });
+});
+
+it("enables image input only for direct Flash IDs unless a gateway declares it", async () => {
+  const { user } = setup("deepseek");
+  await user.click(screen.getByText("Model details"));
+  const input = within(screen.getByRole("group", { name: "Input types" }));
+  for (const id of ["deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"]) {
+    await user.type(screen.getByLabelText("Additional model ID"), id + "{Enter}");
+    if (id === "deepseek-v4-pro") expect(input.queryByLabelText("Image")).toBeNull();
+    else expect(input.getByLabelText("Image")).toBeChecked();
+  }
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://api.deepseek.com.example.org");
+  expect(input.getByLabelText("Image")).not.toBeChecked();
+});

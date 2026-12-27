@@ -12,13 +12,13 @@ function choiceLabel(value: string) {
 }
 
 function directDeepSeek(route: DiscoverHarnessModelsPayload) {
-  if (route.protocol === "open_ai_responses" || !URL.canParse(route.endpoint_url)) return false;
+  if (!URL.canParse(route.endpoint_url)) return false;
   const url = new URL(route.endpoint_url);
-  return url.origin === "https://api.deepseek.com" && !url.username && !url.password;
+  return url.protocol === "https:" && url.origin === "https://api.deepseek.com" && !url.username && !url.password;
 }
 
 function effortChoices(route: DiscoverHarnessModelsPayload, draft: Draft, known?: HarnessModelDetails, manual?: HarnessModelDetails) {
-  const deepSeek = directDeepSeek(route);
+  const deepSeek = route.protocol !== "open_ai_responses" && directDeepSeek(route);
   const supported = deepSeek ? ["low", "high", "max"] : route.protocol === "anthropic_messages"
     ? ["low", "medium", "high", "max"] : ["none", "minimal", "low", "medium", "high", "xhigh"];
   const thinking = known?.supports_thinking !== false && manual?.supports_thinking !== false;
@@ -119,15 +119,25 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
   const draft = edits.get(id) ?? readDraft(saved);
   const update = (changes: Draft) => onChange(new Map(edits).set(id, { ...draft, ...changes }));
   const { deepSeek, offered, modes, preferred } = effortChoices(route, draft, known, saved?.overrides);
+  const direct = directDeepSeek(route);
+  const flash = direct && ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].includes(id);
+  const inputs = direct && !flash ? ["text"] : ["text", "image"];
   const choices = (key: keyof typeof lists, defaults: string[]) => {
-    const detected = known?.[key];
+    const raw = known?.[key];
+    const detected = raw == null || Array.isArray(raw) ? raw : [];
     const manual = draft[key];
-    const available = [...new Set([...(detected ?? defaults), ...(manual ?? [])])];
-    const selectedValues = manual ?? detected ?? (key === "effort_levels" ? (deepSeek ? offered : []) : ["text"]);
+    const available = key === "effort_levels" ? offered : defaults.filter((v) => !detected || detected.includes(v));
+    const extra = key === "effort_levels" ? [] : [...new Set([...(detected ?? []), ...(manual ?? [])])]
+      .filter((v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v) && !available.includes(v));
+    const selectedValues = manual ?? detected ?? (key === "effort_levels" ? (deepSeek ? offered : [])
+      : key === "input_modalities" && flash ? inputs : ["text"]);
     const change = (next?: string[]) => {
       const keep = next ?? (deepSeek || detected ? offered : []);
       const reset = key === "effort_levels" && draft.preferred_effort &&
         ![...modes, ...keep].includes(draft.preferred_effort);
+      if (next && key !== "effort_levels") {
+        next = next.filter((value) => available.includes(value) || manual?.includes(value));
+      }
       update({ [key]: next, ...(reset ? { preferred_effort: "" } : {}) });
     };
     return (
@@ -150,7 +160,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
             );
           })}
         </div>
-
+        {extra.length > 0 && <span className="oh-field-hint">Unavailable in Orbyn · {extra.join(", ")}</span>}
       </div>
     );
   };
@@ -177,8 +187,8 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
         {select("Model to edit", id, ids.map(option), setSelected)}
         {field("name", "Display name", known?.name ?? id)}
         <p className="oh-field-hint oh-field-full">These settings don’t grant tool or attachment access.</p>
-        {choices("input_modalities", ["text", "image", "audio", "file"])}
-        {choices("output_modalities", ["text", "image", "audio"])}
+        {choices("input_modalities", inputs)}
+        {choices("output_modalities", ["text"])}
         {choices("effort_levels", offered)}
         {select("Preferred effort", draft.preferred_effort ?? "", [
           { label: known?.default_effort ? `Default (${known.default_effort})` : "Provider default", value: "" },
