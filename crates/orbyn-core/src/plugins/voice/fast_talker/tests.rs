@@ -442,7 +442,6 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
     };
     assert_eq!(pick(None), "gpt-4o-mini");
     assert_eq!(pick(Some(&ovr("gpt-5-mini"))), "gpt-5-mini");
-
     // Managed Anthropic profile + Keychain OpenAI key + OpenAI override -> picks OpenAI!
     core.harness_connections
         .upsert_profile(UpsertProfileSpec {
@@ -455,6 +454,8 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
             credential_ref: None,
             api_key: Some(RedactedSecret::new("sk-ant-test-key")),
             model_id: "claude-sonnet-4-5".into(),
+            model_settings: None,
+            clear_context_limit: false,
             allowed_models: Some(vec!["claude-sonnet-4-5".into(), "claude-haiku-4-5".into()]),
             explicit_local_trust: false,
             extra_headers: Default::default(),

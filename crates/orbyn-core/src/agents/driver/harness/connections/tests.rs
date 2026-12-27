@@ -33,6 +33,8 @@ fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
         credential_ref: None,
         api_key: None,
         model_id: "local-manual-model".into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),
@@ -423,4 +425,89 @@ async fn keyed_profile_probe_revision_secret_isolation_revocation_and_reset() {
         mgr.set_scope_selection(EffectiveScope::Global, None, Some("orphan-model".into())),
         Err(HarnessConnectionError::InvalidModelId(_))
     ));
+}
+
+#[test]
+fn model_settings_survive_legacy_updates_and_expire_with_membership_and_route() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    let id = "vendor/B:2".to_owned();
+    spec.allowed_models = Some(vec![id.clone()]);
+    let entry = HarnessModelSettings {
+        detected: Some(orbyn_harness::HarnessModelDetails {
+            id: id.clone(),
+            context_window: Some(8192),
+            supports_tools: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    spec.model_settings = Some(BTreeMap::from([(id.clone(), entry.clone())]));
+    let first = mgr.upsert_profile(spec.clone()).unwrap();
+    assert!(!first.tools_permitted);
+    assert_eq!(
+        mgr.get_profile("profile").unwrap().model_settings[&id],
+        entry
+    );
+    let mut legacy = spec.clone();
+    legacy.allowed_models = None;
+    legacy.model_settings = None;
+    legacy.max_context_tokens = None;
+    let saved = mgr.upsert_profile(legacy.clone()).unwrap();
+    assert_eq!(saved.model_settings, first.model_settings);
+    assert_eq!(saved.capabilities.max_context_tokens, Some(32768));
+    legacy.clear_context_limit = true;
+    legacy.allowed_models = Some(vec![]);
+    let cleared = mgr.upsert_profile(legacy.clone()).unwrap();
+    assert_eq!(cleared.capabilities.max_context_tokens, None);
+    assert!(cleared.model_settings.is_empty());
+    assert!(cleared.capabilities.version > first.capabilities.version);
+    mgr.upsert_profile(spec).unwrap();
+    legacy.endpoint_url = "http://127.0.0.1:8091/v1".into();
+    legacy.allowed_models = Some(vec![id]);
+    assert!(
+        mgr.upsert_profile(legacy)
+            .unwrap()
+            .model_settings
+            .is_empty()
+    );
+}
+
+#[test]
+fn model_settings_reject_mismatched_or_inflated_declarations_before_save() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    let id = spec.model_id.clone();
+    let details = orbyn_harness::HarnessModelDetails {
+        id: id.clone(),
+        supports_tools: Some(false),
+        ..Default::default()
+    };
+    for changed in [
+        orbyn_harness::HarnessModelDetails {
+            id: "unrelated".into(),
+            ..details.clone()
+        },
+        orbyn_harness::HarnessModelDetails {
+            supports_tools: Some(true),
+            ..details.clone()
+        },
+        orbyn_harness::HarnessModelDetails {
+            context_window: Some(0),
+            ..details.clone()
+        },
+    ] {
+        spec.model_settings = Some(BTreeMap::from([(
+            id.clone(),
+            HarnessModelSettings {
+                detected: Some(details.clone()),
+                overrides: Some(changed),
+                preferred_effort: None,
+            },
+        )]));
+        assert!(mgr.upsert_profile(spec.clone()).is_err());
+        assert!(mgr.get_profile("profile").is_err());
+    }
 }

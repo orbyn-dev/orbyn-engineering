@@ -37,6 +37,8 @@ pub(super) fn keyed_spec(
         credential_ref: None,
         api_key: api_key.map(RedactedSecret::new),
         model_id: "gpt-4o".into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),

@@ -76,6 +76,10 @@ pub struct UpsertProfileSpec {
     #[serde(default)]
     pub allowed_models: Option<Vec<String>>,
     #[serde(default)]
+    pub model_settings: Option<BTreeMap<String, super::HarnessModelSettings>>,
+    #[serde(default)]
+    pub clear_context_limit: bool,
+    #[serde(default)]
     pub explicit_local_trust: bool,
     #[serde(default)]
     pub extra_headers: BTreeMap<String, String>,
@@ -144,6 +148,8 @@ pub struct ManagedProviderProfile {
     pub has_credential: bool,
     pub model_id: String,
     pub allowed_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_settings: BTreeMap<String, super::HarnessModelSettings>,
     pub extra_headers: BTreeMap<String, String>,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,

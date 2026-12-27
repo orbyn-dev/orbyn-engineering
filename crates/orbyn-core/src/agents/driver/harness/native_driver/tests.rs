@@ -243,6 +243,8 @@ fn local_profile_spec(
         credential_ref: None,
         api_key: None,
         model_id: model.into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: std::collections::BTreeMap::new(),
