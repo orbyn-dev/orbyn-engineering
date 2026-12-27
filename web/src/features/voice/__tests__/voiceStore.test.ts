@@ -149,6 +149,10 @@ describe("useVoiceStore", () => {
     const stopPromise = useVoiceStore.getState().stopListening({ send: true });
     await vi.waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
     expect(useVoiceStore.getState().phase).toBe("thinking");
+    for (const session_id of ["other", ""]) {
+      useVoiceStore.getState().handleTranscriptEvent({ session_id, source: "native", text: "Late speech", is_final: true, vad_active: false });
+    }
+    expect(startRunSpy).toHaveBeenCalledTimes(1);
 
     resolveRun({
       id: "r-1",

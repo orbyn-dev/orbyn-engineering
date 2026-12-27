@@ -137,6 +137,8 @@ export function draftFinal(stopped: VoiceStopResponse, latest: VoiceState, befor
 }
 
 export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
+  // A stopped capture cannot own further speech while its send is pending.
+  if (!state.activeSessionId && state.phase === "thinking") return false;
   const incomingSessionId = event.session_id.trim();
   if (!state.autoDeliver && !state.activeSessionId && incomingSessionId) return false;
   if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
