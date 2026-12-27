@@ -226,22 +226,22 @@ export function isPermissionsBridgeAvailable(): boolean {
  * Otherwise falls back to Tauri `computer_permissions_status` on desktop, or the daemon response.
  */
 export async function readPermissionsGuideStatus(signal?: AbortSignal): Promise<PermissionsGuideStatus> {
-  const rSeq = bridgeResetSeq;
+  // Starting, stopping or resetting a poll supersedes any older status read.
+  const gen = helperPollGen;
   const wasHelperMode = helperModeActive === true;
   let daemonStatus: SystemPermissionStatus | null = null;
   let daemonError: unknown = null;
   try {
     daemonStatus = await api.computerPermissions(signal);
+    if (gen !== helperPollGen) return fromSystemStatus(daemonStatus, false);
     if (daemonStatus.helper_installed === true) {
-      if (rSeq === bridgeResetSeq) helperModeActive = true;
+      helperModeActive = true;
       return fromSystemStatus(daemonStatus, helperPollTimer !== null);
     }
-    if (rSeq === bridgeResetSeq) {
-      helperModeActive = false;
-      clearHelperPollTimer();
-    }
+    helperModeActive = false;
+    clearHelperPollTimer();
   } catch (error) {
-    if (isAbortError(error, signal) || wasHelperMode) {
+    if (isAbortError(error, signal) || wasHelperMode || gen !== helperPollGen) {
       throw error;
     }
     daemonError = error;
@@ -253,7 +253,7 @@ export async function readPermissionsGuideStatus(signal?: AbortSignal): Promise<
       const raw = await Promise.resolve(internals.invoke.call(internals, "computer_permissions_status"));
       const parsed = parseDesktopStatus(raw);
       if (parsed) {
-        if (rSeq === bridgeResetSeq) helperModeActive = false;
+        if (gen === helperPollGen) helperModeActive = false;
         return parsed;
       }
     } catch {

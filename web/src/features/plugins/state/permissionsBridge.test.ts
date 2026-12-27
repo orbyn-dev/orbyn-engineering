@@ -406,6 +406,54 @@ describe("permissionsBridge single-owner helper mode", () => {
     expect(usePluginsStore.getState().runningApps).toEqual([notesApp]);
   });
 
+  it("keeps details when a superseded permission read fails after the helper poll starts", async () => {
+    let rejectRead!: (error: Error) => void;
+    vi.spyOn(api, "computerPermissions")
+      .mockImplementationOnce(() => new Promise<never>((_, reject) => { rejectRead = reject; }))
+      .mockResolvedValue({
+        platform: "macos", accessibility: false, screen_recording: true, microphone: false,
+        helper_installed: true, helper_running: true,
+      });
+
+    const details = usePluginsStore.getState().loadComputerDetails();
+    expect((await usePluginsStore.getState().startPermissionPoll())?.polling).toBe(true);
+    rejectRead(new Error("superseded daemon read"));
+    await details;
+    expect(usePluginsStore.getState().error).toBeNull();
+    expect(usePluginsStore.getState().history).toHaveLength(2);
+    expect(usePluginsStore.getState().permissions).toMatchObject({ polling: true, helper_installed: true });
+  });
+
+  it("keeps a new helper poll alive when an older refresh reports no helper", async () => {
+    vi.useFakeTimers();
+    type Perm = Awaited<ReturnType<typeof api.computerPermissions>>;
+    const base: Perm = {
+      platform: "macos",
+      accessibility: false,
+      screen_recording: true,
+      microphone: false,
+      helper_installed: true,
+      helper_running: true,
+    };
+    let finishRefresh!: (status: Perm) => void;
+    const read = vi.spyOn(api, "computerPermissions")
+      .mockImplementationOnce(() => new Promise<Perm>((resolve) => { finishRefresh = resolve; }))
+      .mockResolvedValueOnce(base)
+      .mockResolvedValue({ ...base, accessibility: true });
+
+    const stale = usePluginsStore.getState().refreshPermissions();
+    expect((await usePluginsStore.getState().startPermissionPoll())?.polling).toBe(true);
+    finishRefresh({ ...base, helper_installed: false, helper_running: false });
+    expect(await stale).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(usePluginsStore.getState().permissions).toMatchObject({
+      helper_installed: true, accessibility: true, polling: false,
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("guards helperPollInflight reset with poll generation and stops active helper poll on focus refresh", async () => {
     vi.useFakeTimers();
     type Perm = Awaited<ReturnType<typeof api.computerPermissions>>;
