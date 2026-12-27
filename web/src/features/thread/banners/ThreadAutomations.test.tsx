@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { scheduledTasks } from "../../../../mock/fixtures";
 import { installMockFetch } from "../../../test-support";
 import { ThreadAutomations } from "./ThreadAutomations";
 import { navigate } from "../../../product/state/route";
@@ -178,6 +179,27 @@ it("thread-details-automations: lists only the tasks bound to the thread", async
   expect(screen.getByText("Daily review")).toBeVisible();
   expect(screen.getByText("Incoming hook")).toBeVisible();
   expect(screen.queryByText("Explain the event log")).toBeNull();
+});
+
+it("distinguishes the fixed schedule offset from a next run on the viewer's clock", async () => {
+  const task = scheduledTasks().find((entry) => entry.schedule.kind === "fixed_time")!;
+  task.thread_id = "t-approval";
+  task.enabled = true;
+  task.schedule.utc_offset_minutes = -210;
+  task.next_run_at = "2030-01-07T12:30:00Z";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([task])));
+  const local = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const clock = vi.spyOn(Date.prototype, "toLocaleTimeString").mockImplementation(function (this: Date) {
+    return local.format(this);
+  });
+  try {
+    render(<ThreadAutomations threadId="t-approval" />);
+    await openRow(userEvent.setup());
+    const group = screen.getByRole("group", { name: task.name });
+    expect(within(group).getByText(/Weekdays at 09:00 · UTC−03:30 .*Next run 18:00 local/)).toBeVisible();
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("says there are none for a thread with no automations, and nothing while the list loads", async () => {

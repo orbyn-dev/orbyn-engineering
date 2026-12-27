@@ -5,7 +5,7 @@ import type { ScheduledTask } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { useNow } from "../../../lib/useNow";
-import { scheduleLabel, taskStatus } from "../../../product/tasks/taskSchedule";
+import { cadence, taskStatus } from "../../../product/tasks/taskSchedule";
 import { DRow } from "../../../product/ui/DetailRows";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -170,12 +170,13 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
             {bound.map((task) => {
               const { tone, text } = taskStatus(task);
               const enabled = pending[task.id] ?? task.enabled;
-              const when = !enabled ? "Paused" : task.next_run_at ? `Next run ${clock(task.next_run_at)}` : null;
+              const zone = task.schedule.kind === "fixed_time" ? " local" : "";
+              const when = !enabled ? "Paused" : task.next_run_at ? `Next run ${clock(task.next_run_at)}${zone}` : null;
               return (
                 <li key={task.id} className="dtask" role="group" aria-label={task.name}>
                   <span className="dtext">
                     <b title={task.name}>{task.name}</b>
-                    <small className={tone === "fail" ? "is-failed" : undefined}>{[scheduleLabel(task.schedule), text, when].filter(Boolean).join(" · ")}</small>
+                    <small className={tone === "fail" ? "is-failed" : undefined}>{[cadence(task.schedule), text, when].filter(Boolean).join(" · ")}</small>
                   </span>
                   <span className="end">
                     <IconButton label={enabled ? "Pause" : "Resume"} disabled={busy !== null} onClick={() => void toggle(task, !enabled)}>

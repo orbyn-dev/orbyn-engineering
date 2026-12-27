@@ -30,6 +30,16 @@ export function scheduleLabel(schedule: ScheduledTask["schedule"]): string {
   }
 }
 
+export function offsetLabel(minutes: number): string {
+  const absolute = Math.abs(minutes);
+  return `UTC${minutes < 0 ? "−" : "+"}${String(Math.floor(absolute / 60)).padStart(2, "0")}:${String(absolute % 60).padStart(2, "0")}`;
+}
+
+export function cadence(schedule: ScheduledTask["schedule"]): string {
+  const label = scheduleLabel(schedule);
+  return schedule.kind === "fixed_time" ? `${label} · ${offsetLabel(schedule.utc_offset_minutes)}` : label;
+}
+
 /** A prerequisite error can include raw Git stderr or a local path. Show the actionable cause only. */
 function checkFailure(reason: string) {
   if (reason.startsWith("Prerequisite check timed out")) return "The branch check timed out.";
