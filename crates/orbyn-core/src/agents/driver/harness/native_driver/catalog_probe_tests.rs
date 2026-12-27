@@ -353,6 +353,13 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             "ds-msg",
             None,
         ),
+        (
+            ProviderProtocol::OpenAiResponses,
+            format!("http://127.0.0.1:{port}/responses"),
+            AuthMode::BearerKey,
+            "ds-resp",
+            None,
+        ),
     ];
 
     for (protocol, route, auth_mode, id, effort) in cases {
@@ -396,8 +403,13 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
                     .is_err()
                 );
             }
+            let modes: &[&str] = if id == "ds-resp" {
+                &["none", "low", "high", "max"]
+            } else {
+                &["off", "on", "low", "high", "max"]
+            };
             std::iter::once(None)
-                .chain(["off", "on", "low", "high", "max"].map(Some))
+                .chain(modes.iter().copied().map(Some))
                 .collect::<Vec<_>>()
         } else {
             vec![effort]
@@ -432,7 +444,7 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     }
 
     let captured = seen.lock().unwrap().clone();
-    assert_eq!(captured.len(), 15);
+    assert_eq!(captured.len(), 20);
     for req in &captured {
         assert_eq!(
             req.headers.get("http-referer").map(String::as_str),
@@ -465,7 +477,7 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     );
     assert_eq!(captured[2].body["max_tokens"], 5120);
 
-    for (rows, is_chat) in [(&captured[3..9], true), (&captured[9..], false)] {
+    for (rows, is_chat) in [(&captured[3..9], true), (&captured[9..15], false)] {
         assert!(rows[0].body.get("thinking").is_none());
         assert_eq!(rows[1].body["thinking"], json!({"type":"disabled"}));
         for row in &rows[..3] {
@@ -485,17 +497,27 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             }
         }
     }
+    assert!(captured[15].body.get("reasoning").is_none());
+    for (row, level) in captured[16..].iter().zip(["none", "low", "high", "max"]) {
+        assert_eq!(row.body["reasoning"], json!({"effort":level}));
+        assert!(row.body.get("thinking").is_none() && row.body.get("reasoning_effort").is_none());
+    }
     stop.cancel();
     task.abort();
 }
 
 #[test]
-fn direct_deepseek_catalog_defaults_to_provider_on_both_routes() {
+fn direct_deepseek_catalog_defaults_to_provider_on_all_routes() {
     let dir = TempDir::new();
     let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
     let creds = Arc::new(MemoryHarnessCredentialResolver::new());
     let mgr = HarnessConnectionsManager::new(store, creds);
     for (id, protocol, url) in [
+        (
+            "responses",
+            ProviderProtocol::OpenAiResponses,
+            "https://api.deepseek.com",
+        ),
         (
             "chat",
             ProviderProtocol::OpenAiChatCompletions,
@@ -520,12 +542,18 @@ fn direct_deepseek_catalog_defaults_to_provider_on_both_routes() {
         mgr.upsert_profile(spec).unwrap();
     }
     let catalog = catalog_from_connections(Some(&mgr), None);
-    assert_eq!(catalog.models.len(), 2);
+    assert_eq!(catalog.models.len(), 3);
     for model in catalog.models {
         let levels = &model.options[0].values;
+        let expected: &[&str] = if model.id.starts_with("responses:") {
+            &["default", "none", "low", "high", "max"]
+        } else {
+            &["default", "off", "on", "low", "high", "max"]
+        };
+        assert!(model.input_modalities.iter().any(|v| v == "image"));
         assert_eq!(
             levels.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
-            ["default", "off", "on", "low", "high", "max"]
+            expected
         );
         assert!(levels[0].default);
         assert!(levels.iter().skip(1).all(|v| !v.default));

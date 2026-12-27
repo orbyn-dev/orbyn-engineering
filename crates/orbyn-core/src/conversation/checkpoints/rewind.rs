@@ -408,7 +408,8 @@ impl Core {
         } else {
             self.store.remembered_selection(&request.engine)?
         };
-        let chosen = crate::agents::selection::merged(
+        let chosen = crate::agents::selection::merged_for(
+            &request.engine,
             &last,
             &ModelSelection {
                 model: request.model.clone(),

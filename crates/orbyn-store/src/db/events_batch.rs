@@ -112,6 +112,21 @@ pub(crate) fn insert_events_batch(
     Ok(out)
 }
 
+/// A model switch emits a runless null usage marker in the selection transaction.
+/// Compare sequence numbers under this same writer lock. Checking model names
+/// alone misses profile changes and A -> B -> A while A is still running.
+pub(crate) fn occupancy_retired(tx: &Transaction<'_>, tid: &str, rid: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM thread_events INDEXED BY thread_events_by_thread_run
+             WHERE thread_id=?1 AND run_id IS NULL
+               AND seq > (SELECT MIN(seq) FROM thread_events WHERE thread_id=?1 AND run_id=?2)
+               AND json_valid(event) AND json_extract(event,'$.name')='usage'
+               AND json_type(event,'$.value')='null')",
+        )?
+        .query_row(params![tid, rid], |r| r.get(0))?)
+}
+
 pub(crate) fn apply_usage(
     tx: &Transaction<'_>,
     app: &mut Appended,
@@ -119,9 +134,11 @@ pub(crate) fn apply_usage(
     rid: &str,
     s: &UsageSnapshotWrite<'_>,
 ) -> Result<Option<ThreadEvent>> {
+    let retired =
+        (s.thread_usage.is_some() || s.event.is_some()) && occupancy_retired(tx, tid, rid)?;
     for (opt, sql, id) in [
         (
-            s.thread_usage,
+            s.thread_usage.filter(|_| !retired),
             "UPDATE threads SET usage = ?2 WHERE id = ?1",
             tid,
         ),
@@ -146,6 +163,7 @@ pub(crate) fn apply_usage(
         }
     }
     s.event
+        .filter(|_| !retired)
         .map(|e| insert_event(tx, app, tid, Some(rid), e))
         .transpose()
 }

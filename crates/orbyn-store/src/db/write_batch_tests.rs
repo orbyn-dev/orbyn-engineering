@@ -259,3 +259,72 @@ fn append_run_events_coalesces_interleaved_messages_and_fts_parity() {
     let ic = "INSERT INTO thread_messages_fts(thread_messages_fts) VALUES ('integrity-check')";
     fb.store.writer().execute(ic, []).unwrap();
 }
+
+#[test]
+fn late_harness_usage_is_billed_without_resurrecting_a_switched_meter() {
+    let f = fixture();
+    let s = &f.store;
+    let id = &f.thread;
+    let selection = orbyn_contracts::ModelSelection {
+        model: Some("one:shared".into()),
+        ..Default::default()
+    };
+    s.switch_thread_engine(id, "orbyn-harness", &selection, "")
+        .unwrap();
+    let run = admit(s, id).unwrap().id;
+    let u = tu(150);
+    let event = AgUiEvent::Custom {
+        name: "usage".into(),
+        value: json!(u),
+    };
+    let snap = sn(&u, Some(&event));
+    assert!(
+        s.record_usage_and_emit(&run, None, &snap, None, None)
+            .unwrap()
+            .1
+            .is_some()
+    );
+    for model in ["two:shared", "one:shared"] {
+        s.update_thread(
+            id,
+            &orbyn_contracts::UpdateThread {
+                model: Some(model.into()),
+                ..Default::default()
+            },
+            "tester",
+        )
+        .unwrap();
+        let before = s.latest_seq(id).unwrap();
+        let mut request = req(model, Some(&run));
+        request.harness = "orbyn-harness".into();
+        let (ledger, emitted) = s
+            .record_usage_and_emit(&run, Some(&request), &snap, None, None)
+            .unwrap();
+        assert_eq!(ledger, UsageLedgerWrite::Inserted);
+        assert!(s.usage_request(model).unwrap().is_some());
+        assert!(emitted.is_none());
+        assert_eq!(s.latest_seq(id).unwrap(), before);
+        s.record_usage(&run, &u).unwrap();
+        assert!(s.usage(id).unwrap().is_none());
+        s.record_thread_usage_only(&run, &u).unwrap();
+        assert!(s.usage(id).unwrap().is_none());
+        assert!(
+            matches!(s.latest_custom_event_row(id,"usage").unwrap().unwrap().event,AgUiEvent::Custom{value,..} if value.is_null())
+        );
+    }
+    s.finish_run(&run, RunState::Completed, None).unwrap();
+    assert_eq!(
+        s.thread_cumulative_tokens(id).unwrap().tokens_total,
+        Some(150)
+    );
+    let resumed = admit(s, id).unwrap().id;
+    s.record_thread_usage_only(&resumed, &u).unwrap();
+    assert_eq!(s.usage(id).unwrap(), Some(u.clone()));
+    assert!(
+        s.record_usage_and_emit(&resumed, None, &snap, None, None)
+            .unwrap()
+            .1
+            .is_some()
+    );
+    assert_eq!(s.usage(id).unwrap(), Some(u));
+}

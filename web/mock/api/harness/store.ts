@@ -155,7 +155,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const allowedModels = parseAllowedModels(body.allowed_models, modelId);
     const maxContext = typeof body.max_context_tokens === "number" && Number.isFinite(body.max_context_tokens) && body.max_context_tokens > 0
       ? Math.round(body.max_context_tokens)
-      : body.max_context_tokens === null
+      : body.clear_context_limit === true
         ? null
         : prev?.capabilities.max_context_tokens ?? null;
 
@@ -191,7 +191,11 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       credentialRef = explicitCredRef ?? `harness:${profileId}/API_KEY`;
     }
 
-    const settings = (body.model_settings ?? prev?.model_settings ?? {}) as Record<string, HarnessModelSettings>;
+    const patch = body.model_settings as Record<string, HarnessModelSettings> | undefined;
+    const inherit = !endpointChanged && (!patch || Object.keys(patch).length > 0);
+    const settings = Object.fromEntries(Object.entries({
+      ...(inherit ? prev?.model_settings : {}), ...patch,
+    }).filter(([id, entry]) => allowedModels.includes(id) && Object.keys(entry).length > 0));
     const reset = !prev || endpointChanged || apiKey !== null || prev.model_id !== modelId ||
       JSON.stringify(prev.extra_headers) !== JSON.stringify(extraHeaders);
     const unchanged = (id: string) => JSON.stringify(prev?.model_settings?.[id]) === JSON.stringify(settings[id]);

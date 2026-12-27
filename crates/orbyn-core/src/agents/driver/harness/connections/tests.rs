@@ -539,3 +539,42 @@ fn unsupported_preference_is_rejected_before_saving_a_sparse_gateway() {
     assert!(mgr.upsert_profile(spec).is_err());
     assert!(mgr.get_profile("profile").is_err());
 }
+
+#[test]
+fn partial_model_edits_preserve_sibling_limits_and_allow_individual_and_full_reset() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    spec.allowed_models = Some(vec!["A".into(), "B".into()]);
+    let limit = |id: &str, tokens| HarnessModelSettings {
+        overrides: Some(orbyn_harness::HarnessModelDetails {
+            id: id.into(),
+            max_output_tokens: Some(tokens),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let a = limit("A", 512);
+    spec.model_settings = Some(BTreeMap::from([
+        ("A".into(), a.clone()),
+        ("B".into(), limit("B", 256)),
+    ]));
+    mgr.upsert_profile(spec.clone()).unwrap();
+    spec.allowed_models = None;
+    let b = limit("B", 128);
+    spec.model_settings = Some(BTreeMap::from([("B".into(), b.clone())]));
+    mgr.upsert_profile(spec.clone()).unwrap();
+    drop(mgr);
+    let mgr = open_mgr(&dir);
+    let stored = mgr.get_profile("profile").unwrap();
+    assert_eq!(stored.model_settings["A"], a);
+    assert_eq!(stored.model_settings["B"], b);
+    spec.model_settings = Some(BTreeMap::from([(
+        "B".into(),
+        HarnessModelSettings::default(),
+    )]));
+    let reset = mgr.upsert_profile(spec.clone()).unwrap();
+    assert_eq!(reset.model_settings, BTreeMap::from([("A".into(), a)]));
+    spec.model_settings = Some(BTreeMap::new());
+    assert!(mgr.upsert_profile(spec).unwrap().model_settings.is_empty());
+}

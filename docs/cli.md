@@ -223,3 +223,23 @@ into Claude's own history, which Orbyn only reads. Use
 `claude --resume <session-id> --fork-session` instead.
 
 The SSH helper stays out of scope.
+
+## Protect Harness settings before testing an older build
+
+An older service can discard model limits and probe records when it saves a connection.
+The updater does not support downgrades. Before manual compatibility testing, quit the
+desktop app and stop the service. Back up the entire data folder privately with your
+system backup tool. The folder contains private history and launch tokens. Leave
+keychain entries intact.
+
+Run the older service with `--data-dir` pointing at a new, empty folder. Keep the
+original folder untouched. Use disposable local profiles with distinct IDs since
+the OS credential store may be shared. When finished, stop the old service and
+open the current version with its original data folder.
+
+If an older writer already saved over the original profiles, keep a private backup
+of the current state too. Compare the enabled IDs and limits against your earlier
+records. Reconnect the intended provider in Settings, fetch its current models,
+reapply verified limits and test each model again before enabling tools. Never
+transplant saved probe results or assume a reused model or profile ID has the
+same destination or credentials.

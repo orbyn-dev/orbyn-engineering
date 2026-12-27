@@ -27,6 +27,7 @@ use crate::agents::driver::RunSpec;
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
 };
+use crate::agents::driver::harness::context_usage::TurnMeter;
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
 use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
@@ -91,7 +92,7 @@ enum TransportKind {
 /// Protocol-specific `ModelTransport` wrapper accumulating observed usage across steps.
 pub(crate) struct RoutedTransport {
     inner: TransportKind,
-    usage: Mutex<Option<NormalizedUsage>>,
+    usage: Mutex<TurnMeter>,
 }
 
 impl RoutedTransport {
@@ -130,7 +131,7 @@ impl RoutedTransport {
             tools,
             raw_url,
             effort,
-            is_deepseek_route(plan.protocol, &plan.normalized_route),
+            super::resolution::is_deepseek_origin(&plan.normalized_route),
         )
     }
 
@@ -165,6 +166,16 @@ impl RoutedTransport {
                 TransportKind::OpenAiChat(t)
             }
             ProviderProtocol::OpenAiResponses => {
+                if direct_deepseek
+                    && !matches!(
+                        effort.map(str::trim),
+                        None | Some("" | "default" | "auto" | "none" | "low" | "high" | "max")
+                    )
+                {
+                    return Err(CoreError::Invalid(
+                        "Choose a supported DeepSeek Responses effort.".into(),
+                    ));
+                }
                 let resp_tools = tools
                     .into_iter()
                     .map(|t| ResponsesToolDef {
@@ -197,12 +208,13 @@ impl RoutedTransport {
                         ..Default::default()
                     });
                 }
+                t.effort = normalized_effort;
                 TransportKind::AnthropicMessages(t)
             }
         };
         Ok(Self {
             inner,
-            usage: Mutex::new(None),
+            usage: Mutex::default(),
         })
     }
 
@@ -228,18 +240,21 @@ impl RoutedTransport {
                 )
             }),
         };
-        if let Some((delta, accounting)) = step
-            && !delta.is_empty()
-            && let Ok(mut guard) = self.usage.lock()
-        {
-            guard
-                .get_or_insert_with(NormalizedUsage::default)
-                .merge_turn_usage_with_accounting(&delta, accounting);
+        if let Ok(mut guard) = self.usage.lock() {
+            guard.record(step);
         }
     }
-
+    fn take_meter(&self) -> TurnMeter {
+        self.usage
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default()
+    }
     pub(crate) fn take_usage(&self) -> Option<NormalizedUsage> {
-        self.usage.lock().ok().and_then(|mut g| g.take())
+        self.take_meter().totals
+    }
+    pub(super) fn take_thread_usage(&self, window: Option<u64>) -> orbyn_contracts::ThreadUsage {
+        self.take_meter().finish(window)
     }
 }
 
@@ -305,7 +320,11 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         super::media::check(spec, Some((&managed, &model)))?;
-        let (profile, policy) = super::managed_turn(&managed, &model, spec.effort.as_deref())?;
+        let (profile, policy) = super::managed_turn(
+            &managed,
+            &model,
+            crate::agents::selection::harness_effort(spec.effort.as_deref(), &spec.options),
+        )?;
         return admit_profile(
             &profile,
             &model,
@@ -335,10 +354,10 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            TurnPolicy {
-                effort: spec.effort.clone(),
-                ..Default::default()
-            },
+            super::resolution::local_policy(crate::agents::selection::harness_effort(
+                spec.effort.as_deref(),
+                &spec.options,
+            ))?,
         );
     }
 
@@ -439,28 +458,32 @@ pub(crate) fn resolve_chat_profile(
     resume: Option<&str>,
     effort: Option<&str>,
 ) -> Option<(ProviderProfile, String, TurnPolicy)> {
+    let (managed, selected) = chat_selection(mgr, project_id, model, resume)?;
+    let (profile, policy) = super::managed_turn(&managed, &selected, effort).ok()?;
+    Some((profile, selected, policy))
+}
+
+pub(super) fn chat_selection(
+    mgr: &HarnessConnectionsManager,
+    project_id: &str,
+    model: Option<&str>,
+    resume: Option<&str>,
+) -> Option<(ManagedProviderProfile, String)> {
     let prior = match resume {
         Some(raw) => Some(decode_session_binding(raw)?),
         None => None,
     };
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let (managed, selected) = match explicit_profile(mgr, model, prior.as_ref()).ok()? {
-        Some(selection) => selection,
-        None => {
-            if !valid_scope_part(project_id) {
-                return None;
-            }
-            let scope = EffectiveScope::Project {
-                project_id: project_id.into(),
-            };
-            inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
-        }
+    if let Some(selection) = explicit_profile(mgr, model, prior.as_ref()).ok()? {
+        return Some(selection);
+    }
+    let scope = EffectiveScope::Project {
+        project_id: valid_scope_part(project_id).then(|| project_id.into())?,
     };
-    let (profile, policy) = super::managed_turn(&managed, &selected, effort).ok()?;
-    Some((profile, selected, policy))
+    inherited_selection(mgr, &scope, model, prior.as_ref()).ok()?
 }
 
-fn resolve_managed_selection(
+pub(super) fn resolve_managed_selection(
     mgr: &HarnessConnectionsManager,
     spec: &RunSpec,
     project_id: Option<&str>,
@@ -570,10 +593,4 @@ pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &
     } else {
         cleaned.replace(trimmed, "[local-endpoint]")
     }
-}
-
-/// Shared by the picker and both native adapters. A compatible gateway may
-/// expose a DeepSeek model name without implementing DeepSeek's wire format.
-pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool {
-    protocol != ProviderProtocol::OpenAiResponses && super::resolution::is_deepseek_origin(route)
 }

@@ -16,6 +16,7 @@ export interface PhotoConversion {
 export interface ShownAttachment {
   key: string;
   file: File;
+  stored?: { mime: string; size: number };
   name: string;
   /** An object URL for images added here, so the shelf can show them. */
   preview: string | null;

@@ -36,6 +36,7 @@ import {
   ComposerActionContributions,
   type ComposerActionContributionProps,
 } from "./contributions/composerActionContributions";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { useAttachments } from "./attachments/useAttachments";
 import { useComposerSnapshot } from "./attachments/useComposerSnapshot";
 import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./composerConstants";
@@ -243,6 +244,7 @@ export function Composer({
   });
 
   const { runLocal, send } = useComposerSend({
+    inheritedModel: harness?.inheritedModel,
     thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
     pendingHere, attachments, setAttachments, getAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
     snapshotMode: side || thread.scratch || !thread.project_id ? undefined : crew.crewEnabled ? crew.mode : "solo",
@@ -373,6 +375,7 @@ export function Composer({
   }, []);
 
   const controls = useComposerControls({
+    inheritedModel: harness?.inheritedModel,
     side: inSidePanel,
     thread,
     engine,
@@ -585,6 +588,7 @@ export function Composer({
             traits={controls.traits}
           />
           {controls.traits.menu}
+          {controls.effortReset && <ConfirmDialog {...controls.effortReset} />}
         </div>
       </form>
       {goal.dialog}

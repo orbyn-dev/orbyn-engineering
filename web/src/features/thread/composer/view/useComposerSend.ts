@@ -15,10 +15,12 @@ import { recordUserPrompt } from "../../../workspace";
 import { api, ApiFailure } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
 import type { ShownAttachment } from "../attachments/AttachmentStrip";
+import { harnessMediaError } from "../attachments/harnessSend";
 import { localCommand, parseForkCommand, type RecallPosition } from "../input/composerInput";
 
 export function useComposerSend({
   thread,
+  inheritedModel,
   engine,
   side,
   draft,
@@ -48,6 +50,7 @@ export function useComposerSend({
   setLimitsOpen,
 }: {
   thread: Thread;
+  inheritedModel?: string | null;
   engine: EngineStatus | null;
   side: boolean;
   draft: string;
@@ -179,6 +182,11 @@ export function useComposerSend({
       return false;
     }
     if (runLocal(typed)) return false;
+    const mediaError = harnessMediaError(thread, attachments, transcripts.ids.length > 0, inheritedModel);
+    if (mediaError) {
+      setError(mediaError);
+      return false;
+    }
     if ((side && thread.lifecycle?.relation !== "side_chat") || /^\/(?:side|btw)(?:\s|$)/.test(typed.trim())) {
       setError("Open Side chat from the panel’s + menu. Your draft is kept.");
       return false;
@@ -217,7 +225,7 @@ export function useComposerSend({
       return false;
     }
     const queued = followUpBehavior === "queue";
-    const steering = !snapshots.length && busy && canSteer && (followUp === "default" ? !queued : queued);
+    const steering = !snapshots.length && !(thread.engine === "orbyn-harness" && attachments.length) && busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);
     setError(null);
     sendingRef.current = true;

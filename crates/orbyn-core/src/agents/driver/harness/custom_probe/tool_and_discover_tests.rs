@@ -285,9 +285,15 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
 async fn discover_models_handles_large_openrouter_scale_payloads_over_64kb() {
     // Build a >100 KB /models JSON payload (well above the 64 KB probe cap).
     let padding = "x".repeat(400);
-    let items: Vec<Value> = (0..260)
+    let mut items: Vec<Value> = (0..1000)
         .map(|i| json!({ "id": format!("provider/model-{i:03}"), "description": padding }))
         .collect();
+    items[999] = json!({
+        "id":"Provider/Last:free",
+        "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
+        "supported_parameters":["tools","reasoning"],
+        "context_length":131072,"top_provider":{"max_completion_tokens":8192}
+    });
     let payload = json!({ "data": items });
     assert!(
         payload.to_string().len() > 100 * 1024,
@@ -305,9 +311,15 @@ async fn discover_models_handles_large_openrouter_scale_payloads_over_64kb() {
         .await
         .expect("large discover");
     assert_eq!(res.error, None);
-    assert_eq!(res.discovered_models.len(), 260);
+    assert_eq!(res.discovered_models.len(), 1000);
     assert_eq!(res.discovered_models[0], "provider/model-000");
-    assert_eq!(res.discovered_models[259], "provider/model-259");
+    assert_eq!(res.discovered_models[999], "Provider/Last:free");
+    assert_eq!(res.model_details[998].supports_tools, None);
+    let last = &res.model_details[999];
+    assert_eq!(last.supports_tools, Some(true));
+    assert_eq!(last.effort_levels, None);
+    assert_eq!(last.max_output_tokens, Some(8192));
+    assert_eq!(last.input_modalities.as_ref().unwrap(), &["text", "image"]);
 }
 
 #[tokio::test]
@@ -394,4 +406,63 @@ async fn models_probe_and_discovery_fail_on_invalid_json_response() {
         "invalid JSON /models response must report error, got {:?}",
         discovered.error
     );
+}
+
+#[tokio::test]
+async fn messages_listing_pages_use_only_original_route_and_encoded_cursor() {
+    let srv = MockSrv::start(|req| match req.path.as_str() {
+        "/v1/models" => Reply::Json(200, json!({
+            "data":[{"id":"a/b:1","max_input_tokens":1000}],
+            "has_more":true, "last_id":"a/b:1", "next":"https://other.invalid/"
+        })),
+        "/v1/models?after_id=a%2Fb%3A1" => Reply::Json(200, json!({
+            "data":[{"id":"a/b:1"},{"id":"test-model","max_input_tokens":2000}], "has_more":false
+        })),
+        _ => Reply::Json(404, json!({})),
+    }).await;
+    let spec = spec_for(AnthropicMessages, srv.url("/v1"));
+    let result = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.discovered_models, ["a/b:1", "test-model"]);
+    assert_eq!(result.model_details[0].max_input_tokens, Some(1000));
+    assert_eq!(result.model_details[1].max_input_tokens, Some(2000));
+    let probe = probe_custom_endpoint(
+        &spec,
+        &MemoryHarnessCredentialResolver::new(),
+        &ProbePolicy::non_generating(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(probe.model_details, result.model_details);
+    assert_eq!(srv.recorded().len(), 4);
+}
+
+#[tokio::test]
+async fn cancelled_or_repeated_cursor_discards_partial_results() {
+    let cancel = CancellationToken::new();
+    let signal = cancel.clone();
+    let srv = MockSrv::start(move |req| {
+        if req.path.contains("after_id") {
+            signal.cancel();
+        }
+        Reply::Json(
+            200,
+            json!({"data":[{"id":"a"}],"has_more":true,"last_id":"a"}),
+        )
+    })
+    .await;
+    let spec = spec_for(AnthropicMessages, srv.url("/v1"));
+    let result = discover_models_for_endpoint(&spec, None, cancel)
+        .await
+        .unwrap();
+    assert_eq!(result.error.as_deref(), Some("probe cancelled"));
+    assert!(result.model_details.is_empty());
+    let repeated = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(repeated.error.unwrap().contains("repeated"));
+    assert!(repeated.discovered_models.is_empty());
+    assert_eq!(srv.recorded().len(), 4);
 }

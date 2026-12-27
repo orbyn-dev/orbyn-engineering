@@ -11,7 +11,6 @@
 mod discover;
 mod http;
 mod listing;
-use listing::parse_discovered_models;
 
 use std::time::Duration;
 
@@ -26,9 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use discover::{DiscoverModelsResult, discover_models_for_endpoint};
 use http::{
-    DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, MAX_PROBE_BODY_BYTES,
-    build_probe_client, extract_and_scrub_error, format_http_error, read_bounded_body,
-    redirect_err, send_authed,
+    DEFAULT_PROBE_TIMEOUT, MAX_PROBE_BODY_BYTES, build_probe_client, extract_and_scrub_error,
+    format_http_error, read_bounded_body, redirect_err, send_authed,
 };
 
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
@@ -195,44 +193,27 @@ pub async fn probe_custom_endpoint_at_revision(
     let run_metered = policy.allow_metered_text_probe || policy.allow_metered_tool_probe;
 
     if let Some(models_url) = state.models_probe_url.clone() {
-        let req = client.get(&models_url);
-        let resp =
-            match send_authed(req, &profile, secret.as_ref(), &validated_headers, &cancel).await {
-                Ok(resp) => resp,
-                Err(err) => return Ok(state.failed(false, err)),
-            };
-        let status = resp.status();
-        if status.is_redirection() {
-            return Ok(state.failed(false, redirect_err(status)));
-        }
-        if status.is_success() {
-            let body = match read_bounded_body(
-                resp,
-                MAX_DISCOVER_MODELS_BODY_BYTES,
-                &cancel,
-                secret.as_ref(),
-            )
-            .await
-            {
-                Ok(body) => body,
-                Err(err) => return Ok(state.failed(false, err)),
-            };
-            state.model_details = match parse_discovered_models(&body, secret.as_ref()) {
-                Ok(models) => models,
-                Err(err) => return Ok(state.failed(false, err)),
-            };
-            state.discovered_models = state.model_details.iter().map(|m| m.id.clone()).collect();
-            state.capabilities.model_listing = CapabilitySupport::Verified;
-            state.manual_model_fallback = state.discovered_models.is_empty();
-        } else if matches!(
-            status,
-            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
-        ) {
-            state.capabilities.model_listing = CapabilitySupport::Unsupported;
-            state.manual_model_fallback = true;
-        } else {
-            let msg = format_http_error(status, resp, &cancel, secret.as_ref()).await;
-            return Ok(state.failed(false, msg));
+        let listing = discover::ModelListing {
+            client: &client,
+            profile: &profile,
+            secret: secret.as_ref(),
+            headers: &validated_headers,
+            cancel: &cancel,
+            url: &models_url,
+        };
+        match listing.fetch(timeout).await {
+            Ok(Some(models)) => {
+                state.model_details = models;
+                state.discovered_models =
+                    state.model_details.iter().map(|m| m.id.clone()).collect();
+                state.capabilities.model_listing = CapabilitySupport::Verified;
+                state.manual_model_fallback = state.discovered_models.is_empty();
+            }
+            Ok(None) => {
+                state.capabilities.model_listing = CapabilitySupport::Unsupported;
+                state.manual_model_fallback = true;
+            }
+            Err(err) => return Ok(state.failed(false, err)),
         }
     } else if !run_metered {
         let req = client.request(reqwest::Method::OPTIONS, &state.final_request_url);

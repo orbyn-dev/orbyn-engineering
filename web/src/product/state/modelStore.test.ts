@@ -104,6 +104,7 @@ describe("model lists", () => {
     // effortSelectedValue reads from effort when option.id === "effort" and from extras[option.id] otherwise.
     expect(effortSelectedValue(deepseek, "low", { "config:reasoning_effort": "high" })?.id).toBe("high");
     expect(effortSelectedValue(deepseek, "low", {})?.id).toBe("medium");
+    expect(effortSelectedValue(both, null, { "config:reasoning_effort": "low" })?.id).toBe("low");
     expect(effortSelectedValue(both, "low", { "config:reasoning_effort": "high" })?.id).toBe("low");
     expect(effortSelectedValue(model("none"), "low", { "config:reasoning_effort": "high" })).toBeNull();
   });

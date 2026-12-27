@@ -29,14 +29,32 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+At the official DeepSeek root, Messages uses `/anthropic/v1/messages` and
+Responses uses `/responses`. Both discover models at `/models`. Explicit paths
+and full routes keep their existing handling.
 The Orbyn Harness catalog and native driver enable direct DeepSeek controls only for https://api.deepseek.com.
 Provider default omits thinking and effort overrides. Off disables thinking,
 On leaves effort to the provider, and Low, High and Max set the Chat
 `reasoning_effort` or Messages `output_config.effort` field. A Chat tool
 continuation reuses reasoning only for the same route, model and run.
 
+Harness usage totals sum all provider requests in a turn for accounting.
+The composer, Usage sessions, Crew and context recovery use only the
+final request's reported occupancy in
+`raw.context_used_tokens`. Missing occupancy or model capacity hides the
+percentage, including after a model change or a continuation without usage.
+When a thread switches Harness models, the selection transaction clears
+the stored reading and appends a null usage event. Live views and replay
+therefore forget the previous window while run billing remains intact.
+Execution profiles and engine switches into or out of Harness use the same
+reset. Explicit effort defaults on the incoming selection stay intact.
+A later reset marker retires an in-flight run's context updates in the same
+transaction as its usage write. The request ledger and run totals still update.
+
 Harness connections store model declarations and preferences under each exact enabled ID.
-Omitting the map preserves it on the same route. An empty map clears it. Removing an ID
+On the same route, omitting the map preserves settings and an empty map clears all.
+A nonempty map replaces only named entries. Send an empty entry for one ID
+to clear that model’s settings while retaining sibling limits. Removing an ID
 drops its settings. Profile context is inherited unless set or explicitly cleared.
 Declarations cannot authorize tools. A probe publishes only against the route and
 capability revision it tested. Catalog and admission resolve the same per-model effort
@@ -61,6 +79,8 @@ Deletion first records the largest retired revision in a separate setting.
 New profiles start above that number, so old session bindings stay invalid
 after restart and ID reuse. Older clients rewriting just the profile list
 preserve the setting, though they cannot enforce it during a downgrade.
+An old service rewriting the profiles JSON can strip model settings, verification
+and generation fields. See [rollback precautions](cli.md#protect-harness-settings-before-testing-an-older-build).
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
@@ -78,13 +98,25 @@ against that thread’s stored uploads at execution, including queued turns, and
 decodes PNG, JPEG or WebP with limits of four images, 10 MiB each, 20 MiB
 combined base64, 8192 pixels per side and 16 megapixels each. It never injects
 these paths into generated context or silently resends earlier turns’ images.
-Missing, unsupported and invalid files stop the turn before provider dispatch.
+The HTTP send and queue routes verify uploaded bytes and current model access
+before changing the thread or acknowledging the draft. Execution repeats the
+checks because files and permissions may change while a message waits.
+
+A saved Orbyn Harness model pins its provider destination. If it disappears,
+the global fallback model cannot replace it, including on queued dispatch.
+The person must choose an available model before retrying.
+
+Switching Harness models clears inherited effort at validation and in the
+thread write transaction, including queued promotion. Explicit effort takes
+precedence over legacy `config:reasoning_effort` and must match the selected
+model. A project model override never borrows the global model’s effort.
 
 Managed voice and smart dictation resolve an enabled text model with the
 same effort and token limits as chat. A Chief turn honors the thread's
 explicit effort. A managed Fast Companion needs tool verification on the
 selected model even on first-party hosts. Native Crew child transports
 inherit the parent's admitted effort and limits when restricting their tools.
+
 
 ## Hard product rules
 
@@ -7554,3 +7586,9 @@ Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src
   - `ComputerSafety` (`desktop/src-tauri/src/computer_safety/mod.rs`) and `PhysicalInputMonitorState` (`desktop/src-tauri/src/computer_safety/state.rs`) detect physical mouse or keyboard input from the person and immediately pause/abort automation for human takeover.
   - `HeldInputRelease` (`desktop/src-tauri/src/computer_safety/held_keys.rs`) guarantees any synthesized modifier keys or mouse buttons are released on pause, cancel, or crash recovery.
 - **Password redaction & hard-block (`crates/orbyn-core/src/governance/computer/redact.rs`):** Password managers and sensitive credential fields are hard-blocked from capture and input injection, and captured accessibility text is redacted before reaching any model context.
+
+Messages uses model-specific thinking modes from the Models API. Only exact
+Claude 4.6 Sonnet and 4.6–4.8 Opus IDs on the official HTTPS origin receive
+fallback adaptive controls. Discovered limits narrow those choices. Adaptive
+requests use output_config.effort without a manual token budget. The default
+omits both fields. Legacy gateways keep explicitly configured budget levels.

@@ -36,10 +36,12 @@ impl Store {
         let summary = summary.map(serde_json::to_string).transpose()?;
         self.commit(|tx, _| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
-            tx.execute(
-                "UPDATE threads SET usage = ?2 WHERE id = ?1",
-                params![guard.thread_id, text],
-            )?;
+            if !crate::db::events_batch::occupancy_retired(tx, &guard.thread_id, run_id)? {
+                tx.execute(
+                    "UPDATE threads SET usage = ?2 WHERE id = ?1",
+                    params![guard.thread_id, text],
+                )?;
+            }
             tx.execute(
                 "UPDATE runs SET usage = ?2 WHERE id = ?1",
                 params![run_id, summary.as_deref().unwrap_or(&text)],
@@ -74,10 +76,12 @@ impl Store {
         let text = serde_json::to_string(usage)?;
         self.commit(|tx, _| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
-            tx.execute(
-                "UPDATE threads SET usage = ?2 WHERE id = ?1",
-                params![guard.thread_id, text],
-            )?;
+            if !crate::db::events_batch::occupancy_retired(tx, &guard.thread_id, run_id)? {
+                tx.execute(
+                    "UPDATE threads SET usage = ?2 WHERE id = ?1",
+                    params![guard.thread_id, text],
+                )?;
+            }
             Ok(())
         })
     }

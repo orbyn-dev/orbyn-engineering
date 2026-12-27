@@ -32,7 +32,11 @@ impl RunManager {
                 &catalog,
             )?;
             chosen
-        } else if is_crew_worker {
+        } else if is_crew_worker
+            || thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID
+        {
+            // Harness IDs pin a destination. Only admission may resolve that
+            // binding, including when a queued turn outlives its model.
             chosen
         } else {
             self.fall_back_if_gone(thread, chosen, &catalog)?

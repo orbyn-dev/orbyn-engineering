@@ -3,7 +3,6 @@
 use orbyn_contracts::ModelOption;
 use orbyn_harness::{ProviderProfile, ProviderProtocol};
 
-use super::routing::is_deepseek_route;
 use crate::agents::driver::effort_option;
 use crate::agents::driver::harness::connections::ManagedProviderProfile;
 use crate::error::{CoreError, Result};
@@ -94,35 +93,42 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
         settings.and_then(|s| s.detected.as_ref()),
     ];
     let details = || facts.into_iter().flatten();
-    let deepseek = is_deepseek_route(profile.protocol, &profile.normalized_route);
+    let deepseek = is_deepseek_origin(&profile.normalized_route);
     let mut levels = Vec::new();
     if details().all(|d| d.supports_thinking != Some(false)) {
-        if deepseek {
-            levels.extend(["off".to_owned(), "on".to_owned()]);
-        }
-        let allowed: &[&str] = if deepseek {
-            &["low", "high", "max"]
-        } else if profile.protocol == ProviderProtocol::AnthropicMessages {
-            &["low", "medium", "high", "max"]
+        if !deepseek && profile.protocol == ProviderProtocol::AnthropicMessages {
+            levels = super::super::messages_thinking::MessagesThinking::for_model(profile, id)
+                .levels(facts);
         } else {
-            &["none", "minimal", "low", "medium", "high", "xhigh"]
-        };
-        let reported = details().find_map(|d| d.effort_levels.as_ref());
-        if let Some(order) = reported {
-            for level in order {
-                if allowed.contains(&level.as_str())
-                    && !levels.contains(level)
-                    && details().all(|d| {
-                        d.effort_levels
-                            .as_ref()
-                            .is_none_or(|values| values.contains(level))
-                    })
-                {
-                    levels.push(level.clone());
+            if deepseek {
+                if profile.protocol == ProviderProtocol::OpenAiResponses {
+                    levels.push("none".into());
+                } else {
+                    levels.extend(["off".to_owned(), "on".to_owned()]);
                 }
             }
-        } else if deepseek {
-            levels.extend(allowed.iter().map(|v| v.to_string()));
+            let allowed: &[&str] = if deepseek {
+                &["low", "high", "max"]
+            } else {
+                &["none", "minimal", "low", "medium", "high", "xhigh"]
+            };
+            let reported = details().find_map(|d| d.effort_levels.as_ref());
+            if let Some(order) = reported {
+                for level in order {
+                    if allowed.contains(&level.as_str())
+                        && !levels.contains(level)
+                        && details().all(|d| {
+                            d.effort_levels
+                                .as_ref()
+                                .is_none_or(|values| values.contains(level))
+                        })
+                    {
+                        levels.push(level.clone());
+                    }
+                }
+            } else if deepseek {
+                levels.extend(allowed.iter().map(|v| v.to_string()));
+            }
         }
     }
     ModelResolution {
@@ -165,6 +171,16 @@ pub(crate) struct TurnPolicy {
     pub(super) budget: super::super::request_budget::RequestBudget,
 }
 
+// The standalone local fallback has no effort declaration in its catalog.
+pub(super) fn local_policy(effort: Option<&str>) -> Result<TurnPolicy> {
+    if effort.is_some_and(|v| !matches!(v.trim(), "" | "default" | "auto")) {
+        return Err(CoreError::UnsupportedOption(
+            "The local model has no effort setting.".into(),
+        ));
+    }
+    Ok(TurnPolicy::default())
+}
+
 pub(crate) fn managed_turn(
     profile: &ManagedProviderProfile,
     id: &str,
@@ -192,10 +208,7 @@ pub(crate) fn managed_turn(
 
 #[test]
 fn compatible_gateway_paths_do_not_select_deepseek() {
-    for (protocol, path) in [
-        (ProviderProtocol::OpenAiChatCompletions, "chat/completions"),
-        (ProviderProtocol::AnthropicMessages, "anthropic/v1/messages"),
-    ] {
+    for path in ["chat/completions", "responses", "anthropic/v1/messages"] {
         for origin in [
             "https://gateway.example",
             "https://other.deepseek.com",
@@ -203,12 +216,11 @@ fn compatible_gateway_paths_do_not_select_deepseek() {
             "https://api.deepseek.com@other.example",
             "http://api.deepseek.com",
         ] {
-            assert!(!is_deepseek_route(protocol, &format!("{origin}/{path}")));
+            assert!(!is_deepseek_origin(&format!("{origin}/{path}")));
         }
-        assert!(is_deepseek_route(
-            protocol,
-            &format!("https://api.deepseek.com/{path}")
-        ));
+        assert!(is_deepseek_origin(&format!(
+            "https://api.deepseek.com/{path}"
+        )));
     }
 }
 
@@ -273,6 +285,48 @@ fn managed_turn_pins_exact_effort_limits_and_text_permission() {
     );
     spec.model_settings = Some(models);
     let profile = mgr.upsert_profile(spec).unwrap();
+    use crate::agents::driver::harness::connections::EffectiveScope;
+    use crate::agents::selection::{LEGACY_EFFORT, harness_effort};
+    let project = "project";
+    for (scope, id) in [
+        (EffectiveScope::Global, "primary"),
+        (
+            EffectiveScope::Project {
+                project_id: project.into(),
+            },
+            "secondary",
+        ),
+        (
+            EffectiveScope::CrewWorker {
+                project_id: project.into(),
+                worker_preset: "reviewer".into(),
+            },
+            "primary",
+        ),
+    ] {
+        mgr.set_scope_selection(scope, Some("managed".into()), Some(id.into()))
+            .unwrap();
+    }
+    for legacy in [false, true] {
+        let mut run = super::tests::test_run_spec("thread", None, None);
+        if legacy {
+            run.options.insert(LEGACY_EFFORT.into(), "high".into());
+        } else {
+            run.effort = Some("high".into());
+        }
+        for crew in [false, true] {
+            run.crew_task = crew.then(|| "reviewer".into());
+            let (selected, id) =
+                super::routing::resolve_managed_selection(&mgr, &run, Some(project), None, None)
+                    .unwrap()
+                    .unwrap();
+            let effort = harness_effort(run.effort.as_deref(), &run.options);
+            assert_eq!(id, if crew { "primary" } else { "secondary" });
+            assert_eq!(managed_turn(&selected, &id, effort).is_ok(), !crew);
+        }
+    }
+    assert!(local_policy(Some("high")).is_err());
+    assert!(local_policy(Some("default")).is_ok());
     let (selected, policy) = managed_turn(&profile, "secondary", None).unwrap();
     assert_eq!(policy.effort.as_deref(), Some("high"));
     assert_eq!(selected.capabilities.max_context_tokens, Some(8192));

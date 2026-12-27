@@ -135,6 +135,10 @@ pub fn decide_host_trigger(
     HostTriggerDecision::Trigger
 }
 
+fn event_occupancy(value: &serde_json::Value) -> Option<u64> {
+    crate::agents::usage::context_reading(&value["raw"], value["total_tokens"].as_u64())
+}
+
 /// The latest occupancy reported by existing events. `context.compacted.afterTokens` wins when
 /// it is newer than the newest `usage` event; a compaction with no `afterTokens` makes occupancy
 /// stale/unknown until a newer usage arrives. `coveredTokens` is never read. Falls back to the
@@ -151,12 +155,7 @@ pub fn read_occupancy(events: &[ThreadEvent], stored: Option<&ThreadUsage>) -> O
                 ));
             }
             AgUiEvent::Custom { name, value } if name == "usage" => {
-                usage = Some((
-                    row.seq,
-                    value
-                        .get("total_tokens")
-                        .and_then(serde_json::Value::as_u64),
-                ));
+                usage = Some((row.seq, event_occupancy(value)));
             }
             _ => {}
         }
@@ -181,7 +180,7 @@ pub fn occupancy_from_latest(
         }
         (Some((_, after)), None) => after,
         (None, Some((_, total))) => total,
-        (None, None) => stored.and_then(|usage| usage.total_tokens),
+        (None, None) => stored.and_then(crate::agents::usage::context_tokens),
     }
 }
 
@@ -208,12 +207,7 @@ pub(crate) fn read_occupancy_from_store(
         .ok()
         .flatten()
         .and_then(|row| match &row.event {
-            AgUiEvent::Custom { value, .. } => Some((
-                row.seq,
-                value
-                    .get("total_tokens")
-                    .and_then(serde_json::Value::as_u64),
-            )),
+            AgUiEvent::Custom { value, .. } => Some((row.seq, event_occupancy(value))),
             _ => None,
         });
     occupancy_from_latest(compacted, usage, stored)

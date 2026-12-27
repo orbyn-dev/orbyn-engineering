@@ -99,9 +99,22 @@ async fn secondary_tool_probe_never_upgrades_primary_or_survives_removal() {
     assert_eq!(again.capabilities.observed_tools, Some(true));
     spec.model_settings = None;
     spec.allowed_models = Some(vec![]);
-    let removed = mgr.upsert_profile(spec).unwrap();
+    let removed = mgr.upsert_profile(spec.clone()).unwrap();
     assert!(removed.model_evidence.is_empty());
     let (state, caps) = removed.model_proof("B");
+    assert!(!caps.tools_verified(state));
+    spec.allowed_models = Some(vec!["B".into()]);
+    let restored = mgr.upsert_profile(spec.clone()).unwrap();
+    assert!(restored.model_evidence.is_empty());
+    assert!(!restored.model_settings.contains_key("B"));
+    let verified = probe("B").await.unwrap();
+    assert!(verified.capabilities.tools_verified(verified.verification));
+    mgr.delete_profile("team").unwrap();
+    drop(mgr);
+    let recreated = open_mgr(&dir).upsert_profile(spec).unwrap();
+    assert!(recreated.revision > verified.profile.revision);
+    assert!(recreated.model_evidence.is_empty());
+    let (state, caps) = recreated.model_proof("B");
     assert!(!caps.tools_verified(state));
 }
 

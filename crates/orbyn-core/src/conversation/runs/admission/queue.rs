@@ -159,7 +159,7 @@ impl RunManager {
         self.check_compact(&thread, prompt, attachments, true)?;
         self.check_never_asks(&thread, false)?;
         self.attachment_files(thread_id, attachments)?;
-        let chosen = selection::merged(&selection::of_thread(&thread), wanted);
+        let chosen = selection::merged_for(&thread.engine, &selection::of_thread(&thread), wanted);
         self.engines.check_selection(&thread.engine, &chosen)?;
         let mut replayed = false;
         let message = self
