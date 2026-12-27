@@ -210,7 +210,11 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
     std::fs::remove_dir_all(&staged).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&legacy)));
     std::fs::remove_dir_all(&legacy).unwrap();
-    assert_eq!(pick(None, None, None), Some(s(&bundled)));
+    // The resolver joins from Contents, so separators can differ on Windows.
+    assert_eq!(
+        pick(None, None, None).as_deref().map(Path::new),
+        Some(bundled.as_path())
+    );
     std::fs::remove_dir_all(&bundled).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&outer)));
     assert_eq!(pick(Some(&s(&outer)), None, None), Some(s(&outer)));
