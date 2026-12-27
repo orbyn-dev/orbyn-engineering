@@ -24,6 +24,24 @@ function setup(preset = "ollama") {
   return { save, user: userEvent.setup() };
 }
 
+it("recovers the remaining models and keyboard focus when removing the fifth model under a filter", async () => {
+  const { user, save } = setup();
+  const manual = screen.getByLabelText("Additional model ID");
+  for (const id of ["one", "two", "three", "four"]) await user.type(manual, id + "{Enter}");
+
+  await user.type(screen.getByRole("searchbox", { name: "Filter discovered models" }), "four");
+  await user.tab();
+  expect(screen.getByRole("checkbox", { name: "four" })).toHaveFocus();
+  await user.keyboard(" ");
+
+  expect(screen.queryByRole("searchbox", { name: "Filter discovered models" })).toBeNull();
+  const models = within(screen.getByRole("group", { name: "Enabled models" }));
+  expect(models.getAllByRole("checkbox")).toHaveLength(4);
+  expect(models.getByRole("checkbox", { name: "three" })).toHaveFocus();
+  expect(models.queryByRole("checkbox", { name: "four" })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("keeps manual IDs and saves facts only for enabled models after a refresh failure", async () => {
   vi.spyOn(api, "discoverHarnessModels").mockResolvedValueOnce(result).mockRejectedValueOnce(new Error("offline"));
   const { save, user } = setup();

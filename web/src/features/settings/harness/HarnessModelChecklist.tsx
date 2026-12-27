@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { NativeButton } from "../../../ui/native";
 
@@ -61,13 +61,32 @@ export function HarnessModelChecklist({
     setManual("");
     setFilter("");
   };
+  const showFilter = allModels.length > 4;
+  // Never apply an invisible query or revive it when the list grows again.
+  if (!showFilter && filter) setFilter("");
   const needle = filter.trim().toLowerCase();
   const visibleModels = needle ? allModels.filter((m) => m.toLowerCase().includes(needle)) : allModels;
   const showChecklist = discoveredModels.length > 0 || selectedSet.size > 1;
 
+  const checklist = useRef<HTMLDivElement>(null);
+  const defaultModel = useRef<HTMLInputElement>(null);
+  const removedIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const index = removedIndex.current;
+    if (index === null) return;
+    removedIndex.current = null;
+    const rows = checklist.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const next = rows?.[Math.min(index, rows.length - 1)];
+    (next ?? checklist.current?.querySelector<HTMLInputElement>('input[type="search"]') ?? defaultModel.current)?.focus();
+  });
+
   const toggleModel = (target: string) => {
     const next = new Set(selectedSet);
     if (next.has(target)) {
+      // A manual row disappears when unchecked. Keep focus in the checklist.
+      if (!discoveredModels.some((model) => model.trim() === target)) {
+        removedIndex.current = (allModels.length === 5 ? allModels : visibleModels).indexOf(target);
+      }
       next.delete(target);
       const list = [...next];
       onAllowedModelsChange(list);
@@ -124,8 +143,8 @@ export function HarnessModelChecklist({
       ) : null}
 
       {showChecklist ? (
-        <div className="oh-checklist-box">
-          {allModels.length > 4 ? (
+        <div className="oh-checklist-box" ref={checklist}>
+          {showFilter ? (
             <div className="oh-checklist-search">
               <Search size={14} aria-hidden />
               <input
@@ -181,6 +200,7 @@ export function HarnessModelChecklist({
           Default model ID
         </label>
         <input
+          ref={defaultModel}
           id={`${idPrefix}-default-model`}
           className="oh-input oh-input-mono"
           type="text"
