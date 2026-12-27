@@ -90,16 +90,7 @@ impl HarnessModelSettings {
                 .as_ref()
                 .zip(self.overrides.as_ref())
                 .is_none_or(|(a, b)| compatible(a, b))
-            && self.preferred_effort.as_deref().is_none_or(|e| {
-                valid_tag(e)
-                    && facts.into_iter().flatten().all(|d| {
-                        matches!(e, "off" | "auto" | "default")
-                            || (d.supports_thinking != Some(false)
-                                && d.effort_levels
-                                    .as_ref()
-                                    .is_none_or(|levels| levels.iter().any(|l| l == e)))
-                    })
-            })
+            && self.preferred_effort.as_deref().is_none_or(valid_tag)
     }
 }
 
@@ -151,6 +142,15 @@ pub(super) fn apply_settings(
     };
     if previous.is_some() && (same_route.is_none() || secret.is_some()) {
         profile.clear_detected_models();
+    }
+    if profile
+        .model_settings
+        .keys()
+        .any(|id| !super::super::native_driver::validate_preference(profile, id))
+    {
+        return Err(HarnessConnectionError::InvalidModelId(
+            "Choose an available effort for this model or reset to the provider default.".into(),
+        ));
     }
     if let Some(old) = same_route
         && (old.allowed_models != profile.allowed_models

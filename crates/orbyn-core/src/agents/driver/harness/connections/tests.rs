@@ -523,3 +523,19 @@ fn model_settings_reject_mismatched_or_inflated_declarations_before_save() {
 
 #[path = "evidence_tests.rs"]
 mod evidence_tests;
+
+#[test]
+fn unsupported_preference_is_rejected_before_saving_a_sparse_gateway() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    spec.model_settings = Some(BTreeMap::from([(
+        spec.model_id.clone(),
+        HarnessModelSettings {
+            preferred_effort: Some("turbo".into()),
+            ..Default::default()
+        },
+    )]));
+    assert!(mgr.upsert_profile(spec).is_err());
+    assert!(mgr.get_profile("profile").is_err());
+}

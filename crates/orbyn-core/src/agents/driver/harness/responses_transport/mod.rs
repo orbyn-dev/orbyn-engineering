@@ -67,6 +67,7 @@ struct TransportState {
 
 /// Native HTTP SSE transport for the OpenAI Responses API.
 pub struct OpenAiResponsesTransport {
+    pub(crate) budget: crate::agents::driver::harness::request_budget::RequestBudget,
     plan: AdmittedProviderPlan,
     request_url: String,
     credentials: Arc<dyn HarnessCredentialResolver>,
@@ -103,6 +104,7 @@ impl OpenAiResponsesTransport {
             .map_err(|err| ResponsesTransportError::HttpClient(err.to_string()))?;
 
         Ok(Self {
+            budget: Default::default(),
             plan,
             request_url,
             credentials,
@@ -218,9 +220,11 @@ impl ModelTransport for OpenAiResponsesTransport {
                 reasoning_effort: self.reasoning_effort.clone(),
             }
         };
-        let body = build_responses_request(&self.plan, input, &self.tools, &opts)
+        let mut body = build_responses_request(&self.plan, input, &self.tools, &opts)
             .map_err(|e| scrub_and_bound_error(&e.to_string(), None))?;
 
+        self.budget
+            .apply(&mut body, "max_output_tokens", &input.images)?;
         let secret = self
             .credentials
             .resolve(&self.plan)

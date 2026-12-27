@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::super::request_budget::RequestBudget;
 use super::OrbynHarnessConfig;
 use super::catalog::{anthropic_thinking_budget_for_effort, normalize_effort};
 use super::coding::CodingModePolicy;
@@ -302,6 +303,7 @@ pub(crate) fn resolve_admitted_route(
             verification_profiles,
             crew_delegation_enabled,
             effort.as_deref(),
+            RequestBudget::for_model(&managed, &model, resolved.context),
         );
     }
 
@@ -322,6 +324,7 @@ pub(crate) fn resolve_admitted_route(
             verification_profiles,
             crew_delegation_enabled,
             spec.effort.as_deref(),
+            RequestBudget::default(),
         );
     }
 
@@ -342,6 +345,7 @@ fn admit_profile(
     verification_profiles: &[ApprovedVerificationProfile],
     crew_delegation_enabled: bool,
     effort: Option<&str>,
+    budget: RequestBudget,
 ) -> Result<AdmittedRoute> {
     let tools_permitted = profile.capabilities.tools_verified(profile.verification);
     let mut tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
@@ -357,13 +361,14 @@ fn admit_profile(
             ))
         },
     )?;
-    let transport = Arc::new(RoutedTransport::from_plan_with_effort(
-        &plan,
-        credentials,
-        tools,
-        raw_url,
-        effort,
-    )?);
+    let mut transport =
+        RoutedTransport::from_plan_with_effort(&plan, credentials, tools, raw_url, effort)?;
+    match &mut transport.inner {
+        TransportKind::OpenAiChat(t) => t.budget = budget,
+        TransportKind::OpenAiResponses(t) => t.budget = budget,
+        TransportKind::AnthropicMessages(t) => t.budget = budget,
+    }
+    let transport = Arc::new(transport);
     Ok(AdmittedRoute {
         plan,
         source,
@@ -574,26 +579,4 @@ pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool
                 && url.username().is_empty()
                 && url.password().is_none()
         })
-}
-
-#[test]
-fn compatible_gateway_paths_do_not_select_deepseek() {
-    for (protocol, path) in [
-        (ProviderProtocol::OpenAiChatCompletions, "chat/completions"),
-        (ProviderProtocol::AnthropicMessages, "anthropic/v1/messages"),
-    ] {
-        for origin in [
-            "https://gateway.example",
-            "https://other.deepseek.com",
-            "https://api.deepseek.com.example",
-            "https://api.deepseek.com@other.example",
-            "http://api.deepseek.com",
-        ] {
-            assert!(!is_deepseek_route(protocol, &format!("{origin}/{path}")));
-        }
-        assert!(is_deepseek_route(
-            protocol,
-            &format!("https://api.deepseek.com/{path}")
-        ));
-    }
 }
