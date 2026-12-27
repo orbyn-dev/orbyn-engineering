@@ -175,8 +175,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [minutes, setMinutes] = useState(String(task?.schedule.every_minutes ?? 60));
   const lastValidMinutes = useRef(intervalMinutes(String(task?.schedule.every_minutes ?? 60), 60));
   const [kind, setKind] = useState<TaskKind>((task?.schedule.kind as TaskKind | undefined) ?? "interval");
-  const [offset] = useState(() => task?.schedule.kind === "fixed_time"
-    ? task.schedule.utc_offset_minutes : -new Date().getTimezoneOffset());
+  const [fixedOffset, setFixedOffset] = useState(task?.schedule.kind === "fixed_time" ? task.schedule.utc_offset_minutes : null);
+  const offset = fixedOffset ?? -new Date().getTimezoneOffset();
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
@@ -343,15 +343,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           ...installedEngines.map((entry) => ({ value: entry.id, label: entry.name })),
         ]} onEngine={setEngine} onModel={setModel} onPermission={setPermissionMode} />
       <TaskSelectField
-        label="Schedule"
-        value={kind}
+        label="Schedule" value={kind}
         options={[
-          { value: "interval", label: "Every few minutes" },
-          { value: "fixed_time", label: "At a time" },
-          { value: "webhook", label: "From a webhook" },
-          { value: "after_thread", label: "After another thread" },
+          { value: "interval", label: "Every few minutes" }, { value: "fixed_time", label: "At a time" },
+          { value: "webhook", label: "From a webhook" }, { value: "after_thread", label: "After another thread" },
         ]}
-        onChange={(next) => setKind(next as typeof kind)}
+        onChange={(next) => {
+          if (next === "fixed_time" && fixedOffset === null) setFixedOffset(-new Date().getTimezoneOffset());
+          setKind(next as typeof kind);
+        }}
       />
       {kind === "interval" ? (
         <Field label="Every (minutes)">
