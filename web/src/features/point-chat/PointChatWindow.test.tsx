@@ -302,3 +302,60 @@ it("restores focus across send retry and connection recovery transitions when fo
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(screen.getByLabelText("Question")).toHaveFocus();
 });
+
+it("wraps connection recovery alert and separates Try again and Close inside pc-actions", () => {
+  vi.useFakeTimers();
+  const invoke = vi.fn();
+  const transformCallback = vi.fn().mockReturnValue(1);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, transformCallback });
+  render(<PointChatWindow session="capture-session-alert-layout" />);
+  act(() => vi.advanceTimersByTime(5000));
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveClass("pc-connect-alert");
+  expect(alert).toHaveTextContent("Couldn’t connect to Orbyn.");
+  const actions = alert.querySelector(".pc-actions");
+  expect(actions).not.toBeNull();
+  expect(actions?.contains(screen.getByRole("button", { name: "Try again" }))).toBe(true);
+  expect(actions?.contains(screen.getByRole("button", { name: "Close" }))).toBe(true);
+});
+
+it("joins selection count and destination notice without a stray separator", () => {
+  const { rerender } = render(<Panel view={view} act={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent("2 selections · Local until Send");
+
+  // Two selections with an empty or whitespace notice: no trailing separator.
+  rerender(<Panel view={{ ...view, destinations: [{ label: "Billing · Solo", notice: "" }] }} act={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(/^2 selections$/);
+
+  rerender(<Panel view={{ ...view, destinations: [{ label: "Billing · Solo", notice: "   " }] }} act={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(/^2 selections$/);
+
+  // Single selection with a notice shows only the notice; without a notice omits the empty status element.
+  rerender(<Panel view={{ ...view, picks: [{ label: "CSV export" }] }} act={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(/^Local until Send$/);
+
+  rerender(<Panel view={{ ...view, picks: [{ label: "CSV export" }], destinations: [{ label: "Billing · Solo", notice: "" }] }} act={vi.fn()} />);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("omits the empty question bubble when prompt is cleared or whitespace while preserving the receipt", () => {
+  const send = vi.fn();
+  const { container, rerender } = render(<Panel view={view} act={send} />);
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Temporary prompt" } });
+
+  // Host clears prompt with empty string on receipt.
+  rerender(<Panel view={{ ...view, phase: "reply", picks: [], prompt: "", status: "Sent", message: "Delivered to conversation." }} act={send} />);
+  expect(container.querySelector(".pc-question")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Sent");
+  expect(screen.getByRole("status")).toHaveTextContent("Delivered to conversation.");
+  expect(screen.queryByText("Temporary prompt")).toBeNull();
+
+  // Whitespace-only prompt also omits the bubble.
+  rerender(<Panel view={{ ...view, phase: "reply", picks: [], prompt: "   \n ", status: "Sent", message: "Delivered to conversation." }} act={send} />);
+  expect(container.querySelector(".pc-question")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Sent");
+
+  // Non-empty prompt renders the bubble normally.
+  rerender(<Panel view={{ ...view, phase: "reply", picks: [], prompt: "Why?", status: "Sent", message: "Delivered to conversation." }} act={send} />);
+  expect(container.querySelector(".pc-question")).toHaveTextContent("Why?");
+});

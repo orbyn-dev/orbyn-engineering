@@ -98,12 +98,14 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
   mirrored?: boolean;
 }) {
   const canWrite = canSendPersonKey();
+  const thread = plain(request.thread?.trim(), 60);
   return (
     <div className="ag-ask" role="group" aria-label="Device permission request">
       <StatusPill tone="waiting" label="Needs you" />
       <p className="ag-question">
         Let <b>{plain(request.agent, 60)}</b> use the <b>{plain(request.device, 60)}</b> simulator?
       </p>
+      {thread ? <p className="ag-thread">Thread: <b>{thread}</b></p> : null}
       {mirrored ? <p className="ag-mirror">Same request · mirrored in thread</p> : null}
       <p className="ag-why">{CAPABILITY_NOTE}</p>
       <div className="ag-actions">

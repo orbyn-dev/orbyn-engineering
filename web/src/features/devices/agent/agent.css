@@ -13,6 +13,8 @@
 .ag-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-warnSoft); }
 .ag-question { margin: 0; font-size: var(--text-body); line-height: 1.5; }
 .ag-question b { font-weight: 600; }
+.ag-thread { margin: 0; color: var(--color-textSoft); font-size: var(--text-meta); line-height: 1.4; overflow-wrap: anywhere; }
+.ag-thread b { color: var(--color-text); font-weight: 500; }
 .ag-mirror { margin: 0; color: var(--color-muted); font-size: 11px; line-height: 1.4; }
 .ag-why { margin: 0; color: var(--color-textSoft); font-size: var(--text-meta); line-height: 1.5; }
 .ag-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; width: 100%; padding-top: 2px; }
