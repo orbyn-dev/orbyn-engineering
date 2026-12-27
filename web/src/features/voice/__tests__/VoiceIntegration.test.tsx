@@ -217,7 +217,7 @@ describe("Voice shell & composer integration", () => {
     });
     render(<Composer thread={thread} engine={null} showContext />);
     await act(async () => { useDictationStore.getState().startDictation(thread.id); });
-    fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done, insert dictation" }));
     fireEvent.click(await screen.findByText("Compare"));
     expect(screen.getByRole("textbox")).toHaveValue("Check login.");
     fireEvent.click(screen.getByText("Undo correction"));
@@ -255,7 +255,7 @@ describe("Voice shell & composer integration", () => {
     expect(stop).not.toHaveBeenCalled();
     expect(await useVoiceStore.getState().stopListening({ send: true })).toBe(false);
     expect(stop).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done, insert dictation" }));
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Existing text merge this now"));
     expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
     expect(send).not.toHaveBeenCalled();

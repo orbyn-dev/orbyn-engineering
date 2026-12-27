@@ -310,7 +310,7 @@ it("drops failed recognition from the previous project before another draft can 
   act(() => useDictationStore.setState({
     threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "private Alpha words",
   }));
-  const staleInsert = screen.getByRole("button", { name: "Insert dictation" });
+  const staleInsert = screen.getByRole("button", { name: "Done, insert dictation" });
   await user.click(screen.getByRole("button", { name: "Alpha" }));
   await user.click(await screen.findByRole("option", { name: /Beta/ }));
   expect(screen.getByRole("button", { name: "Beta" })).toBeVisible();
@@ -335,7 +335,7 @@ it("refines new-chat speech without creating a thread", async () => {
   act(() => useDictationStore.setState({
     threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "um check login",
   }));
-  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
   await waitFor(() => expect(refine).toHaveBeenCalledOnce());
   const project = screen.getByRole("button", { name: "Fixture" });
   project.focus();
@@ -399,7 +399,7 @@ it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, c
     is_final: true, vad_active: false, source: "native",
   }));
   expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
-  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation"));
   expect(send).not.toHaveBeenCalled();
   expect(createSpy).toHaveBeenCalledTimes(1);

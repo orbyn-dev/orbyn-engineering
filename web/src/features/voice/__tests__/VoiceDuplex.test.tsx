@@ -16,7 +16,7 @@ import { installComposerTransport } from "../../thread/composer/support/composer
 import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
-import { ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/composer/ComposerDictationControls";
+import { ComposerDictateButton, ComposerDictationBar, ComposerStartVoiceButton, DICTATION_HOLD_MS } from "../ui/composer/ComposerDictationControls";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoicePickerContent } from "../ui/VoicePickerPopover";
 
@@ -487,5 +487,83 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     await user.click(btn);
     expect(stopCallSpy).toHaveBeenCalledTimes(1);
     expect(onStartCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("aligns Done label-in-name, returns focus on Done/voiceError dismissal without stealing external focus, avoids duplicate aria-describedby, and hands off overlay focus for onStartCall", async () => {
+    const user = userEvent.setup();
+    const recs = installFakeSpeechRec();
+    const insert = vi.fn();
+    let finishStart!: () => void;
+    const onStartCall = vi.fn(() => new Promise<void>((resolve) => {
+      finishStart = () => {
+        useLiveVoiceCallStore.setState({ active: true, threadId: thread.id, status: "listening" });
+        resolve();
+      };
+    }));
+    render(
+      <form>
+        <div className="lvo-overlay"><button type="button">Mute microphone</button></div>
+        <ComposerDictationBar threadId={thread.id} onInsertTranscript={insert} />
+        <textarea aria-label="Message" />
+        <ComposerDictateButton threadId={thread.id} onInsertTranscript={insert} />
+        <ComposerStartVoiceButton threadId={thread.id} onStartCall={onStartCall} />
+      </form>,
+    );
+    const editor = screen.getByRole("textbox", { name: "Message" });
+    const mic = screen.getByTestId("composer-dictate-btn");
+
+    // OC-10: no duplicate aria-describedby in idle, active, hold, or salvageable states.
+    expect(mic).not.toHaveAttribute("aria-describedby");
+    act(() => {
+      useDictationStore.getState().startDictation(thread.id, "toggle");
+      recs[0]!.onresult?.({ results: [{ 0: { transcript: "Hello world" } }] });
+    });
+    expect(mic).not.toHaveAttribute("aria-describedby");
+    act(() => { useDictationStore.getState().promoteToHold(); });
+    expect(mic).not.toHaveAttribute("aria-describedby");
+
+    // OC-08 & OC-09: Done starts with visible label "Done" and returns focus to composer field.
+    const doneBtn = screen.getByRole("button", { name: "Done, insert dictation" });
+    expect(doneBtn.getAttribute("aria-label")).toMatch(/^Done\b/);
+    await user.click(doneBtn);
+    expect(insert).toHaveBeenCalledWith("Hello world");
+    expect(editor).toHaveFocus();
+
+    // OC-09: voiceError unmounting focused Pause moves focus to Cancel; dismissing returns focus to mic.
+    act(() => {
+      useDictationStore.setState({ active: true, paused: false, starting: false, mode: "toggle", threadId: thread.id, usedVoiceStore: true, error: null, interimText: "", committedPrefix: "" });
+      useVoiceStore.setState({ error: null });
+    });
+    screen.getByRole("button", { name: "Pause dictation" }).focus();
+    act(() => { useVoiceStore.setState({ error: "Audio input unavailable" }); });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel dictation" });
+    expect(cancelBtn).toHaveFocus();
+    await user.click(cancelBtn);
+    expect(mic).toHaveFocus();
+
+    // OC-09: external focus is never stolen when voiceError appears or dictation cancels.
+    act(() => {
+      useDictationStore.setState({ active: true, paused: false, starting: false, mode: "toggle", threadId: thread.id, usedVoiceStore: true, error: null });
+      useVoiceStore.setState({ error: null });
+    });
+    editor.focus();
+    act(() => { useVoiceStore.setState({ error: "Audio input unavailable" }); });
+    expect(editor).toHaveFocus();
+    act(() => { useDictationStore.getState().cancelDictation(); });
+    expect(editor).toHaveFocus();
+
+    // OC-11: keyboard Start voice chat with onStartCall hands focus to overlay, unless user blurs away.
+    const trigger = screen.getByRole("button", { name: "Start voice chat" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    await act(async () => { finishStart(); });
+    expect(screen.getByRole("button", { name: "Mute microphone" })).toHaveFocus();
+
+    act(() => { useLiveVoiceCallStore.getState().reset(); });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    editor.focus();
+    await act(async () => { finishStart(); });
+    expect(editor).toHaveFocus();
   });
 });
