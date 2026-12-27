@@ -285,4 +285,46 @@ describe("InspectArtifactPage", () => {
     expect(heading).toHaveAttribute("data-page-title");
     expect(heading).toHaveAttribute("tabindex", "-1");
   });
+
+  it("restores focus to the path input on standalone Close and Escape without stealing external focus", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(inspectApi, "inspectArtifact").mockResolvedValue(makeInspection({ basename: "AppBuild" }));
+
+    render(
+      <>
+        <button type="button">Outside nav</button>
+        <InspectArtifactPage />
+      </>,
+    );
+
+    // 1. Clicking Close in standalone mode restores focus to path input
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/AppBuild");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("AppBuild")).toBeInTheDocument();
+
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    closeBtn.focus();
+    await user.click(closeBtn);
+    await waitFor(() => expect(screen.getByLabelText("Local file path")).toHaveFocus());
+
+    // 2. Pressing Escape while focus is inside the result restores focus to path input
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/AppBuild");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("AppBuild")).toBeInTheDocument();
+
+    screen.getByRole("button", { name: "Close" }).focus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByLabelText("Local file path")).toHaveFocus());
+
+    // 3. Pressing Escape while focus is outside the page does not steal external focus
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/AppBuild");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("AppBuild")).toBeInTheDocument();
+
+    const outside = screen.getByRole("button", { name: "Outside nav" });
+    outside.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByLabelText("Local file path")).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
 });

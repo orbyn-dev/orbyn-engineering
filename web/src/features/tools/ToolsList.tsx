@@ -34,7 +34,13 @@ function StatusCell({ entry, onDetails, open }: { entry: ToolEntry; onDetails():
       <span className="tg-status">
         <span className="tg-amber">Needs sign-in</span>
         {entry.sign_in_url ? (
-          <a className="btn btn-small tg-link" href={entry.sign_in_url} target="_blank" rel="noreferrer noopener">
+          <a
+            className="btn btn-small tg-link"
+            href={entry.sign_in_url}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label={`Sign in to ${entry.name}`}
+          >
             Sign in <ExternalLink size={11} aria-hidden />
           </a>
         ) : null}
@@ -44,8 +50,14 @@ function StatusCell({ entry, onDetails, open }: { entry: ToolEntry; onDetails():
   return (
     <span className="tg-status">
       <span className="tg-bad">Failed</span>
-      {entry.detail || entry.reason ? (
-        <Button small tone="quiet" aria-expanded={open} onClick={onDetails}>
+      {entry.detail ? (
+        <Button
+          small
+          tone="quiet"
+          aria-expanded={open}
+          aria-label={`Details for ${entry.name}`}
+          onClick={onDetails}
+        >
           Details
         </Button>
       ) : null}

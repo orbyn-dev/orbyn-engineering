@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shortSha } from "../../../lib/format";
 import { NarrowBack } from "../../../product/ui/states";
 import { NativeSelect } from "../../../ui/native";
@@ -54,6 +54,31 @@ export function SecurityReviewReport({
   onStartNewReview,
 }: SecurityReviewReportProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreDeleteFocusRef = useRef(false);
+
+  const dismissConfirmDelete = () => {
+    const active = document.activeElement;
+    const focusInsideDialog =
+      !active || active === document.body || Boolean(confirmDialogRef.current?.contains(active));
+    restoreDeleteFocusRef.current = focusInsideDialog;
+    setConfirmDelete(false);
+  };
+
+  useEffect(() => {
+    if (confirmDelete) {
+      cancelDeleteRef.current?.focus();
+      return;
+    }
+    if (!restoreDeleteFocusRef.current) return;
+    restoreDeleteFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      deleteTriggerRef.current?.focus();
+    }
+  }, [confirmDelete]);
 
   const findings = Array.isArray(report?.findings) ? report.findings : [];
   const reviewedFiles = Array.isArray(report?.reviewed_files) ? report.reviewed_files : [];
@@ -95,6 +120,7 @@ export function SecurityReviewReport({
             </button>
             {!confirmDelete ? (
               <button
+                ref={deleteTriggerRef}
                 type="button"
                 className="psr-btn-danger-ghost"
                 onClick={() => setConfirmDelete(true)}
@@ -103,7 +129,19 @@ export function SecurityReviewReport({
                 Delete report
               </button>
             ) : (
-              <div className="psr-delete-confirm" role="alertdialog" aria-label="Confirm report deletion">
+              <div
+                ref={confirmDialogRef}
+                className="psr-delete-confirm"
+                role="alertdialog"
+                aria-label="Confirm report deletion"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!deleting) dismissConfirmDelete();
+                  }
+                }}
+              >
                 <span className="psr-delete-note">
                   Deletes local findings and index entries. Any separate provider retention follows its own policy.
                 </span>
@@ -111,6 +149,7 @@ export function SecurityReviewReport({
                   type="button"
                   className="psr-btn-danger"
                   onClick={() => {
+                    restoreDeleteFocusRef.current = false;
                     setConfirmDelete(false);
                     onDeleteReport();
                   }}
@@ -119,9 +158,10 @@ export function SecurityReviewReport({
                   {deleting ? "Deleting…" : "Confirm delete"}
                 </button>
                 <button
+                  ref={cancelDeleteRef}
                   type="button"
                   className="psr-btn-ghost"
-                  onClick={() => setConfirmDelete(false)}
+                  onClick={dismissConfirmDelete}
                   disabled={deleting}
                 >
                   Cancel

@@ -123,7 +123,9 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   const [announcement, setAnnouncement] = useState("");
 
   const pathInputId = useId();
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const pathInputRef = useRef<HTMLInputElement | null>(null);
+  const restoreInputFocusRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
@@ -202,13 +204,28 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   }, [abortActiveRequest]);
 
   const handleClose = useCallback(() => {
+    const active = document.activeElement;
+    const focusInsidePage = !active || active === document.body || Boolean(pageRef.current?.contains(active));
     abortActiveRequest();
     setView({ kind: "empty" });
     setError(null);
     setPathInput("");
     setAnnouncement("Inspection closed.");
-    onClose?.();
+    if (onClose) {
+      onClose();
+    } else if (focusInsidePage) {
+      restoreInputFocusRef.current = true;
+    }
   }, [abortActiveRequest, onClose]);
+
+  useEffect(() => {
+    if (view.kind !== "empty" || !restoreInputFocusRef.current) return;
+    restoreInputFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || Boolean(pageRef.current?.contains(active))) {
+      pathInputRef.current?.focus();
+    }
+  }, [view.kind]);
 
   const handlePickFile = useCallback(async () => {
     const picker = onPickFile ?? (hasDesktopBridge() ? pickLocalArtifactPath : null);
@@ -314,7 +331,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   }, [handleCancel, handleClose, view.kind]);
 
   return (
-    <div className="inspect-page">
+    <div ref={pageRef} className="inspect-page">
       <div className="inspect-sheet">
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {announcement}
