@@ -117,8 +117,13 @@ fn resolve_new_thread_selection(
     if request.engine == crate::agents::selection::HARNESS {
         let alias = crate::agents::selection::LEGACY_EFFORT;
         let mut options = options;
-        if request.effort.is_some() {
+        if let Some(explicit) = &request.effort {
             options.remove(alias);
+            // A named provider default suppresses the saved model preference.
+            // An empty value clears the thread override and inherits it again.
+            if explicit.trim().eq_ignore_ascii_case("default") {
+                return (model, Some("default".into()), options);
+            }
         } else if request.options.contains_key(alias) {
             return (model, None, options);
         }

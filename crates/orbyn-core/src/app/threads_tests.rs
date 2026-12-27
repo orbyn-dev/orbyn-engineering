@@ -237,6 +237,11 @@ fn harness_creation_keeps_explicit_legacy_effort_and_clears_it_on_reset() {
     req.effort = Some("default".into());
     let (_, effort, options) =
         resolve_new_thread_selection(&req, None, None, selection("a", Some("low"), &[]));
+    assert_eq!(effort.as_deref(), Some("default"));
+    assert!(!options.contains_key(LEGACY_EFFORT));
+    req.effort = Some(String::new());
+    let (_, effort, options) =
+        resolve_new_thread_selection(&req, None, None, selection("a", Some("low"), &[]));
     assert_eq!(effort, None);
     assert!(!options.contains_key(LEGACY_EFFORT));
 }
