@@ -67,17 +67,33 @@ export function DecisionDiagram({ scope, title, onClose, onAssignments }: Props)
     {read.status === "ready" && !nodes.length && <p>No recorded decisions.</p>}
     {!!nodes.length && <>
       <section aria-label="Decision sequence" className="run-decisions">
-        {nodes.map(({ stamp, tied, rows, undated }) => <div key={generation + stamp}
-          className={undated ? "run-undated" : tied ? "run-tied" : undefined}>
-          <strong>{stamp}</strong>
-          {tied && <small>{tieLabel}</small>}
-          {rows.map(({ index, label, outcome, actor, number, gate }) =>
-            <button key={index} type="button" aria-label={'Show evidence for decision ' + number}
-              aria-description={label + " · " + outcome + " · " + actor}
-              onClick={(event) => { opener.current = event.currentTarget; setSelected(gate); }}>
-              <span>{label} · {outcome}</span><span>{actor}</span>
-            </button>)}
-        </div>)}
+        {nodes.map(({ stamp, tied, rows, undated }) => {
+          const totals = new Map<string, number>();
+          for (const row of rows) {
+            const key = `${row.label} · ${row.outcome} · ${row.actor}`;
+            totals.set(key, (totals.get(key) ?? 0) + 1);
+          }
+          const seen = new Map<string, number>();
+          return <div key={generation + stamp}
+            className={undated ? "run-undated" : tied ? "run-tied" : undefined}>
+            <strong>{stamp}</strong>
+            {tied && <small>{tieLabel}</small>}
+            {rows.map(({ index, label, outcome, actor, gate }) => {
+              const summary = `${label} · ${outcome} · ${actor}`;
+              const total = totals.get(summary) ?? 1;
+              const occurrence = (seen.get(summary) ?? 0) + 1;
+              seen.set(summary, occurrence);
+              const buttonLabel = total > 1
+                ? `${summary} · ${stamp} (${occurrence} of ${total})`
+                : `${summary} · ${stamp}`;
+              return <button key={index} type="button" aria-label={buttonLabel}
+                aria-description="Show decision evidence"
+                onClick={(event) => { opener.current = event.currentTarget; setSelected(gate); }}>
+                <span>{label} · {outcome}</span><span>{actor}</span>
+              </button>;
+            })}
+          </div>;
+        })}
       </section>
       {selected && <section aria-label="Decision evidence" tabIndex={-1} ref={evidence} className="run-decision-proof">
         <strong>Decision evidence</strong>

@@ -236,7 +236,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     expect(within(panel).queryByRole("radio")).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Send as new message" })).toBeNull();
     expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeVisible();
-    const sendBtn = within(panel).getByRole("button", { name: "Continue Builder" });
+    const sendBtn = within(panel).getByRole("button", { name: "Send — Continue Builder" });
     expect(sendBtn).toBeVisible();
     expect(sendBtn).toHaveTextContent("Send");
     expect(within(panel).getByRole("button", { name: "Ask Chief instead" })).toBeVisible();
