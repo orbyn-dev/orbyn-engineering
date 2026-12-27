@@ -8,6 +8,7 @@ import {
 } from "../../../api/endpoints/harness";
 import type { EngineStatus, Thread } from "../../../api/types";
 import {
+  harnessModelProof,
   isOrbynHarnessEngine,
   ORBYN_HARNESS_ENGINE_ID,
   splitHarnessModelRef,
@@ -160,9 +161,11 @@ export function resolveHarnessStatus({
             : "remote"
           : "unknown";
 
-  const verification: VerificationState =
-    matchedProfile?.verification ?? effective?.verification ?? "configured";
-  const toolsPermitted = matchedProfile?.tools_permitted ?? effective?.tools_permitted ?? false;
+  const proof = matchedProfile && modelId ? harnessModelProof(matchedProfile, modelId) : null;
+  const exact = effective?.model_id === modelId && !missingPinnedProfile &&
+    (!threadRef.profileId || threadRef.profileId === effective.profile_id) ? effective : null;
+  const verification = proof?.verification ?? exact?.verification ?? "configured";
+  const toolsPermitted = proof?.tools ?? exact?.tools_permitted ?? false;
   const credentialRevoked = matchedProfile?.credential_revoked ?? false;
   const missingBoundKey =
     matchedProfile !== null &&
@@ -328,7 +331,7 @@ export function resolveHarnessStatus({
         actionLabel: "Settings › Providers & Models",
         capabilitySummary: "Coding tools verified",
         limitationNotice:
-          "File edits, verification checks, and tool calls are enabled for this profile.",
+          "File edits, verification checks, and tool calls are enabled for this model.",
       };
     }
     return {
@@ -481,7 +484,8 @@ export function useHarnessChatStatus(
   if (!isHarness || !status) return null;
   const inheritedModel = !loading && !profilesFailed && effective && resolved?.project === thread.project_id && resolved.catalog === catalog &&
     profiles.some((profile) => profile.profile_id === effective.profile_id && !profile.credential_revoked &&
-      profile.revision === effective.revision && profile.normalized_route === effective.normalized_route)
+      profile.revision === effective.revision && profile.normalized_route === effective.normalized_route &&
+      (profile.model_id === effective.model_id || profile.allowed_models.includes(effective.model_id)))
     ? `${effective.profile_id}:${effective.model_id}` : null;
   return { status, loading, inheritedModel };
 }

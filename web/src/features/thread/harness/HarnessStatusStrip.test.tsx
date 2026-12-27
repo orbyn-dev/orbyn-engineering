@@ -124,6 +124,26 @@ const baseThread: Thread = {
 };
 
 describe("HarnessStatusStrip & resolveHarnessStatus", () => {
+  it("keeps exact model proof separate even with a verified project default", () => {
+    const id = "vendor/b:8b";
+    const profile = makeProfile({ allowed_models: [id] });
+    const status = (model: string) => resolveHarnessStatus({
+      thread: { ...baseThread, model }, engine: codingHarnessEngine, enginesLoaded: true,
+      effective: makeEffective(), profiles: [profile],
+    });
+    expect(status("local-ollama:" + id).toolsPermitted).toBe(false);
+    expect(status(profile.model_id).toolsPermitted).toBe(true);
+    profile.verification = "configured";
+    profile.tools_permitted = false;
+    profile.model_evidence = {
+      [id]: { verification: "tools_verified", capabilities: profile.capabilities, revision: 1, tested_at_ms: 100 },
+    };
+    expect(status("local-ollama:" + id).toolsPermitted).toBe(true);
+    expect(status(profile.model_id).toolsPermitted).toBe(false);
+    profile.revision++;
+    expect(status(id).toolsPermitted).toBe(false);
+  });
+
   it.each<[VerificationState, string, boolean, string, string]>([
     ["configured", "Needs verification", false, "tools unverified", "Verify coding tools"],
     ["reachable", "Needs verification", false, "tools unverified", "Verify coding tools"],

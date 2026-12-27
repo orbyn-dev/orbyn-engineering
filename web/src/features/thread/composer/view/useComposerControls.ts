@@ -1,5 +1,6 @@
 import { useMemo, useRef, type RefObject } from "react";
-import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
+import { isOrbynHarnessEngine } from "../../../../product/engines/harnessModel";
+import type { EngineModels, EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
 import { neverAsks, offeredModes, shownAccess } from "../../../../product/composer/access";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
@@ -9,6 +10,11 @@ import { api } from "../../api";
 import { accessViewOf, useTraitsMenu } from "../chips/ComposerTraits";
 import { useThreadSettings } from "../chips/useThreadSettings";
 import { useComposerCommands } from "./useComposerCommands";
+
+export function composerModel(models: EngineModels | null, selected: string | null, inherited?: string | null) {
+  const id = selected ?? inherited ?? null;
+  return isOrbynHarnessEngine(models?.engine) && id === null ? null : resolveModel(models, id);
+}
 
 export function useComposerControls({
   side,
@@ -85,7 +91,7 @@ export function useComposerControls({
       (state.projects.data?.find((project) => project.id === thread.project_id)?.is_git ?? false),
   );
   const models = useEngineModels(thread.engine);
-  const model = resolveModel(models, thread.model ?? inheritedModel ?? null);
+  const model = composerModel(models, thread.model ?? null, inheritedModel);
   const effortLevel = effortSelectedValue(model, thread.effort ?? null, thread.options);
   const effortShown = !!effortOption(model)?.values.length;
   const canPickAccess = !busy && !unmanaged && !!thread.lifecycle && !accessView.locked;

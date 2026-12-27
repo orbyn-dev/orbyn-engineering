@@ -4,6 +4,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import { composerModel } from "../view/useComposerControls";
 import { harnessMediaError } from "../attachments/harnessSend";
 import { resolveModel, useModelStore } from "../../../../product/state/modelStore";
 import { installMockFetch } from "../../../../test-support";
@@ -232,4 +233,12 @@ it("checks the resolved inherited profile and stored sizes, including per-image 
   expect(check(image(9 * mib - 1), image(6 * mib + 1))).toMatch(/combined/);
   expect(check(...Array(4).fill(image(1)))).toBeNull();
   expect(check(...Array(5).fill(image(1)))).toMatch(/four/);
+});
+
+it("does not borrow global effort while the project model is unresolved", () => {
+  const [global, project] = harnessCatalog.models;
+  expect(composerModel(harnessCatalog, null, null)).toBeNull();
+  expect(composerModel(harnessCatalog, null, "missing:id")).toBeNull();
+  expect(composerModel(harnessCatalog, null, project!.id)).toBe(project);
+  expect(composerModel(harnessCatalog, global!.id, project!.id)).toBe(global);
 });
