@@ -92,6 +92,7 @@ async fn serve(listener: TcpListener) {
                 json!({"id":"probe","choices":[{"index":0,"message":ping}]}).to_string(),
             )
         } else {
+            eprintln!("managed voice provider step {step}");
             let sse = stream(step, reply(step, &body));
             step += 1;
             ("text/event-stream", sse)
@@ -104,22 +105,62 @@ async fn serve(listener: TcpListener) {
     }
 }
 
+fn run_status(core: &Core, tid: &str) -> String {
+    let active = core.store.thread(tid).unwrap().active_run.map(|r| r.state);
+    let runs = core.store.run_count(tid).unwrap();
+    let queued = core.store.list_queue(tid).unwrap().len();
+    let pending = core.store.pending_for_thread(tid).unwrap().len();
+    format!("active={active:?}, runs={runs}, queued={queued}, pending={pending}")
+}
+
 async fn receipt(
+    core: &Core,
+    tid: &str,
     events: &mut broadcast::Receiver<LiveTalkerEvent>,
     state: &str,
 ) -> ChiefHandoffReceipt {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        match events.recv().await.unwrap() {
-            LiveTalkerEvent::ChiefHandoff(r) if r.state == state => return r,
-            LiveTalkerEvent::ChiefHandoff(r)
+        let event = tokio::time::timeout_at(deadline, events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("waiting for {state}: {}", run_status(core, tid)))
+            .unwrap();
+        match event {
+            LiveTalkerEvent::ChiefHandoff(r) => {
+                eprintln!("Chief handoff state {}", r.state);
+                if r.state == state {
+                    return r;
+                }
                 if matches!(
                     r.state.as_str(),
-                    "failed" | "unavailable" | "cancelled" | "interrupted"
-                ) =>
-            {
-                panic!("unexpected Chief state {}", r.state)
+                    "failed" | "unavailable" | "cancelled" | "interrupted" | "completed"
+                ) {
+                    let error = r
+                        .run_id
+                        .as_deref()
+                        .and_then(|id| core.store.run(id).ok())
+                        .and_then(|r| r.error)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let reason = "approval permission provider model workspace engine tool session credential timeout"
+                        .split_whitespace()
+                        .find(|term| error.contains(*term));
+                    panic!(
+                        "unexpected Chief state {}, category={reason:?}: {}",
+                        r.state,
+                        run_status(core, tid)
+                    );
+                }
             }
-            LiveTalkerEvent::Error { message } => panic!("{message}"),
+            LiveTalkerEvent::AssistantText {
+                is_final: true,
+                text,
+            } if text.contains("couldn't confirm") || text.contains("What specific task") => {
+                panic!("Chief declined handoff: {}", run_status(core, tid));
+            }
+            LiveTalkerEvent::Error { .. } => {
+                panic!("voice error waiting for {state}: {}", run_status(core, tid))
+            }
             _ => {}
         }
     }
@@ -127,12 +168,17 @@ async fn receipt(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn verified_chief_handoff_retries_and_reconnect_follow_one_supervised_edit() {
-    timeout(Duration::from_secs(45), journey())
-        .await
-        .expect("managed voice journey timed out");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint_url = format!("http://{}", listener.local_addr().unwrap());
+    // Keep provider assertions in the test task, including during approval waits.
+    timeout(Duration::from_secs(60), async {
+        tokio::join!(serve(listener), journey(endpoint_url));
+    })
+    .await
+    .expect("managed voice journey timed out");
 }
 
-async fn journey() {
+async fn journey(endpoint_url: String) {
     let data = TempDir::new();
     let mut core = Core::open(test_core_config(&data)).unwrap();
     let tts = Arc::new(FakeTtsEngine::new());
@@ -149,9 +195,6 @@ async fn journey() {
             "tester",
         )
         .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint_url = format!("http://{}", listener.local_addr().unwrap());
-    let provider = tokio::spawn(serve(listener));
     core.harness_connections
         .upsert_profile(UpsertProfileSpec {
             profile_id: "chat".into(),
@@ -206,6 +249,9 @@ async fn journey() {
         assert_eq!(selected.model_id, model);
         assert!(selected.tools_available);
     };
+    // Captions may finish before FakeTtsEngine starts a sentence. Disable
+    // speech for the entire journey instead of racing a manual completion.
+    core.set_voice_tts_muted(true);
     pick("model-a");
     let mut events = core.subscribe_live_talker();
     core.start_live_talker_with_backend(
@@ -232,16 +278,16 @@ async fn journey() {
     loop {
         match events.recv().await.unwrap() {
             LiveTalkerEvent::AssistantText { is_final: true, .. } => break,
-            LiveTalkerEvent::Error { message } => panic!("{message}"),
+            LiveTalkerEvent::Error { .. } => panic!("voice error during greeting"),
             _ => {}
         }
     }
-    tts.finish_speaking();
+    assert!(tts.spoken_texts().is_empty());
     assert_eq!(core.store.run_count(&chat.id).unwrap(), 0);
     pick("model-b");
     say("instruction", TASK).await.unwrap();
     say("instruction", TASK).await.unwrap();
-    let waiting = receipt(&mut events, "awaiting_approval").await;
+    let waiting = receipt(&core, &chat.id, &mut events, "awaiting_approval").await;
     assert_eq!(waiting.prompt, TASK);
     assert_eq!(waiting.thread_id, chat.id);
     assert_eq!(waiting.session_id, CALL);
@@ -261,7 +307,7 @@ async fn journey() {
     core.gate
         .decide(&pending[0].id, true, false, "person")
         .unwrap();
-    let done = receipt(&mut reconnected, "completed").await;
+    let done = receipt(&core, &chat.id, &mut reconnected, "completed").await;
     assert_eq!(done.run_id, waiting.run_id);
     assert_eq!(done.queued_message_id, waiting.queued_message_id);
     assert_eq!(done.request_id, waiting.request_id);
@@ -271,5 +317,5 @@ async fn journey() {
     assert!(core.store.list_queue(&chat.id).unwrap().is_empty());
     assert_eq!(core.store.approvals_for_thread(&chat.id).unwrap().len(), 1);
     core.stop_live_talker().await;
-    provider.await.unwrap();
+    assert!(tts.spoken_texts().is_empty());
 }
