@@ -365,20 +365,23 @@ async fn live_rows_midday_utc_alignment_and_malformed_or_looping_pages() {
 }
 
 #[tokio::test]
-async fn concurrent_rebind_and_disconnect_are_not_clobbered_by_reconcile() {
+async fn reconcile_withholds_obsolete_reports_without_clobbering_a_rebind_or_disconnect() {
     let h = Harness::new();
     let (store_d, backend_d) = (Arc::clone(&h.store), Arc::clone(&h.backend));
     let server_d = Server::start(move |req| {
         if req.path() == "/v1/organization/usage/completions" {
-            let _ = disconnect(&backend_d, SVC, &store_d, "openai");
+            disconnect(&backend_d, SVC, &store_d, "openai").unwrap();
         }
         ok_json(r#"{"data":[],"has_more":false}"#)
     })
     .await;
     h.connect("openai", OPENAI_KEY, None, &server_d.base);
-    h.reconcile("openai", "2026-10-10", "2026-10-11", "2026-10-15T12:00:00Z")
-        .await
-        .unwrap();
+    assert_eq!(
+        h.reconcile("openai", "2026-10-10", "2026-10-11", "2026-10-15T12:00:00Z")
+            .await
+            .unwrap_err(),
+        OrgBillingError::ConnectionChanged
+    );
     assert_eq!(
         list_overview(&h.backend, SVC, &h.store)
             .unwrap()
@@ -396,21 +399,57 @@ async fn concurrent_rebind_and_disconnect_are_not_clobbered_by_reconcile() {
                 label: None,
                 base_url: Some("https://rebound.example.com".to_owned()),
             };
-            let _ = connect(&backend_r, SVC, &store_r, "openai", &req);
+            connect(&backend_r, SVC, &store_r, "openai", &req).unwrap();
         }
         ok_json(r#"{"data":[],"has_more":false}"#)
     })
     .await;
     h.connect("openai", OPENAI_KEY, Some("org-initial"), &server_r.base);
-    h.reconcile("openai", "2026-10-10", "2026-10-11", "2026-10-15T12:00:00Z")
-        .await
-        .unwrap();
+    assert_eq!(
+        h.reconcile("openai", "2026-10-10", "2026-10-11", "2026-10-15T12:00:00Z")
+            .await
+            .unwrap_err(),
+        OrgBillingError::ConnectionChanged
+    );
     let after = list_overview(&h.backend, SVC, &h.store).unwrap();
     assert_eq!(after.connections[0].org_id.as_deref(), Some("org-rebound"));
     assert_eq!(
         after.connections[0].base_url.as_deref(),
         Some("https://rebound.example.com")
     );
+    assert_eq!(after.connections[0].last_synced_at, None);
+}
+
+#[tokio::test]
+async fn reconcile_rejects_a_rotated_key_even_if_public_metadata_is_unchanged() {
+    let h = Harness::new();
+    let (store, backend) = (Arc::clone(&h.store), Arc::clone(&h.backend));
+    let server = Server::start(move |req| {
+        if req.path() == "/v1/organization/usage/completions" {
+            let meta = read_meta(&store, "openai").unwrap().unwrap();
+            let replacement = OrgBillingConnectRequest {
+                admin_api_key: "local-replacement-key".to_owned(),
+                org_id: meta.org_id,
+                label: meta.label,
+                base_url: meta.base_url,
+            };
+            connect(&backend, SVC, &store, "openai", &replacement).unwrap();
+        }
+        ok_json(r#"{"data":[],"has_more":false}"#)
+    })
+    .await;
+    h.connect("openai", OPENAI_KEY, Some("org-initial"), &server.base);
+    let before = read_meta(&h.store, "openai").unwrap().unwrap();
+    assert_eq!(
+        h.reconcile("openai", "2026-10-10", "2026-10-11", "2026-10-15T12:00:00Z")
+            .await
+            .unwrap_err(),
+        OrgBillingError::ConnectionChanged
+    );
+    let after = read_meta(&h.store, "openai").unwrap().unwrap();
+    assert_ne!(after.connection_id, before.connection_id);
+    assert_eq!(after.connected_at, before.connected_at);
+    assert_eq!(after.last_synced_at, None);
 }
 
 #[tokio::test]

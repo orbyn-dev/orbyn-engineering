@@ -1487,7 +1487,11 @@ optional and read-only, with its own Admin API key under the keychain namespace 
 reads provider capability and connection status from `GET /api/usage/billing/org`, connects or
 reconnects through `PUT /api/usage/billing/org/{provider}`, disconnects through `DELETE`, and shows
 UTC-aligned reconciliation from `GET /api/usage/billing/org/{provider}/reconcile` with separate
-matched, unmatched external and delayed buckets and UTC days. Organization statements are never
+matched, unmatched external and delayed buckets and UTC days. If a disconnect, rebind or key
+rotation supersedes the connection before the sync timestamp is saved, reconciliation returns
+HTTP 409 (`org_billing_connection_changed`) without a report. The client clears the old totals.
+Retry reloads the connections and reconciles only if the provider is still connected, even when
+the replacement key has the same public metadata. Organization statements are never
 added to local rate-card estimates or attributed to individual bots, empty buckets are not zero
 claims, and an account statement is never an organization total. Cursor keeps no local history of its own: its
 spend is billed to the account, so the core keeps the account's billed events in `billed_events`,
