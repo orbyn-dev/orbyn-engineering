@@ -107,6 +107,38 @@ it("shows conflict diagnostics from state.shortcut_message when a requested shor
   expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
+async function startRecording() {
+  const { transport } = mockTransport({ platform: "windows" });
+  installLauncherTransport(transport);
+  await useQuickLauncher.getState().start();
+  render(<><button>Before</button><QuickLauncherSettingsSection /><button>After</button></>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByRole("group", { name: "Quick launcher shortcut recorder" })).toHaveFocus();
+  return user;
+}
+
+it("lets Tab and Shift+Tab leave the recorder without recording a shortcut", async () => {
+  const user = await startRecording();
+  await user.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  await user.tab();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(useUi.getState().quickLauncherShortcut).toEqual(DEFAULT_QUICK_LAUNCHER_SHORTCUT);
+});
+
+it.each(["{Enter}", "[Space]", "{Escape}"])("cancels recording from Cancel with %s", async (key) => {
+  const user = await startRecording();
+  screen.getByRole("button", { name: "Cancel" }).focus();
+  await user.keyboard(key);
+  expect(screen.getByRole("button", { name: "Change" })).toBeVisible();
+  expect(useUi.getState().quickLauncherShortcut).toEqual(DEFAULT_QUICK_LAUNCHER_SHORTCUT);
+});
+
 it("shows Ctrl+Shift+K on Windows and lets the user record a new shortcut", async () => {
   const { transport, calls } = mockTransport({ platform: "windows", shortcut_registered: true });
   installLauncherTransport(transport);

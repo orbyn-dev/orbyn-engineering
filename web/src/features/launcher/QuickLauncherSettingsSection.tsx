@@ -39,6 +39,8 @@ function ShortcutRecorder({
   }, []);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") return;
+    if (event.target !== event.currentTarget && event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape") {
