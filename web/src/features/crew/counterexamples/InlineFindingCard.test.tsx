@@ -207,6 +207,7 @@ describe("InlineFindingCard", () => {
     expect(api.dismissFinding).toHaveBeenCalledWith("f1", { digest: finding.digest });
     expect(await within(card).findByText("Dismissed")).toBeVisible();
     expect(within(card).queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(within(card).getByRole("button", { name: /Open test/ })).toHaveFocus();
   });
 
   it("starts Play at 0.0 s and steps the same timeline with arrow keys", async () => {

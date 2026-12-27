@@ -401,14 +401,9 @@ describe("a lesson's card on the real route", () => {
     answers.detail = { status: 200, body: detail({ lesson: lesson({ hidden_by_cap: true, in_next_brief: false }) }) };
     answers.write = ({ method, url, body }) =>
       method === "PATCH" && url === "/api/crew/lessons/les-1"
-        ? {
-            status: 200,
+        ? { status: 200,
             body: lesson({
-              text: String(body?.text),
-              edited_by_person: true,
-              hidden_by_cap: true,
-              in_next_brief: false,
-              rev: 2,
+              text: String(body?.text), edited_by_person: true, hidden_by_cap: true, in_next_brief: false, rev: 2,
             }),
           }
         : notFound;
@@ -421,6 +416,7 @@ describe("a lesson's card on the real route", () => {
     await user.type(field, "Ask before changing a test’s expected value.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.getByText(/It is not in the next brief; the card says why\./)).toBeInTheDocument();
     expect(screen.queryByText(/Briefs that start from now on get this text\./)).toBeNull();
   });
@@ -440,8 +436,12 @@ describe("a lesson's card on the real route", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     const refusal = await screen.findByRole("alert");
     expect(refusal).toHaveTextContent("Not saved: this looks like it holds a secret. Edit it and save again.");
-    expect(screen.getByRole("textbox", { name: "Lesson text" })).toHaveValue("The token is sk-live-xxxx.");
+    const invalidField = screen.getByRole("textbox", { name: "Lesson text" });
+    expect(invalidField).toHaveValue("The token is sk-live-xxxx.");
+    expect(invalidField).toHaveAttribute("aria-invalid", "true");
     expect(screen.queryByText("Saved.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
   });
 
   it("keeps the typed text when the save failed, and Try again sends it again", async () => {

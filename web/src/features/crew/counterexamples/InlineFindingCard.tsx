@@ -1,5 +1,5 @@
 import { Activity, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { CounterexampleSample } from "../../../generated/CounterexampleSample";
 import { useAsync } from "../../../lib/useAsync";
@@ -87,6 +87,21 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
   const [frameIndex, setFrameIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const pendingDismissFocusRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!pendingDismissFocusRef.current) return;
+    if (read.status === "error") {
+      pendingDismissFocusRef.current = false;
+      return;
+    }
+    if (canDismiss) return;
+    pendingDismissFocusRef.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const buttons = actionsRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+    buttons?.[buttons.length - 1]?.focus({ preventScroll: true });
+  }, [canDismiss, read.status]);
   const reducedMotion = useReducedMotion();
   const lastFrame = Math.max(0, timeline.length - 1);
   const defaultFrame = useMemo(() => {
@@ -117,6 +132,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
     setActionError(null);
     try {
       await api.dismissFinding(finding.id, { digest: finding.digest });
+      pendingDismissFocusRef.current = true;
       read.reload();
     } catch (failure) {
       setActionError(failure instanceof ApiFailure ? failure.message : "Couldn’t dismiss this finding.");
@@ -242,7 +258,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
           </dl>
         </section>
       ) : null}
-      <div className="ce-actions">
+      <div ref={actionsRef} className="ce-actions">
         <Button small tone="secondary" onClick={() => setReplayOpen((value) => !value)} aria-expanded={replayOpen}>{replayOpen ? "Hide replay" : "Play 3 s replay"}</Button>
         <Button small tone="quiet" onClick={() => setTestOpen((value) => !value)} aria-expanded={testOpen}>{testOpen ? "Hide test" : "Open test"}</Button>
         {canDismiss ? <Button small tone="quiet" onClick={() => void dismiss()} disabled={busy}>{busy ? "Dismissing…" : "Dismiss"}</Button> : null}

@@ -543,6 +543,7 @@ describe("CrewProjectSetup", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(7);
     await user.click(within(table).getByRole("button", { name: "Remove Custom" }));
     expect(within(table).getAllByRole("row")).toHaveLength(6);
+    expect(within(table).getByRole("button", { name: "Remove UI QA" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     const saved = useCrewProfiles.getState().getProjectProfile("p-app");
@@ -552,5 +553,36 @@ describe("CrewProjectSetup", () => {
       isolatedWorktree: false,
       enabled: true,
     });
+  });
+
+  it("restores focus when adding/removing checks and clearing thread or comms overrides", async () => {
+    const user = userEvent.setup();
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+
+    // Submit and Escape + Add check both restore focus to + Add check.
+    await user.click(screen.getByRole("button", { name: "+ Add check" }));
+    await user.type(screen.getByLabelText("New check command"), "npm run lint{Enter}");
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "+ Add check" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    // Removing a check pill restores focus to + Add check.
+    await user.click(screen.getByRole("button", { name: "Remove npm run lint" }));
+    expect(screen.getByRole("button", { name: "+ Add check" })).toHaveFocus();
+
+    // Clearing default thread mode override restores focus to the active radio.
+    const threadGroup = screen.getByRole("radiogroup", { name: "Default mode for new threads" });
+    await user.click(within(threadGroup).getByRole("radio", { name: "Solo" }));
+    await user.click(screen.getByRole("button", { name: "Use inherited value" }));
+    expect(within(threadGroup).getByRole("radio", { checked: true })).toHaveFocus();
+
+    // Clearing Chief comms override restores focus to the active radio.
+    const commsGroup = screen.getByRole("radiogroup", { name: "Chief communication" });
+    await user.click(within(commsGroup).getByRole("radio", { name: "Comms only" }));
+    await user.click(screen.getByRole("button", { name: /Inherit \(/ }));
+    expect(within(commsGroup).getByRole("radio", { checked: true })).toHaveFocus();
   });
 });

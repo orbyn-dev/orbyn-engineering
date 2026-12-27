@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type RefObject } from "react";
 import type { ApiFailure } from "../../../api/client";
 import { NETWORK_ERROR } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
@@ -69,6 +69,7 @@ export function LessonField({
         className={["cx-t12ip", invalid ? "cx-err" : "", readOnly ? "cx-ro" : ""].filter(Boolean).join(" ")}
         aria-label="Lesson text"
         aria-multiline="true"
+        aria-invalid={invalid || undefined}
         aria-readonly={readOnly || undefined}
         value={value}
         readOnly={readOnly}
@@ -158,9 +159,17 @@ export function SecretRefused() {
  * The green line after a save: the card it left, with what briefs from now on carry. A lesson the read says is not in the
  * next brief says so instead, rather than claiming briefs it will not reach.
  */
-export function Saved({ kind, inNextBrief }: { kind: "added" | "edited"; inNextBrief: boolean }) {
+export function Saved({
+  kind,
+  inNextBrief,
+  bannerRef,
+}: {
+  kind: "added" | "edited";
+  inNextBrief: boolean;
+  bannerRef?: RefObject<HTMLDivElement | null>;
+}) {
   return (
-    <div className="cx-cwbn cx-green" role="status" style={{ margin: "0" }}>
+    <div ref={bannerRef} tabIndex={-1} className="cx-cwbn cx-green" role="status" style={{ margin: "0" }}>
       <Ic n="ok" sm />
       <span>
         <b>Saved.</b>{" "}

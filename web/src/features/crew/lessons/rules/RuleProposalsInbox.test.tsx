@@ -167,9 +167,30 @@ describe("RuleProposalsInbox", () => {
 
     await user.click(await screen.findByRole("button", { name: "Reject" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reject" })).toBeNull());
+    expect(screen.getByRole("heading", { name: /Project rules · orbyn-engineering/ })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Disable" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Disable" })).toBeNull());
+    expect(screen.getByRole("heading", { name: /Project rules · orbyn-engineering/ })).toHaveFocus();
+  });
+
+  it("moves focus to the next pending rule when approving one of multiple pending rules", async () => {
+    const user = userEvent.setup();
+    let first = makeRule({ id: "rule-1", rev: 1, rule_text: "First pending rule." });
+    const second = makeRule({ id: "rule-2", rev: 1, rule_text: "Second pending rule." });
+    responder = (method, url) => {
+      if (method === "GET") return { status: 200, body: { project_id: "p-app", proposals: [first, second] } };
+      if (method === "POST" && url.endsWith("/rule-1/approve")) {
+        first = { ...first, state: "approved", rev: 2 };
+        return { status: 200, body: first };
+      }
+      return { status: 404, body: { code: "not_found", message: "Not found" } };
+    };
+    render(<RuleProposalsInbox project="p-app" name="orbyn-engineering" />);
+    const approveBtns = await screen.findAllByRole("button", { name: "Approve" });
+    await user.click(approveBtns[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
   });
 
   it("shows an alert when an action fails without mutating local state", async () => {

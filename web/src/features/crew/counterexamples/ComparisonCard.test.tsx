@@ -277,6 +277,7 @@ describe("ComparisonCard", () => {
     expect((await within(card).findAllByText("Dismissed")).length).toBeGreaterThan(0);
     expect(within(card).getByText(/No rule was recorded./)).toBeVisible();
     expect(within(card).queryByRole("button", { name: "Accept both" })).toBeNull();
+    expect(card.querySelector(".ce-saved")).toHaveFocus();
   });
 
   it("replaces Play with frame steps under reduced motion", async () => {
