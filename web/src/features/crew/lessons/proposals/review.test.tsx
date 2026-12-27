@@ -63,7 +63,9 @@ describe("the proposed skill's review page", () => {
     open();
     expect(await screen.findByRole("textbox", { name: "Skill text" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /^Crew › Proposed skill/ })).toBeInTheDocument();
-    expect(screen.getByText("Not active until you press Approve.")).toBeInTheDocument();
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent("Nothing is installed or active until you press Approve.");
+    expect(banner.textContent?.match(/until you press Approve/g)).toHaveLength(1);
     expect(screen.getByText("The proposal")).toBeInTheDocument();
     expect(screen.getByText("redirect-checks", { selector: "b" })).toBeInTheDocument();
     expect(

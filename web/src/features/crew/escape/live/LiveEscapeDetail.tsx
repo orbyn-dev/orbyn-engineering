@@ -438,7 +438,7 @@ function NamedEscape({ id }: { id: string }) {
             Escape log
           </button>
           <Ic n="right" sm />
-          <b>{nameOf(escape)}</b>
+          <b>Incident</b>
         </div>
         <div className="cx-t14pg cx-esc-detail">
           <div className="cx-t10hd">

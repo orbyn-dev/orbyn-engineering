@@ -214,8 +214,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
           <div className="cx-cwbn" role="status" style={{ margin: "0" }}>
             <Ic n="info" sm />
             <span>
-              <b>Nothing is installed or enabled until you press Approve.</b>{" "}
-              {REVIEW_BANNER}
+              <b>{REVIEW_BANNER}</b>
             </span>
           </div>
         )}

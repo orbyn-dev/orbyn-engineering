@@ -100,7 +100,7 @@ describe("CrewSetupReadiness", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Recheck" })).not.toBeDisabled());
   });
 
-  it("consolidates multiple unready providers into one compact banner with one Recheck button and a Sign in link", async () => {
+  it("UX-350: labels combined retry Recheck all and offers per-provider Recheck and Sign in controls", async () => {
     const signedOutCodex = {
       ...record,
       engine: "codex",
@@ -115,27 +115,51 @@ describe("CrewSetupReadiness", () => {
       first_failing_step: "authenticated",
       actions: ["sign_in", "recheck"],
     };
+    const readyClaude = { ...record, first_failing_step: null, stages: record.stages.map((s) => ({ ...s, status: "ready" })) };
     const calls: string[] = [];
+    let claudeOutcome: "unready" | "ready" = "unready";
+    let codexFail = false;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push(url);
-      if (url.includes("/codex/")) return json(signedOutCodex);
-      return json(record);
+      if (url.includes("/codex/")) {
+        if (codexFail) throw new Error("offline");
+        return json(signedOutCodex);
+      }
+      return json(claudeOutcome === "ready" ? readyClaude : record);
     }));
     const user = userEvent.setup();
     render(<CrewSetupReadiness providers={["Claude Code", "Codex"]} />);
     expect(await screen.findByText("2 providers not ready")).toBeInTheDocument();
     expect(screen.getAllByRole("status")).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Recheck" })).toHaveLength(1);
-    const signIn = screen.getByRole("link", { name: "Sign in" });
-    expect(signIn).toHaveAttribute("href", "#/settings/providers");
-    expect(screen.getByText(/Sign in to Codex/)).toBeInTheDocument();
-    expect(screen.getByText(/The engine reported no models/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recheck all" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recheck Claude Code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recheck Codex" })).toBeInTheDocument();
+    const signIn = screen.getByRole("link", { name: "Sign in to Codex" });
+    expect(signIn).toHaveAttribute("href", "#/settings/providers?provider=codex");
+    expect(screen.queryByRole("link", { name: "Sign in to Claude Code" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Recheck" }));
+    // Per-provider retry refreshes only that provider and reports independent error without touching the other.
+    calls.length = 0;
+    codexFail = true;
+    await user.click(screen.getByRole("button", { name: "Recheck Codex" }));
+    expect(await screen.findByText(/Couldn’t recheck\. Showing the last record/)).toBeInTheDocument();
+    expect(calls).toEqual(["/api/engines/codex/readiness?refresh=true"]);
+
+    // Recheck all refreshes every unready provider.
+    calls.length = 0;
+    codexFail = false;
+    await user.click(screen.getByRole("button", { name: "Recheck all" }));
     await waitFor(() => {
       expect(calls).toContain("/api/engines/claude/readiness?refresh=true");
       expect(calls).toContain("/api/engines/codex/readiness?refresh=true");
     });
+
+    // Partial success: rechecking Claude Code clears only Claude Code and keeps focus on the remaining readiness banner.
+    claudeOutcome = "ready";
+    const claudeBtn = screen.getByRole("button", { name: "Recheck Claude Code" });
+    await user.click(claudeBtn);
+    expect(await screen.findByText("Codex · not ready (not signed in)")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveFocus();
   });
 });
