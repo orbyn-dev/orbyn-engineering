@@ -187,9 +187,9 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Discovered regressions")).toBeVisible();
     expect(screen.getByText("Routine chain paused · Approval needed")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Approve next step" }));
+    await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
     expect(onApprove).toHaveBeenCalledWith(sampleBriefing.routines[0], sampleBriefing.pausedRoutineReceipts?.[0]);
-    await user.click(screen.getByRole("button", { name: "Stop routine" }));
+    await user.click(screen.getByRole("button", { name: "Stop routine Deploy staging preview" }));
     expect(onStop).toHaveBeenCalledWith(sampleBriefing.routines[0]);
   });
 
@@ -507,7 +507,7 @@ it("renders Always-On observations and runner leases and dismisses observations"
   expect(screen.getByText("Unit test failed")).toBeVisible();
   expect(screen.getByText("step-watch")).toBeVisible();
   expect(screen.getByText("laptop-mac")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  await user.click(screen.getByRole("button", { name: "Dismiss CI failure: Unit test failed" }));
   expect(onDismiss).toHaveBeenCalledWith(sampleAlwaysOn.observations[0]);
 });
 

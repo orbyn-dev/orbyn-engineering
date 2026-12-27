@@ -250,7 +250,7 @@ it("approves a paused routine from the Activity briefing through the Person rout
   }) as never);
   render(<ProjectReturnBriefing projectId="p1" />);
   await screen.findByRole("region", { name: "Return Briefing" });
-  await user.click(screen.getByRole("button", { name: "Approve next step" }));
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
   await waitFor(() => expect(calls).toContainEqual([
     "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
   ]));

@@ -255,6 +255,7 @@ function RuleGroup({
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
+                    aria-label={`${busy ? "Saving…" : "Approve"} rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onApprove(rule)}
                   >
@@ -265,6 +266,7 @@ function RuleGroup({
                   <button
                     type="button"
                     className="cx-lschip"
+                    aria-label={`Reject rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onReject(rule)}
                   >
@@ -276,6 +278,7 @@ function RuleGroup({
                     type="button"
                     className="cx-lschip"
                     style={{ color: "var(--color-danger)" }}
+                    aria-label={`${busy ? "Disabling…" : "Disable"} rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onDisable(rule)}
                   >

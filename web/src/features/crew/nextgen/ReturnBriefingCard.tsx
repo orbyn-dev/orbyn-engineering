@@ -209,6 +209,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-primary"
+                aria-label={`Approve next step for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onApproveRoutine(routine, receipt)}
               >
@@ -219,6 +220,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn"
+                aria-label={`Keep paused for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onKeepRoutinePaused(routine, receipt)}
               >
@@ -229,6 +231,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-danger"
+                aria-label={`Stop routine ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onStopRoutine(routine)}
               >

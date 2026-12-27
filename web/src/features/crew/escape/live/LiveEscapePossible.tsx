@@ -49,10 +49,10 @@ function Card({
         <b>Nothing is counted and this merge is not offered again. Final; cannot be undone</b>
       </div>
       <div className="cx-t14r">
-        <button type="button" className="cx-btn" disabled={busy} onClick={() => onDecide(row.id, "confirm")}>
+        <button type="button" className="cx-btn" aria-label={`Confirm escape: ${row.line}`} disabled={busy} onClick={() => onDecide(row.id, "confirm")}>
           Confirm
         </button>
-        <button type="button" className="cx-ghost" disabled={busy} onClick={() => onDecide(row.id, "dismiss")}>
+        <button type="button" className="cx-ghost" aria-label={`Dismiss escape: ${row.line}`} disabled={busy} onClick={() => onDecide(row.id, "dismiss")}>
           Dismiss
         </button>
       </div>

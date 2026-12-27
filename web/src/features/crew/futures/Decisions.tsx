@@ -252,7 +252,7 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
                   <div>{version.ruleSummary}</div>
                   <small>{decision.domain} · Evidence: {ev.label}</small>
                   <div>
-                    <Button small disabled={busy} onClick={() => startRevise(decision, version)}>
+                    <Button small aria-label={`Revise rule ${decision.title}`} disabled={busy} onClick={() => startRevise(decision, version)}>
                       Revise rule
                     </Button>
                   </div>
@@ -298,11 +298,11 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
                   )}
                 </Field>
                 <div className="futures-actions">
-                  <Button small disabled={busy} onClick={() => {
+                  <Button small aria-label={`Cancel revising ${decision.title}`} disabled={busy} onClick={() => {
                     focusTargetRef.current = { kind: "revise-btn", id: decision.id };
                     setRevisingId(null);
                   }}>Cancel</Button>
-                  <Button small tone="primary" disabled={busy || !draftSummary.trim()}
+                  <Button small tone="primary" aria-label={`Save revision for ${decision.title}`} disabled={busy || !draftSummary.trim()}
                     onClick={() => void submitRevise(decision, version)}>
                     Save revision
                   </Button>
@@ -312,11 +312,11 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
               <div className="futures-line">
                 <span>Delete this project rule permanently?</span>
                 <div className="futures-actions">
-                  <Button ref={keepBtnRef} small disabled={busy} onClick={() => {
+                  <Button ref={keepBtnRef} small aria-label={`Keep ${decision.title}`} disabled={busy} onClick={() => {
                     focusTargetRef.current = { kind: "delete-btn", id: decision.id };
                     setConfirmDeleteId(null);
                   }}>Keep</Button>
-                  <Button small tone="danger" disabled={busy} onClick={() => {
+                  <Button small tone="danger" aria-label={`Delete permanently: ${decision.title}`} disabled={busy} onClick={() => {
                     pendingDeleteRef.current = { id: decision.id, index, seenBusy: false };
                     setConfirmDeleteId(null);
                     onDelete(decision.id);
@@ -329,10 +329,10 @@ export function ProjectDecisions({ decisions, busy, disconnected = false, error,
               <div className="futures-line">
                 <small>{decision.domain}{version?.originRevision ? ` · Revision ${version.originRevision.slice(0, 12)}` : ""}</small>
                 <div className="futures-actions">
-                  <Button ref={(el) => { if (el) reviseBtnRefs.current.set(decision.id, el); else reviseBtnRefs.current.delete(decision.id); }} small tone="quiet" disabled={busy} onClick={() => startRevise(decision, version)}>
+                  <Button ref={(el) => { if (el) reviseBtnRefs.current.set(decision.id, el); else reviseBtnRefs.current.delete(decision.id); }} small tone="quiet" aria-label={`Revise rule ${decision.title}`} disabled={busy} onClick={() => startRevise(decision, version)}>
                     Revise rule
                   </Button>
-                  <Button ref={(el) => { if (el) deleteBtnRefs.current.set(decision.id, el); else deleteBtnRefs.current.delete(decision.id); }} small tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={busy}
+                  <Button ref={(el) => { if (el) deleteBtnRefs.current.set(decision.id, el); else deleteBtnRefs.current.delete(decision.id); }} small tone="quiet" aria-label={`Delete ${decision.title}`} icon={<Trash2 size={14} aria-hidden />} disabled={busy}
                     onClick={() => { focusTargetRef.current = { kind: "keep-btn" }; setRevisingId(null); setConfirmDeleteId(decision.id); }}>
                     Delete
                   </Button>

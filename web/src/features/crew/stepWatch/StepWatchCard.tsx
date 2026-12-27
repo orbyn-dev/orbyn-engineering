@@ -169,11 +169,11 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
     {editing && watch.active ? <StepWatchSetup target={watch} close={() => { returnFocusRef.current = true; setEditing(false); }} /> :
       <div ref={actionsRef} className="sw-actions">
         {watch.active && !remote && <>
-          {canReview && <Button small tone="primary" disabled={busy} onClick={() => void run("review")}>Review fix with Crew</Button>}
-          {watch.coverage === "stale" && <Button ref={rebindRef} small disabled={busy} onClick={() => setEditing(true)}>Rebind step</Button>}
-          <Button small tone="quiet" disabled={busy} onClick={() => void run("stop")}>Stop watching</Button>
+          {canReview && <Button small tone="primary" disabled={busy} aria-label={`Review fix with Crew for PR #${watch.number}`} onClick={() => void run("review")}>Review fix with Crew</Button>}
+          {watch.coverage === "stale" && <Button ref={rebindRef} small disabled={busy} aria-label={`Rebind step for PR #${watch.number}`} onClick={() => setEditing(true)}>Rebind step</Button>}
+          <Button small tone="quiet" disabled={busy} aria-label={`Stop watching PR #${watch.number}`} onClick={() => void run("stop")}>Stop watching</Button>
         </>}
-        {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })}>Open session</a>}
+        {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })} aria-label={`Open session for PR #${watch.number}`}>Open session</a>}
       </div>}
     {preview && canReview && !remote && watch.active && sameTarget(preview.watch, watch) &&
       preview.watch.head && project && <StartCrewDialog project={project} onClose={() => {

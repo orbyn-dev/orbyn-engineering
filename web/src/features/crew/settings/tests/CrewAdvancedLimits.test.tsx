@@ -237,11 +237,11 @@ describe("Settings › Crew › Advanced limits, lessons toggle, and scope separ
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Custom team · 4 bots · Isolated")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Edit team" })).toHaveAttribute("href", "#/crew/setup?project=p-app");
+    expect(screen.getByRole("link", { name: "Edit team for orbyn-app" })).toHaveAttribute("href", "#/crew/setup?project=p-app");
     expect(screen.getByText("Using global defaults · 4 bots")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Customize" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
+    expect(screen.getByRole("link", { name: "Customize for orbyn-global" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
     expect(screen.getByText("Needs re-check")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
+    expect(screen.getByRole("link", { name: "Re-scan for orbyn-stale" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
     expect(screen.getByText("Not set up yet")).toBeVisible();
 
     const selectBtn = within(projectsRegion).getByRole("button", { name: "Select orbyn-app to edit overrides" });
