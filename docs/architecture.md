@@ -39,7 +39,8 @@ On leaves effort to the provider, and Low, High and Max set the Chat
 continuation reuses reasoning only for the same route, model and run.
 
 Harness usage totals sum all provider requests in a turn for accounting.
-Context meters use only the final request's reported occupancy in
+The composer, Usage sessions, Crew and context recovery use only the
+final request's reported occupancy in
 `raw.context_used_tokens`. Missing occupancy or model capacity hides the
 percentage, including after a model change or a continuation without usage.
 

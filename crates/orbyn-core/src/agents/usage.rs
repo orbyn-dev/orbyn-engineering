@@ -420,3 +420,17 @@ impl UsageCenter {
         self.limits.set_notify(notify.clone());
     }
 }
+
+/// A Harness turn can bill repeated prompts over several model requests.
+/// Only its final step measures occupancy. Legacy Harness totals are not a substitute.
+pub(crate) fn context_tokens(usage: &orbyn_contracts::ThreadUsage) -> Option<u64> {
+    context_reading(&usage.raw, usage.total_tokens)
+}
+
+pub(crate) fn context_reading(raw: &Value, total: Option<u64>) -> Option<u64> {
+    if raw["schema"] == "orbyn-harness-usage-v1" {
+        raw["context_used_tokens"].as_u64()
+    } else {
+        total
+    }
+}

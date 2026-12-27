@@ -177,7 +177,7 @@ impl UsageCenter {
                 Err(crate::error::CoreError::NotFound(_)) => continue,
                 Err(error) => return Err(error),
             };
-            let context_used = context.as_ref().and_then(|usage| usage.total_tokens);
+            let context_used = context.as_ref().and_then(super::context_tokens);
             let context_window = context.as_ref().and_then(|usage| usage.context_window);
             let context_percent = context_used
                 .zip(context_window.filter(|&window| window > 0))
@@ -345,6 +345,21 @@ mod tests {
     use super::*;
     use crate::store::{Admission, NewProject, NewThread, NewUsageRequest};
     use crate::testing::TempDir;
+
+    #[test]
+    fn harness_context_excludes_repeated_prompts() {
+        let (dir, store, id) = usage_thread();
+        let center = UsageCenter::new(dir.path()).unwrap();
+        let usage = orbyn_contracts::ThreadUsage {
+            total_tokens: Some(270),
+            context_window: Some(500),
+            raw: serde_json::json!({"schema":"orbyn-harness-usage-v1","context_used_tokens":150}),
+        };
+        store.set_thread_usage(&id, Some(&usage)).unwrap();
+        let page = center.session_page(&store, None, Some(&id)).unwrap();
+        assert_eq!(page.sessions[0].context_used_tokens, Some(150));
+        assert_eq!(page.sessions[0].context_percent, Some(30.0));
+    }
 
     fn usage_thread() -> (TempDir, Store, String) {
         let dir = TempDir::new();
