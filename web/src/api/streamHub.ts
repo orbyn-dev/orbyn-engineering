@@ -47,6 +47,8 @@ interface Topic {
   sinks: Set<HubSink>;
   /** The subscribe has been sent on the current stream. */
   sent: boolean;
+  /** Latest subscription still waiting for its lane to dispatch it. */
+  queued?: { id: string; lastSeq: number; epoch: string | null };
   /** Replay from 0 on the next subscribe (after a resync). */
   fromStart: boolean;
 }
@@ -234,7 +236,7 @@ class Hub {
     return low ?? 0;
   }
 
-  private subscribe(topic: Topic) {
+  private subscribe(topic: Topic, catchUp = false) {
     const id = this.streamId;
     if (id === null || topic.sent) return;
     topic.sent = true;
@@ -242,8 +244,13 @@ class Hub {
     const lastSeq = this.fromSeq(topic);
     topic.fromStart = false;
     const epoch = fromStart || lastSeq === 0 ? this.streamEpoch : this.epoch;
+    // An immediate catch-up after mounting may already have this exact replay queued.
+    if (catchUp && topic.queued?.id === id && topic.queued.lastSeq === lastSeq && topic.queued.epoch === epoch) return;
+    const queued = { id, lastSeq, epoch };
+    topic.queued = queued;
     this.enqueue(topic.topic, async () => {
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
+      if (topic.queued === queued) delete topic.queued;
       const body = epoch ? { topic: topic.topic, last_seq: lastSeq, epoch } : { topic: topic.topic, last_seq: lastSeq };
       const answer = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, body);
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
@@ -257,7 +264,7 @@ class Hub {
     const topic = this.topics.get(topicName);
     if (!topic) return;
     topic.sent = false;
-    this.subscribe(topic);
+    this.subscribe(topic, true);
   }
 
   /** A refused subscribe ends that topic only; the stream is dropped only when it is the stream that is gone or unreachable. */

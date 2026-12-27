@@ -501,6 +501,36 @@ describe("the window's single event stream", () => {
     expect(openHubStreams()).toBe(0);
   });
 
+  it("shares a queued thread subscription with immediate catch-up on a live hub", async () => {
+    const service = standIn();
+    const stopShell = followTopic("shell", sink().value, noopFallback);
+    await settle();
+
+    let cursor = 42;
+    const stop = followTopic("thread:t1", sink({ lastSeq: () => cursor }).value, noopFallback);
+    resubscribeTopic("thread:t1");
+    await settle();
+    const replays = () => service.posts.filter((post) => post.path.endsWith("/subscribe") && post.body["topic"] === "thread:t1");
+    expect(replays().map((post) => post.body["last_seq"])).toEqual([42]);
+
+    // After dispatch, a fresh request at the same cursor can still repair a missed frame.
+    resubscribeTopic("thread:t1");
+    await settle();
+    expect(replays()).toHaveLength(2);
+
+    // A cursor reset while the lane is queued still requires replay from zero.
+    resubscribeTopic("thread:t1");
+    cursor = 0;
+    resubscribeTopic("thread:t1");
+    await settle();
+    expect(replays().at(-1)?.body["last_seq"]).toBe(0);
+    stop();
+    await settle();
+    expect(service.posts.filter((post) => post.path.endsWith("/unsubscribe") && post.body["topic"] === "thread:t1")).toHaveLength(1);
+    stopShell();
+    expect(openHubStreams()).toBe(0);
+  });
+
   it("resubscribeTopic replays a live topic from its updated lastSeq without dropping the stream", async () => {
     const service = standIn();
     let seq = 5;
