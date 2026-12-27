@@ -75,21 +75,22 @@ export function AnswerActions({ entry, onOpen, onDismiss }: { entry: AttentionEn
     );
   }
   return (
-    <div className="ta-acts">
-      {entry.kind === "yes_no" ? (
-        <>
-          <Button tone="primary" busy={busy === "yes"} disabled={working} onClick={() => void send({ yes_no: "yes" }, "yes")}>Yes</Button>
-          <Button busy={busy === "no"} disabled={working} onClick={() => void send({ yes_no: "no" }, "no")}>No</Button>
-        </>
-      ) : null}
-      {entry.kind === "question" ? <Button ref={answerButton} tone="primary" disabled={working} onClick={() => setTyping(true)}>Answer here</Button> : null}
-      <Button onClick={onOpen}>Open terminal</Button>
-      <Button tone="quiet" onClick={onDismiss}>Dismiss</Button>
-      {entry.kind === "yes_no" ? (
-        <span className="ta-hint">Sent to the terminal as y or n</span>
-      ) : (
-        <span className="ta-told">Told you at {new Date(entry.toldAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-      )}
-    </div>
+    <>
+      <div className="ta-acts">
+        {entry.kind === "yes_no" ? (
+          <>
+            <Button tone="primary" busy={busy === "yes"} disabled={working} onClick={() => void send({ yes_no: "yes" }, "yes")}>Yes</Button>
+            <Button busy={busy === "no"} disabled={working} onClick={() => void send({ yes_no: "no" }, "no")}>No</Button>
+          </>
+        ) : null}
+        {entry.kind === "question" ? <Button ref={answerButton} tone="primary" disabled={working} onClick={() => setTyping(true)}>Answer here</Button> : null}
+        <Button onClick={onOpen}>Open terminal</Button>
+        <Button tone="quiet" onClick={onDismiss}>Dismiss</Button>
+        {entry.kind !== "yes_no" ? (
+          <span className="ta-told">Told you at {new Date(entry.toldAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+        ) : null}
+      </div>
+      {entry.kind === "yes_no" ? <p className="ta-hint">Sent to the terminal as y or n</p> : null}
+    </>
   );
 }

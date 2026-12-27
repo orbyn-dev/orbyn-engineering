@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -275,5 +277,20 @@ describe("SA-PAN-12: inline answer form focus restoration", () => {
     } finally {
       outside.remove();
     }
+  });
+});
+
+describe("UX-308: yes/no hint layout on narrow cards", () => {
+  it("renders the yes/no hint on its own line outside .ta-acts and keeps .ta-acts wrappable in narrow containers", () => {
+    show(waiting());
+    const hint = screen.getByText("Sent to the terminal as y or n");
+    expect(hint.tagName).toBe("P");
+    expect(hint.closest(".ta-acts")).toBeNull();
+    expect(hint.closest(".ta-item")).not.toBeNull();
+
+    const css = readFileSync(join(process.cwd(), "src/styles/terminalAttention.css"), "utf8");
+    const narrowBlock = /@container\s+ta\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(narrowBlock).not.toMatch(/flex-wrap:\s*nowrap/);
+    expect(css).toMatch(/\.ta-acts\s*\{[^}]*flex-wrap:\s*wrap/s);
   });
 });

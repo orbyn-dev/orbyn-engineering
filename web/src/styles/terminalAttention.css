@@ -85,7 +85,7 @@
 }
 .ta-hint {
   color: var(--color-muted);
-  margin-inline-start: auto;
+  overflow-wrap: anywhere;
 }
 .ta-error {
   color: var(--color-danger);
@@ -150,14 +150,11 @@
 .term-wait .term-wait-dot {
   background: var(--color-warnText);
 }
-/* Narrow: the box keeps the question line only, and the buttons stay on one row. */
+/* Narrow: the box keeps the question line only, and the actions wrap inside the card. */
 @container ta (max-width: 420px) {
   .ta-engine,
   .ta-line:not([data-question]) {
     display: none;
-  }
-  .ta-acts {
-    flex-wrap: nowrap;
   }
   .ta-told {
     display: none;

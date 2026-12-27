@@ -62,11 +62,13 @@
 .cx-cwtool{display:flex;align-items:center;gap:8px;padding:8px 20px;flex:none;color:var(--color-muted);font-size:12px;border-bottom:1px solid var(--color-border)}
 .cx-cwtool .cx-fil{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:8px;background:var(--color-sunken);color:var(--color-textSoft);font-size:12px}
 .cx-cwtool .cx-fil.cx-on{background:var(--color-selected);color:var(--color-text)}
-.cx-cwbn{display:flex;align-items:center;gap:10px;margin:10px 20px 0;padding:9px 12px;border-radius:10px;font-size:13px;color:var(--color-text);background:var(--color-sunken);flex:none}
+.cx-cwbn{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:10px 20px 0;padding:9px 12px;border-radius:10px;font-size:13px;color:var(--color-text);background:var(--color-sunken);flex:none;min-width:0}
 .cx-cwbn.cx-amber{background:var(--color-warnSoft);box-shadow:inset 0 0 0 1px var(--color-warnBorder)}
 .cx-cwbn.cx-red{background:var(--color-dangerSoft)}
-.cx-cwbn .cx-acts{margin-left:auto;display:flex;gap:6px}
-.cx-cwbn .cx-ghost,.cx-cwbn .cx-btn{height:26px;font-size:12px;padding:0 10px}
+.cx-cwbn>span:not(.cx-acts){flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.cx-cwbn .cx-acts{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.cx-cwbn .cx-ghost,.cx-cwbn .cx-btn{min-height:26px;height:auto;font-size:12px;padding:4px 10px;white-space:normal;max-width:100%;text-align:center}
+@media (max-width:480px){.cx-cwbn{align-items:flex-start}.cx-cwbn .cx-acts{margin-left:0}}
 .cx-cwboard{display:flex;gap:10px;padding:14px 20px;flex:1;min-height:0;overflow-x:auto;overflow-y:hidden}
 .cx-cwcol{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1 1 0;min-height:0}
 .cx-cwcol.cx-crail{flex:0 0 40px;align-items:center;background:var(--color-sunken);border-radius:12px;padding:10px 0;gap:6px;color:var(--color-muted)}
@@ -122,8 +124,8 @@
    label wraps over three lines, so the box is one column with each key above its value, as kc9-skill-proposal-review-narrow draws
    it. !important beats the card's inline column, as the page's 460 px rule below beats the tables' inline grid-column. */
 @container (max-width:480px){.cx-cwsheet .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}.cx-cwsheet .cx-setrow .cx-sv{white-space:normal;max-width:100%}.cx-cwsheet .cx-cwbn{flex-wrap:wrap;align-items:flex-start}.cx-cwsheet .cx-cwbn>span:not(.cx-acts){flex:1 1 160px;min-width:0}.cx-cwsheet .cx-cwbn .cx-acts{margin-left:0;flex-wrap:wrap}.cx-cwsheet .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}}
-@container (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}}
-@media (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}}
+@container (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}.cx-cwsheet .cx-aptb>div[data-label]::before{content:attr(data-label);display:block;color:var(--color-muted);font-size:11.5px;font-weight:500;margin-bottom:2px}}
+@media (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}.cx-cwsheet .cx-aptb>div[data-label]::before{content:attr(data-label);display:block;color:var(--color-muted);font-size:11.5px;font-weight:500;margin-bottom:2px}}
 /* The capacity editor's rows (Crew Designs v77, capacity-settings-editor): a stepper, a pause switch, two low-risk choices, then its footer. */
 .cx-stepper{display:flex;align-items:center;gap:6px}
 .cx-stepper .cx-sv{min-width:36px;text-align:center;padding:4px 6px}
@@ -271,7 +273,7 @@
   .cx-coverage-page .cx-t10hd .cx-t10sp{flex-basis:100%;margin-left:0;min-width:0}
 }
 /* Also stack tiles, facts and tables in narrow containers beside a rail. */
-@container (max-width:460px){.cx-t14pg .cx-t10g,.cx-t14pg .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb>div.cx-h{display:none}.cx-t14pg .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}.cx-t14pg .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan>div.cx-h{display:none}.cx-t14pg .cx-t15plan>div:nth-child(-n+3){border-top:1px solid var(--color-border)}.cx-t14pg .cx-t15plan>div:nth-child(4){border-top:0}}
+@container (max-width:460px){.cx-t14pg .cx-cwbn{align-items:flex-start}.cx-t14pg .cx-cwbn .cx-acts{margin-left:0}.cx-t14pg .cx-t10g,.cx-t14pg .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb>div.cx-h{display:none}.cx-t14pg .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}.cx-t14pg .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}.cx-t14pg .cx-aptb>div[data-label]::before{content:attr(data-label);display:block;color:var(--color-muted);font-size:11.5px;font-weight:500;margin-bottom:2px}.cx-t14pg .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan>div.cx-h{display:none}.cx-t14pg .cx-t15plan>div:nth-child(-n+3){border-top:1px solid var(--color-border)}.cx-t14pg .cx-t15plan>div:nth-child(4){border-top:0}}
 .cx-t14pg>*{flex:none}
 .cx-t14two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .cx-t14col{display:flex;flex-direction:column;gap:10px;min-width:0}

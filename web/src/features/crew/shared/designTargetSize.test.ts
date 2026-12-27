@@ -37,3 +37,25 @@ describe("the crew inline links' target size", () => {
     });
   }
 });
+
+describe("narrow layout contracts for crew banners and stacked tables", () => {
+  const dashboardCss = readFileSync(join(process.cwd(), "src", "features", "crew", "dashboard", "dashboard.css"), "utf8");
+
+  it("UX-470: allows .cx-cwbn and its .cx-acts group to wrap cleanly without clipping at 320 px", () => {
+    const bannerBody = bodies(design, ".cx-cwbn").join(";");
+    expect(bannerBody).toMatch(/(?:^|;)\s*flex-wrap:\s*wrap/);
+    expect(bannerBody).toMatch(/(?:^|;)\s*min-width:\s*0/);
+
+    const actsBody = bodies(design, ".cx-cwbn .cx-acts").join(";");
+    expect(actsBody).toMatch(/(?:^|;)\s*flex-wrap:\s*wrap/);
+
+    expect(design).toMatch(/\.cx-cwbn\s*>\s*span:not\(\.cx-acts\)\s*\{[^}]*min-width:\s*0/);
+    expect(design).toMatch(/@media\s*\(max-width:\s*480px\)\s*\{[^\n]*\.cx-cwbn\s+\.cx-acts\s*\{[^}]*margin-left:\s*0/);
+  });
+
+  it("UX-277: displays stacked .cx-aptb cell data-labels in dashboard and shared narrow rules", () => {
+    expect(dashboardCss).toMatch(/\.cx-dash\s+\.cx-aptb\s*>\s*div\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)/);
+    expect(design).toMatch(/\.cx-t14pg\s+\.cx-aptb\s*>\s*div\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)/);
+    expect(design).toMatch(/\.cx-cwsheet\s+\.cx-aptb\s*>\s*div\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)/);
+  });
+});
