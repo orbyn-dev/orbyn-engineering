@@ -52,7 +52,7 @@ export function ComposerBar({
   onInsertTranscript,
   optionalActions,
 }: {
-  followUp: "Decline and reply" | "Steer" | "Queue";
+  followUp: "Review pending requests" | "Decline and reply" | "Steer" | "Queue";
   field: ReactNode;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
@@ -236,13 +236,19 @@ export function ComposerBar({
                 type="submit"
                 className={busy ? "send-btn queue-btn" : "send-btn"}
                 data-composer-action="send"
-                title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
+                title={
+                  pasteReviewBlocked
+                    ? "Review keys before sending"
+                    : busy || followUp === "Decline and reply" || followUp === "Review pending requests"
+                      ? followUp
+                      : "Send"
+                }
                 aria-label={
                   pasteReviewBlocked
                     ? "Send blocked until keys reviewed"
                     : serviceDown
                       ? "Send, unavailable"
-                      : busy
+                      : busy || followUp === "Decline and reply" || followUp === "Review pending requests"
                         ? followUp
                         : "Send"
                 }
