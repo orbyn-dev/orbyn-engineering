@@ -1,5 +1,24 @@
 use super::{EffectiveScope, HarnessConnectionError, HarnessConnectionsManager};
 
+impl super::PersistedConnectionsState {
+    pub(super) fn remove_profile_selections(&mut self, trimmed: &str) {
+        self.selections.retain(|key, sel| {
+            if sel.profile_id != trimmed {
+                return true;
+            }
+            if !key.starts_with("schedule:") {
+                return false;
+            }
+            // Keep an explicit stop for unattended jobs. Empty profile IDs cannot
+            // be registered, even if the deleted ID is reused. Clearing the scope
+            // explicitly removes this row and restores ordinary inheritance.
+            sel.profile_id.clear();
+            sel.model_override = None;
+            true
+        });
+    }
+}
+
 impl HarnessConnectionsManager {
     /// Resolve only the task override. Without one, ordinary thread creation
     /// still owns project, account and remembered defaults. A broken override
@@ -18,6 +37,11 @@ impl HarnessConnectionsManager {
         let Some(selected) = state.selections.get(&scope.storage_key()) else {
             return Ok(None);
         };
+        if selected.profile_id.is_empty() {
+            return Err(HarnessConnectionError::InvalidScope(
+                "Choose a new Harness connection for the scheduled task.".into(),
+            ));
+        }
         let profile = state
             .profiles
             .get_mut(&selected.profile_id)
@@ -70,5 +94,61 @@ mod tests {
         assert_eq!(mgr.scheduled_model("other", "daily").unwrap(), None);
         mgr.revoke_profile_credential("local").unwrap();
         assert!(mgr.scheduled_model("p", "daily").is_err());
+    }
+
+    #[test]
+    fn deleted_scheduled_destination_stays_blocked_until_explicit_reset() {
+        let dir = TempDir::new();
+        let mgr = open_mgr(&dir);
+        let project = EffectiveScope::Project {
+            project_id: "p".into(),
+        };
+        let task = EffectiveScope::ScheduledTask {
+            project_id: "p".into(),
+            schedule_id: "daily".into(),
+        };
+        for (id, scope) in [
+            ("default", EffectiveScope::Global),
+            ("project", project.clone()),
+            ("deleted", task.clone()),
+        ] {
+            mgr.upsert_profile(local_spec(id, id, "http://127.0.0.1:11434"))
+                .unwrap();
+            mgr.set_scope_selection(scope, Some(id.into()), None)
+                .unwrap();
+        }
+        mgr.delete_profile("deleted").unwrap();
+        drop(mgr);
+        let mgr = open_mgr(&dir);
+        mgr.upsert_profile(local_spec(
+            "deleted",
+            "Replacement",
+            "http://127.0.0.1:11435",
+        ))
+        .unwrap();
+        assert!(mgr.scheduled_model("p", "daily").is_err());
+        assert_eq!(mgr.resolve_effective_selection(&task).unwrap(), None);
+        assert_eq!(
+            mgr.set_scope_selection(task.clone(), None, None)
+                .unwrap()
+                .unwrap()
+                .source_scope,
+            project
+        );
+        assert_eq!(mgr.scheduled_model("p", "daily").unwrap(), None);
+        mgr.delete_profile("project").unwrap();
+        assert_eq!(
+            mgr.resolve_effective_selection(&task)
+                .unwrap()
+                .unwrap()
+                .source_scope,
+            EffectiveScope::Global
+        );
+        mgr.set_scope_selection(task, Some("deleted".into()), None)
+            .unwrap();
+        assert_eq!(
+            mgr.scheduled_model("p", "daily").unwrap().as_deref(),
+            Some("deleted:local-manual-model")
+        );
     }
 }

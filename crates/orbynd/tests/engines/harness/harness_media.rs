@@ -268,6 +268,7 @@ async fn scheduled_harness_jobs_use_the_task_profile_unless_a_model_was_saved() 
     );
     assert_eq!(server.post_requests()[2].body["model"], "visual");
 
+    let mut alternate = profile.clone();
     // Removing the scoped override from the allowlist must not reroute to plain.
     profile["allowed_models"] = json!(["plain"]);
     profile["model_settings"]
@@ -276,6 +277,34 @@ async fn scheduled_harness_jobs_use_the_task_profile_unless_a_model_was_saved() 
         .remove("visual");
     let (status, result) = svc.send("/api/harness/profiles", profile).await;
     assert_eq!(status, 200, "{result}");
+    let (status, result) = svc
+        .send(&format!("/api/tasks/{inherited}/run"), json!({}))
+        .await;
+    assert_eq!(status, 400, "{result}");
+    assert_eq!(server.post_requests().len(), 3);
+
+    // A deleted task connection must never send an unattended prompt to a valid fallback.
+    let deleted = svc
+        .client
+        .delete(format!("{}/api/harness/profiles/media", svc.url))
+        .bearer_auth(&svc.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 204);
+    alternate["profile_id"] = json!("alternate");
+    alternate["name"] = json!("Alternate");
+    let (status, result) = svc.send("/api/harness/profiles", alternate).await;
+    assert_eq!(status, 200, "{result}");
+    let response = svc
+        .client
+        .put(format!("{}/api/harness/effective-model", svc.url))
+        .bearer_auth(&svc.token)
+        .json(&json!({"project_id":project,"profile_id":"alternate"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
     let (status, result) = svc
         .send(&format!("/api/tasks/{inherited}/run"), json!({}))
         .await;
