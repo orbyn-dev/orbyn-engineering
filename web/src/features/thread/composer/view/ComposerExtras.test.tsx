@@ -137,10 +137,13 @@ describe("ContextMeter", () => {
     const first = applyEvents("t", emptyLog, events.slice(0, 1));
     setUsage(first.usage);
     const { container } = render(<ContextMeter threadId="t" disabled={false} />);
-    expect(container).not.toBeEmptyDOMElement();
+    fireEvent.click(screen.getByRole("button", { name: /Context 30% used/ }));
+    expect(screen.getByRole("dialog", { name: "Context and session usage" })).toBeVisible();
     act(() => setUsage(applyEvents("t", first, events.slice(1)).usage));
     expect(container).toBeEmptyDOMElement();
     expect(applyEvents("t", emptyLog, events).usage).toBeNull();
+    act(() => setUsage({ total_tokens: 100, context_window: 1000 }));
+    expect(screen.getByRole("button", { name: /Context 10% used/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("toggles the popover, closes on Escape with focus return, closes on outside click and blur outside", async () => {

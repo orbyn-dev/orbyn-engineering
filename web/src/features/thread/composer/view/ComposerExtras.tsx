@@ -116,18 +116,19 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
   const thread = useWorkspace((state) => state.threads[threadId]);
   const compacting = useCompacting(thread);
   const share = usageShare(usage);
+  const hasReading = share !== null;
   const commands = useAsync(
     `meter-commands:${threadId}`,
     (signal, context) => hasCompact(threadId, signal, context.force || context.background),
     {
-      enabled: share !== null,
+      enabled: hasReading,
       refreshOn: topics("models", `models:${engineOf(threadId)}`),
     },
   );
   const session = useAsync(
     `usage-session:${threadId}:${share ? `${share.used}:${share.window}` : "none"}`,
     (signal) => api.usageSessions(undefined, threadId, signal),
-    { enabled: share !== null },
+    { enabled: hasReading },
   );
   const activeThreadId = useRef(threadId);
   activeThreadId.current = threadId;
@@ -146,12 +147,20 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
     setBusy(false);
     setError(null);
   }, [threadId]);
+  // Selection changes can clear usage without changing threads. Dismiss the old
+  // popover while keeping the duplicate guard for any outstanding compact.
+  useEffect(() => {
+    if (!hasReading) {
+      setOpen(false);
+      setError(null);
+    }
+  }, [hasReading]);
   const close = () => setOpen(false);
   usePopover({
     kind: "fields",
     root: popRef,
     trigger: () => triggerRef.current,
-    active: open,
+    active: open && hasReading,
     onClose: close,
     resize: "keep",
   });
