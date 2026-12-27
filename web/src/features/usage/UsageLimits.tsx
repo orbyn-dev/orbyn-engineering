@@ -20,7 +20,7 @@ export { resetText };
 export const LIMITS_WAIT_MS = 8000;
 
 const WINDOW_ENGINE = "codex";
-const ASKING_METERED_FAMILIES = new Set<string>(METERED_FAMILIES.filter((family) => family !== "claude"));
+const ASKING_METERED_FAMILIES = new Set<string>(METERED_FAMILIES);
 
 /** Whether an installed engine should display an Asking placeholder while Limits overview loads. */
 export function isAskingMeteredEngine(engine: EngineStatus): boolean {
@@ -438,20 +438,11 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   );
 }
 
-/** Limits while metered engines are asked (usage-claude-windows-loading): Claude stays, and installed metered engines show quiet placeholders. */
+/** Limits while metered engines are asked: every installed metered engine shows a neutral loading placeholder until resolution. */
 export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): string; engines: readonly EngineStatus[] }) {
-  const claudeEngines = engines.filter(
-    (engine) => engine.installed && (engine.instance_of ?? engine.id) === "claude",
-  );
   const meteredEngines = engines.filter(isAskingMeteredEngine);
   return (
     <div className="usage-body limits" data-limits role="status">
-      {claudeEngines.map((entry) => (
-        <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
-          <h2>{nameOf(entry.id)}</h2>
-          <NotReportedRow label="Subscription window" note={`${nameOf(entry.id)} doesn’t report a limit. See Tokens for usage.`} />
-        </section>
-      ))}
       {meteredEngines.map((entry) => (
         <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
           <h2>{nameOf(entry.id)}</h2>

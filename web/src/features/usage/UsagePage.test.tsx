@@ -486,7 +486,7 @@ it("draws the Cursor provider logo on the provider row", async () => {
   expect(((await screen.findByText("Cursor Agent")).closest(".limit-prow") as HTMLElement).querySelector('.provider-logo[data-provider="cursor"]')).not.toBeNull();
 });
 
-it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
+it("usage-claude-windows-loading: shows neutral Asking placeholders for Claude Code and Codex while limits load", async () => {
   server.setLimits(new Promise<Response>(() => {}));
   setEngines(engine("claude", "Claude Code"), engine("codex", "Codex"));
   render(<UsagePage />);
@@ -495,8 +495,8 @@ it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, 
   try {
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("tab", { name: "Limits" }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
-    expect(screen.getByText("Asking Codex\u2026")).toBeVisible();
-    expect(screen.getByText("Not reported")).toBeVisible();
+    expect(screen.getByText("Asking Claude Code\u2026")).toBeVisible(); expect(screen.getByText("Asking Codex\u2026")).toBeVisible();
+    expect(screen.queryByText("Not reported")).toBeNull();
     expect(screen.queryByText(/% used/)).toBeNull();
   } finally {
     vi.useRealTimers();

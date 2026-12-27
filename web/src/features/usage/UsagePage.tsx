@@ -281,7 +281,7 @@ export function UsagePage() {
               </p>
             </div>
           ) : limitsChecking && engines?.some(isAskingMeteredEngine) ? (
-            // Metered engines are asked through their CLI/session route: their rows wait, Claude stays (usage-claude-windows-loading).
+            // Metered engines are asked through their CLI/session route: show neutral loading placeholders until resolution.
             <LimitsAsking nameOf={nameOf} engines={engines} />
           ) : limitsChecking ? (
             // Limits can take a few seconds: after the 400 ms wait a line says so (usage-first-load).
