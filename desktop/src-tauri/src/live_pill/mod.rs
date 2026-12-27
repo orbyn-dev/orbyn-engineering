@@ -182,18 +182,31 @@ fn apply_platform_window_config(
     }
 }
 
-fn show_window_no_activate(window: &WebviewWindow) {
+fn show_window_no_activate(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    anti_self_click_installed: bool,
+) -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
-        macos::show_no_activate(window);
+        let pill = app.state::<LivePill>();
+        Some(macos::show_no_activate(
+            window,
+            &pill.mac_monitor,
+            anti_self_click_installed,
+        ))
     }
     #[cfg(windows)]
     {
+        let _ = (app, anti_self_click_installed);
         windows::native::show_no_activate(window);
+        None
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        let _ = (app, anti_self_click_installed);
         let _ = window.show();
+        None
     }
 }
 
@@ -264,7 +277,7 @@ fn show_on_main(
     let _ = window.set_size(LogicalSize::new(width, height));
     let _ = window.set_position(LogicalPosition::new(x, y));
 
-    let snapshot = {
+    let mut snapshot = {
         let mut guard = pill.snapshot.lock().map_err(|_| UNAVAILABLE)?;
         apply_platform_window_config(app, &window, &mut guard);
         guard.visible = true;
@@ -276,7 +289,18 @@ fn show_on_main(
         guard.clone()
     };
 
-    show_window_no_activate(&window);
+    if let Some(installed) =
+        show_window_no_activate(app, &window, snapshot.anti_self_click_installed)
+        && installed != snapshot.anti_self_click_installed
+    {
+        if let Ok(mut guard) = pill.snapshot.lock() {
+            guard.anti_self_click_installed = installed;
+            snapshot = guard.clone();
+        } else {
+            snapshot.anti_self_click_installed = installed;
+        }
+    }
+
     emit_state(app, &snapshot);
     Ok(snapshot)
 }
