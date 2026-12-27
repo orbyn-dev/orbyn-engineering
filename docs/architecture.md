@@ -41,6 +41,11 @@ drops its settings. Profile context is inherited unless set or explicitly cleare
 Declarations cannot authorize tools. A probe publishes only against the route and
 capability revision it tested. Catalog and admission resolve the same per-model effort
 choices and context ceiling. Only the probed model can use verified tools.
+An explicit connection test can name an enabled model. Omitting the ID tests the
+primary model. Core records the result by exact ID, preserving the primary profile
+summary for legacy clients. Replacing credentials, headers or destination clears
+prior proof. A stale or competing probe cannot publish into a newer generation.
+Removing or reconfiguring a model drops its proof. Failed tool tests withdraw it.
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,

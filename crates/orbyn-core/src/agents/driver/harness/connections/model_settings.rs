@@ -174,16 +174,9 @@ impl ManagedProviderProfile {
     }
 
     pub(super) fn invalidate_probe(&mut self) {
-        let context = self.capabilities.max_context_tokens;
-        let version = self.capabilities.version.saturating_add(1);
-        self.verification = if self.credential_revoked {
-            orbyn_harness::VerificationState::Restricted
-        } else {
-            orbyn_harness::VerificationState::Configured
-        };
-        self.endpoint_capabilities = Default::default();
-        self.capabilities = self.endpoint_capabilities.to_snapshot(context);
-        self.capabilities.version = version;
-        self.tools_permitted = false;
+        self.probe_generation = ulid::Ulid::generate().to_string();
+        self.model_evidence.clear();
+        self.capabilities.version = self.capabilities.version.saturating_add(1);
+        self.reset_primary();
     }
 }

@@ -1,6 +1,8 @@
 //! Persistent harness provider profiles, destination-bound revocation,
 //! session revision pinning, and effective inherited model resolution.
 
+mod evidence;
+pub use evidence::ModelEvidence;
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
 mod secrets;
@@ -161,6 +163,8 @@ impl HarnessConnectionsManager {
             model_id: resolved.model_id.clone(),
             allowed_models: initial_models,
             model_settings: BTreeMap::new(),
+            model_evidence: BTreeMap::new(),
+            probe_generation: ulid::Ulid::generate().to_string(),
             extra_headers,
             verification: VerificationState::Configured,
             capabilities: preview.capabilities.to_snapshot(spec.max_context_tokens),
@@ -220,6 +224,7 @@ impl HarnessConnectionsManager {
                     managed.invalidate_probe();
                 } else {
                     managed.verification = prev.verification;
+                    managed.probe_generation = prev.probe_generation.clone();
                 }
             }
             managed.tools_permitted = managed.capabilities.tools_verified(managed.verification);
@@ -231,6 +236,9 @@ impl HarnessConnectionsManager {
             prev.as_ref(),
             api_key.as_ref().map(|key| key.expose()),
         )?;
+        if let Some(previous) = prev.as_ref() {
+            managed.retain_evidence(previous);
+        }
         let old_cred_ref = prev.as_ref().and_then(|p| p.credential_ref.clone());
         let saved_new_secret = if let Some(secret) = api_key {
             let cred_ref = managed
@@ -323,31 +331,25 @@ impl HarnessConnectionsManager {
         Ok(updated)
     }
 
-    pub async fn test_profile_connection(
+    pub async fn test_model_connection(
         &self,
         profile_id: &str,
-        allow_metered_text_probe: bool,
-        cancel: CancellationToken,
-    ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
-        let policy = ProbePolicy {
-            allow_metered_text_probe,
-            allow_metered_tool_probe: false,
-            timeout: None,
-        };
-        self.test_profile_connection_with_policy(profile_id, policy, cancel)
-            .await
-    }
-
-    pub async fn test_profile_connection_with_policy(
-        &self,
-        profile_id: &str,
+        model_id: Option<&str>,
         policy: ProbePolicy,
         cancel: CancellationToken,
     ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
         let profile = self.get_profile(profile_id)?;
+        let model_id = model_id.unwrap_or(&profile.model_id).to_owned();
+        if !profile.allows_model(&model_id) {
+            return Err(HarnessConnectionError::InvalidModelId(
+                "Choose an enabled model to test.".into(),
+            ));
+        }
+
         let start_rev = profile.revision;
         if profile.credential_revoked || profile.verification == VerificationState::Restricted {
             return Ok(ProfileConnectionTestResult {
+                model_id,
                 final_request_url: profile.normalized_route.clone(),
                 models_probe_url: None,
                 metered_tokens_sent: false,
@@ -362,7 +364,8 @@ impl HarnessConnectionsManager {
             });
         }
 
-        let spec = profile.to_custom_endpoint_spec();
+        let mut spec = profile.to_custom_endpoint_spec();
+        spec.model_id = model_id.clone();
         let outcome = probe_custom_endpoint_at_revision(
             &spec,
             start_rev,
@@ -392,7 +395,8 @@ impl HarnessConnectionsManager {
             let mut state = self.load_state()?;
             match state.profiles.get_mut(&profile.profile_id) {
                 Some(entry)
-                    if entry.revision != start_rev
+                    if entry.probe_generation != profile.probe_generation
+                        || entry.revision != start_rev
                         || entry.capabilities.version != profile.capabilities.version
                         || entry.credential_revoked =>
                 {
@@ -400,18 +404,13 @@ impl HarnessConnectionsManager {
                         "Connection changed during the test. Test it again.".into(),
                     ));
                 }
-                Some(entry) if ok => {
-                    let next_ver = entry.capabilities.version.saturating_add(1);
-                    entry.verification = outcome.verification_state;
-                    entry.endpoint_capabilities = outcome.capabilities;
-                    entry.capabilities = outcome
-                        .capabilities
-                        .to_snapshot(entry.capabilities.max_context_tokens);
-                    entry.capabilities.version = next_ver;
-                    entry.tools_permitted = entry.capabilities.tools_verified(entry.verification);
-                    if !entry.allowed_models.iter().any(|m| m == &entry.model_id) {
-                        entry.allowed_models.insert(0, entry.model_id.clone());
-                    }
+                Some(entry) if ok || policy.allow_metered_tool_probe => {
+                    entry.record_probe(
+                        &model_id,
+                        ok,
+                        outcome.verification_state,
+                        outcome.capabilities,
+                    );
                     let cloned = entry.clone();
                     self.save_state(&state)?;
                     cloned
@@ -422,9 +421,11 @@ impl HarnessConnectionsManager {
         };
         self.refresh_has_credential(&mut updated);
 
+        let (verification, capabilities) = updated.model_proof(&model_id);
         Ok(ProfileConnectionTestResult {
-            verification: updated.verification,
-            capabilities: updated.capabilities.clone(),
+            model_id,
+            verification,
+            capabilities,
             profile: updated,
             status,
             error,
@@ -559,20 +560,22 @@ fn resolve_from_state(
         let Some(p) = state.profiles.get(&sel.profile_id) else {
             continue;
         };
+        let model_id = sel
+            .model_override
+            .clone()
+            .unwrap_or_else(|| p.model_id.clone());
+        let (verification, capabilities) = p.model_proof(&model_id);
         return Some(EffectiveModelSelection {
             source_scope: candidate,
             profile_id: p.profile_id.clone(),
             profile_name: p.name.clone(),
             protocol: p.protocol,
             normalized_route: p.normalized_route.clone(),
-            model_id: sel
-                .model_override
-                .clone()
-                .unwrap_or_else(|| p.model_id.clone()),
+            model_id,
             revision: p.revision,
-            verification: p.verification,
-            tools_permitted: p.tools_permitted,
-            capabilities: p.capabilities.clone(),
+            verification,
+            tools_permitted: capabilities.tools_verified(verification),
+            capabilities,
         });
     }
     None
