@@ -248,7 +248,7 @@
     "web/e2e/real/tracker-standin-fixtures.ts": 780,
     "web/e2e/real/tracker-standin.ts": 692,
     "web/e2e/real/tracker-token-settings.spec.ts": 690,
-    "web/e2e/workspace.spec.ts": 662,
+    "web/e2e/workspace.spec.ts": 657,
     "web/mock/crew.ts": 743,
     "web/mock/flow.ts": 801,
     "web/mock/needsyou.ts": 642,

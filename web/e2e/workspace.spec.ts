@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { contextMotion } from "./workspace/panelMotion";
 import { FIVE, openHero, openTabMenu, send, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
@@ -210,14 +211,6 @@ test("status dots stay static while the spinner loops at 900 ms linear", async (
   expect(await read(spin)).toMatchObject({ name: "spin", duration: "0.9s", easing: "linear" });
 });
 
-const contextMotion = (page: Page) =>
-  page.evaluate(() => {
-    return document.getAnimations()
-      .filter((a): a is CSSTransition => a instanceof CSSTransition && !!(a.effect as KeyframeEffect).target?.matches(".context"))
-      .map((a) => ({ property: a.transitionProperty, duration: a.effect?.getComputedTiming().duration, easing: a.effect?.getComputedTiming().easing }))
-      .sort((a, b) => a.property.localeCompare(b.property));
-  });
-
 test("the side panel does not move when the page loads with it open", async ({ page }) => {
   // The remembered state is open (the panel is no longer opened by the window's width).
   await page.setViewportSize({ width: 2000, height: 900 });
@@ -234,10 +227,10 @@ test("the side panel fades and slides with separate entry and exit timings", asy
   const panel = page.getByRole("complementary", { name: "Thread context" });
   await expect(page.getByRole("heading", { name: "Explain how the event log resumes" })).toBeVisible();
   await expect(panel).toBeHidden();
-  await page.getByRole("button", { name: "Show side panel" }).click();
+  const opening = await contextMotion(page, "Show side panel");
   await expect(panel).toBeVisible();
   const spring = "cubic-bezier(0.2, 0.9, 0.25, 1)";
-  expect(await contextMotion(page)).toEqual([
+  expect(opening).toEqual([
     { property: "opacity", duration: 200, easing: spring },
     { property: "translate", duration: 300, easing: spring },
   ]);
@@ -246,8 +239,7 @@ test("the side panel fades and slides with separate entry and exit timings", asy
     .filter((a) => a instanceof CSSTransition && (a.effect as KeyframeEffect).target?.matches(".context"))
     .map((a) => a.finished)));
   expect(await contextMotion(page)).toEqual([]);
-  await page.getByRole("button", { name: "Close side panel" }).click();
-  expect(await contextMotion(page)).toEqual([
+  expect(await contextMotion(page, "Close side panel")).toEqual([
     { property: "opacity", duration: 140, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
     { property: "translate", duration: 210, easing: spring },
   ]);
@@ -455,11 +447,13 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await expect(toggle).toBeFocused();
 });
 
-test("the side panel starts with no tab, offers four choices, and the + opens a tab from the launcher", async ({ page }) => {
+test("the side panel starts with No open tabs, offers Open Changes, and opens Browser from the launcher", async ({ page }) => {
+  // The launcher offers Devices only when the service reports a supported platform.
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [], platforms: [{ platform: "android", available: true }] } }));
   await openPanel(page);
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
-  await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Changes", "Terminal", "Browser", "Activity"]);
+  await expect(page.getByRole("heading", { name: "No open tabs", exact: true })).toBeVisible();
+  await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Open Changes"]);
   await expect(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
   await page.getByRole("button", { name: "Open a tab" }).click();
   // The launcher lists the 8 built-in tabs in the merged order first, then Open file….
@@ -471,21 +465,22 @@ test("the side panel starts with no tab, offers four choices, and the + opens a 
     /^Review/,
     /^Activity/,
     /^Tools/,
+    /^Side chat/,
     /^Devices/,
     /^Open file/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".ctx-title")).toHaveCount(0);
-  // The empty panel's own choices open a tab too, and closing every tab brings the empty panel back.
+  // Closing every tab brings back the empty panel and its Open Changes action.
   await openTabMenu(page);
   await page.getByRole("menuitem", { name: "Maximise panel" }).waitFor();
   await page.keyboard.press("Escape");
   await openTabs(page, ["Tools"]);
   await openTabMenu(page);
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
-  await page.locator(".panel-empty").getByRole("button", { name: "Changes" }).click();
+  await expect(page.getByRole("heading", { name: "No open tabs", exact: true })).toBeVisible();
+  await page.locator(".panel-empty").getByRole("button", { name: "Open Changes", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
 });
 
@@ -532,11 +527,11 @@ test("the tab menu closes the others or all of them, announces it, and Close all
   await openTabMenu(page);
   await expect(page.getByRole("menuitem")).toHaveText([/^Close tab/, "Maximise panel"]);
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
-  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No open tabs", exact: true })).toBeVisible();
   await openTabs(page, ["Browser", "Tools"]);
   await openTabMenu(page);
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No open tabs", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeFocused();
   await expect(page.locator(".context [role=status]").last()).toHaveText("All tabs closed. Nothing is open.");
 });
@@ -546,7 +541,7 @@ test("each thread remembers its own tabs, and closing the panel does not forget 
   await openTabs(page, ["Changes", "Tools"]);
   await page.getByRole("tab", { name: "Tools" }).click();
   await page.evaluate(() => { window.location.hash = "#/threads/t-failed"; });
-  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No open tabs", exact: true })).toBeVisible();
   await openTabs(page, ["Activity"]);
   await page.evaluate(() => { window.location.hash = "#/threads/t-done"; });
   await expect(page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab")).toHaveCount(2);
