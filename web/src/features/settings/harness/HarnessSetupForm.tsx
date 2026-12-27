@@ -11,6 +11,7 @@ import {
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { HarnessAdvancedFields, type HeaderPair } from "./HarnessAdvancedFields";
+import { ModelDetailsEditor, applyModelEdits, type ModelEdits } from "./HarnessModelDetails";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HarnessModelChecklist } from "./HarnessModelChecklist";
 import {
@@ -90,6 +91,8 @@ export function HarnessSetupForm({
     if (initial) return getProfileModels(initial);
     return preset?.defaultModelId ? [preset.defaultModelId] : [];
   });
+  const [edits, setEdits] = useState<ModelEdits>(() => new Map());
+  const enabledModels = [...new Set([modelId.trim(), ...allowedModels].filter(Boolean))];
   const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => pairsFromRecord(initial?.extra_headers));
   const [maxContextTokens, setMaxContextTokens] = useState(
     initial?.capabilities.max_context_tokens != null ? String(initial.capabilities.max_context_tokens) : "",
@@ -195,7 +198,12 @@ export function HarnessSetupForm({
       parsedContext = null;
     }
 
-    const enabledModels = [...new Set([trimmedModel, ...allowedModels.map((m) => m.trim()).filter(Boolean)])];
+    let settings;
+    try {
+      settings = applyModelEdits(enabledModels, settingsFor(enabledModels), edits);
+    } catch (failure) {
+      return setError(formatHarnessError(failure));
+    }
     const spec: UpsertProfileSpec = {
       profile_id: initial ? initial.profile_id : uniqueProfileId(trimmedName, existingProfileIds),
       name: trimmedName,
@@ -207,7 +215,8 @@ export function HarnessSetupForm({
       ...(needsApiKey && trimmedKey ? { api_key: trimmedKey } : {}),
       model_id: trimmedModel,
       allowed_models: enabledModels,
-      model_settings: settingsFor(enabledModels),
+      model_settings: settings,
+      ...(parsedContext === null && initial?.capabilities.max_context_tokens != null ? { clear_context_limit: true } : {}),
       explicit_local_trust: explicitLocalTrust,
       extra_headers: recordFromPairs(extraHeaders),
       ...(parsedContext !== undefined ? { max_context_tokens: parsedContext } : {}),
@@ -398,6 +407,9 @@ export function HarnessSetupForm({
         onModelIdChange={setModelId}
         onAllowedModelsChange={setAllowedModels}
       />
+
+      <ModelDetailsEditor ids={enabledModels} settings={settingsFor(enabledModels)} edits={edits} onChange={setEdits}
+        disabled={offline || actionLocked} context={maxContextTokens} />
 
       <HarnessAdvancedFields
         idPrefix={idPrefix}

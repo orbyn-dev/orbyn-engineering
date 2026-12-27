@@ -72,3 +72,48 @@ it("refreshes detected limits without erasing the user's preferences or carrying
   expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
   expect(hook.result.current.checklist.discoveredModels).toEqual([]);
 });
+
+it("edits sparse model facts and saves preferred effort without granting tools", async () => {
+  const { user, save } = setup();
+  await user.click(screen.getByText("Model details"));
+  await user.type(screen.getByLabelText("Display name"), "Local");
+  await user.type(screen.getByLabelText("Input types"), "text, image");
+  await user.type(screen.getByLabelText("Output types"), "text");
+  await user.type(screen.getByLabelText("Effort levels"), "low, high");
+  await user.click(screen.getByLabelText("Preferred effort"));
+  await user.click(await screen.findByRole("option", { name: "high" }));
+  await user.type(screen.getByLabelText("Context window"), "32000");
+  await user.type(screen.getByLabelText("Max response"), "4096");
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  const id = "qwen2.5-coder:14b";
+  expect(save.mock.calls[0]?.[0].model_settings).toEqual({
+    [id]: {
+      overrides: {
+        id, name: "Local", input_modalities: ["text", "image"], output_modalities: ["text"],
+        context_window: 32000, max_output_tokens: 4096, effort_levels: ["low", "high"],
+      },
+      preferred_effort: "high",
+    },
+  });
+});
+
+it("blocks increases over detected limits and resets only the selected model", async () => {
+  const id = "qwen2.5-coder:14b";
+  const detected = { id, context_window: 8192, input_modalities: ["text"] };
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({ ...result, discovered_models: [id], model_details: [detected] });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  await user.type(screen.getByLabelText("Context window"), "9000");
+  const submit = screen.getByRole("button", { name: "Save provider" });
+  await user.click(submit);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("8192");
+  await user.clear(screen.getByLabelText("Context window"));
+  await user.type(screen.getByLabelText("Input types"), "image");
+  await user.click(submit);
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Reset to detected" }));
+  await user.click(submit);
+  expect(save.mock.calls[0]?.[0].model_settings).toEqual({ [id]: { detected } });
+});
