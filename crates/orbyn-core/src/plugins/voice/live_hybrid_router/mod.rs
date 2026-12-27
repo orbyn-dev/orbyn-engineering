@@ -14,7 +14,7 @@ pub(super) use self::chunker::SentenceChunker;
 use self::tts_drain::TurnStreamState;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use orbyn_contracts::{AgUiEvent, LiveTalkerProvider, RunState, VoiceConfig};
@@ -83,14 +83,14 @@ struct CancelState {
     fast_talker_override: Option<Arc<dyn FastTalkerModelClient>>,
 }
 
-/// Shared cancellation & run-tracking state bridging [`LiveTalkerController`] controls
-/// (`interrupt`, `stop`, `deactivate_now`) with [`LocalHybridRouter`].
+/// Cancellation, playback and run state shared by the live controller and hybrid routers.
 #[derive(Default)]
 pub(super) struct LocalHybridCancel {
     generation: AtomicU64,
     state: Mutex<CancelState>,
     // Serialize speech submission and stop across all routers sharing this controller.
     playback: Mutex<()>,
+    pub(super) tts_muted: Arc<AtomicBool>,
     pub(super) playback_changed: tokio::sync::Notify,
 }
 
