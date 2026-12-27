@@ -120,3 +120,90 @@ fn requests_before_worker_start_survive_until_the_first_step() {
     );
     session.stop(&mut audio).unwrap();
 }
+
+#[test]
+fn missing_dictation_input_skips_recognition_then_cancels_without_finalizing() {
+    #[derive(Default)]
+    struct Input {
+        samples: Vec<f32>,
+        stopped: bool,
+    }
+    impl AudioSource for Input {
+        fn sample_rate_hz(&self) -> u32 {
+            16_000
+        }
+        fn read_chunk(&mut self, _: usize) -> VoiceResult<Option<crate::AudioFrame>> {
+            Ok(Some(crate::AudioFrame {
+                samples: std::mem::take(&mut self.samples),
+                sample_rate_hz: self.sample_rate_hz(),
+                timestamp_ms: 0,
+            }))
+        }
+        fn stop(&mut self) {
+            self.stopped = true;
+        }
+    }
+
+    let config = VoiceConfig {
+        manual_stop: true,
+        ..Default::default()
+    };
+    let mut vad = EnergyVad::from_config(&config);
+    let engine = crate::asr::FakeAsrBackend::with_transcript("unfinished phrase");
+    let mut session = VoiceSession::new("input-loss", config);
+    let mut audio = Input::default();
+    session.start(&engine).unwrap();
+    let mut events = session.subscribe();
+
+    let before = Instant::now();
+    assert_eq!(
+        session.step_chunk(&mut audio, &mut vad).unwrap(),
+        StepOutcome::Continue
+    );
+    let deadline = session.input_deadline.unwrap();
+    assert!(deadline >= before + Duration::from_secs(5));
+    assert!(deadline <= Instant::now() + Duration::from_secs(5));
+    assert!(events.try_recv().is_err());
+    assert_eq!(
+        session.step_chunk(&mut audio, &mut vad).unwrap(),
+        StepOutcome::Continue
+    );
+    assert_eq!(session.input_deadline, Some(deadline));
+
+    // Real zero-valued samples are valid silence and clear the previous deadline.
+    audio.samples = FakeAudioSource::silence_ms(160);
+    assert_eq!(
+        session.step_chunk(&mut audio, &mut vad).unwrap(),
+        StepOutcome::Continue
+    );
+    assert!(session.input_deadline.is_none());
+    assert!(matches!(events.try_recv(), Ok(VoiceEvent::Vad { .. })));
+    assert!(matches!(events.try_recv(), Ok(VoiceEvent::Partial(_))));
+
+    // Exercise expiry without sleeping or relying on the device's timestamp.
+    session.input_deadline = Some(Instant::now());
+    assert!(matches!(
+        session.step_chunk(&mut audio, &mut vad),
+        Err(VoiceError::Audio(_))
+    ));
+    assert!(audio.stopped && session.stream.is_none());
+    assert_eq!(session.state(), VoiceSessionState::Error);
+    assert!(matches!(events.try_recv(), Ok(VoiceEvent::Error { .. })));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(VoiceEvent::StateChanged {
+            state: VoiceSessionState::Error
+        })
+    ));
+    assert!(events.try_recv().is_err());
+
+    session.reset();
+    session.start(&engine).unwrap();
+    let mut replacement = Input::default();
+    assert_eq!(
+        session.step_chunk(&mut replacement, &mut vad).unwrap(),
+        StepOutcome::Continue
+    );
+    assert!(!replacement.stopped);
+    assert_eq!(session.state(), VoiceSessionState::Listening);
+}

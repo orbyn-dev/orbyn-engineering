@@ -85,6 +85,8 @@ async fn chief_chat_uses_only_the_selected_account_and_model_per_turn() {
                 credential_ref: None,
                 api_key: None,
                 model_id: "model-b".into(),
+                model_settings: None,
+                clear_context_limit: false,
                 allowed_models: Some(vec!["model-a".into(), "model-d".into(), "model-b".into()]),
                 explicit_local_trust: true,
                 extra_headers: Default::default(),

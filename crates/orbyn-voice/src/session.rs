@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use tokio::sync::broadcast;
 
@@ -38,6 +39,7 @@ pub struct VoiceSession {
     finish_requested: Arc<AtomicBool>,
     stream: Option<Box<dyn AsrStream>>,
     speech_seen: bool,
+    input_deadline: Option<Instant>,
 }
 
 impl VoiceSession {
@@ -53,6 +55,7 @@ impl VoiceSession {
             finish_requested: Arc::new(AtomicBool::new(false)),
             stream: None,
             speech_seen: false,
+            input_deadline: None,
         }
     }
 
@@ -117,6 +120,7 @@ impl VoiceSession {
         }
 
         self.speech_seen = false;
+        self.input_deadline = None;
 
         match engine.start_stream(&self.session_id, &self.config.locale) {
             Ok(stream) => {
@@ -168,6 +172,24 @@ impl VoiceSession {
             }
         };
 
+        // Silent input still contains samples. CPAL can keep
+        // returning empty frames after a device stops delivering audio.
+        if frame.samples.is_empty() {
+            let now = Instant::now();
+            let deadline = self
+                .input_deadline
+                .get_or_insert(now + Duration::from_secs(5));
+            if now < *deadline {
+                return Ok(StepOutcome::Continue);
+            }
+            audio.stop();
+            let err = VoiceError::Audio(
+                "Microphone disconnected. Check the input device and retry.".into(),
+            );
+            self.fail(err.to_string());
+            return Err(err);
+        }
+        self.input_deadline = None;
         let decision = vad.process_frame(&frame.samples, frame.timestamp_ms);
         self.emit(VoiceEvent::Vad {
             state: decision.state,

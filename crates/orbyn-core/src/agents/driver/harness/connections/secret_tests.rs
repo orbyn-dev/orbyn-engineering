@@ -37,6 +37,8 @@ pub(super) fn keyed_spec(
         credential_ref: None,
         api_key: api_key.map(RedactedSecret::new),
         model_id: "gpt-4o".into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),
@@ -453,5 +455,119 @@ fn hydrate_bound_credentials_propagates_load_state_errors() {
     assert!(
         matches!(err, HarnessConnectionError::Storage(_)),
         "expected HarnessConnectionError::Storage, got {err:?}"
+    );
+}
+
+#[test]
+fn changed_probe_identity_discarded_even_when_editor_reposts_detected_settings() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
+    let secrets =
+        InstanceSecrets::new(Arc::new(MemoryBackend::default()), INSTANCE_ENV_DEV_SERVICE);
+    let mgr = HarnessConnectionsManager::new(
+        store,
+        Arc::new(InstanceSecretHarnessResolver::new(secrets)),
+    );
+    for kind in ["header", "endpoint", "inline", "dedicated"] {
+        let mut spec = keyed_spec(kind, kind, "https://api.example.com/v1", Some(SENTINEL_KEY));
+        let id = spec.model_id.clone();
+        let details = orbyn_harness::HarnessModelDetails {
+            id: id.clone(),
+            context_window: Some(8192),
+            ..Default::default()
+        };
+        spec.model_settings = Some(BTreeMap::from([(
+            id.clone(),
+            HarnessModelSettings {
+                detected: Some(details.clone()),
+                overrides: Some(orbyn_harness::HarnessModelDetails {
+                    context_window: Some(4096),
+                    ..details
+                }),
+                preferred_effort: None,
+            },
+        )]));
+        let created = mgr.upsert_profile(spec.clone()).unwrap();
+        assert!(created.model_settings[&id].detected.is_some());
+        let mut state = mgr.load_state().unwrap();
+        let entry = state.profiles.get_mut(kind).unwrap();
+        entry.verification = VerificationState::ToolsVerified;
+        entry.capabilities.observed_tools = Some(true);
+        entry.tools_permitted = true;
+        mgr.save_state(&state).unwrap();
+        spec.api_key = None;
+        let updated = match kind {
+            "dedicated" => mgr
+                .save_profile_secret(kind, RedactedSecret::new(SECOND_KEY))
+                .unwrap(),
+            _ => {
+                match kind {
+                    "header" => {
+                        spec.extra_headers.insert("X-Title".into(), "new".into());
+                    }
+                    "endpoint" => spec.endpoint_url = "https://other.example.com/v1".into(),
+                    _ => {
+                        spec.api_key = Some(RedactedSecret::new(SECOND_KEY));
+                        spec.model_settings = None;
+                    }
+                }
+                mgr.upsert_profile(spec).unwrap()
+            }
+        };
+        assert!(updated.model_settings[&id].detected.is_none());
+        assert_eq!(
+            updated.model_settings[&id]
+                .overrides
+                .as_ref()
+                .unwrap()
+                .context_window,
+            Some(4096)
+        );
+        assert!(!updated.tools_permitted);
+        assert_eq!(updated.capabilities.observed_tools, None);
+        assert!(updated.capabilities.version > created.capabilities.version);
+    }
+}
+
+#[tokio::test]
+async fn old_key_listing_cannot_publish_after_replacement() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
+    let secrets =
+        InstanceSecrets::new(Arc::new(MemoryBackend::default()), INSTANCE_ENV_DEV_SERVICE);
+    let mgr = HarnessConnectionsManager::new(
+        store,
+        Arc::new(InstanceSecretHarnessResolver::new(secrets)),
+    );
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    mgr.upsert_profile(keyed_spec("rotate", "Rotate", &url, Some(SENTINEL_KEY)))
+        .unwrap();
+    let probe = mgr.test_profile_connection("rotate", false, CancellationToken::new());
+    let replace = async {
+        let (mut stream, _) = server.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        assert!(stream.read(&mut buf).await.unwrap() > 0);
+        mgr.save_profile_secret("rotate", RedactedSecret::new(SECOND_KEY))
+            .unwrap();
+        let body = r#"{"data":[{"id":"old-model"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(probe, replace)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(HarnessConnectionError::InvalidScope(_))
+    ));
+    assert_eq!(
+        mgr.get_profile("rotate").unwrap().verification,
+        VerificationState::Configured
     );
 }

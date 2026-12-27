@@ -64,12 +64,8 @@ impl HarnessConnectionsManager {
 
         entry.credential_ref = Some(canonical.clone());
         entry.credential_revoked = false;
-        if was_revoked {
-            entry.verification = VerificationState::Configured;
-            entry.capabilities.observed_tools = None;
-            entry.capabilities.version = entry.capabilities.version.saturating_add(1);
-            entry.tools_permitted = false;
-        }
+        entry.invalidate_probe();
+        entry.clear_detected_models();
         let mut updated = entry.clone();
         if let Err(err) = self.save_state(&state) {
             if !had_canonical || was_revoked {
