@@ -1,6 +1,6 @@
 import "./queueEditor.css";
 import { ArrowDown, ArrowUp, CornerDownRight, GripVertical, Pencil, Send, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { SESSION_TAB, useUi } from "../../../product/state/ui";
 import { ApiFailure, api, ignoreStaleConflict } from "../api";
@@ -9,6 +9,7 @@ import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../product/timel
 import type { QueuedMessage } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button, IconButton } from "../../../ui/controls";
+import { useHideFocusRestore, useListRemovalFocus } from "../focus/focusRestore";
 
 const isMovable = (item: QueuedMessage) => !item.held && !isCrewWakePrompt(item.prompt);
 
@@ -77,6 +78,7 @@ export function QueuedMessages({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const draggingIdRef = useRef<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const moveButtonsRef = useRef(new Map<string, HTMLButtonElement | null>());
   const refreshBtnRef = useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = useRef<
@@ -86,7 +88,12 @@ export function QueuedMessages({
   >(null);
   const steering = Boolean(steeringQueue || localSteering);
   const steeringNow = () => Boolean(isSteeringQueue?.() || steeringQueue || localSteeringRef.current);
-  const itemsKey = items.map((item) => item.id).join(",");
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
+  const itemsKey = itemIds.join(",");
+  const held = items.some((item) => item.held);
+  const removeFocus = useListRemovalFocus(itemIds, threadId);
+  const staleFocus = useHideFocusRestore(!staleMessage, threadId);
+  const heldFocus = useHideFocusRestore(!held, threadId);
 
   const setEditingState = (next: QueuedMessage | null) => {
     editingRef.current = next !== null;
@@ -117,6 +124,7 @@ export function QueuedMessages({
   });
 
   useEffect(() => { setError(null); setStaleMessage(null); }, [itemsKey]);
+  useEffect(() => { pendingFocusRef.current = null; }, [threadId]);
 
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
@@ -138,13 +146,16 @@ export function QueuedMessages({
   const act = (work: Promise<unknown>, onConflict?: () => void) => {
     setError(null);
     work.then(onChange, (failure: unknown) => {
+      removeFocus.clear();
+      heldFocus.clear();
       setError(toFailure(failure).message);
       if (isStaleConflict(failure)) onConflict?.();
     });
   };
 
-  const remove = (item: QueuedMessage) => {
+  const remove = (item: QueuedMessage, index: number) => {
     if (reorderingRef.current) return;
+    removeFocus.arm(item.id, index, regionRef.current);
     act(api.removeQueued(item.id, item.prompt), onChange);
   };
 
@@ -192,11 +203,10 @@ export function QueuedMessages({
 
   if (items.length === 0 && !editing) return null;
   const waiting = items.some((item) => item.id === editing?.id);
-  const held = items.some((item) => item.held);
   const movableCount = items.filter(isMovable).length;
   const controlsLocked = Boolean(editing) || steering || reordering;
   return (
-    <div className="queue" role="region" aria-label="Queued messages" data-queue-count={items.length}>
+    <div ref={regionRef} className="queue" role="region" aria-label="Queued messages" data-queue-count={items.length}>
       <div className="queue-head">
         <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
         {items.length > 0 ? (
@@ -208,7 +218,7 @@ export function QueuedMessages({
       {staleMessage ? (
         <div className="queue-stale-banner" role="status" data-queue-stale="409">
           <span className="queue-stale-text">{staleMessage}</span>
-          <Button ref={refreshBtnRef} small tone="primary" disabled={reordering} onClick={() => { setStaleMessage(null); setError(null); onChange(); }}>
+          <Button ref={refreshBtnRef} small tone="primary" disabled={reordering} onClick={() => { staleFocus.arm(refreshBtnRef.current, regionRef.current?.querySelector<HTMLElement>(".queue-list button:not(:disabled)") ?? undefined); setStaleMessage(null); setError(null); onChange(); }}>
             Refresh order
           </Button>
         </div>
@@ -234,14 +244,14 @@ export function QueuedMessages({
         if (isCrewWakePrompt(item.prompt)) {
           const nudge = isCrewChiefNudgePrompt(item.prompt);
           return (
-            <li key={item.id} className="queue-row">
+            <li key={item.id} ref={removeFocus.bind(item.id)} className="queue-row">
               <span className="queue-text muted">
                 {nudge ? "Waiting for Chief of Staff update" : "Bot results queued for Chief of Staff"}
               </span>
               <IconButton
                 label={nudge ? "Remove queued Chief update request" : "Remove queued bot results"}
                 disabled={reordering}
-                onClick={() => remove(item)}
+                onClick={() => remove(item, index)}
               >
                 <X size={14} aria-hidden />
               </IconButton>
@@ -255,6 +265,7 @@ export function QueuedMessages({
         return (
           <li
             key={item.id}
+            ref={removeFocus.bind(item.id)}
             className="queue-row"
             draggable={canDrag}
             data-queue-item={item.id}
@@ -312,6 +323,7 @@ export function QueuedMessages({
                     if (editingRef.current || editing || steeringNow() || reorderingRef.current) return;
                     const releaseParent = acquireSteerQueue ? acquireSteerQueue() : () => undefined;
                     if (!releaseParent) return;
+                    removeFocus.arm(item.id, index, regionRef.current);
                     localSteeringRef.current = true;
                     setLocalSteering(true);
                     act(
@@ -347,11 +359,11 @@ export function QueuedMessages({
                 <Pencil size={14} aria-hidden />
               </IconButton>
               {heldByTask ? null : (
-                <IconButton label={`Send now: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.sendQueuedNow(item.id)); }}>
+                <IconButton label={`Send now: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) { removeFocus.arm(item.id, index, regionRef.current); act(api.sendQueuedNow(item.id)); } }}>
                   <Send size={14} aria-hidden />
                 </IconButton>
               )}
-              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => remove(item)}>
+              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => remove(item, index)}>
                 <X size={14} aria-hidden />
               </IconButton>
             </div>
@@ -374,7 +386,7 @@ export function QueuedMessages({
         ) : (
           <div className="queue-row">
             <span className="queue-text muted">Held after the last run stopped.</span>
-            <Button small disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.resumeQueue(threadId)); }}>
+            <Button small disabled={reordering} onClick={() => { if (!reorderingRef.current) { heldFocus.arm(regionRef.current, regionRef.current?.querySelector<HTMLElement>(".queue-list button:not(:disabled)") ?? undefined); act(api.resumeQueue(threadId)); } }}>
               Resume
             </Button>
           </div>

@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import { BotFace } from "../../../crew";
 import { botFaceRoleOf } from "../botMapping";
 import { deliverableOutlineOf } from "./deliverablesModel";
 import { useDeliverableActions } from "./useDeliverableActions";
+import { useListRemovalFocus } from "../../focus/focusRestore";
 import "./deliverables.css";
 
 /**
@@ -22,6 +23,10 @@ export function DeliverablesSection({
 }) {
   const outline = useMemo(() => deliverableOutlineOf(deliverables), [deliverables]);
   const actions = useDeliverableActions(threadId, onRefresh);
+  const listRef = useRef<HTMLUListElement>(null);
+  const rowPaths = useMemo(() => outline.rows.map((row) => row.path), [outline.rows]);
+  const removeFocus = useListRemovalFocus(rowPaths, threadId);
+  useEffect(() => { const id = removeFocus.pendingId(); if (id && actions.errors["remove:" + id]) removeFocus.clear(); }, [actions.errors, removeFocus]);
   if (!outline.known) {
     return (
       <p className="crew-dl-note">
@@ -36,8 +41,8 @@ export function DeliverablesSection({
           <b>Selected output files</b> — none yet. Present a changed file from a task to list it here.
         </p>
       ) : (
-        <ul className="crew-dl-list" aria-label="Deliverables">
-            {outline.rows.map((row) => {
+        <ul ref={listRef} className="crew-dl-list" aria-label="Deliverables">
+            {outline.rows.map((row, index) => {
               const busyKey = "remove:" + row.path;
               const busy = Boolean(actions.busy[busyKey]);
               const error = actions.errors[busyKey];
@@ -65,11 +70,12 @@ export function DeliverablesSection({
                     {error ? <p className="crew-dl-error" role="alert">Couldn't remove {row.path} · {error}</p> : null}
                   </div>
                   <button
+                    ref={removeFocus.bind(row.path)}
                     type="button"
                     className="btn btn-secondary btn-small crew-dl-remove"
                     aria-label={"Remove deliverable " + row.path}
                     disabled={busy}
-                    onClick={() => actions.remove(row.path)}
+                    onClick={() => { removeFocus.arm(row.path, index, listRef.current); actions.remove(row.path); }}
                   >
                     {busy ? "Removing…" : "Remove"}
                   </button>

@@ -175,12 +175,16 @@ describe("Background job log tail", () => {
       const pre = screen.getByLabelText("Log of npm test -- keyboard");
       await waitFor(() => expect(pre.textContent).toBe("one\ntwo\n"));
 
-      // Stop tailing keeps the view and the cursor; Resume continues from the same cursor.
-      fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.stop }));
+      // Stop tailing keeps the view and the cursor; Resume continues from the same cursor, keeping focus off document.body.
+      const stopBtn = screen.getByRole("button", { name: JOB_LOG_COPY.stop });
+      stopBtn.focus();
+      fireEvent.click(stopBtn);
       expect(screen.getByText(JOB_LOG_COPY.stopped)).toBeInTheDocument();
+      const resumeBtn = screen.getByRole("button", { name: JOB_LOG_COPY.resume });
+      expect(resumeBtn).toHaveFocus();
       await sleep(250);
       expect(calls).toHaveLength(2);
-      fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.resume }));
+      fireEvent.click(resumeBtn);
       await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3), { timeout: 6_000 });
       expect(calls[2]!.url).toBe("/api/crew/threads/lead/jobs/j1/log?cursor=8");
       expect(await screen.findByText(JOB_LOG_COPY.ended)).toBeInTheDocument();
@@ -189,6 +193,10 @@ describe("Background job log tail", () => {
       fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.copy }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("one\ntwo\nthree\n"));
       expect(await screen.findByRole("button", { name: JOB_LOG_COPY.copied })).toBeInTheDocument();
+      const closeBtn = screen.getByRole("button", { name: JOB_LOG_COPY.close });
+      closeBtn.focus();
+      fireEvent.click(closeBtn);
+      expect(screen.getByRole("button", { name: JOB_LOG_COPY.affordance })).toHaveFocus();
     } finally {
       visibility.mockRestore();
       if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);

@@ -534,3 +534,17 @@ it("shows one actionable quota reason without raw provider text", () => {
   expect(screen.queryByText(/Internal error|OpenCode Go/)).toBeNull();
   expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 });
+
+it("restores focus to composer when ThreadErrorBanner dismisses", async () => {
+  const user = userEvent.setup();
+  const failedThread: Thread = { ...thread, id: "t-focus", lifecycle: undefined, active_run: null, last_run_state: "failed" };
+  useWorkspace.setState({ threads: { "t-focus": failedThread } });
+  useThreadLogs.setState({
+    logs: { "t-focus": { ...emptyLog, items: [{ kind: "notice", key: "err-focus", seq: 1, tone: "error", text: "Failed", code: null, ts: "", runId: null }] } },
+  });
+  render(<div className="thread-main"><ThreadErrorBanner thread={failedThread} /><textarea aria-label="Composer" /></div>);
+  const dismissBtn = screen.getByRole("button", { name: "Dismiss error" });
+  dismissBtn.focus();
+  await user.click(dismissBtn);
+  expect(screen.getByLabelText("Composer")).toHaveFocus();
+});
