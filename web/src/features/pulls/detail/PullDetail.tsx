@@ -151,6 +151,16 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     setMerging(true);
   };
   const [editing, setEditing] = useState<string | null>(null);
+  const titleHeading = useRef<HTMLHeadingElement>(null);
+  const editTitleBtn = useRef<HTMLButtonElement>(null);
+  const wasEditingTitle = useRef(false);
+  useEffect(() => {
+    if (editing !== null) { wasEditingTitle.current = true; }
+    else if (wasEditingTitle.current) {
+      wasEditingTitle.current = false;
+      if (!document.activeElement || document.activeElement === document.body) (page ? titleHeading.current : editTitleBtn.current)?.focus();
+    }
+  }, [editing, page]);
   const [changingBase, setChangingBase] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
@@ -391,7 +401,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
         projectId={projectId} number={number} current={current} pull={pull} open={open}
         canMerge={canMerge} scoped={scoped} mergeable={mergeable} gate={gate}
         additions={additions} deletions={deletions} files={files} link={link}
-        editing={editing} setEditing={setEditing} titleForm={titleForm} baseBranch={baseBranch}
+        editing={editing} setEditing={setEditing} titleForm={titleForm} editTitleRef={editTitleBtn} baseBranch={baseBranch}
         moreActions={moreActions} reviewNotice={reviewNotice} onOpen={onOpen} onClose={onClose}
         tabsId={tabsId} tab={tab} setTab={setTab} order={order} tabs={tabs}
         description={description} people={people} checkList={checkList} review={review}
@@ -439,7 +449,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     <article className="pull-page" aria-label={pull.title} data-state={state}>
       <PullPageHead
         actions={<>{forgeLink}{moreActions}</>}
-        title={editing !== null ? titleForm : <h1 tabIndex={-1} data-page-title>{pull.title}</h1>}
+        title={editing !== null ? titleForm : <h1 ref={titleHeading} tabIndex={-1} data-page-title>{pull.title}</h1>}
         mark={runMark}
         sub={
           <>

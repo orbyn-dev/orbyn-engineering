@@ -521,4 +521,59 @@ describe("pull detail polish regressions (UX-021)", () => {
       ["meta", null, null],
     ]);
   });
+
+  it("cancels TitleForm on Escape, guards duplicate saves, and restores Edit title focus in panel", async () => {
+    let finish!: () => void;
+    const update = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    const setEditing = vi.fn();
+    const parentKey = vi.fn();
+    const user = userEvent.setup();
+    const view = render(<div onKeyDown={parentKey}><TitleForm editing="Rename me" setEditing={setEditing} update={update} /></div>);
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(setEditing).toHaveBeenCalledWith(null);
+    expect(parentKey).not.toHaveBeenCalled();
+
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.click(save);
+    await user.click(save);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(save).toBeDisabled();
+    await act(async () => { finish(); });
+    view.unmount();
+
+    const server = createPullsServer();
+    server.detail = makePullDetail();
+    render(<PullDetail layout="panel" projectId="p" number={142} />);
+    await user.click(await screen.findByRole("button", { name: "Edit title" }));
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Edit title" })).toHaveFocus();
+  });
+
+  it("cancels diff line comment on Escape and restores line button focus on cancel, add, and discard", async () => {
+    vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "files").mockResolvedValue([
+      { path: "auth/login.ts", previous_path: null, status: "modified", additions: 1, deletions: 0, patch: "@@ -1,1 +1,2 @@\n const a = 1\n+const b = 2", viewed: false, viewed_synced: false },
+    ]);
+    const parentKey = vi.fn();
+    const user = userEvent.setup();
+    render(<div onKeyDown={parentKey}><PullCode projectId="p" number={7} onReviewed={vi.fn()} /></div>);
+    const lineBtn = await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" });
+
+    await user.click(lineBtn);
+    expect(screen.getByRole("textbox", { name: "Comment for line 1" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Comment for line 1" })).toBeNull();
+    expect(lineBtn).toHaveFocus();
+    expect(parentKey).not.toHaveBeenCalled();
+
+    await user.click(lineBtn);
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Nit");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    expect(lineBtn).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Discard comment on line 1" }));
+    expect(lineBtn).toHaveFocus();
+  });
 });

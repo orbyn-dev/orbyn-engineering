@@ -1,5 +1,5 @@
 import { ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { PullRequest, PullRequestDetail } from "../../../../api/types";
 import { Button, IconButton, Pill } from "../../../../ui/controls";
 import { tabKeys } from "../../../../ui/tabKeys";
@@ -28,6 +28,7 @@ export interface PullPanelLayoutProps {
   editing: string | null;
   setEditing: (next: string | null) => void;
   titleForm: ReactNode;
+  editTitleRef?: Ref<HTMLButtonElement>;
   baseBranch: ReactNode;
   moreActions: ReactNode;
   reviewNotice: ReactNode;
@@ -67,6 +68,7 @@ export function PullPanelLayout({
   editing,
   setEditing,
   titleForm,
+  editTitleRef,
   baseBranch,
   moreActions,
   reviewNotice,
@@ -98,7 +100,7 @@ export function PullPanelLayout({
             ) : (
               <h2>
                 {pull.title}{" "}
-                <IconButton label="Edit title" onClick={() => setEditing(pull.title)}>
+                <IconButton ref={editTitleRef} label="Edit title" onClick={() => setEditing(pull.title)}>
                   <Pencil size={12} aria-hidden />
                 </IconButton>
               </h2>

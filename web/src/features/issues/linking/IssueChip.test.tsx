@@ -192,3 +192,30 @@ it("surfaces search errors in LinkForm instead of claiming the issue does not ex
   expect(screen.getByRole("alert")).toHaveTextContent("Tracker search unavailable");
   expect(screen.getByRole("alert")).not.toHaveTextContent(/No issue/i);
 });
+
+it("navigates and selects LinkForm options with ArrowDown, ArrowUp, and Enter", async () => {
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412")] } });
+  const second = refOf("409");
+  const third = refOf(issueFixtures().find((issue) => issue.key !== "412" && issue.key !== "409")!.key);
+  vi.spyOn(mock, "find").mockResolvedValue([second, third]);
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueChip thread={thread} />);
+
+  await user.click(await screen.findByRole("button", { name: "Issues: #412" }));
+  await user.click(await screen.findByRole("button", { name: "Link an issue…" }));
+  const input = screen.getByRole("combobox", { name: "Issue number or link" });
+  await user.type(input, "4");
+  await screen.findByRole("listbox", { name: "Matching issues" });
+
+  await user.keyboard("{ArrowDown}");
+  expect(input).toHaveAttribute("aria-activedescendant", "iss-link-option-0");
+  await user.keyboard("{ArrowDown}");
+  expect(input).toHaveAttribute("aria-activedescendant", "iss-link-option-1");
+  await user.keyboard("{ArrowUp}");
+  expect(input).toHaveAttribute("aria-activedescendant", "iss-link-option-0");
+  await user.keyboard("{Enter}");
+  expect(input).toHaveValue(`${second.display_key} ${second.title}`);
+  await user.click(screen.getByRole("button", { name: "Link" }));
+  await waitFor(() => expect(mock.writes).toContain("link:thread-1:409"));
+});

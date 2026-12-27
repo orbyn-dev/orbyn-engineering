@@ -534,3 +534,31 @@ it("supersedes a pending conversation read when a reply finishes during remount"
   await act(async () => { stale(); });
   expect(screen.getByText("Published while loading")).toBeVisible();
 });
+
+it("focuses Comment edit on open, cancels on Escape, guards duplicate saves, and restores trigger focus", async () => {
+  let finish!: () => void;
+  vi.mocked(pullsApi.editComment).mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([comment({ id: "c1", body: "Initial" })], []));
+  const parentKey = vi.fn();
+  const user = userEvent.setup();
+  render(<div onKeyDown={parentKey}><PullConversation projectId="p" number={7} /></div>);
+
+  const edit = await screen.findByRole("button", { name: "Edit comment" });
+  await user.click(edit);
+  expect(screen.getByRole("textbox", { name: "Edit comment text" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(edit).toHaveFocus();
+  expect(parentKey).not.toHaveBeenCalled();
+
+  await user.click(edit);
+  const save = screen.getByRole("button", { name: "Save" });
+  await user.click(save);
+  await user.click(save);
+  expect(pullsApi.editComment).toHaveBeenCalledTimes(1);
+  expect(save).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("textbox", { name: "Edit comment text" })).toBeInTheDocument();
+  await act(async () => { finish(); });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment text" })).toBeNull());
+  expect(edit).toHaveFocus();
+});

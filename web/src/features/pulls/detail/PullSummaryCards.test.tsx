@@ -1,7 +1,7 @@
 import { PullHost } from "./pullHost";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import type { PullRequest, PullRequestDetail } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
@@ -368,4 +368,36 @@ it("uses only verified Forgejo job selectors and explains dependent reruns", asy
   expect(within(dialog).getByText(/jobs that depend on unit/)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Re-run" }));
   expect(server.lastCall("POST", "/api/projects/p/pulls/7/checks/rerun")?.body).toEqual({ check: "job-17" });
+});
+
+it("focuses Description on open, cancels on Escape, guards duplicate saves, and preserves external focus", async () => {
+  let finish!: () => void;
+  const onSave = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+  const parentKey = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <div onKeyDown={parentKey}>
+      <button type="button">Outside</button>
+      <Description detail={{ body: "Old body" } as PullRequestDetail} projectId="p" onSave={onSave} />
+    </div>,
+  );
+  await user.click(screen.getByRole("button", { name: "Edit description" }));
+  expect(screen.getByRole("textbox", { name: "Description" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Edit description" })).toHaveFocus();
+  expect(parentKey).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "Edit description" }));
+  const save = screen.getByRole("button", { name: "Save description" });
+  await user.click(save);
+  await user.click(save);
+  expect(onSave).toHaveBeenCalledTimes(1);
+  expect(save).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("textbox", { name: "Description" })).toBeInTheDocument();
+  const outside = screen.getByRole("button", { name: "Outside" });
+  outside.focus();
+  await act(async () => { finish(); });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
+  expect(outside).toHaveFocus();
 });

@@ -3,7 +3,7 @@ import { replyDrafts, useSubmissionState, type ReviewRevision } from "./reviewRe
 import { allows, canRequestChanges, hostName, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
-import { useContext, useLayoutEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { PullComment, PullConversation as PullConversationData, PullThread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
@@ -43,15 +43,38 @@ function Comment({
   const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
   const editable = detail?.forge !== "forgejo" || !comment.id.startsWith("review:");
   const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const editBtn = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  const open = draft !== null;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
+  useEffect(() => {
+    if (open) { wasOpen.current = true; area.current?.focus(); }
+    else if (wasOpen.current) {
+      wasOpen.current = false;
+      if (!document.activeElement || document.activeElement === document.body) editBtn.current?.focus();
+    }
+  }, [open]);
+  const cancel = () => { if (!busy && !saving.current) setDraft(null); };
+  const onEditKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); }
+  };
   const save = async () => {
+    if (draft === null || !draft.trim() || saving.current) return;
+    saving.current = true;
+    setBusy(true);
     try {
-      await api.editComment(projectId, number, comment.id, comment.kind, draft ?? "");
+      await api.editComment(projectId, number, comment.id, comment.kind, draft);
       setDraft(null);
       onChanged();
     } catch (failure) {
       pushToast(`Couldn't save that. ${toFailure(failure).message}`);
+    } finally {
+      saving.current = false;
+      setBusy(false);
     }
   };
   const react = (content: string) => {
@@ -75,7 +98,7 @@ function Comment({
           >
             <SmilePlus size={14} aria-hidden />
           </IconButton> : null}
-          {editable && allows(detail, "edit_comment") ? <IconButton label="Edit comment" onClick={() => setDraft(comment.body)}>
+          {editable && allows(detail, "edit_comment") ? <IconButton ref={editBtn} label="Edit comment" onClick={() => setDraft(comment.body)}>
             <Pencil size={14} aria-hidden />
           </IconButton> : null}
         </span>
@@ -84,12 +107,12 @@ function Comment({
         <Markdown text={comment.body} projectId={projectId} />
       ) : (
         <>
-          <textarea aria-label="Edit comment text" rows={3} value={draft} onChange={(event) => setDraft(event.target.value)} />
-          <div className="pull-form-actions">
-            <Button small onClick={() => setDraft(null)}>
+          <textarea ref={area} aria-label="Edit comment text" rows={3} value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} onKeyDown={onEditKeyDown} />
+          <div className="pull-form-actions" onKeyDown={onEditKeyDown}>
+            <Button small disabled={busy} onClick={cancel}>
               Cancel
             </Button>
-            <Button small tone="primary" disabled={!draft.trim()} onClick={() => void save()}>
+            <Button small tone="primary" busy={busy} disabled={!draft.trim()} onClick={() => void save()}>
               Save
             </Button>
           </div>

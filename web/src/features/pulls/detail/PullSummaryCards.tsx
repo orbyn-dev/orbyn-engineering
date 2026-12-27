@@ -327,16 +327,37 @@ export function Description({
   onSave(body: string): Promise<void>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const editBtn = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  const open = draft !== null;
+  useEffect(() => {
+    if (open) { wasOpen.current = true; area.current?.focus(); }
+    else if (wasOpen.current) {
+      wasOpen.current = false;
+      if (!document.activeElement || document.activeElement === document.body) editBtn.current?.focus();
+    }
+  }, [open]);
+  const cancel = () => { if (!busy && !saving.current) setDraft(null); };
+  const save = async () => {
+    if (draft === null || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try { await onSave(draft); setDraft(null); } catch { /* keep draft open */ }
+    finally { saving.current = false; setBusy(false); }
+  };
   if (draft !== null) {
     return (
-      <div className="pull-section">
+      <div className="pull-section" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } }}>
         {heading ? <div className="pull-summary-header">{heading}</div> : null}
-        <textarea aria-label="Description" rows={6} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <textarea ref={area} aria-label="Description" rows={6} value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
         <div className="pull-form-actions">
-          <Button small onClick={() => setDraft(null)}>
+          <Button small disabled={busy} onClick={cancel}>
             Cancel
           </Button>
-          <Button small tone="primary" onClick={() => void onSave(draft).then(() => setDraft(null))}>
+          <Button small tone="primary" busy={busy} onClick={() => void save()}>
             Save description
           </Button>
         </div>
@@ -344,7 +365,7 @@ export function Description({
     );
   }
   const edit = (
-    <IconButton label="Edit description" onClick={() => setDraft(detail.body)}>
+    <IconButton ref={editBtn} label="Edit description" onClick={() => setDraft(detail.body)}>
       <Pencil size={14} aria-hidden />
     </IconButton>
   );
