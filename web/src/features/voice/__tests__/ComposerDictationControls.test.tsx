@@ -200,12 +200,12 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
         useDictationStore.getState().startDictation(THREAD_ID);
         recs[0]!.onresult?.({ results: [{ 0: { transcript: "keep this" } }] });
       });
-      act(() => screen.getByRole("button", { name: "Insert dictation" }).click());
+      act(() => screen.getByRole("button", { name: "Done, insert dictation" }).click());
       act(() => { vi.advanceTimersByTime(6000); });
       expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
       expect(screen.getByText("keep this")).toBeVisible();
       expect(insert).not.toHaveBeenCalled();
-      act(() => screen.getByRole("button", { name: "Insert dictation" }).click());
+      act(() => screen.getByRole("button", { name: "Done, insert dictation" }).click());
       expect(insert).toHaveBeenCalledExactlyOnceWith("keep this");
       expect(screen.queryByRole("alert")).toBeNull();
     } finally {
@@ -259,7 +259,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(screen.queryByTestId("dictation-paused-badge")).toBeNull();
 
     const pauseBtn = within(bar).getByRole("button", { name: "Pause dictation" });
-    const doneBtn = within(bar).getByRole("button", { name: "Insert dictation" });
+    const doneBtn = within(bar).getByRole("button", { name: "Done, insert dictation" });
     const cancelBtn = within(bar).getByRole("button", { name: "Cancel dictation" });
     expect(pauseBtn).toHaveTextContent("Pause");
     expect(doneBtn).toHaveTextContent("Done");
@@ -299,7 +299,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     act(() => { recs[1]!.onresult?.({ results: [{ 0: { transcript: "Second sentence." } }] }); });
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("First sentence. Second sentence.");
 
-    await user.click(within(bar).getByRole("button", { name: "Insert dictation" }));
+    await user.click(within(bar).getByRole("button", { name: "Done, insert dictation" }));
     expect(onInsert).toHaveBeenCalledWith("First sentence. Second sentence.");
     expect(useDictationStore.getState()).toMatchObject({ active: false, paused: false, interimText: "" });
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
@@ -319,7 +319,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     await user.click(screen.getByRole("button", { name: "Pause dictation" }));
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Ship while paused");
 
-    await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+    await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
     expect(onInsert).toHaveBeenCalledTimes(1);
     expect(onInsert).toHaveBeenCalledWith("Ship while paused");
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
@@ -423,7 +423,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       if (outcome !== "empty") recs[0]!.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
       recs[0]!.onerror?.({ error: "audio-capture" });
     });
-    const action = outcome === "empty" ? "Cancel dictation" : "Insert dictation";
+    const action = outcome === "empty" ? "Cancel dictation" : "Done, insert dictation";
     expect(outcome === "editing" ? editor : screen.getByRole("button", { name: action })).toHaveFocus();
     expect(insert).not.toHaveBeenCalled();
   });
@@ -451,7 +451,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       expect(insert).not.toHaveBeenCalled();
       expect(recs).toHaveLength(1);
       expect(screen.getByRole("alert")).toHaveTextContent(/interrupted/i);
-      fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      fireEvent.click(screen.getByRole("button", { name: "Done, insert dictation" }));
       expect(insert).toHaveBeenCalledExactlyOnceWith("Partial draft");
     } finally {
       vi.useRealTimers();
@@ -489,7 +489,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       expect(insert).not.toHaveBeenCalled();
       expect(rec.abort).toHaveBeenCalledOnce();
       expect(useDictationStore.getState()).toMatchObject({ active: false, interimText: "Keep this" });
-      if (input === "keyboard") fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      if (input === "keyboard") fireEvent.click(screen.getByRole("button", { name: "Done, insert dictation" }));
       else {
         expect(screen.getByRole("button", { name: "Finish dictation" })).toHaveFocus();
         vi.useRealTimers();
@@ -536,7 +536,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(screen.getByTestId("dictation-levels")).toHaveAttribute("data-active", "error");
     expect(within(bar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
 
-    await user.click(within(bar).getByRole("button", { name: "Insert dictation" }));
+    await user.click(within(bar).getByRole("button", { name: "Done, insert dictation" }));
     expect(onInsert).toHaveBeenCalledWith("Keep this dictated note");
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
@@ -554,7 +554,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(within(failedBar).getByRole("alert")).toHaveTextContent("Audio device busy");
     expect(screen.getByTestId("dictation-transcript")).toHaveTextContent("Saved before resume fail");
     expect(within(failedBar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
-    await user.click(within(failedBar).getByRole("button", { name: "Insert dictation" }));
+    await user.click(within(failedBar).getByRole("button", { name: "Done, insert dictation" }));
     expect(onInsert).toHaveBeenLastCalledWith("Saved before resume fail");
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();
 
@@ -582,7 +582,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     const startFailBar = screen.getByTestId("composer-dictation-bar");
     expect(startFailBar).toHaveAttribute("aria-label", "Dictation error");
     expect(within(startFailBar).getByRole("alert")).toHaveTextContent("Audio device busy");
-    expect(within(startFailBar).queryByRole("button", { name: "Insert dictation" })).toBeNull();
+    expect(within(startFailBar).queryByRole("button", { name: "Done, insert dictation" })).toBeNull();
     expect(within(startFailBar).queryByRole("button", { name: /Pause|Resume/ })).toBeNull();
     await user.click(within(startFailBar).getByRole("button", { name: "Cancel dictation" }));
     expect(screen.queryByTestId("composer-dictation-bar")).toBeNull();

@@ -75,7 +75,7 @@ describe("W6-B UI/UX polish regressions (#4664)", () => {
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     box.focus(); box.setSelectionRange(5, 5);
     act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("kind"); });
-    await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+    await user.click(screen.getByRole("button", { name: "Done, insert dictation" }));
     expect(box).toHaveValue("Hello kind world");
     const checkoutBtn = screen.getByRole("button", { name: "Current checkout" });
     await user.click(checkoutBtn); expect(screen.getByRole("menu", { name: "checkout" })).toBeVisible();
