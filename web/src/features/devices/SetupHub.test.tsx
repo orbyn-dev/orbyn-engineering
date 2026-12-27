@@ -48,13 +48,15 @@ it("starts on the three-step hub and opens the tools step", async () => {
   expect(await screen.findByRole("list", { name: "Tools" })).toBeVisible();
 });
 
-it("dims the iOS platform with the reason on Windows and preselects Android", async () => {
+it("dims the iOS platform with neutral non-Mac copy on non-Apple clients and preselects Android", async () => {
   vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
   setDevicesPlannedApi(createDevicesPlannedMock());
   render(page());
   const ios = screen.getByRole("radio", { name: /iOS Simulator/ });
   expect(ios).toBeDisabled();
-  expect(ios).toHaveTextContent("Needs a Mac with Xcode. This computer runs Windows.");
+  expect(ios).toHaveTextContent("iPhone and iPad simulators from Xcode.");
+  expect(ios).toHaveTextContent("Needs a Mac. Not available on this computer.");
+  expect(ios).not.toHaveTextContent(/Windows/);
   expect(screen.getByRole("radio", { name: /Android Emulator/ })).toHaveAttribute("aria-checked", "true");
 });
 

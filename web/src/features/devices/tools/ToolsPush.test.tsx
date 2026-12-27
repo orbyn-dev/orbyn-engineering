@@ -110,11 +110,19 @@ it("says push is not available on Android and offers nothing to send", async () 
   expect(app).toHaveTextContent("No apps installed");
 });
 
-it("hides the push editor where there is no person key", async () => {
+it("hides the push editor and explains the desktop requirement where there is no person key", async () => {
   vi.stubGlobal("__ORBYN_PREVIEWS__", false);
-  renderPush();
+  const { tools, view } = renderPush();
   expect(await screen.findByText("Not seen on a real device yet")).toBeVisible();
+  expect(screen.getByText("Sending test notifications requires the desktop app.")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Notification payload" })).toBeNull();
   expect(screen.queryByRole("button", { name: "App" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(tools.pushes).toEqual([]);
+  view.unmount();
+  setDeviceToolsApi(null);
+
+  renderPush("ios", { controls: ["appearance"] });
+  expect(await screen.findByText("Push is not available for this device.")).toBeVisible();
+  expect(screen.queryByText("Sending test notifications requires the desktop app.")).toBeNull();
 });

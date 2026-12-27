@@ -100,7 +100,7 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
   const canWrite = canSendPersonKey();
   const thread = plain(request.thread?.trim(), 60);
   return (
-    <div className="ag-ask" role="group" aria-label="Device permission request">
+    <div className="ag-ask" role="group" aria-label="Device permission request" aria-busy={busy || undefined}>
       <StatusPill tone="waiting" label="Needs you" />
       <p className="ag-question">
         Let <b>{plain(request.agent, 60)}</b> use the <b>{plain(request.device, 60)}</b> simulator?

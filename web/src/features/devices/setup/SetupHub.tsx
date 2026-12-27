@@ -75,7 +75,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   initialPlatform?: Platform;
   /** The preview install frame; production and tests start from nothing. */
   initialInstall?: { state: "installing" | "failed"; error?: string } | null;
-  /** The preview can draw the Windows frame on a Mac; production reads the host. */
+  /** The preview can draw the non-Mac frame on a Mac; production reads the host. */
   host?: "mac" | "other";
   onOpen(deviceId: string | null): void;
   onClose(): void;
@@ -236,8 +236,8 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
             <button type="button" role="radio" aria-checked={platform === "ios"} className="dev-platform" disabled={!ios} onClick={() => setPlatform("ios")}>
               <Apple size={20} strokeWidth={1.5} aria-hidden />
               <span className="dev-platform-name">iOS Simulator</span>
-              <span className="dev-platform-desc">iPhone and iPad simulators from Xcode. Needs a Mac.</span>
-              <span className="dev-platform-state">{ios ? (platform === "ios" ? "Available on this Mac" : "Available") : "Needs a Mac with Xcode. This computer runs Windows."}</span>
+              <span className="dev-platform-desc">iPhone and iPad simulators from Xcode.</span>
+              <span className="dev-platform-state">{ios ? (platform === "ios" ? "Available on this Mac" : "Available") : "Needs a Mac. Not available on this computer."}</span>
             </button>
             <button type="button" role="radio" aria-checked={platform === "android"} className="dev-platform" onClick={() => setPlatform("android")}>
               <Smartphone size={20} strokeWidth={1.5} aria-hidden />
@@ -246,7 +246,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
               <span className="dev-platform-state">Available</span>
             </button>
           </div>
-          {!ios && platform === "ios" ? <p className="dev-note">iOS needs a Mac with Xcode. Android stays available on this computer.</p> : null}
+          {!ios && platform === "ios" ? <p className="dev-note">Android stays available on this computer.</p> : null}
           <div className="dev-setup-actions">
             <NativeButton variant="primary" disabled={platform === null || (platform === "ios" && !ios)} onClick={() => setStep(2)}>Continue</NativeButton>
           </div>
