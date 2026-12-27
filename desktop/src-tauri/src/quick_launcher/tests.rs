@@ -291,13 +291,14 @@ fn state_serializes_expected_fields() {
 }
 
 #[test]
-fn quick_launcher_settings_deep_link_targets_maintenance_section() {
+fn quick_launcher_settings_deep_link_targets_keybindings_section() {
     let source = std::fs::read_to_string(format!(
         "{}/src/quick_launcher/mod.rs",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
-    assert!(source.contains("#/settings/maintenance/quick-launcher"));
+    assert!(source.contains("#/settings/keybindings/quick-launcher"));
+    assert!(!source.contains("#/settings/maintenance/quick-launcher"));
     assert!(!source.contains("#/settings/general/quick-launcher"));
 }
 
