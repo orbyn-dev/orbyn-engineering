@@ -84,7 +84,7 @@ for (const width of [320, 1440]) {
     const expectOriginalRoles = async () => {
       await expect(roles.getByText("Missing for Crew goals: Codex QA", { exact: true })).toBeVisible();
       await expect(roles.getByLabel("Isolated worktree for Builder")).toBeChecked();
-      await expect(roles.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Codex");
+      await expect(roles.getByRole("button", { name: /^Reviewer model:/ })).toHaveAttribute("data-provider", "Codex");
       await expect(page.getByRole("group", { name: "Max parallel bots" })).toContainText("4");
     };
     await expectOriginalRoles();

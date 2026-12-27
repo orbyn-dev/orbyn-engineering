@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../../api/types";
+import { pullsApi, threadApi } from "../api";
+import { LinkedThreadsCard } from "../detail/PullLinkedCards";
+import { Stack } from "../detail/PullStack";
 import type { PullRowEntry } from "../model/pullModel";
 import { noFilters } from "../model/pullModel";
 import { PullListRail } from "./PullListRail";
@@ -77,23 +81,56 @@ describe("PullListRail", () => {
     expect(options[0]).toHaveAttribute("aria-current", "true");
     expect(options[1]).toHaveAttribute("aria-selected", "false");
 
-    // Keyboard navigation moves focus down and opens on Enter.
+    // Keyboard navigation moves focus down and opens on Enter or Space.
     options[0]!.focus();
     fireEvent.keyDown(listbox, { key: "ArrowDown" });
     expect(options[1]).toHaveFocus();
     fireEvent.keyDown(listbox, { key: "Enter" });
     expect(onSelect).toHaveBeenCalledWith(rows[1]);
+    fireEvent.keyDown(listbox, { key: " " });
+    expect(onSelect).toHaveBeenCalledTimes(2);
 
     // Search filters the rail without losing ARIA roles.
     const search = within(rail).getByRole("searchbox", { name: "Filter pull requests" });
     fireEvent.change(search, { target: { value: "parser" } });
     expect(within(listbox).getAllByRole("option")).toHaveLength(1);
 
-    // Review gate tab is directly reachable without onTable.
+    // Reviews sections tablist supports roving tabIndex and ArrowRight navigation.
     window.location.hash = "#/pulls";
-    fireEvent.click(within(rail).getByRole("tab", { name: "Review gate" }));
+    const pullsTab = within(rail).getByRole("tab", { name: "Pull requests" });
+    const gateTab = within(rail).getByRole("tab", { name: "Review gate" });
+    expect(pullsTab).toHaveAttribute("tabindex", "0");
+    expect(gateTab).toHaveAttribute("tabindex", "-1");
+    pullsTab.focus();
+    fireEvent.keyDown(pullsTab, { key: "ArrowRight" });
     expect(window.location.hash).toBe("#/pulls?tab=gate");
     expect(within(listbox).getByText("Refactor diff parser")).toBeInTheDocument();
+  });
+
+  it("restores focus when cancelling ordered stack merge or archiving a linked thread", async () => {
+    vi.spyOn(pullsApi, "stack").mockResolvedValue({
+      layers: [{ number: 4, title: "A", state: "open", draft: false, head: "a", base: "main" }, { number: 5, title: "B", state: "open", draft: false, head: "b", base: "a" }],
+      position: 0,
+    } as never);
+    render(<Stack projectId="p1" number={4} />);
+    const trigger = await screen.findByRole("button", { name: "Merge stack in order" });
+    fireEvent.click(trigger);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(trigger).toHaveFocus();
+
+    const t1 = { id: "t1", project_id: "p1", title: "One", engine: "codex", active_run: null, last_run_state: null, updated_at: "2026-01-01T00:00:00Z" } as Thread;
+    const t2 = { ...t1, id: "t2", title: "Two" } as Thread;
+    vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([t1, t2]);
+    vi.spyOn(threadApi, "patchThread").mockResolvedValue({ ...t1, lifecycle: { archived_at: "2026-01-02T00:00:00Z" } } as Thread);
+    render(<LinkedThreadsCard projectId="p1" number={4} />);
+    const archiveButtons = await screen.findAllByRole("button", { name: "Archive thread" });
+    archiveButtons[0]!.focus();
+    fireEvent.click(archiveButtons[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Archive thread" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Archive thread" })).toHaveFocus();
+    vi.restoreAllMocks();
   });
 
   it("keeps Filter pull requests input at least 26px tall", () => {

@@ -516,6 +516,7 @@ export function CrewModelPicker({
   const isDefault = selectedModel === DEFAULT_CREW_MODEL;
 
   const displayProvider = providerDisplayName(provider);
+  const triggerAriaLabel = `${ariaLabel}: ${selectedLabel}${isDefault ? ` ${displayProvider}` : ""}`;
   return (
     <div className={wrapperClassName}>
       <button
@@ -527,7 +528,7 @@ export function CrewModelPicker({
         data-model={selectedModel}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
-        aria-label={ariaLabel}
+        aria-label={triggerAriaLabel}
         title={`${displayProvider} · ${selectedLabel}`}
         disabled={disabled}
         onClick={(event) =>

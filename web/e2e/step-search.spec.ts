@@ -24,7 +24,7 @@ test("eng2-step-search: at 375px Enter rechecks and focuses the saved step witho
   await expect(palette.getByRole("combobox", { name: "Search", exact: true })).toBeFocused();
   await enter.click();
   await field.fill("failed date");
-  const match = palette.getByRole("button", { name: /^Resolve two failed date edits · Open · Open session · orbyn-engineering-app · Check invoice dates · 1\/3$/ });
+  const match = palette.getByRole("option", { name: /^Resolve two failed date edits · Open · Open session · orbyn-engineering-app · Check invoice dates · 1\/3$/ });
   await expect(match).toHaveAttribute("data-active", "true");
   await expect(match).toBeInViewport();
   expect(await match.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
