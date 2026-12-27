@@ -261,6 +261,27 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     expect(screen.getByRole("group", { name: "Quick-connect API provider presets" })).toBeVisible();
   });
 
+  it("blocks all probes when the service cannot target individual models", async () => {
+    const profile = await harnessApi.upsertHarnessProfile({
+      profile_id: "old", name: "Legacy", model_id: "first", allowed_models: ["first", "second"],
+      protocol: "open_ai_chat_completions", url_mode: "base_url", endpoint_url: "http://127.0.0.1:11434/v1",
+      explicit_local_trust: true, auth_mode: "none_local_trusted",
+    });
+    delete profile.probe_generation;
+    vi.spyOn(harnessApi, "listHarnessProfiles").mockResolvedValue({ profiles: [profile] });
+    const probe = vi.spyOn(harnessApi, "testHarnessProfile");
+    render(<StandaloneHarness />);
+    const card = within(await screen.findByRole("article", { name: "API provider Legacy" }));
+    expect(card.getByText(/Update the Orbyn service/)).toBeVisible();
+    for (const name of ["Test connection", "Verify text", "Verify coding tools"]) {
+      const action = card.getByRole("button", { name });
+      expect(action).toBeDisabled();
+      await userEvent.click(action);
+    }
+    expect(probe).not.toHaveBeenCalled();
+    expect(card.getByRole("button", { name: "Edit" })).toBeEnabled();
+  });
+
   it("supports Ollama / Local loopback preset with no API key and free Test connection", async () => {
     const user = userEvent.setup();
     render(<RoutedSettings />);

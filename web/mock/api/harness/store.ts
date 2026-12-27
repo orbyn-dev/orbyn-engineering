@@ -198,6 +198,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const resetVerification = reset || !unchanged(modelId);
     const next: ManagedProviderProfile = {
       profile_id: profileId,
+      probe_generation: prev?.probe_generation ?? "",
       name,
       protocol,
       url_mode: urlMode,

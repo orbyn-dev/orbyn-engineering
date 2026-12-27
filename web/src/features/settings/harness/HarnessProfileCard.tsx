@@ -85,7 +85,8 @@ export function HarnessProfileCard({
   const [pending, setPending] = useState<{ profile: ManagedProviderProfile; model: string; kind: "tools" | "text" }>();
   const model = models.includes(selection) ? selection : profile.model_id;
   const { verification, tools, unsupported } = modelProof(profile, model);
-  const disabled = offline || isBusy || anyProbing || isEditing || !usable || saving;
+  const needsUpgrade = typeof profile.probe_generation !== "string";
+  const disabled = needsUpgrade || offline || isBusy || anyProbing || isEditing || !usable || saving;
   const canRevoke = profile.auth_mode !== "none_local_trusted" && profile.has_credential === true && !profile.credential_revoked;
 
   return (
@@ -131,7 +132,9 @@ export function HarnessProfileCard({
         <StatusPill tone={verification.tone} label={verification.label} />
       </div>
 
-      {!tools ? (
+      {needsUpgrade ? (
+        <p className="oh-field-hint" role="note">Update the Orbyn service to test individual models.</p>
+      ) : !tools ? (
         <p className="oh-tools-callout" data-tone={profile.credential_revoked ? "err" : "warn"} role="note">
           {profile.credential_revoked || profile.verification === "restricted" ? (
             <>

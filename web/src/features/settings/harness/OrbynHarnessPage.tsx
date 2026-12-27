@@ -197,6 +197,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   };
 
   const runProbe = async (profile: ManagedProviderProfile, model: string, kind: ProbeKind) => {
+    if (typeof profile.probe_generation !== "string") return;
     probeControllerRef.current?.abort();
     const controller = new AbortController();
     probeControllerRef.current = controller;
@@ -209,7 +210,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
           model_id: model,
           expected: {
             revision: profile.revision,
-            probe_generation: profile.probe_generation ?? "",
+            probe_generation: profile.probe_generation,
             capability_version: profile.capabilities.version,
           },
           allow_metered_tool_probe: kind === "tools",
