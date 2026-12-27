@@ -30,7 +30,7 @@ afterEach(() => {
 async function open() {
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={engines} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "claude model" }));
+  await user.click(screen.getByRole("button", { name: "model" }));
   return { user, picker: await screen.findByRole("dialog", { name: "Choose a model" }) };
 }
 
@@ -76,7 +76,7 @@ it("names SDK missing, not installed and sign in again without an SDK path switc
   setEngineHostApi(createEngineHostMock({ hosts: [row("codex", { sdk_missing: true }), row("muse", { last_error_kind: "auth" })] }));
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "claude model" }));
+  await user.click(screen.getByRole("button", { name: "model" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
   expect(await within(picker).findByText("This build does not include the Codex SDK, so a run on Codex fails with that message.")).toBeVisible();
   expect(within(picker).getByText("cursor isn’t installed on this computer.")).toBeVisible();
@@ -95,7 +95,7 @@ it("shows Claude's signed-out state without an engine host", async () => {
   useModelStore.setState({ byEngine: { claude: models("claude") }, loading: {}, errors: {} });
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "claude model" }));
+  await user.click(screen.getByRole("button", { name: "model" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
   expect(await within(picker).findByText("Sign in to Claude Code in a terminal, then try again.")).toBeVisible();
   expect(within(picker).queryAllByRole("option")).toHaveLength(0);
