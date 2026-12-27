@@ -1,7 +1,8 @@
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../../api/types";
-import { toWireProvider } from "../crewProfileCodec";
-import type { CrewRoleConfig } from "../crewProfileTypes";
+import { fromWireProjectProfile, toWireProvider } from "../crewProfileCodec";
+import { enqueueProjectWrite, useCrewProfiles } from "../crewProfileStore";
+import type { CrewRoleConfig, ProjectCrewProfile } from "../crewProfileTypes";
 import {
   deleteBotSelection,
   deleteProjectCrewProfile,
@@ -95,51 +96,54 @@ export function fetchProjectProfileForRollback(
 
 /**
  * After a setup profile save, undo the selection writes that did apply and restore the previous
- * profile when its state can be written back. Returns an honest description of what happened; a
- * previous Proposed/Unconfigured profile cannot be transitioned back, so the saved Team setup is
- * reported as remaining in place.
+ * profile when its state can be written back. A later save must never be undone by this one.
  */
 export async function rollbackSetupSelections(
   projectId: string,
   applied: readonly string[],
   views: Readonly<Record<string, BotSelectionView>>,
   previousProfile: WireProjectCrewProfile | null,
+  savedProfile: ProjectCrewProfile,
 ): Promise<{ profileState: string; errors: string[] }> {
   const errors: string[] = [];
-  for (const roleId of [...applied].reverse()) {
-    const prior = views[roleId]?.record ?? null;
-    try {
-      if (prior) await putBotSelection(projectId, roleId, prior);
-      else await deleteBotSelection(projectId, roleId);
-    } catch (error) {
-      errors.push(`${roleId}: ${error instanceof Error ? error.message : "restore failed"}`);
+  let profileState = "The Team setup profile changed before it could be restored.";
+  const ownsProfile = () => useCrewProfiles.getState().projects[projectId] === savedProfile;
+  // Check inside the same queue as saves and resets. A later edit may also replace the
+  // optimistic cache while a selection write or the profile response is in flight.
+  await enqueueProjectWrite(projectId, async () => {
+    for (const roleId of [...applied].reverse()) {
+      if (!ownsProfile()) return;
+      const prior = views[roleId]?.record ?? null;
+      try {
+        if (prior) await putBotSelection(projectId, roleId, prior);
+        else await deleteBotSelection(projectId, roleId);
+      } catch (error) {
+        errors.push(`${roleId}: ${error instanceof Error ? error.message : "restore failed"}`);
+      }
     }
-  }
-  let profileState = "The saved Team setup profile remains in place.";
-  if (!previousProfile) {
-    return {
-      profileState:
-        "The Team setup profile may have been saved, but the selection change was not applied.",
-      errors,
-    };
-  }
-  if (previousProfile.state === "ready" || previousProfile.state === "stale") {
+    if (!ownsProfile()) return;
+    if (!previousProfile) {
+      profileState = "The Team setup profile may have been saved, but the selection change was not applied.";
+      return;
+    }
+    if (previousProfile.state !== "ready" && previousProfile.state !== "stale" && previousProfile.state !== "unconfigured") {
+      profileState = "The Team setup profile was saved, but the selection change was not applied.";
+      return;
+    }
     try {
-      await putProjectCrewProfile(projectId, previousProfile);
+      const restored = previousProfile.state === "unconfigured"
+        ? await deleteProjectCrewProfile(projectId)
+        : await putProjectCrewProfile(projectId, previousProfile);
       profileState = "The previous Team setup profile was restored.";
+      if (!ownsProfile()) return;
+      const state = useCrewProfiles.getState();
+      const profile = fromWireProjectProfile(restored, state.global, savedProfile);
+      useCrewProfiles.setState({ projects: { ...state.projects, [projectId]: profile } });
     } catch (error) {
+      profileState = "The saved Team setup profile remains in place.";
       errors.push(`profile: ${error instanceof Error ? error.message : "restore failed"}`);
     }
-  } else if (previousProfile.state === "unconfigured") {
-    try {
-      await deleteProjectCrewProfile(projectId);
-      profileState = "The previous Team setup profile was restored.";
-    } catch (error) {
-      errors.push(`profile: ${error instanceof Error ? error.message : "restore failed"}`);
-    }
-  } else {
-    profileState = "The Team setup profile was saved, but the selection change was not applied.";
-  }
+  });
   return { profileState, errors };
 }
 

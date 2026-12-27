@@ -462,6 +462,7 @@ export function CrewProjectSetupForm({
         applied,
         selection.views,
         previousProfile,
+        saved,
       );
       if (mounted.current) {
         const reason =
