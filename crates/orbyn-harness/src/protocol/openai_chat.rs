@@ -66,7 +66,19 @@ pub fn build_chat_request_with_options(
     if !input.context.trim().is_empty() {
         messages.push(json!({"role": "system", "content": input.context}));
     }
-    messages.push(json!({"role": "user", "content": input.user_prompt}));
+    let user_content = if input.images.is_empty() {
+        Value::String(input.user_prompt.clone())
+    } else {
+        let mut parts = vec![json!({"type":"text","text":input.user_prompt})];
+        parts.extend(
+            input
+                .images
+                .iter()
+                .map(|image| json!({"type":"image_url","image_url":{"url":image.data_url()}})),
+        );
+        Value::Array(parts)
+    };
+    messages.push(json!({"role": "user", "content": user_content}));
 
     if !input.tool_results.is_empty() {
         let calls: Vec<Value> = input
