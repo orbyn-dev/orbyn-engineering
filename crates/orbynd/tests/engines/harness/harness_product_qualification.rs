@@ -155,36 +155,21 @@ async fn journey1_settings_read_approved_edit_confined_verify_and_transcript() {
         approve(&svc, "file_change").await["detail"]["path"],
         "app.py"
     );
-    assert_eq!(
-        approve(&svc, "command").await["detail"]["profile_id"],
-        "py-unittest"
-    );
-    assert_eq!(svc.finished(&thread).await, "completed");
+    super::verification::finish_verification(
+        &svc,
+        &thread,
+        "py-unittest",
+        "journey1-complete",
+        &["\"exit_code\":0", "\"status\":\"passed\"", "OK"],
+    )
+    .await;
 
     assert_eq!(rd(&repo, "app.py"), FIXED_APP_PY);
     assert_eq!(rd(&repo, "test_app.py"), TEST_APP_PY);
     assert!(py_unittest_ok(&repo, "test_app.py"));
 
-    let text = text_of(&svc.all_events(&thread).await);
-    has_all(
-        &text,
-        &[
-            "journey1-complete",
-            "\"exit_code\":0",
-            "\"status\":\"passed\"",
-            "OK",
-        ],
-    );
     svc.stop().await;
-
-    let store = Store::open(&data.join("orbyn.sqlite3"), "inspect-j1").expect("open store");
-    let receipts = store.list_harness_receipts(&run_id).expect("receipts");
-    assert_eq!(receipts.len(), 2);
-    assert!(
-        receipts
-            .iter()
-            .all(|r| r.state == HarnessReceiptState::Completed)
-    );
+    super::verification::assert_coding_receipts(&data, &run_id);
 }
 
 #[tokio::test]
@@ -256,10 +241,28 @@ async fn journey2_parallel_crew_builders_and_dependent_verification() {
 
     let project = svc.project(&repo, true).await;
     let thread = supervised_thread(&svc, &project).await;
-    let _ = svc
+    let run = svc
         .admit(&thread, "Fix calc.py and greet.py in parallel.")
         .await;
 
+    if cfg!(windows) {
+        super::verification::assert_batch_refused(
+            svc,
+            &thread,
+            &run,
+            &data,
+            &server,
+            0,
+            "journey2-crew-done",
+        )
+        .await;
+        assert_eq!(rd(&repo, "calc.py"), BUGGY_APP_PY);
+        assert_eq!(
+            rd(&repo, "greet.py"),
+            "def hi(name):\n    return 'bye ' + name\n"
+        );
+        return;
+    }
     approve(&svc, "file_change").await;
     approve(&svc, "file_change").await;
     approve(&svc, "command").await;
@@ -355,10 +358,14 @@ async fn journey3_faults_revoked_credential_restart_and_engine_rollback() {
     // 2. Failed verification -> non-zero exit + bounded output surfaced cleanly.
     let fail_t = supervised_thread(&svc, &project).await;
     let _ = svc.admit(&fail_t, "FAIL_VERIFY test_app.py").await;
-    approve(&svc, "command").await;
-    assert_eq!(svc.finished(&fail_t).await, "completed");
-    let fail_text = text_of(&svc.all_events(&fail_t).await);
-    assert!(fail_text.contains("failed-test-observed") && fail_text.contains("exit_failed"));
+    super::verification::finish_verification(
+        &svc,
+        &fail_t,
+        "py-unittest",
+        "failed-test-observed",
+        &["exit_failed"],
+    )
+    .await;
 
     // 3. Mid-approval cancellation -> cancelled cleanly, zero disk mutation.
     let can_t = supervised_thread(&svc, &project).await;
