@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useAsync } from "../../../lib/useAsync";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { routeHref } from "../../../product/state/route";
@@ -19,29 +19,51 @@ const sample = "um check login in auth.ts maybe OAuth don’t push";
 export function SmartDictationSettings() {
   const threadId = useUi(s => s.lastThreadId);
   const [selected, setSelected] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
+  const retryFocused = useRef(false);
   const scope = useAsync("smart-scope:" + threadId, async signal => {
     const [projects, thread] = await Promise.all([
       api.projects(signal),
       threadId ? api.thread(threadId, signal).catch(() => null) : null,
     ]);
     return { projects: projects.filter(p => !p.library && !p.scratch), thread };
-  }, { fresh: true });
+  }, { fresh: true, keepOnManual: true });
+  useLayoutEffect(() => {
+    if (scope.error || !retryFocused.current) return;
+    retryFocused.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    sectionRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]")?.focus();
+  }, [scope.error]);
   const projects = scope.data?.projects ?? [];
   const thread = scope.data?.thread;
   const project = projects.find(p => p.id === (selected || thread?.project_id)) ??
     (projects.length === 1 ? projects[0] : null);
   const chat = thread?.project_id === project?.id ? thread : null;
   return (
-    <section className="plugins-detail-card smart-dictation-settings" aria-label="Smart Dictation">
+    <section ref={sectionRef} className="plugins-detail-card smart-dictation-settings" aria-label="Smart Dictation">
       <h2>Smart Dictation</h2>
       <p>Clean up speech before it goes into your draft. You decide when to send.</p>
-      {scope.error ? <p role="alert">Couldn’t load projects. Dictation is still available.</p> :
-        scope.data && !projects.length ? <p>Open a project to configure Smart Dictation.</p> :
+      {scope.error ? (
+        <div className="smart-setting">
+          <p role="alert">Couldn’t load projects. Dictation is still available.</p>
+          <Button small aria-busy={scope.refreshing || undefined} onClick={event => {
+            if (scope.refreshing) return;
+            retryFocused.current = event.currentTarget.contains(document.activeElement);
+            void scope.reloadNow();
+          }}>{scope.refreshing ? "Retrying…" : "Retry"}</Button>
+        </div>
+      ) : !scope.data ? (
+        <p role="status">Loading projects…</p>
+      ) : !projects.length ? (
+        <p>Open a project to configure Smart Dictation.</p>
+      ) : (
         <div className="smart-setting">
           <span>Project</span>
           <NativeSelect ariaLabel="Project" value={project?.id ?? ""} placeholder="Choose a project"
             options={projects.map(p => ({ value: p.id, label: p.name }))} onChange={setSelected} />
-        </div>}
+        </div>
+      )}
       {project && <ProjectSettings key={project.id} projectId={project.id}
         threadId={chat?.id} chatModel={isOrbynHarnessEngine(chat?.engine) ? chat?.model ?? null : undefined} />}
     </section>
@@ -82,13 +104,25 @@ function ProjectSettings({ projectId, threadId, chatModel }: {
       pending.current?.abort();
     };
   }, [projectId, reload, stillCurrent]);
-  const profiles = useAsync("smart-models:" + projectId, signal => api.listHarnessProfiles(signal), { fresh: true });
+  const profiles = useAsync("smart-models:" + projectId, signal => api.listHarnessProfiles(signal), { fresh: true, keepOnManual: true });
   const all = profiles.data?.profiles ?? [];
   const managed = !threadId || chatModel !== undefined;
   const explicit = managed ? resolveSmartChat(all, chatModel) : null;
+  const effectiveEnabled = managed && !explicit && !!profiles.data && !prefs.model;
   const effective = useAsync("smart-effective:" + projectId,
     signal => api.getEffectiveHarnessModel({ project_id: projectId }, signal),
-    { fresh: true, enabled: managed && !explicit && !!profiles.data && !prefs.model });
+    { fresh: true, keepOnManual: true, enabled: effectiveEnabled });
+  const modelRetryContainer = useRef<HTMLElement | null>(null);
+  const hasModelError = Boolean(profiles.error || (effectiveEnabled && effective.error));
+  useLayoutEffect(() => {
+    if (hasModelError || !modelRetryContainer.current) return;
+    const container = modelRetryContainer.current;
+    modelRetryContainer.current = null;
+    if (!container.isConnected) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    container.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]")?.focus();
+  }, [hasModelError]);
   const chat = managed ? explicit ?? resolveSmartChat(all, chatModel, effective.data?.effective) : null;
   const model = resolveSmartModel(all, prefs, chat);
   const choices = all.flatMap(profile => profile.allowed_models.flatMap(id => {
@@ -162,8 +196,33 @@ function ProjectSettings({ projectId, threadId, chatModel }: {
           </label>
           {!allowed && <p>Until you allow this, Orbyn keeps the original text.</p>}
         </>}
-      </> : <p role="status">{profiles.status === "loading" ? "Loading models…" :
-        "Choose a verified correction model. Until then, Orbyn keeps the original text."}</p>}
+      </> : profiles.error ? (
+        <div className="smart-setting">
+          <p role="alert">Couldn’t load correction models. Until then, Orbyn keeps the original text.</p>
+          <Button small aria-busy={profiles.refreshing || undefined} onClick={event => {
+            if (profiles.refreshing) return;
+            modelRetryContainer.current = event.currentTarget.contains(document.activeElement)
+              ? event.currentTarget.closest("section")
+              : null;
+            void profiles.reloadNow();
+          }}>{profiles.refreshing ? "Retrying…" : "Retry"}</Button>
+        </div>
+      ) : profiles.status === "loading" || (effectiveEnabled && effective.status === "loading") ? (
+        <p role="status">Loading models…</p>
+      ) : effectiveEnabled && effective.error ? (
+        <div className="smart-setting">
+          <p role="alert">Couldn’t load the project’s default model. Choose a verified correction model or retry.</p>
+          <Button small aria-busy={effective.refreshing || undefined} onClick={event => {
+            if (effective.refreshing) return;
+            modelRetryContainer.current = event.currentTarget.contains(document.activeElement)
+              ? event.currentTarget.closest("section")
+              : null;
+            void effective.reloadNow();
+          }}>{effective.refreshing ? "Retrying…" : "Retry"}</Button>
+        </div>
+      ) : (
+        <p role="status">Choose a verified correction model. Until then, Orbyn keeps the original text.</p>
+      )}
       <div className="smart-setting">
         {threadId && <a href={routeHref({ name: "thread", id: threadId })}>Back to chat</a>}
         <Button small disabled={!allowed || preview === "Correcting draft…"} onClick={() => void showPreview()}>Preview correction</Button>

@@ -19,11 +19,20 @@ async function viewRun(receipt: Receipt) {
 
 export function ChiefHandoff() {
   const receipt = useLiveVoiceCallStore(s => s.handoff);
+  const chiefChat = useLiveVoiceCallStore(s => s.chiefChat);
+  const sessionId = useLiveVoiceCallStore(s => s.sessionId);
+  const threadId = useLiveVoiceCallStore(s => s.threadId);
   if (!receipt) return null;
+  const canViewRun = Boolean(
+    receipt.run_id &&
+    chiefChat &&
+    sessionId === receipt.session_id &&
+    threadId === receipt.thread_id,
+  );
   return <section className="lvo-handoff" aria-label="Latest voice request">
     <div className="lvo-title-row">
       <strong className="lvo-caption" role="status">{receipt.state !== "completed" && "Chief of Staff · "}{labels[receipt.state]}</strong>
-      {receipt.run_id && <button type="button" className="lvo-btn" onClick={() => void viewRun(receipt)}>
+      {canViewRun && <button type="button" className="lvo-btn" onClick={() => void viewRun(receipt)}>
         View run
       </button>}
     </div>
