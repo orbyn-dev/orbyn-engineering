@@ -1,6 +1,8 @@
 //! Dynamic `dlopen`/`dlsym` FFI bindings for the Sherpa-ONNX Online Transducer C API.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_char;
+#[cfg(unix)]
+use std::ffi::c_void;
 use std::path::Path;
 
 use crate::error::{VoiceError, VoiceResult};
@@ -196,6 +198,7 @@ impl SherpaOnnxOnlineRecognizerConfig {
     }
 }
 
+#[cfg(unix)]
 pub type GetVersionStrFn = unsafe extern "C" fn() -> *const c_char;
 pub type CreateOnlineRecognizerFn = unsafe extern "C" fn(
     *const SherpaOnnxOnlineRecognizerConfig,
@@ -306,6 +309,7 @@ unsafe fn resolve_symbol<T: Copy>(
 
 /// Validates that a Sherpa-ONNX C-API version string is compatible with our `v2.0.4+` ABI
 /// (`>= 2.0.4` and `< 3.0.0`).
+#[cfg(any(unix, test))]
 pub(crate) fn is_supported_sherpa_version(version: &str) -> bool {
     let core = version
         .trim()
