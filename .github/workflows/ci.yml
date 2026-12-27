@@ -155,7 +155,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
-      - name: Prepare live audio and worker confinement for Linux tests
+      - &linux-test-host
+        name: Prepare live audio and worker confinement for Linux tests
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         shell: bash
         run: |
@@ -181,7 +182,8 @@ jobs:
             sudo apparmor_parser --add --skip-cache "$profile"
             probe_worker
           fi
-      - name: Enable lld linker
+      - &linux-test-linker
+        name: Enable lld linker
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -264,12 +266,36 @@ jobs:
           cargo test -p orbyn-contracts
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
+
+  # Release compilation has a separate cache and time budget from the nextest shards.
+  rust-linux-release:
+    name: Release-profile Kernel tests (ubuntu-24.04)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 30
+    # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
+    runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - *linux-test-host
+      - *linux-test-linker
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-linux-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       # Release-profile optimization and debug-assertions-off coverage for the compiled Kernel:
       # the normal nextest shards build the dev/test profile. `cargo test --release` still links
       # the test harness with unwind, so this step does not exercise `panic = "abort"`; the
       # desktop/release builds cover that profile. LTO/codegen overrides keep the step short.
-      - if: matrix.shard == 1
-        name: Release-profile Kernel tests
+      - name: Release-profile Kernel tests
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -324,12 +350,10 @@ jobs:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # The "Rust (linux)" aggregate check; see the note on the changes job. It needs the test shard
-  # job and the clippy job. A matrix job reports one result (success only when both shards
-  # succeeded), so the aggregate passes only when that and clippy succeeded or the scope left both out.
+  # When Rust is in scope both nextest shards, Clippy and the release tests must pass.
   rust-linux:
     name: Rust (linux)
-    needs: [changes, lint, rust-linux-build, rust-linux-clippy]
+    needs: [changes, lint, rust-linux-build, rust-linux-clippy, rust-linux-release]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -340,12 +364,13 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.rust }}
           BUILD: ${{ needs.rust-linux-build.result }}
+          RELEASE: ${{ needs.rust-linux-release.result }}
           CLIPPY: ${{ needs.rust-linux-clippy.result }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE shards=$BUILD clippy=$CLIPPY"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE shards=$BUILD clippy=$CLIPPY release=$RELEASE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$CLIPPY" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$CLIPPY" "$SCOPE" && need "$RELEASE" "$SCOPE"
 
   # macOS runs the whole Rust lane in one job. Windows is split below, because its tests are
   # slow to start processes (about 20 minutes in one job against 6 on macOS).
