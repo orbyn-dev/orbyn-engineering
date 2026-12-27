@@ -187,6 +187,39 @@ fn reasoning_continuation_is_private_redacted_and_fails_closed() {
         .expect("assistant");
     assert_eq!(assistant["reasoning_content"], secret);
 
+    let flash = ds_plan(
+        ProviderProtocol::OpenAiChatCompletions,
+        DEEPSEEK_CHAT_ROUTE,
+        "deepseek-flash",
+    );
+    let explicit = DeepSeekChatOptions {
+        thinking: DeepSeekThinking::High,
+        ..Default::default()
+    };
+    assert!(matches!(
+        build_deepseek_chat_request(&flash, &inp, &[tool()], &explicit, &store),
+        Err(DeepSeekError::MissingReasoningContinuation { .. })
+    ));
+    switched.record(DEEPSEEK_CHAT_ROUTE, "deepseek-flash", &inp.run_id, secret);
+    for option in [&opts, &explicit] {
+        let body = build_deepseek_chat_request(&flash, &inp, &[tool()], option, &switched)
+            .expect("matching continuation");
+        assert!(
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|msg| msg["role"] == "assistant" && msg["reasoning_content"] == secret)
+        );
+    }
+    let off = DeepSeekChatOptions {
+        thinking: DeepSeekThinking::Off,
+        ..Default::default()
+    };
+    let body =
+        build_deepseek_chat_request(&flash, &inp, &[tool()], &off, &switched).expect("disabled");
+    assert!(!body.to_string().contains(secret));
+
     // Whitespace-only clears entry.
     store.record(DEEPSEEK_CHAT_ROUTE, "deepseek-reasoner", "run-ds-1", "   ");
     assert!(store.is_empty());
@@ -240,6 +273,7 @@ fn chat_thinking_params_tool_choice_and_messages_cache_control() {
         "deepseek-chat",
     );
     let bad_msg = DeepSeekMessagesOptions {
+        thinking: Default::default(),
         base: AnthropicRequestOptions {
             enable_cache_control: true,
             ..Default::default()
@@ -256,6 +290,7 @@ fn chat_thinking_params_tool_choice_and_messages_cache_control() {
     ));
 
     let ok_msg = DeepSeekMessagesOptions {
+        thinking: Default::default(),
         base: AnthropicRequestOptions::default(),
         tool_choice: Some(DeepSeekToolChoice::Required),
     };

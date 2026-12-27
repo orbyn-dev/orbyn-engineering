@@ -29,6 +29,12 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+The Orbyn Harness catalog and native driver enable direct DeepSeek controls only for https://api.deepseek.com.
+Provider default omits thinking and effort overrides. Off disables thinking,
+On leaves effort to the provider, and Low, High and Max set the Chat
+`reasoning_effort` or Messages `output_config.effort` field. A Chat tool
+continuation reuses reasoning only for the same route, model and run.
+
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
