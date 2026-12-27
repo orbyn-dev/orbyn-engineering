@@ -1,8 +1,10 @@
 import { Info } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
+import { captureFocusReturn } from "../../../ui/focusReturn";
 import { type ReviewChip, CHIP_EXCERPT_LIMIT, charactersOver, chipId, chipLabel, promptWithChips } from "../../../product/composer/composerContext";
 
 /** A range captures exactly the displayed lines, never a second filesystem read. */
@@ -48,7 +50,17 @@ export function CommentForm({ threadId, cwd, path, revision, repoId, repoName, t
     useUi.getState().pushToast("Review comment added to your message");
     onDone();
   };
-  return <form className="file-comment-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+  return <form
+    className="file-comment-form"
+    onSubmit={(event) => { event.preventDefault(); submit(); }}
+    onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onDone();
+      }
+    }}
+  >
     <label>Comment on {path}:{Math.min(selection.anchor, selection.end)}{selection.anchor !== selection.end ? `–${Math.max(selection.anchor, selection.end)}` : ""}
       <textarea aria-label="File comment" value={comment} maxLength={20000} onChange={(event) => setComment(event.target.value)} autoFocus />
     </label>
@@ -66,27 +78,50 @@ export function useFileComments({ threadId, cwd, path, revision, repoId }: FileC
     && chip.sourceRevision === revision && chip.sourceCwd === cwd && chip.repoId === repoId);
 }
 
-export function CommentList(target: FileCommentTarget) {
-  const { threadId } = target;
+export function CommentList(target: FileCommentTarget & { fallbackFocus?: (chip: ReviewChip) => HTMLElement | null }) {
+  const { threadId, fallbackFocus } = target;
   const comments = useFileComments(target);
-  return comments.length ? <ul className="file-comment-list" aria-label="File comments">
-    {comments.map((chip) => {
+  const listRef = useRef<HTMLUListElement>(null);
+  const removeWithFocus = (chip: ReviewChip, index: number) => {
+    const active = document.activeElement;
+    const shouldRestore = !active || active === document.body || Boolean(listRef.current?.contains(active));
+    const buttons = listRef.current ? [...listRef.current.querySelectorAll<HTMLButtonElement>("li button")] : [];
+    const next = buttons[index + 1] ?? buttons[index - 1] ?? fallbackFocus?.(chip) ?? null;
+    const back = shouldRestore ? captureFocusReturn(next) : null;
+    flushSync(() => useComposerChips.getState().remove(threadId, chip.id));
+    back?.restore();
+  };
+  return comments.length ? <ul ref={listRef} className="file-comment-list" aria-label="File comments">
+    {comments.map((chip, index) => {
       const stale = chip.stale === true;
       const was = chip.excerpt?.split("\n")[0] ?? "";
+      const label = chipLabel(chip);
       return <li key={chip.id} data-stale={stale || undefined}>
-        <strong>{chipLabel(chip)}</strong><p>{chip.comment}</p>
+        <strong>{label}</strong><p>{chip.comment}</p>
         {stale ? <span className="file-comment-stale"><Info size={12} aria-hidden />Out of date: the file was edited</span> : null}
         {stale && was ? <span className="file-comment-was">Was: {was}</span> : null}
-        <Button small tone="quiet" onClick={() => useComposerChips.getState().remove(threadId, chip.id)}>Remove comment</Button>
+        <Button small tone="quiet" aria-label={`Remove comment on ${label}`} onClick={() => removeWithFocus(chip, index)}>Remove comment</Button>
       </li>;
     })}
   </ul> : null;
+}
+
+/** Closes a comment form synchronously and returns focus to `target` when focus was inside the form (or `<body>`). */
+export function closeCommentForm(clear: () => void, target: () => HTMLElement | null) {
+  const active = document.activeElement;
+  const inForm = Boolean(active instanceof Element && active.closest(".file-comment-form"));
+  const back = !active || active === document.body || inForm ? captureFocusReturn(target()) : null;
+  flushSync(clear);
+  back?.restore();
 }
 
 /** Line annotations only change composer context; source bytes remain untouched. */
 export function FileComments({ threadId, cwd, path, revision, repoId, repoName, text, revealedLine }: FileCommentTarget & { text: string; revealedLine: number | null }) {
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const source = useRef<HTMLPreElement>(null);
+  const lineButton = (line: number | null | undefined) =>
+    (line != null ? source.current?.querySelector<HTMLElement>(`button[aria-label="Comment on line ${line}"]`) : null) ?? source.current;
+  const doneForm = () => closeCommentForm(() => setSelection(null), () => lineButton(selection?.anchor));
   // Scroll only when the reveal or the source changes, never on a selection or keystroke.
   useEffect(() => {
     source.current?.querySelector("[data-line]")?.scrollIntoView?.({ block: "center" });
@@ -104,7 +139,7 @@ export function FileComments({ threadId, cwd, path, revision, repoId, repoName, 
         </span>;
       })}
     </pre>
-    {selection ? <CommentForm {...{ threadId, cwd, path, revision, repoId, repoName, text }} selection={selection} onDone={() => setSelection(null)} /> : null}
-    <CommentList {...{ threadId, cwd, path, revision, repoId }} />
+    {selection ? <CommentForm {...{ threadId, cwd, path, revision, repoId, repoName, text }} selection={selection} onDone={doneForm} /> : null}
+    <CommentList {...{ threadId, cwd, path, revision, repoId }} fallbackFocus={(chip) => lineButton(chip.line)} />
   </>;
 }

@@ -71,7 +71,7 @@ it("captures a reversed source range as one comment and removes the paired chip"
     excerpt: "one\n<script>\nthree", sourceRevision: "r1", sourceCwd: "/repo",
   })]);
   expect(screen.getByRole("list", { name: "File comments" })).toHaveTextContent("check this");
-  await userEvent.click(screen.getByRole("button", { name: "Remove comment" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove comment on src/a.ts:1–3" }));
   expect(useComposerChips.getState().chips.t).toEqual([]);
 });
 
@@ -109,7 +109,7 @@ it("editor-comment-out-of-date: draws an out-of-date comment as the frame does: 
   // The text it pointed at, as first captured (its first line), and never re-pointed.
   expect(within(card).getByText("Was: return inside(next) ? next : \"/\"")).toBeVisible();
   expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Remove comment"]);
-  await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
+  await userEvent.click(within(card).getByRole("button", { name: "Remove comment on a.ts:2" }));
   expect(useComposerChips.getState().chips.t ?? []).toEqual([]);
 });
 
@@ -118,6 +118,50 @@ it("draws a current comment with no out-of-date lines", () => {
   render(<FileComments threadId="t" cwd="/repo" path="a.ts" revision="r2" text={"one\ntwo\nthree"} revealedLine={null} />);
   expect(screen.queryByText(/Out of date/)).toBeNull();
   expect(screen.queryByText(/^Was:/)).toBeNull();
+});
+
+it("closes CommentForm on Escape and restores focus on Escape, Cancel, submit, and comment removal without stealing external focus", async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <input aria-label="External field" />
+      <FileComments threadId="t" cwd="/repo" path="src/a.ts" revision="r1" text={"one\ntwo\nthree"} revealedLine={null} />
+    </>,
+  );
+
+  const line2 = screen.getByRole("button", { name: "Comment on line 2" });
+  await user.click(line2);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("textbox", { name: "File comment" })).toBeNull();
+  expect(line2).toHaveFocus();
+
+  await user.click(line2);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(line2).toHaveFocus();
+
+  await user.click(line2);
+  await user.type(screen.getByRole("textbox", { name: "File comment" }), "first note");
+  await user.click(screen.getByRole("button", { name: "Add comment" }));
+  expect(line2).toHaveFocus();
+
+  const line3 = screen.getByRole("button", { name: "Comment on line 3" });
+  await user.click(line3);
+  await user.type(screen.getByRole("textbox", { name: "File comment" }), "second note");
+  await user.click(screen.getByRole("button", { name: "Add comment" }));
+  expect(line3).toHaveFocus();
+
+  // Removing the first comment moves focus to the next remove button; removing the last returns focus to its line button.
+  await user.click(screen.getByRole("button", { name: "Remove comment on src/a.ts:2" }));
+  expect(screen.getByRole("button", { name: "Remove comment on src/a.ts:3" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Remove comment on src/a.ts:3" }));
+  expect(line3).toHaveFocus();
+
+  // External focus is not stolen if a removal fires while focus is outside the comment list.
+  act(() => useComposerChips.getState().add("t", { id: "ext", kind: "review", path: "src/a.ts", line: 1, comment: "note", excerpt: "one", sourceRevision: "r1", sourceCwd: "/repo" }));
+  const external = screen.getByRole("textbox", { name: "External field" });
+  external.focus();
+  fireEvent.click(screen.getByRole("button", { name: "Remove comment on src/a.ts:1" }));
+  expect(external).toHaveFocus();
 });
 
 interface ServedFile {

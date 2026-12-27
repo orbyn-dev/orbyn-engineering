@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { Row } from "./diffModel";
 import type { Hunk } from "./hunkModel";
 
@@ -194,4 +195,18 @@ export function useOneShotFocus(
       pending.current = false;
     }
   }, [root, key, selector, winStart, winEnd]);
+}
+
+/** True when focus is inside `root` or dropped to `<body>` (never steals external focus). */
+export function ownsPatchFocus(root: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || Boolean(root?.contains(active));
+}
+
+/** Runs `update` synchronously and restores focus to the row's `.gut` button (or `root`). */
+export function flushWithRowFocus(root: HTMLElement | null, rowAt: number | null, update: () => void, restore = true): void {
+  const shouldRestore = restore && ownsPatchFocus(root);
+  flushSync(update);
+  if (!shouldRestore || !root) return;
+  ((rowAt !== null ? root.querySelector<HTMLElement>(`[data-row="${rowAt}"] .gut`) : null) ?? root).focus();
 }
