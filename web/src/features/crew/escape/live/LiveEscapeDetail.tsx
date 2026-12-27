@@ -289,7 +289,7 @@ function NamedEscape({ id }: { id: string }) {
   const sending = useRef(false);
   const setGapBtnRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLElement>(null);
-  const pendingFocusRef = useRef<{ id: string; kind: "confirm" | "dismiss" } | null>(null);
+  const pendingFocusRef = useRef<{ id: string; kind: "confirm" | "dismiss"; retry?: HTMLElement } | null>(null);
 
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
@@ -298,18 +298,22 @@ function NamedEscape({ id }: { id: string }) {
       pendingFocusRef.current = null;
       return;
     }
-    if (!rowState) return;
+    if (!rowState || read.refreshing || busy) return;
     const expected = pending.kind === "confirm" ? "confirmed" : "dismissed";
-    if (rowState !== expected) {
+    if (!pending.retry && rowState !== expected) {
       if (rowState !== "possible") pendingFocusRef.current = null;
       return;
     }
     pendingFocusRef.current = null;
     const active = document.activeElement;
     if (active !== null && active !== document.body && active !== document.documentElement) return;
-    if (pending.kind === "confirm") setGapBtnRef.current?.focus({ preventScroll: true });
+    if (pending.retry) {
+      // A stale refusal may replace the decision buttons with the latest result.
+      const target = pending.retry.isConnected ? pending.retry : titleRef.current;
+      target?.focus({ preventScroll: true });
+    } else if (pending.kind === "confirm") setGapBtnRef.current?.focus({ preventScroll: true });
     else titleRef.current?.focus({ preventScroll: true });
-  }, [id, read.status, rowState]);
+  }, [busy, id, read.refreshing, read.status, rowState]);
 
   const decide = (kind: "confirm" | "dismiss", trigger: HTMLElement) => {
     if (!row || sending.current) return;
@@ -327,7 +331,7 @@ function NamedEscape({ id }: { id: string }) {
       })
       .catch((error: unknown) => {
         sending.current = false;
-        pendingFocusRef.current = null;
+        pendingFocusRef.current = hadFocus ? { id, kind, retry: trigger } : null;
         setBusy(false);
         setRefused(refusalOf(error));
         void read.reload();
