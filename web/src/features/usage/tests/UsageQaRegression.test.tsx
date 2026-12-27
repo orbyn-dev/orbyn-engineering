@@ -7,9 +7,10 @@ import type { UsageRequestPage, UsageSessionPage } from "../../../api/types";
 import { createMockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
 import { codexLimits, createFakeUsageServer, jsonResponse, type FakeUsageServer } from "../support/fakeUsageServer";
-import { day, engine, model, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
+import { day, engine, model, page, requestRow, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
 import { UsageCostDetails } from "../UsageCostDetails";
 import { UsagePage } from "../UsagePage";
+import { UsageTokensOverview } from "../UsageTokensOverview";
 import { UsageView } from "../UsageView";
 
 function stubMockApiFetch(mock: ReturnType<typeof createMockApi>) {
@@ -255,4 +256,39 @@ it("keeps Usage tabs unclipped, Limits left-aligned, Sessions scrollable with 24
   expect(usageCss).toMatch(/\.usage-session-table\s*\{[^}]*min-width:\s*640px;[^}]*overflow-wrap:\s*normal;/s);
   expect(usageCss).toMatch(/\.usage-session-agent\s*\{[^}]*min-height:\s*var\(--hit\);/s);
   expect(chromeCss).toMatch(/\.page-actions\s*\{[^}]*align-items:\s*center;/s);
+});
+
+it("combines reported prompts and split-only input before computing the cache hit", () => {
+  const requests = page([
+    requestRow(),
+    requestRow({
+      id: 2, request_key: "other", request_id: "req-2", prompt_tokens: null,
+      input_tokens: 300, cache_read_tokens: 500, cache_write_tokens: 200,
+    }),
+  ]);
+  const report = usageReport([engine({
+    models: [model({ input_tokens: 700, cache_read_tokens: 1100, cache_write_tokens: 200, output_tokens: 400 })],
+    days: [day(2400)],
+  })]);
+  render(<UsageTokensOverview report={report} requests={requests} days={7} only={null} now={Date.now()} nameOf={(id) => id} />);
+  expect(card("Input")).toHaveTextContent("2,000");
+  expect(card("Cache hit")).toHaveTextContent(/55(?:\.00)?%/);
+});
+
+it("keeps an unknown cache split out of the hit rate without dropping its reported input", () => {
+  const requests = page([
+    requestRow(),
+    requestRow({
+      id: 2, request_key: "unsplit", request_id: "req-2",
+      input_tokens: null, cache_read_tokens: null, cache_write_tokens: null,
+    }),
+  ]);
+  const report = usageReport([engine({
+    models: [model({ unknown_tokens: 1000, output_tokens: 400 })],
+    days: [day(2400)],
+  })]);
+  render(<UsageTokensOverview report={report} requests={requests} days={7} only={null} now={Date.now()} nameOf={(id) => id} />);
+  expect(card("Input")).toHaveTextContent("2,000");
+  expect(card("Cache hit")).toHaveTextContent("60%");
+  expect(card("Cache hit")).toHaveTextContent("1 request left this unknown");
 });

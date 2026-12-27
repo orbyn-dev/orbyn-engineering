@@ -1,14 +1,10 @@
 import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
-import { costByCurrency, formatCost, readRequestPage, requestPricing, formatCount } from "./usageReadings";
+import { costByCurrency, formatCost, readRequestPage, requestInput, requestPricing, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
 function requestTokens(row: UsageRequestRow): { input: string; output: string } {
-  const prompt =
-    row.prompt_tokens ??
-    (row.input_tokens !== null
-      ? row.input_tokens + (row.cache_read_tokens ?? 0) + (row.cache_write_tokens ?? 0)
-      : null);
+  const prompt = requestInput(row);
   const input =
     prompt === null
       ? "Input Unknown"

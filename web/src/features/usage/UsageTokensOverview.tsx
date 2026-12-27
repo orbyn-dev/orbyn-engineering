@@ -1,6 +1,6 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
 import { usageTotals, type UsageDays } from "./usageModel";
-import { formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
+import { cacheHitOf, formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
@@ -66,19 +66,8 @@ export function UsageTokensOverview({
   const uncachedValue = hasRows ? evidence.uncached.value : totals.input;
   const cacheReadValue = hasRows ? evidence.cacheRead.value : totals.cached;
   const cacheWriteValue = hasRows ? evidence.cacheWrite.value : totals.cacheWrites;
-  const inputTotal = hasRows
-    ? evidence.prompt.value ?? (uncachedValue !== null ? uncachedValue + (cacheReadValue ?? 0) + (cacheWriteValue ?? 0) : null)
-    : totals.input + totals.cached + totals.cacheWrites;
-  const hit = (() => {
-    if (hasRows) {
-      const read = cacheReadValue;
-      if (read === null) return null;
-      const denominator = evidence.prompt.value ?? (uncachedValue !== null ? uncachedValue + read + (cacheWriteValue ?? 0) : null);
-      return denominator !== null && denominator > 0 ? read / denominator : null;
-    }
-    const denominator = totals.input + totals.cached + totals.cacheWrites;
-    return denominator > 0 ? totals.cached / denominator : null;
-  })();
+  const inputTotal = hasRows ? evidence.prompt.value : totals.input + totals.cached + totals.cacheWrites;
+  const hit = hasRows ? evidence.cacheHit.value : cacheHitOf(totals.input, totals.cached, totals.cacheWrites);
   const notes = [
     ...engines.flatMap((engine) => engine.coverage ?? []),
     ...(requestPage?.coverage ?? []),
@@ -108,7 +97,7 @@ export function UsageTokensOverview({
         <ReadingCard
           label="Cache hit"
           value={formatHit(hit)}
-          note={cacheReadValue === null ? "Cache reads unavailable" : "Share of input served from cache"}
+          note={cacheReadValue === null ? "Cache reads unavailable" : `Share of input served from cache${unknownSuffix(evidence.cacheHit.unknown)}`}
         />
       </section>
       {malformed ? (

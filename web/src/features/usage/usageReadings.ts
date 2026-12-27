@@ -134,6 +134,7 @@ export interface RequestEvidence {
   cacheRead: SplitField;
   cacheWrite: SplitField;
   prompt: SplitField;
+  cacheHit: SplitField;
   reasoning: SplitField;
 }
 
@@ -257,18 +258,38 @@ export function readSessionPage(value: unknown): UsageSessionPage | null {
   return { sessions, coverage: coverage as string[] };
 }
 
+/** Resolve the input for each request before summing across providers. */
+export function requestInput(row: UsageRequestRow): number | null {
+  return row.prompt_tokens ??
+    (row.input_tokens === null ? null : row.input_tokens + (row.cache_read_tokens ?? 0) + (row.cache_write_tokens ?? 0));
+}
+
 /** What the request rows prove about each counter: a sum of what was reported and how many requests left it unknown. */
 export function requestEvidence(requests: unknown, only: string | null): RequestEvidence {
   const reading = readRequestPage(requests);
   const page = reading.kind === "page" ? reading.page : null;
   const rows = (page?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
+  // Only paired readings can contribute to either side of the cache ratio.
+  let unknown = 0;
+  let reads = 0;
+  let input = 0;
+  for (const row of rows) {
+    const prompt = requestInput(row);
+    if (prompt === null || row.cache_read_tokens === null) {
+      unknown += 1;
+      continue;
+    }
+    reads += row.cache_read_tokens;
+    input += prompt;
+  }
   return {
     hasRequests: rows.length > 0,
     requests: rows.length,
     uncached: splitField(rows, (row) => row.input_tokens),
     cacheRead: splitField(rows, (row) => row.cache_read_tokens),
     cacheWrite: splitField(rows, (row) => row.cache_write_tokens),
-    prompt: splitField(rows, (row) => row.prompt_tokens),
+    prompt: splitField(rows, requestInput),
+    cacheHit: { value: input > 0 ? reads / input : null, unknown },
     reasoning: splitField(rows, (row) => row.reasoning_tokens),
   };
 }
