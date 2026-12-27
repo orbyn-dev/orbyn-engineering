@@ -135,8 +135,10 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
     }
   };
 
+  const canBrowse = mode === "folder" && canPickFolder();
+
   const browse = async () => {
-    if (picking || adding) return;
+    if (!canBrowse || picking || adding) return;
     setPicking(true);
     setError(null);
     try {
@@ -281,7 +283,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
                   }
                 }}
               />
-              {canPickFolder() ? (
+              {canBrowse ? (
                 <NativeButton type="button" busy={picking} disabled={adding} onClick={() => void browse()}>
                   Browse…
                 </NativeButton>

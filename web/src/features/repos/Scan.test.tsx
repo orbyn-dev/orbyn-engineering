@@ -160,15 +160,31 @@ it("shows a plain raised empty-scan message (not an alert) and disabled Add 0 re
 
 it("offers Browse… in the desktop app and fills the field without scanning or writing", async () => {
   shell.attached = true;
-  bridgeWith(() => "/Users/me/workspace");
+  const invoke = vi.fn(() => "/Users/me/workspace");
+  bridgeWith(invoke);
   const { mock, dialog } = open();
   const user = userEvent.setup();
   await user.click(within(dialog).getByRole("button", { name: "Browse…" }));
   await waitFor(() =>
     expect(within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" })).toHaveValue("/Users/me/workspace"),
   );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder");
   expect(mock.scans).toEqual([]);
   expect(mock.writes).toEqual([]);
+});
+
+it("does not offer the folder-only Browse… button in .code-workspace mode on desktop, while keeping manual path scan working", async () => {
+  shell.attached = true;
+  const invoke = vi.fn(() => "/Users/me/not-a-workspace-file");
+  bridgeWith(invoke);
+  const { mock, dialog } = open("workspace");
+  expect(within(dialog).queryByRole("button", { name: "Browse…" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+
+  const { results } = await scanOf(dialog, "~/Documents/Github/orbyn.code-workspace");
+  expect(within(results).getByText("orbyn-docs")).toBeVisible();
+  expect(mock.scans).toEqual(["scan:~/Documents/Github/orbyn.code-workspace"]);
+  expect(invoke).not.toHaveBeenCalled();
 });
 
 it("batch-adds selected repositories once on double click, prompts to trust each untrusted one, and then closes", async () => {
