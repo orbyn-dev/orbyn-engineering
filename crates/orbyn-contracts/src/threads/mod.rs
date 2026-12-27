@@ -201,9 +201,6 @@ pub struct QueuedMessage {
 
 wire! {
 pub struct EnqueueMessage {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub expected_harness: Option<crate::ExpectedHarness>,
     pub prompt: String,
     #[serde(default)]
     pub attachment_ids: Vec<String>,
@@ -217,6 +214,9 @@ pub struct EnqueueMessage {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, String>>")]
     pub options: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_harness: Option<crate::ExpectedHarness>,
 }
 }
 

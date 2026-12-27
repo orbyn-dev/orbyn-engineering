@@ -189,9 +189,6 @@ pub struct ExpectedHarness {
 
 wire! {
 pub struct StartRun {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub expected_harness: Option<crate::ExpectedHarness>,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
@@ -221,6 +218,9 @@ pub struct StartRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub purpose: Option<RunPurpose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_harness: Option<crate::ExpectedHarness>,
 }
 }
 
