@@ -31,6 +31,7 @@ export function AlwaysOnCard({ state, onDismissObservation, disabled = false }: 
                   {obs.evidenceUri ? <span className="cng-mono">{obs.evidenceUri}</span> : null}
                 </div>
                 <button type="button" className="cng-btn" disabled={disabled || obs.status === "dismissed" || !onDismissObservation}
+                  aria-label={`${obs.status === "dismissed" ? "Dismissed" : "Dismiss"} ${KIND_LABELS[obs.kind]}: ${obs.summary}`}
                   onClick={() => onDismissObservation?.(obs)}>{obs.status === "dismissed" ? "Dismissed" : "Dismiss"}</button>
               </li>
             ))}

@@ -113,7 +113,7 @@ describe("autonomy-tripped", () => {
     expect(panel).toHaveTextContent("A High risk diff in web/auth waits for you at the merge gate. Low and Medium still merge by themselves. The risk tier itself is unchanged.");
     expect(panel).toHaveTextContent("30 days have passed since the last revert with none, and 10 merges since then with none reverted (Proposed)");
     expect(panel).toHaveTextContent("Full: the circuit breaker only demotes an area whose ceiling is Full, to On, and it never goes above the ceiling");
-    expect(within(panel).getByRole("button", { name: "Override…" })).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Override… web/auth" })).toBeVisible();
     // Every other area keeps its mode.
     expect(cells(rowOf("web/app"))[1]).toBe("FullFollows your ceiling");
   });
@@ -242,7 +242,7 @@ describe("autonomy-empty", () => {
 describe("autonomy-override", () => {
   it("offers three choices from the panel, with the current one checked, and the rule under them", async () => {
     const { user } = await open("crew-areas-tripped");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     expect(frame()).toBe("autonomy-override");
     const menu = await screen.findByRole("menu", { name: "web/auth override" });
     expect(menu).toHaveTextContent("web/auth is on On. What should it follow?");
@@ -257,7 +257,7 @@ describe("autonomy-override", () => {
   it("Off asks first: choosing it sends nothing until the box is ticked and the dialog confirmed", async () => {
     const { user } = await open("crew-areas-tripped");
     const spy = vi.spyOn(crewApi, "overrideArea");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Off" }));
     const dialog = await screen.findByRole("dialog", { name: "Turn web/auth off?" });
     expect(frame()).toBe("autonomy-override-off-warning");
@@ -273,7 +273,7 @@ describe("autonomy-override", () => {
   it("Cancelling the Off dialog calls no route", async () => {
     const { user } = await open("crew-areas-tripped");
     const spy = vi.spyOn(crewApi, "overrideArea");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Off" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
     expect(spy).not.toHaveBeenCalled();
@@ -287,12 +287,12 @@ describe("autonomy-override", () => {
   ] as const)("%s: the panel offers Override…", async (scenario, name) => {
     await open(scenario);
     await waitFor(() => expect(screen.getByRole("region", { name })).toBeVisible());
-    expect(within(screen.getByRole("region", { name })).getByRole("button", { name: "Override…" })).toBeVisible();
+    expect(within(screen.getByRole("region", { name })).getByRole("button", { name: "Override… web/auth" })).toBeVisible();
   });
 
   it("Follow the record ends an override and the row goes back to the breaker's state", async () => {
     const { user } = await open("crew-areas-tripped");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Off" }));
     const off = await screen.findByRole("dialog", { name: "Turn web/auth off?" });
     await user.click(within(off).getByRole("checkbox"));
@@ -301,7 +301,7 @@ describe("autonomy-override", () => {
     // An overridden area has its own way back in its row. The service shows no `since` for it, so Follow sends no record to compare (a stale
     // answer would otherwise refuse every undo).
     const follow = vi.spyOn(crewApi, "followArea");
-    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override…" }));
+    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override… web/auth" }));
     const menu = await screen.findByRole("menu", { name: "web/auth override" });
     expect(within(menu).getByRole("menuitem", { name: "Off" })).toHaveAttribute("aria-current", "true");
     await user.click(within(menu).getByRole("menuitem", { name: "Follow the record" }));
@@ -313,13 +313,13 @@ describe("autonomy-override", () => {
 describe("override choices", () => {
   it("Follow the record after Keep the ceiling also works, with no stale refusal", async () => {
     const { user } = await open("crew-areas-tripped");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Keep the ceiling" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("checkbox"));
     await user.click(within(dialog).getByRole("button", { name: "Keep the ceiling" }));
     await waitFor(() => expect(cells(rowOf("web/auth"))[1]).toBe("FullYou kept the ceilingOverride…"));
-    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override…" }));
+    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Follow the record" }));
     await waitFor(() => expect(cells(rowOf("web/auth"))[1]).toContain("Demoted"));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -327,7 +327,7 @@ describe("override choices", () => {
 
   it("does not offer Keep the ceiling when the ceiling is not Full, where it would change nothing", async () => {
     const { user } = await open("crew-areas-ceiling-off");
-    await user.click(within(screen.getByRole("region", { name: "web/auth: the ceiling wins" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "web/auth: the ceiling wins" })).getByRole("button", { name: "Override… web/auth" }));
     const menu = await screen.findByRole("menu", { name: "web/auth override" });
     expect(within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual(["Follow the record", "Off"]);
   });
@@ -340,14 +340,14 @@ describe("switching between overrides", () => {
     await user.click(within(dialog).getByRole("button", { name: confirm }));
   };
   const menuOf = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override…" }));
+    await user.click(within(rowOf("web/auth")).getByRole("button", { name: "Override… web/auth" }));
     return screen.findByRole("menu", { name: "web/auth override" });
   };
   const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"));
 
   it("after Off an overridden area offers only the way back and Off, so no direct switch to Keep the ceiling goes stale", async () => {
     const { user } = await open("crew-areas-tripped");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Off" }));
     await ack(user, "Turn it off");
     await waitFor(() => expect(cells(rowOf("web/auth"))[1]).toContain("You turned this area off"));
@@ -356,7 +356,7 @@ describe("switching between overrides", () => {
 
   it("after Keep the ceiling an overridden area offers only the way back and Keep the ceiling", async () => {
     const { user } = await open("crew-areas-tripped");
-    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Keep the ceiling" }));
     await ack(user, "Keep the ceiling");
     await waitFor(() => expect(cells(rowOf("web/auth"))[1]).toContain("You kept the ceiling"));
@@ -369,7 +369,7 @@ describe("switching between overrides", () => {
     const user = userEvent.setup();
     render(<CrewSettingsSection />);
     const panel = await screen.findByRole("region", { name: "web/auth is back on Full" });
-    await user.click(within(panel).getByRole("button", { name: "Override…" }));
+    await user.click(within(panel).getByRole("button", { name: "Override… web/auth" }));
     const first = await screen.findByRole("menu", { name: "web/auth override" });
     expect(labels(first)).toEqual(["Follow the record", "Off"]);
     await user.click(within(first).getByRole("menuitem", { name: "Off" }));
@@ -382,7 +382,7 @@ describe("switching between overrides", () => {
 describe("autonomy-override-warning", () => {
   async function warn() {
     const opened = await open("crew-areas-tripped");
-    await opened.user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override…" }));
+    await opened.user.click(within(screen.getByRole("region", { name: "Why web/auth moved from Full to On" })).getByRole("button", { name: "Override… web/auth" }));
     await opened.user.click(await screen.findByRole("menuitem", { name: "Keep the ceiling" }));
     const dialog = await screen.findByRole("dialog", { name: "Keep the ceiling for web/auth?" });
     return { ...opened, dialog };
@@ -425,7 +425,7 @@ describe("autonomy-override-warning", () => {
     window.location.hash = "#/settings/crew/areas?repo=p-app";
     const user = userEvent.setup();
     render(<CrewSettingsSection />);
-    await user.click(await within(await screen.findByRole("region", { name: "Why web/auth moved from Full to On" })).findByRole("button", { name: "Override…" }));
+    await user.click(await within(await screen.findByRole("region", { name: "Why web/auth moved from Full to On" })).findByRole("button", { name: "Override… web/auth" }));
     await user.click(await screen.findByRole("menuitem", { name: "Keep the ceiling" }));
     const dialog = await screen.findByRole("dialog", { name: "Keep the ceiling for web/auth?" });
     await user.click(within(dialog).getByRole("checkbox"));
@@ -450,7 +450,7 @@ describe("autonomy-narrow", () => {
     const row = rowOf("web/auth");
     expect(row).toHaveTextContent("web/authOnDemoted");
     expect(row).toHaveTextContent("2 of 9 reverted14 days9 merges");
-    expect(screen.getAllByRole("button", { name: "Override…" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Override… web/auth" })).toHaveLength(2);
   });
 });
 

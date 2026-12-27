@@ -320,7 +320,13 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                 <small>Bounded schedules only. The run ends inconclusive if it is stopped or loses its runner.</small>
               </div>
               <div className="ce-row-actions">
-                <Button small tone="quiet" onClick={() => void cancelRun(liveRun)} disabled={actionsDisabled}>
+                <Button
+                  small
+                  tone="quiet"
+                  aria-label={`${busy === liveRun.id ? "Stopping…" : "Stop"} ${titleOf(liveRun.scenarioId)}`}
+                  onClick={() => void cancelRun(liveRun)}
+                  disabled={actionsDisabled}
+                >
                   {busy === liveRun.id ? "Stopping…" : "Stop"}
                 </Button>
               </div>
@@ -344,6 +350,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                         <Button
                           small
                           tone="secondary"
+                          aria-label={`${busy === `accept:${scenario.id}` ? "Accepting…" : "Accept"} ${scenario.title}`}
                           disabled={actionsDisabled}
                           onClick={() => void acceptScenario(scenario)}
                         >
@@ -353,6 +360,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                       <Button
                         small
                         tone="secondary"
+                        aria-label={`${busy === scenario.id ? "Starting…" : liveRun?.scenarioId === scenario.id ? "Running" : "Run"} ${scenario.title}`}
                         title={
                           scenario.status === "draft"
                             ? "A person accepts a draft before it can run."
@@ -406,6 +414,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                           <Button
                             small
                             tone="quiet"
+                            aria-label={`${busy === `comparison:${comparison.id}` ? "Stopping…" : "Stop"} ${comparison.title}`}
                             onClick={() => void cancelComparison(comparison.id)}
                             disabled={actionsDisabled}
                           >

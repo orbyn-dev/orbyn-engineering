@@ -264,7 +264,7 @@ export function CrewProjectsSummary({
               <NativeButton variant="ghost" size="sm" aria-label={`Select ${project.name} to edit overrides`} onClick={() => onSelectProject(project.id)}>
                 Select
               </NativeButton>
-              <LinkButton tone={meta.primary ? "primary" : undefined} small href={routeHref({ name: "crew", tab: "setup", repo: project.id })}>
+              <LinkButton tone={meta.primary ? "primary" : undefined} small aria-label={`${meta.ctaLabel} for ${project.name}`} href={routeHref({ name: "crew", tab: "setup", repo: project.id })}>
                 {meta.ctaLabel}
               </LinkButton>
             </div>

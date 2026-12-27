@@ -42,7 +42,7 @@ function Pause({ thread }: { thread: Thread }) {
     {limit?.resume_at ? <span>Automatic resume scheduled for {new Date(limit.resume_at).toLocaleString()}</span>
       : waiting ? <span>Rate limited until {new Date(reset).toLocaleString()}</span>
       : <div className="ny-ca"><span>{Number.isFinite(reset) ? "Ready to retry" : "Rate limited · reset unknown"}</span>
-        <Button small busy={busy} disabled={disconnected} onClick={() => void resume()}>Resume</Button></div>}
+        <Button small busy={busy} disabled={disconnected} aria-label={`Resume ${thread.title}`} onClick={() => void resume()}>Resume</Button></div>}
     {error ? <span role="alert">{error}</span> : null}
   </li>;
 }
