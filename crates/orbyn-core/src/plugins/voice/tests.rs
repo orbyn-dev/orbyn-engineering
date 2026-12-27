@@ -142,6 +142,12 @@ impl EngineDriver for CapturingDriver {
             .push(spec.prompt);
         let cancel = CancellationToken::new();
         let task = tokio::spawn(async move {
+            // An ordinary turn ending without a reply is correctly recorded as failed.
+            let reply = orbyn_contracts::AgUiEvent::TextMessageContent {
+                message_id: format!("reply-{}", spec.run_id),
+                delta: "Done.".into(),
+            };
+            events.send(reply.into()).await.unwrap();
             let _ = events
                 .send(EngineEvent::Finished(EngineOutcome::Completed))
                 .await;
