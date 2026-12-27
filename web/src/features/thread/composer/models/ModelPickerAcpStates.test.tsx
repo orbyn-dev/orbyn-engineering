@@ -33,7 +33,7 @@ async function open(list: EngineStatus[]) {
   for (const e of list) useModelStore.setState((state) => ({ byEngine: { ...state.byEngine, [e.id]: models(e.id) } }));
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "claude model" }));
+  await user.click(screen.getByRole("button", { name: "model" }));
   return within(await screen.findByRole("dialog", { name: "Choose a model" }));
 }
 
