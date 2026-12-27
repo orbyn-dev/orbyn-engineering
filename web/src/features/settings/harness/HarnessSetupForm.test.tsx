@@ -290,3 +290,20 @@ it("uses Responses effort IDs only on the official DeepSeek endpoint", async () 
     model_settings: { "deepseek-flash": { preferred_effort: "none" } },
   });
 });
+
+it("disables the custom header remove button when the form is offline", async () => {
+  const user = userEvent.setup();
+  const preset = HARNESS_PRESETS.find((p) => p.id === "ollama");
+  const { rerender } = render(
+    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={false} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+  );
+  await user.click(screen.getByText("Advanced"));
+  await user.click(screen.getByRole("button", { name: "Add header" }));
+  expect(screen.getByRole("button", { name: "Remove header 1" })).toBeEnabled();
+
+  rerender(
+    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={true} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+  );
+  expect(screen.getByRole("button", { name: "Add header" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Remove header 1" })).toBeDisabled();
+});

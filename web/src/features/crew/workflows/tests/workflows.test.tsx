@@ -494,4 +494,28 @@ describe("keyboard, focus and accessible names", () => {
     expect(useUi.getState().drafts["lead"]).toContain("Use the saved workflow");
     expect(nonGetCalls()).toHaveLength(0);
   });
+
+  it("moves focus to the next row toggle after deleting a workflow and to Close when the list becomes empty", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    await openList(user);
+    await screen.findByText("Bug fix");
+
+    await user.click(screen.getByRole("button", { name: "Delete workflow “Bug fix”" }));
+    const firstConfirm = await screen.findByRole("dialog", { name: "Delete workflow “Bug fix”?" });
+    await user.click(within(firstConfirm).getByRole("button", { name: "Delete workflow" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete workflow “Bug fix”?" })).toBeNull());
+    const releaseToggle = within(rowOf("Release")).getByRole("button", { name: /^Release/ });
+    await waitFor(() => expect(releaseToggle).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+
+    await user.click(screen.getByRole("button", { name: "Delete workflow “Release”" }));
+    const secondConfirm = await screen.findByRole("dialog", { name: "Delete workflow “Release”?" });
+    await user.click(within(secondConfirm).getByRole("button", { name: "Delete workflow" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete workflow “Release”?" })).toBeNull());
+    await screen.findByText("No saved workflows yet");
+    const listDialog = screen.getByRole("dialog", { name: "Workflows" });
+    await waitFor(() => expect(within(listDialog).getByRole("button", { name: "Close" })).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });

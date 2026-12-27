@@ -97,4 +97,52 @@ describe("RealityRecord controls", () => {
     expect(screen.getByText("Comparison cancelled")).toBeVisible();
     expect(screen.queryByText("Bind and import Counterexamples measurements")).toBeNull();
   });
+
+  it("keeps start-form values open when the async write fails and resets only after it succeeds", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(client, "request").mockResolvedValue({});
+    const write = vi.fn<(action: () => Promise<unknown>) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [] }} write={write} busy={false} />);
+    await user.click(screen.getByRole("button", { name: "Start comparison" }));
+    await user.type(screen.getByLabelText("Title"), "Index comparison");
+    await user.type(screen.getByLabelText("Requirement"), "Find rows faster");
+    await user.type(screen.getByLabelText("Base revision"), "abc123");
+    await user.type(screen.getByLabelText("Fixture digest"), "fixture-d");
+    await user.type(screen.getByLabelText("Candidate 1 label"), "BTree");
+    await user.type(screen.getByLabelText("Candidate 1 branch"), "reality/btree");
+    await user.type(screen.getByLabelText("Candidate 2 label"), "Hash");
+    await user.type(screen.getByLabelText("Candidate 2 branch"), "reality/hash");
+
+    await user.click(screen.getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Title")).toHaveValue("Index comparison");
+    expect(screen.getByLabelText("Candidate 1 branch")).toHaveValue("reality/btree");
+
+    await user.click(screen.getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Start a Parallel Reality run" })).toBeNull());
+  });
+
+  it("blocks duplicate same-tick submits and ignores stale resolution after close and reopen", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(client, "request").mockResolvedValue({});
+    let finishFirst!: (ok: boolean) => void;
+    const write = vi.fn<(action: () => Promise<unknown>) => Promise<boolean>>(
+      () => new Promise<boolean>((resolve) => { finishFirst = resolve; }),
+    );
+    render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [] }} write={write} busy={false} />);
+    await user.click(screen.getByRole("button", { name: "Start comparison" }));
+    const form = screen.getByRole("form", { name: "Start a Parallel Reality run" });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(write).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Start comparison" }));
+    await user.type(screen.getByLabelText("Title"), "Fresh draft");
+    finishFirst(true);
+    await waitFor(() => expect(screen.getByRole("form", { name: "Start a Parallel Reality run" })).toBeVisible());
+    expect(screen.getByLabelText("Title")).toHaveValue("Fresh draft");
+  });
 });

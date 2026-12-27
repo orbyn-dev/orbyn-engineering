@@ -12,7 +12,7 @@ export interface FeatureHealthCardProps {
   onToggleAllWatchers?: (enabled: boolean) => void;
   onProposeRepair?: (feature: CrewFeatureHealth) => void;
   onViewDecision?: (feature: CrewFeatureHealth) => void;
-  onRegisterFeature?: (input: RegisterFeatureHealthRequest) => void;
+  onRegisterFeature?: (input: RegisterFeatureHealthRequest) => unknown | Promise<unknown>;
   disabled?: boolean;
 }
 
@@ -45,6 +45,7 @@ export function FeatureHealthCard({
   const allPaused = state.features.length > 0 && pausedFeatures.length === state.features.length;
   const pauseAllRef = useRef<HTMLInputElement>(null);
   const pendingPauseAllFocus = useRef(false);
+  const submittingRef = useRef(false);
   const pauseAllDisabled = disabled || (!onToggleWatcher && !onToggleAllWatchers);
   const totalDecisions = state.features.reduce((sum, feature) => sum + feature.boundDecisionIds.length, 0);
   const totalChecks = state.features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
@@ -76,17 +77,29 @@ export function FeatureHealthCard({
 
   const register = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!onRegisterFeature) return;
-    const form = new FormData(event.currentTarget);
-    onRegisterFeature({
-      featureKey: String(form.get("featureKey") ?? "").trim(),
-      title: String(form.get("title") ?? "").trim(),
-      boundDecisionIds: splitList(form.get("boundDecisionIds")),
-      boundCheckIds: splitList(form.get("boundCheckIds")),
-      boundPaths: splitList(form.get("boundPaths")),
-      boundDesignFrames: splitList(form.get("boundDesignFrames")),
+    if (!onRegisterFeature || disabled || submittingRef.current) return;
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    submittingRef.current = true;
+    let result: unknown;
+    try {
+      result = onRegisterFeature({
+        featureKey: String(form.get("featureKey") ?? "").trim(),
+        title: String(form.get("title") ?? "").trim(),
+        boundDecisionIds: splitList(form.get("boundDecisionIds")),
+        boundCheckIds: splitList(form.get("boundCheckIds")),
+        boundPaths: splitList(form.get("boundPaths")),
+        boundDesignFrames: splitList(form.get("boundDesignFrames")),
+      });
+    } catch {
+      submittingRef.current = false;
+      return;
+    }
+    void Promise.resolve(result).then((ok) => {
+      if (ok !== false && formEl.isConnected) formEl.reset();
+    }, () => undefined).finally(() => {
+      submittingRef.current = false;
     });
-    event.currentTarget.reset();
   };
 
   return (

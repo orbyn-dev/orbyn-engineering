@@ -527,4 +527,30 @@ describe("the narrow panel", () => {
     expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
     expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&view=dashboard&project=orbyn-engineering");
   });
+
+  it("returns focus to the ProjectMenu trigger on Escape and selection without stealing external focus", async () => {
+    const user = userEvent.setup();
+    show();
+    await screen.findByText("71%");
+
+    const trigger = screen.getByRole("button", { name: "Project: orbyn-engineering" });
+    await user.click(trigger);
+    const docsItem = screen.getByRole("menuitemradio", { name: /^orbyn-docs/ });
+    docsItem.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ }));
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Project: orbyn-docs" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Project: orbyn-docs" }));
+    const period30 = screen.getByRole("radio", { name: "30 days" });
+    period30.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(period30).toHaveFocus();
+  });
 });
