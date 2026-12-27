@@ -260,7 +260,9 @@ describe("Issue trackers section", () => {
     expect(screen.queryByText("Beta")).toBeNull();
     expect(screen.queryByText("Issues appear in the left bar once a tracker is connected.")).toBeNull();
     expect(document.querySelector("input[type=password]")).toBeNull();
-    await user.click(within(rows[3]!).getByRole("button", { name: "Add a token for Forgejo" }));
+    const addForgejo = within(rows[3]!).getByRole("button", { name: "Add token for Forgejo" });
+    expect(addForgejo).toHaveTextContent("Add token…");
+    await user.click(addForgejo);
     expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
     window.location.hash = "";
     await user.click(within(rows[1]!).getByRole("button", { name: "Replace the token for GitLab" }));

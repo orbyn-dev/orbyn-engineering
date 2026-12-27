@@ -210,7 +210,7 @@ function LinkedIssueChip({ thread, issues }: { thread: Thread; issues: IssueRef[
       <button
         type="button"
         className="iss-chip-btn"
-        aria-label="Issues"
+        aria-label={one ? `Issues: ${one.display_key}` : label}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         data-pressed={open !== null || undefined}

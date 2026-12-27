@@ -126,7 +126,7 @@ for (const kind of KINDS) {
       await expect(row).toBeVisible();
       await expect(row).toContainText(`${kind.label} · #1`);
       await expect(card.getByRole("button", { name: "Unlink #1" })).toBeVisible();
-      await expect(chip(page)).toHaveAttribute("aria-label", "Issues");
+      await expect(chip(page)).toHaveAttribute("aria-label", "Issues: #1");
       await expect(chip(page)).toContainText("#1");
       await expect(page.getByRole("img", { name: "Issue #1, open" })).toBeVisible();
 
