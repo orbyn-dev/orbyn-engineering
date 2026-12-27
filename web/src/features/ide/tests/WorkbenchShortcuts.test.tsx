@@ -366,7 +366,7 @@ describe("Workbench platform-aware shortcuts and capture hygiene", () => {
     mocks.search.mockResolvedValueOnce({ hits: [{ path: "a.ts", line: 1, text: "edited content" }], truncated: false });
     act(() => session.store.setState({ tool: "Search", query: "edited" }));
     fireEvent.change(await screen.findByLabelText("Replace with"), { target: { value: "updated" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview replacement in a.ts line 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply to editor" }));
     expect(await screen.findByText(/Resolve the file conflict/)).toBeVisible();
     expect(session.find("a.ts")?.text).toBe("edited content");

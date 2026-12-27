@@ -384,4 +384,59 @@ describe("CodeTerminal close semantics", () => {
     expect(mocks.forgetPersonKey).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Disconnected")).toBeVisible();
   });
+
+  it("restores focus on terminal rename Enter/Escape (not external blur) and on exited banner Close", async () => {
+    const external = document.createElement("button");
+    external.textContent = "External";
+    document.body.append(external);
+    try {
+      const root = { projectId: "focus-p", worktreeId: "main", revision: "r1" };
+      render(renderTerm(root));
+      await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+
+      // Escape cancels inline rename and returns focus to the tab button.
+      const tabOne = screen.getByRole("tab", { name: "one" });
+      fireEvent.doubleClick(tabOne);
+      const escInput = screen.getByLabelText("Terminal name");
+      expect(escInput).toHaveFocus();
+      fireEvent.keyDown(escInput, { key: "Escape" });
+      await waitFor(() => expect(screen.getByRole("tab", { name: "one" })).toHaveFocus());
+
+      // Enter commits inline rename and returns focus to the renamed tab button.
+      fireEvent.doubleClick(screen.getByRole("tab", { name: "one" }));
+      const enterInput = screen.getByLabelText("Terminal name");
+      fireEvent.change(enterInput, { target: { value: "api" } });
+      fireEvent.submit(enterInput.closest("form")!);
+      await waitFor(() => expect(mocks.renameTerminal).toHaveBeenCalledWith("one", { title: "api" }));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "api" })).toHaveFocus());
+
+      // External blur commits without stealing focus from the external control.
+      fireEvent.doubleClick(screen.getByRole("tab", { name: "api" }));
+      const blurInput = screen.getByLabelText("Terminal name");
+      external.focus();
+      fireEvent.blur(blurInput);
+      await waitFor(() => expect(screen.queryByLabelText("Terminal name")).toBeNull());
+      expect(external).toHaveFocus();
+
+      // Exited banner Close moves focus to remaining tab, then to New terminal when closing the last tab.
+      act(() => FakeSocket.instances[0]!.open());
+      act(() => FakeSocket.instances[0]!.emitClose(1000, "exited:0"));
+      const closeBtn1 = await screen.findByRole("button", { name: "Close" });
+      closeBtn1.focus();
+      fireEvent.click(closeBtn1);
+      await waitFor(() => expect(mocks.closeTerminal).toHaveBeenCalledWith("one"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "two" })).toHaveFocus());
+
+      await waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+      act(() => FakeSocket.instances[1]!.open());
+      act(() => FakeSocket.instances[1]!.emitClose(1000, "exited:0"));
+      const closeBtn2 = await screen.findByRole("button", { name: "Close" });
+      closeBtn2.focus();
+      fireEvent.click(closeBtn2);
+      await waitFor(() => expect(mocks.closeTerminal).toHaveBeenCalledWith("two"));
+      await waitFor(() => expect(screen.getByRole("button", { name: "New terminal" })).toHaveFocus());
+    } finally {
+      external.remove();
+    }
+  });
 });

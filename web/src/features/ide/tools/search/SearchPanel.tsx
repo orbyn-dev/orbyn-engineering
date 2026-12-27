@@ -327,7 +327,13 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
                     <span className="code-search-snippet">{renderHighlightedSnippet(hit.text, hit.spans)}</span>
                   </button>
                   {replacement.length > 0 && (
-                    <Button small tone="quiet" disabled={locked} onClick={() => { setPreview(hit); setFailure(""); }}>
+                    <Button
+                      small
+                      tone="quiet"
+                      disabled={locked}
+                      aria-label={`Preview replacement in ${hit.path} line ${hit.line}`}
+                      onClick={() => { setPreview(hit); setFailure(""); }}
+                    >
                       Preview
                     </Button>
                   )}
