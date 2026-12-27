@@ -489,7 +489,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
             <p>
               {preview.unchanged
                 ? "No change: the profile already has these values. Nothing would be written."
-                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} would change. Nothing is written yet.`}
+                : `${[preview.changes.length > 0 ? `${preview.changes.length} managed key${preview.changes.length === 1 ? "" : "s"}` : null, (preview.mcp_changes?.length ?? 0) > 0 ? `${preview.mcp_changes?.length} MCP server change${preview.mcp_changes?.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ")} ${preview.changes.length + (preview.mcp_changes?.length ?? 0) === 1 ? "is" : "are"} pending. Nothing is written yet.`}
             </p>
             {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
             {preview.changes.length > 0 ? (

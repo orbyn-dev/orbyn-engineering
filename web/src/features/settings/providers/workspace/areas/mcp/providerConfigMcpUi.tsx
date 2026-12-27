@@ -107,7 +107,7 @@ function validateForm(mcp: ConfigMcpView, edits: readonly ConfigMcpEdit[], form:
 export function McpPreviewTable({ changes }: { changes: readonly ConfigMcpChange[] }) {
   return (
     <div className="pw-table-wrap">
-      <table className="pw-table" aria-label="MCP server changes">
+      <table className="pw-table pw-preview-table" aria-label="MCP server changes">
         <thead><tr><th scope="col">Server</th><th scope="col">Transport</th><th scope="col">Action</th><th scope="col">Connection</th></tr></thead>
         <tbody>
           {changes.map((change, index) => {
@@ -123,9 +123,9 @@ export function McpPreviewTable({ changes }: { changes: readonly ConfigMcpChange
             return (
               <tr key={`${change.action}:${change.name}:${index}`} data-mcp-change-action={change.action} data-mcp-change-name={change.name} data-mcp-connection-changed={change.connection_changed ? "true" : "false"}>
                 <th scope="row"><b>{server}</b></th>
-                <td>{transport}</td>
-                <td>{change.action === "add" ? "Add" : change.action === "update" ? "Update" : "Remove"}</td>
-                <td>{connection}</td>
+                <td data-label="Transport">{transport}</td>
+                <td data-label="Action">{change.action === "add" ? "Add" : change.action === "update" ? "Update" : "Remove"}</td>
+                <td data-label="Connection">{connection}</td>
               </tr>
             );
           })}
