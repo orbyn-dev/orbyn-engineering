@@ -369,6 +369,81 @@ fn self_check() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[cfg(any(target_os = "macos", test))]
+const HOST_APP_NAME: &str = "Orbyn Engineering.app";
+#[cfg(any(target_os = "macos", test))]
+const HOST_BUNDLE_ID: &str = "com.kinqsradio.orbyn.engineering";
+
+/// Builds the ordered `/usr/bin/open` argument lists to launch the host app
+/// when the helper is double-clicked in Finder with no CLI arguments.
+///
+/// Checks an enclosing `Orbyn Engineering.app` (if the helper lives inside it),
+/// `/Applications/Orbyn Engineering.app`, and `~/Applications/Orbyn Engineering.app`,
+/// keeping only paths that exist, and always appends `-b <bundle-id>` as a
+/// LaunchServices fallback for relocated installs.
+#[cfg(any(target_os = "macos", test))]
+fn host_open_arg_candidates(
+    current_exe: Option<&std::path::Path>,
+    home_dir: Option<&std::path::Path>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Vec<Vec<std::ffi::OsString>> {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    let mut path_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(exe) = current_exe
+        && let Some(enclosing_app) = exe.ancestors().find(|ancestor| {
+            ancestor
+                .file_name()
+                .is_some_and(|name| name == HOST_APP_NAME)
+        })
+    {
+        path_candidates.push(enclosing_app.to_path_buf());
+    }
+    path_candidates.push(Path::new("/Applications").join(HOST_APP_NAME));
+    if let Some(home) = home_dir.filter(|home| home.is_absolute()) {
+        path_candidates.push(home.join("Applications").join(HOST_APP_NAME));
+    }
+
+    let mut commands: Vec<Vec<OsString>> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for path in path_candidates {
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        if exists(&path) {
+            commands.push(vec![path.into_os_string()]);
+        }
+    }
+    commands.push(vec![OsString::from("-b"), OsString::from(HOST_BUNDLE_ID)]);
+    commands
+}
+
+#[cfg(target_os = "macos")]
+fn open_host_app() -> ExitCode {
+    let current_exe = std::env::current_exe().ok();
+    let home_dir = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute());
+    let candidates =
+        host_open_arg_candidates(current_exe.as_deref(), home_dir.as_deref(), |path| {
+            path.exists()
+        });
+    for args in candidates {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        orbyn_host::child_env::for_tool(&mut command);
+        if command
+            .args(&args)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            return ExitCode::SUCCESS;
+        }
+    }
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
     let mut cli = std::env::args_os().skip(1);
     match (cli.next(), cli.next()) {
@@ -376,12 +451,7 @@ fn main() -> ExitCode {
         #[cfg(target_os = "macos")]
         (None, None) => {
             // Finder is a shortcut to the host, never an unauthenticated session.
-            let mut command = std::process::Command::new("/usr/bin/open");
-            orbyn_host::child_env::for_tool(&mut command);
-            return match command.arg("/Applications/Orbyn Engineering.app").status() {
-                Ok(status) if status.success() => ExitCode::SUCCESS,
-                _ => ExitCode::FAILURE,
-            };
+            return open_host_app();
         }
         _ => {}
     }
@@ -414,5 +484,95 @@ fn main() -> ExitCode {
         }
 
         run_headless(args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    fn as_strings(candidates: Vec<Vec<OsString>>) -> Vec<Vec<String>> {
+        candidates
+            .into_iter()
+            .map(|args| {
+                args.into_iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn host_open_candidates_fall_back_to_bundle_id_when_no_app_path_exists() {
+        let candidates = host_open_arg_candidates(
+            Some(Path::new("/usr/local/bin/orbyn-computer-use")),
+            Some(Path::new("/Users/tester")),
+            |_| false,
+        );
+        assert_eq!(
+            as_strings(candidates),
+            vec![vec!["-b".to_owned(), HOST_BUNDLE_ID.to_owned()]]
+        );
+    }
+
+    #[test]
+    fn host_open_candidates_deduplicate_enclosing_applications_bundle_and_keep_fallback() {
+        let apps_bundle = Path::new("/Applications").join(HOST_APP_NAME);
+        let exe = apps_bundle
+            .join("Contents")
+            .join("Helpers")
+            .join("Orbyn Computer Use.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("orbyn-computer-use");
+        let candidates =
+            host_open_arg_candidates(Some(&exe), Some(Path::new("/Users/tester")), |path| {
+                path == apps_bundle
+            });
+        assert_eq!(
+            as_strings(candidates),
+            vec![
+                vec![apps_bundle.to_string_lossy().into_owned()],
+                vec!["-b".to_owned(), HOST_BUNDLE_ID.to_owned()],
+            ]
+        );
+    }
+
+    #[test]
+    fn host_open_candidates_prefer_relocated_enclosing_bundle_and_user_applications() {
+        let relocated_bundle = Path::new("/Volumes/Dev").join(HOST_APP_NAME);
+        let exe = relocated_bundle
+            .join("Contents")
+            .join("MacOS")
+            .join("orbyn-computer-use");
+        let home = std::env::temp_dir().join("orbyn-helper-home");
+        let user_app = home.join("Applications").join(HOST_APP_NAME);
+        let candidates = host_open_arg_candidates(Some(&exe), Some(&home), |path| {
+            path == relocated_bundle || path == user_app
+        });
+        assert_eq!(
+            as_strings(candidates),
+            vec![
+                vec![relocated_bundle.to_string_lossy().into_owned()],
+                vec![user_app.to_string_lossy().into_owned()],
+                vec!["-b".to_owned(), HOST_BUNDLE_ID.to_owned()],
+            ]
+        );
+    }
+
+    #[test]
+    fn host_open_candidates_ignore_non_absolute_home_dir() {
+        let candidates =
+            host_open_arg_candidates(None, Some(Path::new("-bad-relative-home")), |_| true);
+        let apps_bundle = Path::new("/Applications").join(HOST_APP_NAME);
+        assert_eq!(
+            as_strings(candidates),
+            vec![
+                vec![apps_bundle.to_string_lossy().into_owned()],
+                vec!["-b".to_owned(), HOST_BUNDLE_ID.to_owned()],
+            ]
+        );
     }
 }
