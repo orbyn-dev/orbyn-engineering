@@ -118,7 +118,7 @@ pub(crate) fn insert_events_batch(
 pub(crate) fn occupancy_retired(tx: &Transaction<'_>, tid: &str, rid: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM thread_events
+            "SELECT EXISTS(SELECT 1 FROM thread_events INDEXED BY thread_events_by_thread_run
              WHERE thread_id=?1 AND run_id IS NULL
                AND seq > (SELECT MIN(seq) FROM thread_events WHERE thread_id=?1 AND run_id=?2)
                AND json_valid(event) AND json_extract(event,'$.name')='usage'

@@ -306,6 +306,8 @@ fn late_harness_usage_is_billed_without_resurrecting_a_switched_meter() {
         assert_eq!(s.latest_seq(id).unwrap(), before);
         s.record_usage(&run, &u).unwrap();
         assert!(s.usage(id).unwrap().is_none());
+        s.record_thread_usage_only(&run, &u).unwrap();
+        assert!(s.usage(id).unwrap().is_none());
         assert!(
             matches!(s.latest_custom_event_row(id,"usage").unwrap().unwrap().event,AgUiEvent::Custom{value,..} if value.is_null())
         );
@@ -316,6 +318,8 @@ fn late_harness_usage_is_billed_without_resurrecting_a_switched_meter() {
         Some(150)
     );
     let resumed = admit(s, id).unwrap().id;
+    s.record_thread_usage_only(&resumed, &u).unwrap();
+    assert_eq!(s.usage(id).unwrap(), Some(u.clone()));
     assert!(
         s.record_usage_and_emit(&resumed, None, &snap, None, None)
             .unwrap()
