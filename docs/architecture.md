@@ -48,6 +48,8 @@ the stored reading and appends a null usage event. Live views and replay
 therefore forget the previous window while run billing remains intact.
 Execution profiles and engine switches into or out of Harness use the same
 reset. Explicit effort defaults on the incoming selection stay intact.
+A later reset marker retires an in-flight run's context updates in the same
+transaction as its usage write. The request ledger and run totals still update.
 
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
