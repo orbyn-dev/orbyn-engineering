@@ -137,12 +137,21 @@ async fn computer_config_permissions_grants_and_voice_endpoints_round_trip() {
     assert_eq!(cu_cfg["pointer_pause"], false);
     assert_eq!(service.json("/api/computer/config").await, cu_cfg);
 
-    // Permissions
-    let perms = service.json("/api/computer/permissions").await;
-    assert_eq!(perms["platform"], std::env::consts::OS);
-    assert_eq!(perms["accessibility"], false);
-    assert_eq!(perms["screen_recording"], false);
-    assert_eq!(perms["microphone"], false);
+    // macOS reports the current grants. Windows provides both desktop capabilities,
+    // and unsupported platforms and unavailable helpers fail closed.
+    let perms: orbyn_contracts::SystemPermissionStatus =
+        serde_json::from_value(service.json("/api/computer/permissions").await).unwrap();
+    assert_eq!(perms.platform, std::env::consts::OS);
+    if !cfg!(target_os = "macos") {
+        assert_eq!(perms.helper_running, None);
+        assert_eq!(perms.accessibility, cfg!(windows));
+        assert_eq!(perms.screen_recording, cfg!(windows));
+    } else if perms.helper_running == Some(false) {
+        assert!(!perms.accessibility && !perms.screen_recording);
+    }
+    if perms.helper_running != Some(true) {
+        assert!(!perms.microphone);
+    }
 
     // Grants CRUD
     assert_eq!(service.json("/api/computer/grants").await, json!([]));
