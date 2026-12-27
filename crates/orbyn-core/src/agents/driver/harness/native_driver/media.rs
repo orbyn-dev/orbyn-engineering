@@ -69,6 +69,74 @@ pub(super) async fn load(store: &Store, spec: &RunSpec) -> Result<Vec<TurnImage>
         .map_err(|_| invalid())?
 }
 
+impl crate::app::Core {
+    /// Run before saving the picker or accepting a send or queue entry. Dispatch
+    /// repeats validation because uploads and profile permissions can change.
+    pub async fn check_turn_with_uploads(
+        &self,
+        thread: &orbyn_contracts::Thread,
+        changes: &orbyn_contracts::ModelSelection,
+        ids: &[String],
+    ) -> Result<()> {
+        use crate::agents::selection;
+        self.check_turn_for(thread, changes).await?;
+        if ids.is_empty() || thread.engine != selection::HARNESS {
+            return Ok(());
+        }
+        if ids.len() > 4 {
+            return Err(CoreError::Invalid(
+                "Attach up to four images per turn.".into(),
+            ));
+        }
+        let stored = self.store.list_attachments(&thread.id)?;
+        let paths = ids
+            .iter()
+            .map(|id| {
+                stored
+                    .iter()
+                    .find(|(a, _)| a.id == *id)
+                    .map(|(_, path)| PathBuf::from(path))
+                    .ok_or_else(invalid)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        tokio::task::spawn_blocking(move || resolve(&paths, &stored).map(drop))
+            .await
+            .map_err(|_| invalid())??;
+        let current = self.store.thread(&thread.id)?;
+        if current.engine != thread.engine
+            || current.model != thread.model
+            || current.project_id != thread.project_id
+        {
+            return Err(CoreError::Invalid(
+                "The thread changed. Check the model and send again.".into(),
+            ));
+        }
+        let wanted =
+            selection::merged_for(&thread.engine, &selection::of_thread(&current), changes);
+        let resume = self.store.engine_session(&thread.id)?;
+        let (profile, model) = super::routing::chat_selection(
+            &self.harness_connections,
+            &thread.project_id,
+            wanted.model.as_deref(),
+            resume.as_deref(),
+        )
+        .ok_or_else(|| {
+            CoreError::Invalid("Reconnect Harness or choose an available image model.".into())
+        })?;
+        super::managed_turn(
+            &profile,
+            &model,
+            selection::harness_effort(wanted.effort.as_deref(), &wanted.options),
+        )?;
+        if !accepts(&profile, &model) {
+            return Err(CoreError::Invalid(
+                "Choose a model that accepts images or remove the attachments.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn invalid() -> CoreError {
     CoreError::Invalid(
         "Remove and reattach a valid PNG, JPEG or WebP image up to 10 MiB and 16 megapixels."

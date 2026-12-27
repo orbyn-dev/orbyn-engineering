@@ -105,7 +105,11 @@ async fn enqueue(
         effort: body.effort,
         options: body.options,
     };
-    state.core.check_turn(&id, &wanted).await?;
+    let thread = state.core.thread(&id)?;
+    state
+        .core
+        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .await?;
     let runs = &state.core.runs;
     let message = if let Some(key) = &attempt {
         runs.enqueue_once(&id, &body.prompt, &body.attachment_ids, &wanted, key)?
