@@ -65,6 +65,12 @@ pub fn apply_live_pill_ex_style(current: isize) -> isize {
     (current & cleared) | required
 }
 
+/// Keeps `WS_EX_TOPMOST | WS_EX_TOOLWINDOW` while clearing `WS_EX_NOACTIVATE` and
+/// `WS_EX_APPWINDOW` so keyboard-only users can explicitly focus and operate pill controls.
+pub fn apply_live_pill_focusable_ex_style(current: isize) -> isize {
+    apply_live_pill_ex_style(current) & !(EX_STYLE_NOACTIVATE as isize)
+}
+
 /// Checks whether a Win32 extended-style bitmask has all required non-activating pill flags set.
 #[cfg(test)]
 pub fn has_live_pill_ex_style(style: isize) -> bool {
@@ -157,17 +163,18 @@ pub mod native {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW, GetWindowRect, HHOOK,
-        HWND_TOPMOST, IsWindowVisible, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG,
-        MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SW_SHOWNOACTIVATE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-        SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-        UnhookWindowsHookEx, WDA_EXCLUDEFROMCAPTURE, WH_MOUSE_LL, WM_QUIT,
+        CallNextHookEx, GWL_EXSTYLE, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+        GetWindowRect, HHOOK, HWND_TOPMOST, IsWindow, IsWindowVisible, LLMHF_INJECTED,
+        LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
+        PostThreadMessageW, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowDisplayAffinity,
+        SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx,
+        WDA_EXCLUDEFROMCAPTURE, WH_MOUSE_LL, WM_QUIT,
     };
 
     use super::{
         SYNTHETIC_EVENT_EXTRA_INFO, ScreenRect, apply_live_pill_ex_style,
-        decide_injected_mouse_event, is_mouse_action_message,
+        apply_live_pill_focusable_ex_style, decide_injected_mouse_event, is_mouse_action_message,
     };
 
     /// Lock-free target `HWND` and suppressed-button bitmask read by `WH_MOUSE_LL`.
@@ -384,17 +391,9 @@ pub mod native {
         // SAFETY: `hwnd` is a valid top-level window handle owned by Tauri on the main thread.
         unsafe {
             let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next = apply_live_pill_ex_style(current);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, apply_live_pill_ex_style(current));
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
             let excluded = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
             let anti_self_click_installed = monitor.ensure_installed(hwnd);
             if !anti_self_click_installed {
@@ -418,20 +417,51 @@ pub mod native {
             // SAFETY: `hwnd` is a valid top-level window handle owned by Tauri on the main thread.
             unsafe {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
             }
             return monitor.ensure_installed(hwnd);
         }
         let _ = window.show();
         anti_self_click_installed
+    }
+
+    /// Temporarily clears `WS_EX_NOACTIVATE`, focuses `live-pill`, and returns the prior foreground `HWND`.
+    pub fn activate_for_keyboard(window: &WebviewWindow) -> Option<isize> {
+        let hwnd = window.hwnd().ok()?.0 as HWND;
+        // SAFETY: `hwnd` is a valid top-level window handle owned by Tauri on the main thread.
+        unsafe {
+            let previous = GetForegroundWindow();
+            let prev_raw = (!previous.is_null() && previous != hwnd).then_some(previous as isize);
+            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next = apply_live_pill_focusable_ex_style(current);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            prev_raw
+        }
+    }
+
+    /// Restores `WS_EX_NOACTIVATE` and optionally returns foreground focus to a live `previous_hwnd`.
+    pub fn restore_non_activating(window: &WebviewWindow, previous_hwnd: Option<isize>) {
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd = hwnd.0 as HWND;
+            // SAFETY: `hwnd` is a valid top-level window handle owned by Tauri on the main thread.
+            unsafe {
+                let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, apply_live_pill_ex_style(current));
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                if let Some(prev) = previous_hwnd
+                    && prev != 0
+                    && IsWindow(prev as HWND) != 0
+                {
+                    SetForegroundWindow(prev as HWND);
+                }
+            }
+        }
     }
 }
 
@@ -446,6 +476,12 @@ mod tests {
         assert!(has_live_pill_ex_style(updated));
         assert_ne!(updated & 0x0008_0000, 0);
         assert_eq!(updated & (EX_STYLE_APPWINDOW as isize), 0);
+
+        let focusable = apply_live_pill_focusable_ex_style(updated);
+        assert_eq!(focusable & (EX_STYLE_NOACTIVATE as isize), 0);
+        assert_eq!(focusable & (EX_STYLE_APPWINDOW as isize), 0);
+        assert_ne!(focusable & (EX_STYLE_TOPMOST as isize), 0);
+        assert_ne!(focusable & (EX_STYLE_TOOLWINDOW as isize), 0);
     }
 
     #[test]

@@ -495,7 +495,6 @@ fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     }
 }
 
-/// Resolves the non-macOS tray icon theme (Windows taskbar setting first, then `"main"`).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn current_theme(app: &AppHandle, fallback: Option<tauri::Theme>) -> tauri::Theme {
     let fallback = fallback.or_else(|| main_window(app).and_then(|w| w.theme().ok()));
@@ -609,6 +608,7 @@ fn main() {
                 if window.label() == quick_launcher::MENUBAR_WINDOW { window.app_handle().state::<quick_launcher::QuickLauncher>().note_menubar_blur(); }
                 quick_launcher::hide_window(window.app_handle(), window.label());
             }
+            WindowEvent::Focused(false) if window.label() == live_pill::LIVE_PILL_WINDOW => live_pill::on_window_blur(window.app_handle()),
             WindowEvent::Moved(pos) if window.label() == live_pill::LIVE_PILL_WINDOW => {
                 let s = window.scale_factor().ok().filter(|v| *v > 0.0).unwrap_or(1.0);
                 live_pill::on_window_moved(window.app_handle(), f64::from(pos.x) / s, f64::from(pos.y) / s);

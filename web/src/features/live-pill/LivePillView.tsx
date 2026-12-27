@@ -18,6 +18,7 @@ import {
   invokeLivePillState,
   invokePillComputerPanicStop,
   invokePillComputerSafetyStop,
+  releaseLivePillFocus,
   startLivePillDrag,
   subscribeLivePillEvents,
 } from "./livePillBridge";
@@ -176,10 +177,13 @@ export function LivePillView({
         }));
       },
     });
-    return () => {
-      active = false;
-      unsub();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      void releaseLivePillFocus().catch(() => undefined);
     };
+    window.addEventListener("keydown", onKeyDown);
+    return () => { active = false; window.removeEventListener("keydown", onKeyDown); unsub(); };
   }, [disableBridge]);
 
   useEffect(() => {
