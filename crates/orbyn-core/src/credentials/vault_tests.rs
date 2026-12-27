@@ -16,6 +16,7 @@ use super::vault::{
 };
 use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
+use crate::host::terminal::PtyOutputState;
 use crate::redaction::Surface;
 use crate::store::{NewProject, NewThread, Store};
 
@@ -231,7 +232,23 @@ async fn vault_list_reveal_redaction_and_untrusted_workflow_grant_gate() {
     assert_eq!(detail["vault_keys"], json!(["GITHUB_TOKEN"]));
     assert!(!detail.to_string().contains(s1) && core.terminals.list(&t.id).is_empty());
     let both = vec![ProfileGrant::UntrustedSource, ProfileGrant::EnvValues];
-    core.run_workflow(&wid, &run(both)).await.unwrap();
+    let workflow = core.run_workflow(&wid, &run(both)).await.unwrap();
+    // Keep the session alive until ConPTY releases the child and drains its output.
+    let session = core.terminals.named(&t.id, &workflow.terminal_id).unwrap();
+    let mut exit = session.exited();
+    let mut output = session.output_state();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while exit.borrow().is_none() {
+            exit.changed().await.unwrap();
+        }
+        while *output.borrow() == PtyOutputState::Reading {
+            output.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("workflow must exit and drain before vault teardown");
+    assert_eq!(session.exit_code(), Some(0));
+    assert_eq!(*output.borrow(), PtyOutputState::Ended);
     let row = core
         .store
         .list_audit(None, 50)
