@@ -311,7 +311,7 @@ describe("followThread on the shared stream", () => {
     stop();
   });
 
-  it("buffers live SSE deltas on reconnect until onReconnect finishes, then drains monotonically", async () => {
+  function reconnectStream(prefix: string) {
     const encoder = new TextEncoder();
     let push: (frame: unknown) => void = () => undefined;
     let closeStream: () => void = () => undefined;
@@ -322,7 +322,7 @@ describe("followThread on the shared stream", () => {
       vi.fn(async (input: string, init?: RequestInit) => {
         if (input === "/api/stream") {
           streamCount += 1;
-          const id = `st-r-${streamCount}`;
+          const id = `${prefix}-${streamCount}`;
           const body = new ReadableStream<Uint8Array>({
             start(controller) {
               push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
@@ -336,6 +336,39 @@ describe("followThread on the shared stream", () => {
         return new Response(null, { status: 204 });
       }),
     );
+    return { push: (frame: unknown) => push(frame), closeStream: () => closeStream() };
+  }
+
+  it("discards buffered frames when a topic closes before reconciliation finishes", async () => {
+    vi.useFakeTimers();
+    const { push, closeStream } = reconnectStream("st-closed");
+    const statuses: StreamStatus[] = [];
+    const onEvents = vi.fn();
+    let finish!: () => void;
+    const stop = followThread("t-closed", {
+      onEvents,
+      onStatus: (status) => statuses.push(status),
+      onReconnect: () => new Promise<void>((resolve) => { finish = resolve; }),
+      lastSeq: () => 0,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    closeStream();
+    await vi.advanceTimersByTimeAsync(500);
+    push({ topic: "thread:t-closed", seq: 1, event: { seq: 1, thread_id: "t-closed", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onEvents).not.toHaveBeenCalled();
+    push({ topic: "thread:t-closed", control: "closed", reason: "forbidden" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("failed");
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("failed");
+    expect(onEvents).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("buffers live SSE deltas on reconnect until onReconnect finishes, then drains monotonically", async () => {
+    const { push, closeStream } = reconnectStream("st-r");
 
     const received: number[] = [];
     let heldSeq = 0;
@@ -384,30 +417,7 @@ describe("followThread on the shared stream", () => {
   it("stays reconnecting and retries when onReconnect rejects instead of marking stream live", async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const encoder = new TextEncoder();
-    let push: (frame: unknown) => void = () => undefined;
-    let closeStream: () => void = () => undefined;
-    let streamCount = 0;
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string, init?: RequestInit) => {
-        if (input === "/api/stream") {
-          streamCount += 1;
-          const id = `st-fail-${streamCount}`;
-          const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-              push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
-              closeStream = () => controller.close();
-              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
-              push({ stream_id: id, version: 1, epoch: "e1" });
-            },
-          });
-          return new Response(body, { status: 200 });
-        }
-        return new Response(null, { status: 204 });
-      }),
-    );
+    const { push, closeStream } = reconnectStream("st-fail");
 
     const received: number[] = [];
     const statuses: StreamStatus[] = [];
