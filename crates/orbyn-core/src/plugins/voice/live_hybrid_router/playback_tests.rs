@@ -137,7 +137,7 @@ async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() 
             Arc::new(orbyn_voice::NoopAudioOutputSink),
         )
     };
-    start().await.unwrap();
+    let first_id = start().await.unwrap().session_id.unwrap();
     tts.speak("First call.", None).unwrap();
     let old = controller
         .active_session_snapshot()
@@ -145,11 +145,33 @@ async fn controller_drop_stops_playback_but_deferred_close_cannot_stop_redial() 
         .backend
         .unwrap();
     let released = Arc::downgrade(&old);
+    let late_driver = Arc::clone(&old);
     let held = old.lock_owned().await;
     controller.deactivate_now(&tts);
     assert!(!tts.is_speaking());
     start().await.unwrap();
     tts.speak("Replacement.", None).unwrap();
+    // Model the old event task reaching its epilogue after the new call starts.
+    let (tx, rx) = broadcast::channel(1);
+    drop(tx);
+    super::super::live_capture::drive_live_events(
+        Arc::downgrade(&controller),
+        first_id,
+        super::LiveTalkerProvider::LocalHybrid,
+        None,
+        false,
+        late_driver,
+        rx,
+        None,
+        controller.events_tx.clone(),
+        broadcast::channel(1).0,
+        tts.clone(),
+        Arc::new(orbyn_voice::NoopAudioOutputSink),
+        TtsSpeakOptions::default(),
+        controller.hybrid_cancel.clone(),
+    )
+    .await;
+    assert!(tts.is_speaking());
     drop(held);
     timeout(Duration::from_secs(5), async {
         while released.upgrade().is_some() {

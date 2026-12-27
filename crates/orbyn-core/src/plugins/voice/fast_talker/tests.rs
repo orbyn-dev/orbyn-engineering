@@ -359,6 +359,8 @@ async fn direct_thread_fallback_errors_and_barge_in_mid_stream() {
 
     // 2. Barge-in mid-stream cancels FastTalkerBrain and stops TTS cleanly.
     h.set_mode(Some(Fast));
+    assert!(!h.core.live_talker_status().unwrap().active);
+    h.start(Some(Fast)).await;
     h.say("Tell me a quick story").await;
     within("entered stream", entered.notified()).await;
     h.wait_spoken("First sentence spoken.").await;
