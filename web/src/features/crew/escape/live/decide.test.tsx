@@ -124,4 +124,22 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     await act(async () => { resolvers.get(secondUrl!)?.(); });
     await waitFor(() => expect(confirmButtons[1]).toBeEnabled());
   });
+
+  it("moves focus to the next card or empty heading when confirming or dismissing a possible escape", async () => {
+    const user = userEvent.setup();
+    const initial = possible();
+    render(<LiveEscapes view="possible" />);
+    expect(await screen.findByText(/2 possible escapes\./)).toBeInTheDocument();
+
+    // Confirming the first card moves focus to the remaining card's Confirm button.
+    answers.possible = { status: 200, body: { ...initial, total: 1, rows: [initial.rows[1]!] } };
+    await user.click(screen.getAllByRole("button", { name: "Confirm" })[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Confirm" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Confirm" })).toHaveFocus();
+
+    // Dismissing the last card moves focus to the empty heading.
+    answers.possible = { status: 200, body: { ...initial, total: 0, rows: [] } };
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Nothing waits for you")).toHaveFocus();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BotFace } from "../../bot-faces";
 import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore";
 import {
@@ -84,6 +84,17 @@ export function WorkerStrip({
   );
   const globalProfile = useCrewProfiles((state) => state.global);
   const stripBodyId = useId();
+  const pinCompareBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingCompareCloseFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!pendingCompareCloseFocusRef.current || compareOpen) return;
+    pendingCompareCloseFocusRef.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      pinCompareBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [compareOpen]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -143,6 +154,7 @@ export function WorkerStrip({
         </button>
         <div className="lcb-row">
           <button
+            ref={pinCompareBtnRef}
             type="button"
             className="lcb-btn"
             data-pin-compare="true"
@@ -339,7 +351,10 @@ export function WorkerStrip({
                 <button
                   type="button"
                   className="lcb-btn-subtle"
-                  onClick={() => setCompareOpen(false)}
+                  onClick={() => {
+                    pendingCompareCloseFocusRef.current = true;
+                    setCompareOpen(false);
+                  }}
                 >
                   Close comparison
                 </button>
