@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useRef } from "react";
+import { fireAltGr } from "../../../test-support";
 import type { FileContent } from "../../../api/types";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import type { EditorTarget } from "../CodeEditor";
@@ -269,10 +270,7 @@ describe("Workbench platform-aware shortcuts and capture hygiene", () => {
     expect(mocks.save).not.toHaveBeenCalled();
 
     // Polish AltGr+S types ś even though Windows also reports Ctrl+Alt.
-    const typing = new KeyboardEvent("keydown", { key: "ś", code: "KeyS", ctrlKey: true, altKey: true, cancelable: true });
-    vi.spyOn(typing, "getModifierState").mockImplementation(name => name === "AltGraph");
-    fireEvent(window, typing);
-    expect(typing.defaultPrevented).toBe(false);
+    expect(fireAltGr("ś", "KeyS").defaultPrevented).toBe(false);
     expect(mocks.save).not.toHaveBeenCalled();
 
     // Ctrl+Alt+S saves all dirty tabs on Windows.
