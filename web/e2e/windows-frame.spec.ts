@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { issueFixtures, trackerFixtures } from "../mock/issues.ts";
 
 /** The Windows app's frame over the mock service: a 44px bar of its own on wide windows, with the page and the sidebar below it. */
@@ -152,6 +152,19 @@ async function replaySavedSnapshot(page: Page, threadId: string, runId: string, 
   return file;
 }
 
+async function expectSavedImage(image: Locator) {
+  await expect(image).toBeVisible();
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await expect(image).toHaveJSProperty("naturalHeight", 1);
+  await image.evaluate((node: HTMLImageElement) => node.decode());
+}
+
+async function expectSavedPreview(page: Page, name: string) {
+  await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+  const panel = page.getByRole("tabpanel", { name, exact: true });
+  await expectSavedImage(panel.getByRole("img", { name, exact: true }));
+}
+
 test("Windows keeps saved Point and Chat images readable with capture unsupported", async ({ page }) => {
   const file = await replaySavedSnapshot(page, "t-done", "r-done", "Check this invoice.");
   await openOnWindows(page, "#/threads/t-done", 1280, { snapshotEnabled: true });
@@ -163,11 +176,9 @@ test("Windows keeps saved Point and Chat images readable with capture unsupporte
   await expect(page.getByText("Check this invoice.", { exact: true })).toBeVisible();
   await page.getByText("Safari · Invoice totals").click();
   await expect(page.getByText("Invoice totals", { exact: true })).toBeVisible();
-  const image = page.getByRole("img", { name: file.name });
-  await expect(image).toBeVisible();
-  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await expectSavedImage(page.getByRole("img", { name: file.name }));
   await page.getByRole("button", { name: `Open ${file.name}` }).click();
-  await expect(page.getByRole("tab", { name: file.name })).toBeVisible();
+  await expectSavedPreview(page, file.name);
   expect(await page.evaluate(() => (window as Window & { snapshotCommands?: string[] }).snapshotCommands)).toEqual(["snapshot_state"]);
 });
 
@@ -188,9 +199,11 @@ test("Windows reopens a saved Builder image without exposing the staged path in 
   const log = page.getByRole("log", { name: "Builder session transcript" });
   await expect(log.getByText(question, { exact: true })).toBeVisible();
   await expect(log).not.toContainText(/crew_attachments|private\/fixtures/);
-  await expect(log.getByRole("img", { name: file.name })).toHaveJSProperty("naturalWidth", 1);
+  await expectSavedImage(log.getByRole("img", { name: file.name }));
   await log.getByText("Safari · Invoice totals").click();
   await expect(log.getByText("Invoice totals", { exact: true })).toBeVisible();
   await log.getByRole("button", { name: "Inspect prompt" }).click();
   await expect(log).toContainText("/private/fixtures/staged.png");
+  await log.getByRole("button", { name: `Open ${file.name}` }).click();
+  await expectSavedPreview(page, file.name);
 });
