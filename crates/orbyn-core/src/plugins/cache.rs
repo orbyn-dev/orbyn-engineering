@@ -221,21 +221,26 @@ mod tests {
         assert_eq!(CACHE.get_or_scan(1, stamps, scan), 1);
         assert_eq!(CACHE.get_or_scan(1, stamps, scan), 1);
         let _ = tx.send(());
-        for _ in 0..50 {
-            if CACHE.get_or_scan(1, stamps, scan) == 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        // A public read with zero TTL starts another scan. Observe completion
+        // without changing the cache before checking the single-flight count.
+        async fn wait_for_idle() {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while CACHE.entries.lock().unwrap()[0].refreshing {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("cache refresh did not settle");
         }
+        wait_for_idle().await;
         assert_eq!(STEP.load(SeqCst), 2);
         // Next expired read panics (`n == 2`); RefreshGuard clears `refreshing` so `n == 3` runs.
         assert_eq!(CACHE.get_or_scan(1, stamps, scan), 2);
-        for _ in 0..50 {
-            if STEP.load(SeqCst) >= 3 && CACHE.get_or_scan(1, stamps, scan) == 4 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_idle().await;
+        assert_eq!(STEP.load(SeqCst), 3);
+        assert_eq!(CACHE.get_or_scan(1, stamps, scan), 2);
+        wait_for_idle().await;
+        assert_eq!(STEP.load(SeqCst), 4);
         assert_eq!(CACHE.get_or_scan(1, stamps, scan), 4);
     }
 }

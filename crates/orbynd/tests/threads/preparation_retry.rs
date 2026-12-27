@@ -78,16 +78,16 @@ async fn fixture(dir: &TempDir) -> (Service, String, String, PathBuf) {
 async fn attempt(cwd: &Path, n: u32) {
     let want = n.to_string();
     support::poll_until(Duration::from_secs(10), || {
-        std::future::ready(
-            (std::fs::read_to_string(cwd.join("attempt")).ok().as_deref() == Some(&want))
-                .then_some(()),
-        )
+        let attempt = std::fs::read_to_string(cwd.join("attempt")).ok();
+        std::future::ready((attempt.as_ref() == Some(&want)).then_some(()))
     })
     .await
     .unwrap_or_else(|| panic!("setup attempt {n} did not start"));
 }
 fn release(cwd: &Path, n: u32, code: i32) {
-    std::fs::write(cwd.join(format!("release-{n}")), code.to_string()).unwrap();
+    let pending = cwd.join(format!("release-{n}.tmp"));
+    std::fs::write(&pending, code.to_string()).unwrap();
+    std::fs::rename(pending, cwd.join(format!("release-{n}"))).unwrap();
 }
 fn turns(dir: &TempDir) -> usize {
     std::fs::read_to_string(dir.path().join("launch.ndjson"))
