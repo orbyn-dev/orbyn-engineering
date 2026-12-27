@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
@@ -25,11 +25,21 @@ async function listChiefChats(projectId: string, signal: AbortSignal) {
 
 export function ChiefChatChooser({ projectId, threadId }: { projectId: string; threadId: string }) {
   const [choosing, setChoosing] = useState(false);
+  const region = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const wasChoosing = useRef(false);
+  useLayoutEffect(() => {
+    // Both actions unmount the focused button. Start before the async choices
+    // so Tab reaches the first chat without a late response stealing focus.
+    if (choosing) region.current?.focus();
+    else if (wasChoosing.current) opener.current?.focus();
+    wasChoosing.current = choosing;
+  }, [choosing]);
   const chats = useAsync("voice-chief-chats:" + projectId, signal => listChiefChats(projectId, signal),
     { fresh: true, enabled: choosing });
   const stop = useLiveVoiceCallStore(s => s.stopCall);
   return (
-    <section className="lvo-overlay" role="region" aria-label="Choose a Chief of Staff chat">
+    <section ref={region} tabIndex={-1} className="lvo-overlay" role="region" aria-label="Choose a Chief of Staff chat">
       <strong>Choose a Chief of Staff chat</strong>
       {choosing ? <>
         {chats.error ? <p role="alert">Couldn’t load Chief chats.</p> :
@@ -48,7 +58,7 @@ export function ChiefChatChooser({ projectId, threadId }: { projectId: string; t
             void stop();
             useDictationStore.getState().startDictation(threadId);
           }}>Use dictation</button>
-          <button type="button" className="lvo-btn lvo-btn-primary" onClick={() => setChoosing(true)}>Choose chat</button>
+          <button ref={opener} type="button" className="lvo-btn lvo-btn-primary" onClick={() => setChoosing(true)}>Choose chat</button>
           <button type="button" className="lvo-btn" onClick={() => void stop()}>End call</button>
         </div>
       </>}
