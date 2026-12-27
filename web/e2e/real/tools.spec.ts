@@ -46,13 +46,13 @@ test("a thread that has not run says the row fills in once the engine has run", 
   const card = await openDetails(page);
   await expect(card.getByRole("button", { name: "Tools" })).toContainText("Shown once this engine has run");
   await card.getByRole("button", { name: "Tools" }).click();
-  await expect(page.getByText("No tools reported for this run")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "Tools", exact: true }).getByText("No tools reported yet", { exact: true })).toBeVisible();
 });
 
 test("Plugins › MCP Servers lists per-engine tool inspections and #/settings/tools redirects there", async ({ page }) => {
   await page.goto(`${service.page}#/settings/tools`);
   await expect(page).toHaveURL(/#\/plugins\/mcp$/);
-  await expect(page.getByRole("heading", { name: "MCP Servers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MCP Servers", exact: true, level: 1 })).toBeVisible();
   const claude = page.getByRole("region", { name: "Claude Code MCP & tools" });
   await expect(claude.getByRole("region", { name: "Connectors" })).toBeVisible();
   await expect(claude.getByRole("button", { name: "Refresh" })).toBeVisible();
