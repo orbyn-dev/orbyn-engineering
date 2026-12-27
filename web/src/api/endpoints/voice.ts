@@ -91,7 +91,7 @@ export interface LiveTalkerMuteRequest { muted: boolean; }
 export interface LiveTalkerMuteResponse { ok: boolean; muted: boolean; }
 export interface LiveTalkerInterruptResponse { ok: boolean; }
 export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; session_id?: string; request_id?: string; }
-export interface LiveTalkerAudioRequest { pcm16_base64: string; sample_rate_hz: number; }
+export interface LiveTalkerAudioRequest { session_id?: string; pcm16_base64: string; sample_rate_hz: number; }
 export interface LiveTalkerIngestResponse { ok: boolean; accepted: boolean; muted: boolean; }
 
 export type VoiceTurnNoticeKind =
