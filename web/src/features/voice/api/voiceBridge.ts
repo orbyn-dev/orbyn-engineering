@@ -72,18 +72,19 @@ function nextStartupId(): number {
   return lastStartupId;
 }
 
-type StartingDraft = { id: number; cancel?: Promise<VoiceStopResponse | null> };
-let startingDraft: StartingDraft | null = null;
+type ManualStart = { id: number; cancel?: Promise<VoiceStopResponse | null> };
+let manualStart: ManualStart | null = null;
 
-// Keep the serialized Start pending until both IPCs
-// settle so a delayed cancellation cannot reach the next recording.
-export function cancelStartingDraft(): void {
-  if (startingDraft) startingDraft.cancel ??= invokeNativeVoiceStop(true, startingDraft.id).catch(() => null);
+// Only native startup has a request ID. An HTTP stop before Start succeeds
+// could cancel a different tab's capture, so let stopListening await Start.
+export function cancelManualStart(): void {
+  if (!manualStart) return;
+  manualStart.cancel ??= invokeNativeVoiceStop(true, manualStart.id).catch(() => null);
 }
 
 /** Resets module-level voice bridge capture ownership state (used on store reset/tests). */
 export function resetVoiceBridgeState(): void {
-  startingDraft = null;
+  manualStart = null;
   activeStartupId = undefined;
   activeCaptureOwner = null;
 }
@@ -157,33 +158,26 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
 /** Starts Streaming Voice capture, using Tauri `voice_start` exclusively on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   const payload = buildVoiceStartPayload(req);
-  if (isNativeVoiceBridgeAvailable()) {
-    const draft: StartingDraft | null = payload.manual_stop ? { id: nextStartupId() } : null;
-    startingDraft = draft;
-    let parsed: VoiceStartResponse | null;
-    let cancelled: VoiceStopResponse | null = null;
-    try {
-      parsed = await invokeNativeVoiceStart(payload, draft?.id);
-    } finally {
-      if (startingDraft === draft) startingDraft = null;
-      if (draft?.cancel) cancelled = await draft.cancel;
-    }
-    if (!parsed) {
-      throw new Error("Desktop voice bridge returned an invalid start response.");
-    }
-    if (cancelled?.stopped && cancelled.session_id === parsed.session_id) {
-      activeCaptureOwner = null;
-      return { ...parsed, listening: false };
-    }
-    activeStartupId = parsed.listening ? draft?.id : undefined;
-    activeCaptureOwner = parsed.listening ? "native" : null;
-    if (parsed.listening) {
-      void stopVoiceTts();
-    }
-    return parsed;
+  const native = isNativeVoiceBridgeAvailable();
+  const start: ManualStart | null = payload.manual_stop && native ? { id: nextStartupId() } : null;
+  manualStart = start;
+  let response: VoiceStartResponse | null;
+  let cancelled: VoiceStopResponse | null = null;
+  try {
+    response = native ? await invokeNativeVoiceStart(payload, start?.id) : await startHttpVoiceSession(payload);
+  } finally {
+    if (manualStart === start) manualStart = null;
+    if (start?.cancel) cancelled = await start.cancel;
   }
-  const response = await startHttpVoiceSession(payload);
-  activeCaptureOwner = response.listening ? "http" : null;
+  if (!response) throw new Error("Desktop voice bridge returned an invalid start response.");
+  if (cancelled?.stopped && cancelled.session_id && cancelled.session_id === response.session_id) {
+    activeCaptureOwner = null;
+    activeStartupId = undefined;
+    return { ...response, listening: false };
+  }
+  activeStartupId = response.listening ? start?.id : undefined;
+  activeCaptureOwner = response.listening ? (native ? "native" : "http") : null;
+  if (native && response.listening) void stopVoiceTts();
   return response;
 }
 
@@ -216,7 +210,8 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
     activeCaptureOwner = null;
     return response;
   } catch (error) {
-    activeCaptureOwner = null;
+    // A failed HTTP stop does not transfer ownership to the desktop bridge.
+    if (owner === "http") throw error;
     if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
       try {
         const parsed = await invokeNativeVoiceStop(cancel);
