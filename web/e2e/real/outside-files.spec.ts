@@ -2,13 +2,14 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { desktopPerson } from "./desktop-person";
 import { startProject, type Service } from "./service";
 
 let service: Service;
 let projectId: string;
 let outside: string;
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ fakeEngines: true }));
+  ({ service, projectId } = await startProject({ fakeEngines: true, parentStdin: true }));
   outside = realpathSync(mkdtempSync(join(tmpdir(), "orbyn-outside-")));
 });
 test.afterAll(async () => {
@@ -56,6 +57,7 @@ test("a file outside the checkout opens read-only and its HTML stays isolated", 
   await expect(viewer.getByRole("button", { name: "Save" })).toHaveCount(0);
   await expect(viewer.getByRole("link", { name: "Save file" })).toHaveCount(0);
   await expect(viewer.getByRole("button", { name: "Open in editor" })).toHaveCount(0);
+  await expect(viewer.getByRole("button", { name: "Edit in Code", exact: true })).toHaveCount(0);
 
   const frame = viewer.locator("iframe.file-frame");
   await expect(frame).toHaveAttribute("sandbox", "");
@@ -76,8 +78,15 @@ test("a file outside the checkout opens read-only and its HTML stays isolated", 
   expect(held).toBeTruthy();
   await openFullPath(held!);
   await expect(page.getByText(/own data isn't shown here/)).toBeVisible();
-  // A full path inside the checkout is not an outside file: it opens as the checkout's own, in the editor with Save.
+  // A full path inside the checkout is not an outside file: it can be edited in Code.
+  // Editing requires the desktop bridge. Install it only for the checkout reload.
+  await desktopPerson(page, service.personKey ?? "");
   await openFullPath(join(realpathSync(service.repo), "inside.txt"));
-  await expect(page.getByRole("textbox", { name: "Edit inside.txt" })).toHaveValue("inside\n");
-  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+  await page.getByRole("tabpanel", { name: "inside.txt" }).getByRole("button", { name: "Edit in Code" }).click();
+  const workspace = page.getByRole("region", { name: "Code workspace" });
+  const editor = workspace.getByRole("textbox", { name: "inside.txt", exact: true });
+  await expect(editor.locator(".cm-line")).toHaveText(["inside", ""]);
+  await editor.focus();
+  await page.keyboard.insertText("edit");
+  await expect(workspace.getByRole("button", { name: "Save file", exact: true })).toBeEnabled();
 });
