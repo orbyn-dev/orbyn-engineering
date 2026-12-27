@@ -50,6 +50,81 @@ pub fn parse_window_theme(theme: &str) -> Option<tauri::Theme> {
     }
 }
 
+/// Maps Windows `Personalize\SystemUsesLightTheme` (`0` = dark taskbar, non-zero = light)
+/// into a `tauri::Theme` for tray icon contrast.
+pub fn parse_windows_system_uses_light_theme(dword: u32) -> tauri::Theme {
+    if dword == 0 {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }
+}
+
+/// Selects the non-macOS tray icon theme: prefers the OS taskbar theme when known so an
+/// overridden in-app theme on `"main"` cannot make the Windows tray mark unreadable.
+pub fn resolve_tray_theme(
+    taskbar_theme: Option<tauri::Theme>,
+    window_theme: Option<tauri::Theme>,
+) -> tauri::Theme {
+    taskbar_theme
+        .or(window_theme)
+        .unwrap_or(tauri::Theme::Light)
+}
+
+/// Reads the OS taskbar theme on Windows (`Personalize\SystemUsesLightTheme`); returns `None` elsewhere.
+pub fn taskbar_theme() -> Option<tauri::Theme> {
+    #[cfg(windows)]
+    {
+        use core::ffi::c_void;
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
+        };
+        use windows_sys::core::w;
+
+        let mut value: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: `HKEY_CURRENT_USER` is a predefined root handle, `w!(...)` produces valid
+        // NUL-terminated UTF-16 pointers, and `value`/`size` point to valid writable stack storage.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                w!("SystemUsesLightTheme"),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&raw mut value).cast::<c_void>(),
+                &raw mut size,
+            )
+        };
+        if status == ERROR_SUCCESS && size == std::mem::size_of::<u32>() as u32 {
+            Some(parse_windows_system_uses_light_theme(value))
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Returns the static startup loader document, marking `data-frame="drawn"` when the window uses
+/// the borderless Windows frame so Minimize and Close caption controls render across all states.
+pub fn startup_document_html(drawn_frame: bool) -> Vec<u8> {
+    let html = include_str!("../../loader/index.html");
+    if drawn_frame {
+        html.replacen(
+            "<html lang=\"en\">",
+            "<html lang=\"en\" data-frame=\"drawn\">",
+            1,
+        )
+        .into_bytes()
+    } else {
+        html.as_bytes().to_vec()
+    }
+}
+
 /// Applies native OS translucency/vibrancy materials to a window (best effort).
 pub fn apply_window_effects(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
@@ -101,5 +176,43 @@ mod tests {
         assert_eq!(parse_window_theme("system"), None);
         assert_eq!(parse_window_theme(""), None);
         assert_eq!(parse_window_theme("unknown"), None);
+    }
+
+    #[test]
+    fn windows_taskbar_theme_overrides_app_window_theme_and_falls_back_cleanly() {
+        assert_eq!(parse_windows_system_uses_light_theme(0), tauri::Theme::Dark);
+        assert_eq!(
+            parse_windows_system_uses_light_theme(1),
+            tauri::Theme::Light
+        );
+        assert_eq!(
+            parse_windows_system_uses_light_theme(2),
+            tauri::Theme::Light
+        );
+        assert_eq!(
+            resolve_tray_theme(Some(tauri::Theme::Dark), Some(tauri::Theme::Light)),
+            tauri::Theme::Dark
+        );
+        assert_eq!(
+            resolve_tray_theme(Some(tauri::Theme::Light), Some(tauri::Theme::Dark)),
+            tauri::Theme::Light
+        );
+        assert_eq!(
+            resolve_tray_theme(None, Some(tauri::Theme::Dark)),
+            tauri::Theme::Dark
+        );
+        assert_eq!(resolve_tray_theme(None, None), tauri::Theme::Light);
+    }
+
+    #[test]
+    fn startup_document_marks_drawn_frame_for_windows_borderless_controls() {
+        let drawn = String::from_utf8(startup_document_html(true)).unwrap();
+        assert!(drawn.contains("<html lang=\"en\" data-frame=\"drawn\">"));
+        assert!(drawn.contains("id=\"win-minimize\""));
+        assert!(drawn.contains("id=\"win-close\""));
+
+        let native = String::from_utf8(startup_document_html(false)).unwrap();
+        assert!(native.contains("<html lang=\"en\">"));
+        assert!(!native.contains("<html lang=\"en\" data-frame=\"drawn\">"));
     }
 }

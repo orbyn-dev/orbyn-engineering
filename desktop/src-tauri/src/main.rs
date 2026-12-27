@@ -486,10 +486,10 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             .icon(tray_mark(tauri::Theme::Light))
             .icon_as_template(true);
     }
-    // Elsewhere: black or white by the main window's theme (the app theme, not the taskbar's own setting), set again when it changes (`sync_tray`).
+    // Elsewhere: Windows reads the taskbar's `SystemUsesLightTheme` (falling back to `"main"`), Linux follows `"main"`.
     #[cfg(not(target_os = "macos"))]
     {
-        tray = tray.icon(tray_mark(current_theme(app)));
+        tray = tray.icon(tray_mark(current_theme(app, None)));
     }
     tray.build(app)?;
     Ok(())
@@ -502,11 +502,11 @@ fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     }
 }
 
+/// Resolves the non-macOS tray icon theme (Windows taskbar setting first, then `"main"`).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn current_theme(app: &AppHandle) -> tauri::Theme {
-    app.get_webview_window("main")
-        .and_then(|window| window.theme().ok())
-        .unwrap_or(tauri::Theme::Light)
+fn current_theme(app: &AppHandle, fallback: Option<tauri::Theme>) -> tauri::Theme {
+    let fallback = fallback.or_else(|| main_window(app).and_then(|w| w.theme().ok()));
+    chrome::resolve_tray_theme(chrome::taskbar_theme(), fallback)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -525,7 +525,7 @@ fn main() {
                 .header("Content-Type", "text/html; charset=utf-8")
                 .header("Cache-Control", "no-store")
                 .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-ancestors 'none'")
-                .body(if valid { include_bytes!("../../loader/index.html").to_vec() } else { Vec::new() })
+                .body(if valid { chrome::startup_document_html(chrome::frame_for(std::env::consts::OS) == chrome::Frame::Drawn) } else { Vec::new() })
                 .expect("static startup response")
         })
         // First, so a second launch hands over before it starts anything.
@@ -624,9 +624,9 @@ fn main() {
                 if window.label() == live_pill::LIVE_PILL_WINDOW { live_pill::on_window_destroyed(window.app_handle()); }
                 window.app_handle().state::<Zoom>().1.lock().expect("viewer zoom").forget(window.label());
             }
-            // The tray mark follows the main window's theme (the app theme, which follows the system's) on Windows and Linux.
+            // Re-sync the tray mark on theme changes (Windows checks taskbar theme first, Linux uses `"main"`).
             #[cfg(not(target_os = "macos"))]
-            WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
+            WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), current_theme(window.app_handle(), Some(*theme))),
             // A permission is granted in System Settings, away from this window.
             WindowEvent::Focused(true) if window.label() == "main" => computer_safety::on_focus(window.app_handle()),
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) if window.label() == "main" => window_actions::drop::dispatch(window.app_handle(), paths),
