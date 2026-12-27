@@ -265,6 +265,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
           anchor={sheet.anchor}
           label={sheetTitle}
           layout="sheet"
+          sheetMaxHeightRatio={0.8}
           closeNow={!phone}
           onClose={() => {
             const closedSeq = sheet.seq;
