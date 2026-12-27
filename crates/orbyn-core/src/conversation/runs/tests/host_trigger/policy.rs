@@ -387,3 +387,24 @@ fn named_unknown_model_never_borrows_another_models_window() {
     assert_eq!(pick_model_window(&no_default, None), Some(4000));
     assert_eq!(pick_model_window(&no_default, Some("absent")), None);
 }
+
+#[test]
+fn harness_occupancy_ignores_cumulative_totals_even_when_the_final_step_is_unknown() {
+    for last in [Some(150_u64), None] {
+        let stored = ThreadUsage {
+            total_tokens: Some(270),
+            context_window: Some(500),
+            raw: json!({"schema":"orbyn-harness-usage-v1","context_used_tokens":last}),
+        };
+        assert_eq!(read_occupancy(&[], Some(&stored)), last);
+        let latest = event(
+            3,
+            None,
+            AgUiEvent::Custom {
+                name: "usage".into(),
+                value: json!(stored),
+            },
+        );
+        assert_eq!(read_occupancy(&[usage(2, Some(450)), latest], None), last);
+    }
+}

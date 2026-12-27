@@ -21,12 +21,16 @@ impl RunManager {
     ) -> EngineOutcome {
         let cancel = &stops.cancel;
         let mut cancelling = false;
-        let last_context_window = self
-            .store
-            .usage(&thread.id)
-            .ok()
-            .flatten()
-            .and_then(|u| u.context_window);
+        let last_context_window =
+            if thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID {
+                None
+            } else {
+                self.store
+                    .usage(&thread.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|u| u.context_window)
+            };
         let whole = crate::settings::preferences::stored_preference(
             &self.store,
             "response_streaming_mode",

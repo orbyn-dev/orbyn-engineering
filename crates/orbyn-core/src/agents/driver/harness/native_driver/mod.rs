@@ -38,7 +38,6 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::driver::harness::connections::HarnessConnectionsManager;
-use crate::agents::driver::harness::context_usage::to_thread_usage;
 use crate::agents::driver::harness::credentials::{
     HarnessCredentialResolver, MemoryHarnessCredentialResolver,
 };
@@ -534,9 +533,8 @@ impl EngineDriver for OrbynHarnessDriver {
                 let is_completed = matches!(event, HarnessEvent::Finished(TurnOutcome::Completed));
                 let is_terminal = matches!(event, HarnessEvent::Finished(_));
 
-                if is_completed && let Some(normalized) = routed_transport.take_usage() {
-                    let mut thread_usage = to_thread_usage(&normalized);
-                    thread_usage.context_window = max_context_tokens;
+                if is_completed {
+                    let thread_usage = routed_transport.take_thread_usage(max_context_tokens);
                     if events.send(EngineEvent::Usage(thread_usage)).await.is_err() {
                         task_cancel.cancel();
                         loop_task.abort();
