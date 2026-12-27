@@ -39,7 +39,9 @@ On leaves effort to the provider, and Low, High and Max set the Chat
 continuation reuses reasoning only for the same route, model and run.
 
 Harness connections store model declarations and preferences under each exact enabled ID.
-Omitting the map preserves it on the same route. An empty map clears it. Removing an ID
+On the same route, omitting the map preserves settings and an empty map clears all.
+A nonempty map replaces only named entries. Send an empty entry for one ID
+to clear that model’s settings while retaining sibling limits. Removing an ID
 drops its settings. Profile context is inherited unless set or explicitly cleared.
 Declarations cannot authorize tools. A probe publishes only against the route and
 capability revision it tested. Catalog and admission resolve the same per-model effort
@@ -64,6 +66,8 @@ Deletion first records the largest retired revision in a separate setting.
 New profiles start above that number, so old session bindings stay invalid
 after restart and ID reuse. Older clients rewriting just the profile list
 preserve the setting, though they cannot enforce it during a downgrade.
+An old service rewriting the profiles JSON can strip model settings, verification
+and generation fields. See [rollback precautions](cli.md#protect-harness-settings-before-testing-an-older-build).
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
