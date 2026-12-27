@@ -5,6 +5,7 @@ mod evidence;
 pub use evidence::ModelEvidence;
 mod model_settings;
 pub use model_settings::HarnessModelSettings;
+mod revision;
 mod secrets;
 mod types;
 
@@ -170,7 +171,10 @@ impl HarnessConnectionsManager {
             capabilities: preview.capabilities.to_snapshot(spec.max_context_tokens),
             endpoint_capabilities: preview.capabilities,
             tools_permitted: false,
-            revision: 1,
+            revision: match &prev {
+                Some(existing) => existing.revision,
+                None => revision::next(self.retired_revision()?)?,
+            },
         };
 
         let mut endpoint_changed = false;
@@ -186,7 +190,7 @@ impl HarnessConnectionsManager {
                 || prev.explicit_local_trust != managed.explicit_local_trust;
             let cred_changed = prev.credential_ref != managed.credential_ref;
             if endpoint_changed || cred_changed {
-                managed.revision = prev.revision.saturating_add(1);
+                managed.revision = revision::next(prev.revision)?;
                 managed.capabilities.max_context_tokens = spec
                     .max_context_tokens
                     .or(prev.capabilities.max_context_tokens);
@@ -289,6 +293,7 @@ impl HarnessConnectionsManager {
         let Some(removed) = state.profiles.remove(trimmed) else {
             return Err(HarnessConnectionError::NotFound(profile_id.to_owned()));
         };
+        self.retire_revision(removed.revision)?;
         state.selections.retain(|_, sel| sel.profile_id != trimmed);
         self.save_state(&state)?;
 

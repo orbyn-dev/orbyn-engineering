@@ -49,6 +49,11 @@ Removing a model or changing its tool permissions drops its proof. A failed or
 negative tool test withdraws it. An ordinary reachability or text check, renaming
 a model and changing its preferred effort preserve earlier tool proof.
 
+Deletion first records the largest retired revision in a separate setting.
+New profiles start above that number, so old session bindings stay invalid
+after restart and ID reuse. Older clients rewriting just the profile list
+preserve the setting, though they cannot enforce it during a downgrade.
+
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
 and a resumed turn must reauthorize its original attachment references.

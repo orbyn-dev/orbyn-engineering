@@ -16,13 +16,13 @@ use crate::agents::driver::harness::credentials::{
 };
 use crate::testing::TempDir;
 
-fn open_mgr(dir: &TempDir) -> HarnessConnectionsManager {
+pub(super) fn open_mgr(dir: &TempDir) -> HarnessConnectionsManager {
     let store =
         Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "test-epoch").expect("open store"));
     HarnessConnectionsManager::new(store, Arc::new(MemoryHarnessCredentialResolver::new()))
 }
 
-fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
+pub(super) fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
     UpsertProfileSpec {
         profile_id: id.into(),
         name: name.into(),
