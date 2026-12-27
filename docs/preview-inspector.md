@@ -1,12 +1,15 @@
 # Preview and inspector contract (H2, H36, K15)
 
+**K15 is historical.** Settings changed in #4591 (`85a1c6eb0`). The app still offers theme presets, but the palette editor
+and its element inspector were removed. The K15 rules and limits below describe the earlier implementation.
+
 What the three Beta frame groups of Engineer v192 need from the service: **nothing new**. This page records why, what the existing
-routes already carry, and the rules the element inspector keeps so a later route has a home. Rows: H2, H36, K15 in [parity](parity.md).
+routes already carry, and the rules the element inspector followed. Rows: H2, H36, K15 in [parity](parity.md).
 Frames: `pb-h2-*` (6), `pb-h36-*` (6), `pb-k15-*` (6).
 
 ## Proposed routes for Eng 2's R list
 
-**None.** Every behaviour the 18 frames draw runs in the page:
+**None.** The 18 frames called for client-side behaviour:
 
 | Group | Needs | Why no route |
 | --- | --- | --- |
@@ -21,12 +24,14 @@ points at the *app's own* elements and finds the theme colour they use. The Brow
 No Person-class write is defined, so `PENDING_PERSON_ROUTES` is unchanged. No `__ORBYN_PREVIEWS__` mock was needed, so
 `assert-no-previews.mjs` gains no marker.
 
-## Rules the code keeps
+## Implementation rules
 
 - **A custom search address is data, never evaluated.** Only `http://` or `https://` with no whitespace and exactly one `%s` is used;
   anything else falls back to DuckDuckGo (`searchAddress.ts`). The words are `encodeURIComponent`-encoded and spliced by index, not by
   `String.replace`, so `$&` in the words is not a replacement pattern. A `javascript:` or `data:` address fails the scheme check.
 - **A typed size never reaches the service unchecked.** Whole pixels, 100 to 4096 (`parseSize`); a bad value is shown red and dropped.
+### K15 inspector before #4591
+
 - **The inspector reads, it never writes.** It calls `getComputedStyle` and compares colour strings. It sets one attribute on `<html>`
   (`data-inspecting`) while picking and removes it on every exit. The click is stopped before it reaches the app. Changing a colour is
   the editor's list, as before; Reset this colour removes that token from `customColors`.
@@ -37,7 +42,7 @@ No Person-class write is defined, so `PENDING_PERSON_ROUTES` is unchanged. No `_
 - **Previewed pages are untouched.** Nothing here runs script inside a preview tab or with the app's origin on a page the person
   browsed; the Browser panel is read as a picture, as before. No secret is read, stored or sent.
 
-## Limits (not verified against a real window)
+## Original limits (unverified in a real window when recorded)
 
 - The token match compares resolved colour values, so two tokens with the same value resolve to the first in `THEME_TOKENS` order,
   and an element painted with a colour that merely equals a token is reported as using it. "Other parts that use it" counts distinct
