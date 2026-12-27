@@ -44,5 +44,5 @@
 .cx-dash[data-compact] .cx-t10c{min-width:0;overflow-wrap:anywhere}
 .cx-dash[data-compact] .cx-t10pop{left:0;right:0;max-width:100%;min-width:0}
 @container (max-width:700px){.cx-dash .cx-t10g{grid-template-columns:repeat(2,minmax(0,1fr))}.cx-dash .cx-t13tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@container (max-width:460px){.cx-dash .cx-t10g,.cx-dash .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)}.cx-dash .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-dash .cx-aptb>div.cx-h{display:none}.cx-dash .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}}
+@container (max-width:460px){.cx-dash .cx-t10g,.cx-dash .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)}.cx-dash .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-dash .cx-aptb>div.cx-h{display:none}.cx-dash .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}.cx-dash .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}.cx-dash .cx-aptb>div[data-label]::before{content:attr(data-label);display:block;color:var(--color-muted);font-size:11.5px;font-weight:500;margin-bottom:2px}}
 @media (prefers-reduced-motion:reduce){.cx-dash *{animation:none!important}}

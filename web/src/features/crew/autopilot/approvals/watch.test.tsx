@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +10,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { FLOW_REFRESH_MS } from "../../flow/live/useFlow";
 import { BackgroundTab } from "./Background";
+import { WatchChanges } from "./WatchPanel";
 import { WATCH_SCREENS } from "./watchScreens";
 
 let mock: MockApi;
@@ -290,5 +293,51 @@ describe("the watch history frame", () => {
     const { container } = render(<Screen />);
     expect(container).toBeEmptyDOMElement();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
+  it("UX-278 & UX-464: preserves column headers and cell data-labels (including Exit) on narrow screens", () => {
+    render(
+      <WatchChanges
+        view={{
+          rows: [
+            { id: 1, when: "2 min ago", change: "Passing again", exit: "0", did: "Resolved Needs you" },
+            { id: 2, when: "10 min ago", change: "Started failing", exit: "1", did: "Refused: daily cap reached" },
+            { id: 3, when: "1 h ago", change: "Could not run", exit: "—", did: "Timed out after 30s" },
+          ],
+          note: null,
+          detail: null,
+        }}
+      />,
+    );
+    const table = screen.getByRole("table", { name: "Watch changes" });
+    expect(within(table).getAllByRole("columnheader").map((el) => el.textContent)).toEqual([
+      "When",
+      "Change",
+      "Exit",
+      "What it did",
+    ]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(within(row).getAllByRole("cell").map((el) => el.getAttribute("data-label"))).toEqual([
+        "When",
+        "Change",
+        "Exit",
+        "What it did",
+      ]);
+    }
+    expect(within(rows[0]!).getAllByRole("cell")[2]).toHaveTextContent("0");
+    expect(within(rows[1]!).getAllByRole("cell")[2]).toHaveTextContent("1");
+    expect(within(rows[1]!).getAllByRole("cell")[3]).toHaveTextContent("Refused: daily cap reached");
+    expect(within(rows[2]!).getAllByRole("cell")[2]).toHaveTextContent("—");
+
+    const autopilotCss = readFileSync(
+      join(process.cwd(), "src/features/crew/autopilot/approvals/autopilot.css"),
+      "utf8",
+    );
+    expect(autopilotCss).not.toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*display:\s*none/);
+    expect(autopilotCss).toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*clip-path:\s*inset\(50%\);/);
+    expect(autopilotCss).toMatch(/\.ap-bg\s*>\s*\.ap-head[^{]*\{[^}]*min-height:\s*0\s*!important;/);
+    expect(autopilotCss).toMatch(/\.ap-watch-changes\s+\.ap-bg-row\s+\[data-label\]::before\s*\{[^}]*content:\s*attr\(data-label\)\s*": "/);
   });
 });

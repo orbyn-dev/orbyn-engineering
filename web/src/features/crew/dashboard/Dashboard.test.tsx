@@ -221,6 +221,32 @@ describe("all projects", () => {
     const table = await screen.findByTestId("all-projects");
     expect(table).toHaveTextContent("Couldn’t readThat repository’s history is damaged.");
     expect(table).toHaveTextContent("71%27 of 38");
+    const failedCell = Array.from(table.children).find((el) => el.textContent?.includes("Couldn’t read"));
+    expect(failedCell?.getAttribute("data-label")).toBeNull();
+  });
+
+  it("UX-277: attaches metric data-labels for stacked phone layouts across full and trust-only history", async () => {
+    const full = show({ initial: { project: ALL } });
+    const fullTable = await screen.findByTestId("all-projects");
+    const fullLabels = Array.from(fullTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(fullLabels.slice(0, 4)).toEqual([
+      "Autonomy",
+      "Cycle time",
+      "Revert rate",
+      "Cost, per engine in its own unit",
+    ]);
+
+    full.unmount();
+    const trustOnly: DashboardClient = {
+      ...createCrewDashboardMock(),
+      history: async () => {
+        throw new ApiFailure("not_found", "Not found", 404);
+      },
+    };
+    show({ initial: { project: ALL } }, trustOnly);
+    const compactTable = await screen.findByTestId("all-projects");
+    const compactLabels = Array.from(compactTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(compactLabels.slice(0, 2)).toEqual(["Merges", "Revert rate"]);
   });
 });
 

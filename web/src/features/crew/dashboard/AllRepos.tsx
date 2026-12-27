@@ -52,15 +52,15 @@ function Row({ read, name, onOpen, compactCols }: { read: RepoRead; name: string
     <>
       <div><b>{name}</b>{model.engines.length > 0 ? <small>{enginesLine(model)}</small> : null}</div>
       {compactCols ? (
-        <div>{model.merges === 0 ? <><b>0 merges</b><small>nothing to measure yet</small></> : <b>{mergesOf(model.merges)}</b>}</div>
+        <div data-label="Merges">{model.merges === 0 ? <><b>0 merges</b><small>nothing to measure yet</small></> : <b>{mergesOf(model.merges)}</b>}</div>
       ) : (
         <>
-          <div><Autonomy model={model} /></div>
-          <div><Cycle model={model} /></div>
+          <div data-label="Autonomy"><Autonomy model={model} /></div>
+          <div data-label="Cycle time"><Cycle model={model} /></div>
         </>
       )}
-      <div><Reverts model={model} /></div>
-      {compactCols ? null : <div><Cost model={model} /></div>}
+      <div data-label="Revert rate"><Reverts model={model} /></div>
+      {compactCols ? null : <div data-label="Cost, per engine in its own unit"><Cost model={model} /></div>}
       <div><button type="button" className="cx-ghost" aria-label={`Open ${name}`} onClick={() => onOpen(read.project)}>Open</button></div>
     </>
   );
