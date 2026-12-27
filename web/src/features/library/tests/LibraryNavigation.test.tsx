@@ -25,3 +25,25 @@ it("moves between sources by keyboard and keeps actions outside the tab list", a
   expect(repo).toHaveFocus();
   expect(repo).toHaveAttribute("aria-selected", "true");
 });
+
+it.each([
+  ["Add value", "Value for API_TOKEN"],
+  ["Replace value", "New value for API_BASE"],
+])("focuses the inline password field when opening %s with the keyboard", async (action, label) => {
+  const mock = createLibraryMock();
+  setLibraryApi(mock);
+  const user = userEvent.setup();
+  render(<LibraryPanel threadId="t1" typeIntoTerminal={() => false} />);
+  await user.click(await screen.findByRole("tab", { name: /^Personal/ }));
+  await user.click(await screen.findByRole("button", { name: /^work-laptop/ }));
+  screen.getByRole("button", { name: action }).focus();
+  await user.keyboard("{Enter}");
+
+  const field = screen.getByLabelText(label);
+  expect(field).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(field).toHaveFocus();
+  expect(mock.writes).toEqual([]);
+});

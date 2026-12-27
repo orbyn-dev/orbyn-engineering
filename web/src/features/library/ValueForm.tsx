@@ -67,6 +67,7 @@ export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCanc
         <span>{replacing ? `New value for ${plain(keyName, 60)}` : `Value for ${plain(keyName, 60)}`}</span>
         <input
           ref={field}
+          autoFocus
           type="password"
           autoComplete="new-password"
           autoCorrect="off"
