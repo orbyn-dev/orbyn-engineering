@@ -282,6 +282,8 @@ pub struct ProfileConnectionTestResult {
     pub models_probe_url: Option<String>,
     pub metered_tokens_sent: bool,
     pub discovered_models: Vec<String>,
+    #[serde(default)]
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub manual_model_fallback: bool,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,

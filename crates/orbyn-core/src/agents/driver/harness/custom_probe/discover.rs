@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::http::{
     DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, build_probe_client, format_http_error,
-    parse_discovered_models, read_bounded_body, redirect_err, send_authed,
+    read_bounded_body, redirect_err, send_authed,
 };
 use crate::agents::driver::harness::credentials::RedactedSecret;
 
@@ -17,6 +17,8 @@ use crate::agents::driver::harness::credentials::RedactedSecret;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoverModelsResult {
     pub discovered_models: Vec<String>,
+    #[serde(default)]
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub models_probe_url: Option<String>,
     pub error: Option<String>,
 }
@@ -37,6 +39,7 @@ pub async fn discover_models_for_endpoint(
     let Some(models_url) = preview.models_probe_url.clone() else {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: None,
             error: Some("Model listing is not available in full-route mode.".into()),
         });
@@ -44,6 +47,7 @@ pub async fn discover_models_for_endpoint(
     if cancel.is_cancelled() {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some("probe cancelled".into()),
         });
@@ -55,6 +59,7 @@ pub async fn discover_models_for_endpoint(
     {
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some("credential is missing".into()),
         });
@@ -66,6 +71,7 @@ pub async fn discover_models_for_endpoint(
             Err(err) => {
                 return Ok(DiscoverModelsResult {
                     discovered_models: Vec::new(),
+                    model_details: Vec::new(),
                     models_probe_url: Some(models_url),
                     error: Some(err),
                 });
@@ -80,6 +86,7 @@ pub async fn discover_models_for_endpoint(
             drop(secret);
             return Ok(DiscoverModelsResult {
                 discovered_models: Vec::new(),
+                model_details: Vec::new(),
                 models_probe_url: Some(models_url),
                 error: Some(err),
             });
@@ -90,6 +97,7 @@ pub async fn discover_models_for_endpoint(
         drop(secret);
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some(redirect_err(status)),
         });
@@ -99,6 +107,7 @@ pub async fn discover_models_for_endpoint(
         drop(secret);
         return Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some(msg),
         });
@@ -116,20 +125,22 @@ pub async fn discover_models_for_endpoint(
             drop(secret);
             return Ok(DiscoverModelsResult {
                 discovered_models: Vec::new(),
+                model_details: Vec::new(),
                 models_probe_url: Some(models_url),
                 error: Some(err),
             });
         }
     };
-    drop(secret);
-    match parse_discovered_models(&body) {
-        Ok(discovered_models) => Ok(DiscoverModelsResult {
-            discovered_models,
+    match super::listing::parse_discovered_models(&body, secret.as_ref()) {
+        Ok(model_details) => Ok(DiscoverModelsResult {
+            discovered_models: model_details.iter().map(|m| m.id.clone()).collect(),
+            model_details,
             models_probe_url: Some(models_url),
             error: None,
         }),
         Err(err) => Ok(DiscoverModelsResult {
             discovered_models: Vec::new(),
+            model_details: Vec::new(),
             models_probe_url: Some(models_url),
             error: Some(err),
         }),

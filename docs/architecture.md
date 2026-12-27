@@ -434,6 +434,11 @@ while a run is active, and no other engine has that cache, so none is offered it
 
 ## Models
 
+Orbyn Harness discovery keeps the ordered `discovered_models` IDs for existing
+clients. Its additive `model_details` entries describe the same IDs. Missing
+limits, modalities and effort choices are unknown. Listing a model grants no
+tool access and never enables it automatically.
+
 `GET /api/engines/:id/models` comes from the engine itself. Claude answers the
 `initialize` control request of a print-mode process that never gets a prompt, which
 works logged out and spends no usage. That process runs in an empty temp folder with

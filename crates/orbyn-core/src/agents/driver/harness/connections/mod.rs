@@ -350,6 +350,7 @@ impl HarnessConnectionsManager {
                 models_probe_url: None,
                 metered_tokens_sent: false,
                 discovered_models: Vec::new(),
+                model_details: Vec::new(),
                 manual_model_fallback: true,
                 verification: VerificationState::Restricted,
                 capabilities: profile.capabilities.clone(),
@@ -420,6 +421,7 @@ impl HarnessConnectionsManager {
             models_probe_url: outcome.models_probe_url,
             metered_tokens_sent: outcome.metered_tokens_sent,
             discovered_models: outcome.discovered_models,
+            model_details: outcome.model_details,
             manual_model_fallback: outcome.manual_model_fallback,
         })
     }
