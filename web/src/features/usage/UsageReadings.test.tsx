@@ -459,6 +459,35 @@ it("session usage separates context occupancy from cumulative usage and never ad
   expect(silentRow).not.toHaveTextContent("0");
 });
 
+it("keeps single-frame session totals when only the speed reading is missing", async () => {
+  server.setUsage(usageReport([engine({ models: [model()], days: [day(1200)] })]));
+  server.setRequests(page([]));
+  server.setSessions(sessionPage([
+    sessionRow({ speed_tokens_per_second: 3.5 }),
+    sessionRow({
+      thread_id: "t-single-frame",
+      session: "sess-single-frame",
+      title: "Single-frame call",
+      bot: "Builder",
+      turns: 1,
+      steps: 1,
+      speed_tokens_per_second: null,
+    }),
+  ]));
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
+
+  const single = await screen.findByRole("row", { name: /Single-frame call/ });
+  const speed = screen.getByRole("columnheader", { name: "Speed" });
+  const column = screen.getAllByRole("columnheader").indexOf(speed);
+  expect(within(single).getAllByRole("cell")[column]).toHaveTextContent(/^—$/);
+  expect(within(single).getByRole("cell", { name: "8,049,685" })).toBeVisible();
+  expect(within(single).getByRole("cell", { name: "34%" })).toBeVisible();
+  const timed = screen.getByRole("row", { name: /Chief of Staff/ });
+  expect(within(timed).getAllByRole("cell")[column]).toHaveTextContent(/^3\.5 tok\/s$/);
+});
+
 it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split stay exact", async () => {
   // U1/U2 shapes add up to 1,200 measured tokens (400 uncached + 600 cache read + 200 output,
   // 50 reasoning inside output); U3 adds 1,200 tokens whose 1,000 input split is unknown.
