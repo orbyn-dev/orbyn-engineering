@@ -348,24 +348,24 @@
 .queue-text {
   flex: 1 1 min(10ch, 88px);
   min-width: 0;
-  overflow: hidden;
   color: var(--color-text);
+  line-height: 1.3;
+}
+.queue-text:not(.muted) {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 @container (max-width: 520px) {
-  .queue-text {
+  .queue-text:not(.muted) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
     overflow-wrap: anywhere;
-    line-height: 1.3;
   }
 }
-.queue-text.muted {
-  color: var(--color-muted);
-}
+.queue-text.muted { color: var(--color-muted); overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .subagent-chips {
   display: flex;
   flex-wrap: wrap;

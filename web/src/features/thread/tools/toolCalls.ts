@@ -460,11 +460,18 @@ export interface RunLabel {
 
 const distinctFiles = (items: readonly ToolItem[]) => new Set(items.flatMap((item) => paths(parsed(item.args))));
 
-export function runLabel(run: CallRun, running: boolean): RunLabel {
+export function runLabel(run: CallRun, running: boolean | number): RunLabel {
   const n = run.items.length;
+  const active = typeof running === "number" ? Math.max(0, Math.min(running, n)) : running ? n : 0;
   switch (run.kind) {
-    case "command":
-      return { verb: running ? (n === 1 ? "Running command" : `Running ${n} commands`) : `Ran ${pluralize(n, "command", "commands")}`, note: null };
+    case "command": {
+      if (active === 0) return { verb: `Ran ${pluralize(n, "command", "commands")}`, note: null };
+      if (n === 1) return { verb: "Running command", note: null };
+      return {
+        verb: active === n ? `Running ${n} commands` : `Running ${active} of ${n} commands`,
+        note: null,
+      };
+    }
     case "read": {
       return { verb: readSummary(run.items), note: null };
     }

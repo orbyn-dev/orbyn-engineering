@@ -328,3 +328,44 @@ it("traps focus, closes on Escape, and returns focus to the trigger", async () =
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(trigger).toHaveFocus();
 });
+
+it("UX-206: portals the engine menu outside .dialog-body, flips upward near the footer, and restores focus on Escape", async () => {
+  const user = userEvent.setup();
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  const originalInnerHeight = window.innerHeight;
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 420 });
+  try {
+    open();
+    const select = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+    vi.spyOn(select, "getBoundingClientRect").mockReturnValue({
+      top: 340,
+      bottom: 370,
+      left: 220,
+      right: 370,
+      width: 150,
+      height: 30,
+      x: 220,
+      y: 340,
+      toJSON: () => ({}),
+    });
+    await user.click(select);
+    const menu = screen.getByRole("listbox", { name: "Engine" });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(menu)).toBe(true);
+    expect(menu.closest(".dialog-body")).toBeNull();
+    expect(menu).toHaveAttribute("data-placement", "above");
+    expect(Number.parseFloat(menu.style.maxHeight)).toBeGreaterThanOrEqual(80);
+    expect(Number.parseFloat(menu.style.top)).toBeLessThan(340);
+
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Engine" })).toBeNull();
+    expect(select).toHaveFocus();
+
+    await user.click(select);
+    expect(screen.getByRole("listbox", { name: "Engine" })).toBeVisible();
+    await user.keyboard("{Tab}");
+    expect(screen.queryByRole("listbox", { name: "Engine" })).toBeNull();
+  } finally {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+  }
+});
