@@ -78,6 +78,11 @@
 
 .voice-tray-error {
   color: var(--color-danger);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .voice-tray-actions {

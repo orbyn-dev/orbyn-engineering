@@ -494,7 +494,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
             {preview.mcp_changes && preview.mcp_changes.length > 0 ? <McpPreviewTable changes={preview.mcp_changes} /> : null}
             {preview.changes.length > 0 ? (
               <div className="pw-table-wrap">
-                <table className="pw-table" aria-label="Preview changes">
+                <table className="pw-table pw-preview-table" aria-label="Preview changes">
                   <thead>
                     <tr><th scope="col">Key</th><th scope="col">Profile before</th><th scope="col">Profile after</th><th scope="col">Effective before</th><th scope="col">Effective after</th></tr>
                   </thead>
@@ -502,10 +502,10 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
                     {preview.changes.map((change: ConfigChange) => (
                       <tr key={change.key}>
                         <th scope="row"><b>{view.managed_keys.find((entry) => entry.key === change.key)?.label ?? change.key}</b><small>{change.key}</small></th>
-                        <td>{changeText(change.before)}</td>
-                        <td><b>{changeText(change.after)}</b></td>
-                        <td>{changeText(change.effective_before)}</td>
-                        <td>{changeText(change.effective_after)}</td>
+                        <td data-label="Profile before">{changeText(change.before)}</td>
+                        <td data-label="Profile after"><b>{changeText(change.after)}</b></td>
+                        <td data-label="Effective before">{changeText(change.effective_before)}</td>
+                        <td data-label="Effective after">{changeText(change.effective_after)}</td>
                       </tr>
                     ))}
                   </tbody>

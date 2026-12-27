@@ -70,9 +70,22 @@ export function KeybindingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
   const [resettingAll, setResettingAll] = useState(false);
+  const conflictsRef = useRef<HTMLDivElement | null>(null);
+  const prevConflictKeysRef = useRef<Set<string> | null>(null);
   const pushToast = useUi((state) => state.pushToast);
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const conflicts = view.status === "ready" ? view.data.conflicts : null;
+  useEffect(() => {
+    if (conflicts === null) return;
+    const nextKeys = new Set(conflicts.map((conflict) => `${conflict.key}:${conflict.when ?? ""}`));
+    const prevKeys = prevConflictKeysRef.current;
+    prevConflictKeysRef.current = nextKeys;
+    if (prevKeys === null) return;
+    if (Array.from(nextKeys).some((key) => !prevKeys.has(key))) {
+      conflictsRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [conflicts]);
   const query = filter.trim().toLowerCase();
   const visibleRules = view.status === "ready" ? rowsOf(view.data.rules, unbound).filter((rule) =>
     !rule.remove && [commandLabel(rule.command), rule.command, whenPhrase(rule.when), rule.key, formatShortcut(rule.key)]
@@ -224,12 +237,16 @@ export function KeybindingsSection() {
               </div>
             </>
           ) : null}
-          {view.data.conflicts.map((conflict) => (
-            <p key={`${conflict.key}:${conflict.when ?? ""}`} className="banner banner-warn">
-              <AlertCircle size={13} aria-hidden />
-              {conflict.commands.map(commandLabel).join(" and ")} both use {keyCaps(conflict.key).join("")}{whenClause(conflict.when) ? ` ${whenClause(conflict.when)}` : ""}.
-            </p>
-          ))}
+          {view.data.conflicts.length > 0 ? (
+            <div ref={conflictsRef} className="kb-conflicts" role="alert">
+              {view.data.conflicts.map((conflict) => (
+                <p key={`${conflict.key}:${conflict.when ?? ""}`} className="banner banner-warn">
+                  <AlertCircle size={13} aria-hidden />
+                  {conflict.commands.map(commandLabel).join(" and ")} both use {keyCaps(conflict.key).join("")}{whenClause(conflict.when) ? ` ${whenClause(conflict.when)}` : ""}.
+                </p>
+              ))}
+            </div>
+          ) : null}
           <div className="kb-scroll">
             <div className="set-tbl kb-table" role="table" aria-label="Keybindings">
               <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>

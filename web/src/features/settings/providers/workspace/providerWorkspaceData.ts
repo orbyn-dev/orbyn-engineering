@@ -151,7 +151,7 @@ export function authText(engine: EngineStatus | null, record: ProviderReadiness 
     case "logged_out": return authRequired(engine);
     case "not_applicable": return "Sign-in not required";
     case "unknown":
-    default: return account ? `Signed in · ${account}` : "Sign-in unknown";
+    default: return account ? `Signed in · ${account}` : engine && isCustomAdapter(engine) ? "No sign-in action" : "Sign-in unknown";
   }
 }
 
