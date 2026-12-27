@@ -9,7 +9,8 @@ import {
   MAX_EXCLUDED_APPS,
   excludedAppProblem,
   shortcutKeys,
-  shortcutText,
+  SHORTCUT_RECOVERY,
+  shortcutConflict,
   type SnapShotShortcut,
   type SnapShotState,
 } from "./types";
@@ -208,7 +209,7 @@ export function SnapshotSettingsSection() {
               />
             </Row>
           ) : (
-            <Row title="Shortcut" description="Press it in any app to capture. At least one modifier key.">
+            <Row title="Shortcut" description={state.shortcut_registered ? "Press it in any app to capture. At least one modifier key." : "This shortcut is not registered."}>
               <span className="pb-keys">
                 {shortcutKeys(shortcut, state.platform).map((key) => <kbd key={key.aria}>{key.label}</kbd>)}
               </span>
@@ -218,8 +219,7 @@ export function SnapshotSettingsSection() {
           )}
           {!state.shortcut_registered ? (
             <p className="banner snapshot-error">
-              <b>{state.shortcut_message ?? `Another app uses ${shortcutText(shortcut, state.platform)}.`}</b>{" "}
-              Point and Chat cannot start from the keyboard until you choose another shortcut or that app lets go of it. The button in the composer still works.
+              <b>{shortcutConflict(state, shortcut)}</b>{" "}{SHORTCUT_RECOVERY}
             </p>
           ) : null}
 

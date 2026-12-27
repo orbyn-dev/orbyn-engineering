@@ -282,6 +282,13 @@ export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   return last === "Space" ? `${mods} ${last}` : `${mods}${last}`;
 }
 
+// Registration describes the requested chord only. The shell reports any surviving binding.
+export const SHORTCUT_RECOVERY = "Choose another shortcut or start Point and Chat from the composer or File menu.";
+
+export function shortcutConflict(state: SnapShotState, chord: SnapShotShortcut): string {
+  return state.shortcut_message ?? `${shortcutText(chord, state.platform)} is not registered.`;
+}
+
 export interface FailureCopy { title: string; body: string; action: "allow_screen_recording" | "setup" | null }
 
 export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {

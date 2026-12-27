@@ -29,6 +29,48 @@ afterEach(() => {
 });
 
 describe("the setup dialog", () => {
+  it.each([
+    "Cmd+Shift+K is already used by Quick Launcher. Previous shortcut remains active.",
+    "Another app uses Cmd+Shift+K.",
+  ])("keeps both views consistent through retry and reassignment: %s", async (reason) => {
+    const user = userEvent.setup();
+    mock = createSnapshotMock({ manual: true, shortcutConflict: true });
+    installSnapshotTransport(mock);
+    mock.setState(macState({
+      enabled: true, needs_setup: null, permissions: { screen_recording: true, accessibility: false },
+      shortcut_registered: false, shortcut_message: reason,
+    }));
+    useUi.getState().setPrefs({
+      snapshotEnabled: true,
+      snapshotShortcut: { kind: "chord", key: "k", mod: true, shift: true, alt: false, ctrl: false },
+    });
+    view();
+    const recovery = "Choose another shortcut or start Point and Chat from the composer or File menu.";
+    const warning = (await screen.findByText(reason)).parentElement;
+    expect(warning).toHaveTextContent(reason + " " + recovery);
+    expect(screen.queryByText(/Press it in any app/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(warning).toHaveTextContent(reason + " " + recovery);
+
+    act(() => useSnapshot.getState().openSetup());
+    const dialog = within(await screen.findByRole("dialog", { name: "Set up Point and Chat" }));
+    expect(dialog.getByText(reason + " " + recovery)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Try again" }));
+    expect(mock.calls.filter(({ command }) => command === "snapshot_setup")).toHaveLength(2);
+    expect(dialog.getByText(reason + " " + recovery)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Change shortcut" }));
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    mock.setState({ shortcut_registered: true, shortcut_message: null });
+    fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), {
+      key: "(", code: "Digit9", metaKey: true, shiftKey: true,
+    });
+    await waitFor(() => expect(mock.configured.at(-1)?.snapshot_shortcut.key).toBe("9"));
+    await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+    act(() => useSnapshot.getState().openSetup());
+    expect(await screen.findByText("⌘⇧9 is registered.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("calls snapshot_setup and only shows what the shell reads back", async () => {
     mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();

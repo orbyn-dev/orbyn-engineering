@@ -5,7 +5,7 @@ import { NativeButton, StatusPill } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import { SnapshotDraftChip, SnapshotWorks } from "./SnapshotChip";
-import { shortcutKeys, shortcutText } from "./types";
+import { SHORTCUT_RECOVERY, shortcutConflict, shortcutKeys, shortcutText } from "./types";
 import "./snapshot.css";
 
 const Waiting = () => <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span>;
@@ -95,7 +95,7 @@ export function SnapshotSetupDialog() {
           <Row title="Accessibility text" description="Unavailable on Windows — image only." />
         </>
       )}
-      <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
+      <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : `${shortcutConflict(state, chord)} ${SHORTCUT_RECOVERY}`}>
         <span className="pb-keys">{keys.map((key) => <kbd key={key.aria}>{key.label}</kbd>)}</span>
         {!state.shortcut_registered ? (
           <>
