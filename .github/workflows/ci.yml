@@ -757,6 +757,25 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHARDS" "$SCOPE"
 
+  # The installer tests package stand-in binaries and serve them over loopback.
+  # Run the Windows PowerShell cases alongside the build so repeated cold starts
+  # cannot consume the time reserved for testing and uploading the real bundle.
+  windows-installer:
+    name: Windows installer tests
+    needs: [changes, lint]
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node --test scripts/install.test.mjs
+        shell: bash
+
   # The build's own name is not an aggregate name (see the note on the changes job). The matrix
   # comes from the changes job: the Windows leg is left out when Windows has nothing to do.
   desktop-build:
@@ -839,7 +858,10 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs
+        run: |
+          installer=()
+          if [ "$RUNNER_OS" != Windows ]; then installer+=(scripts/install.test.mjs); fi
+          node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs "${installer[@]}" scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -910,7 +932,7 @@ jobs:
   # failed leg on one OS turns both red; a leg the scope left out passes.
   desktop-macos:
     name: Unsigned desktop build (macos-15)
-    needs: [changes, lint, desktop-build, desktop-lint]
+    needs: [changes, lint, desktop-build, desktop-lint, windows-installer]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -921,17 +943,18 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
           SHELL_LINT: ${{ needs.desktop-lint.result }}
           SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD installer=$INSTALLER shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$INSTALLER" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   desktop-windows:
     name: Unsigned desktop build (windows-2022)
-    needs: [changes, lint, desktop-build, desktop-lint]
+    needs: [changes, lint, desktop-build, desktop-lint, windows-installer]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -942,13 +965,14 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
           SHELL_LINT: ${{ needs.desktop-lint.result }}
           SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD installer=$INSTALLER shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$INSTALLER" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   # Pull requests restore this cache (a cache saved on the default branch is readable from
   # every branch), so their first desktop build is warm. Pushes to main only; not required, and
@@ -1011,7 +1035,7 @@ jobs:
   packaged:
     name: Packaged app with signed-out Codex (${{ matrix.os }})
     # Runs only after every desktop build leg succeeded, on the same legs.
-    needs: [changes, desktop-build]
+    needs: [changes, desktop-build, windows-installer]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
