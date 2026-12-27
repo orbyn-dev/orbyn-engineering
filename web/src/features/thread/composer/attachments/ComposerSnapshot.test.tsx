@@ -477,12 +477,12 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
   it("refuses a replaced Harness connection before uploading the transferred capture", async () => {
     const binding = { profile_id: "lab", model_id: "visual", revision: 1, probe_generation: "reviewed" };
     const profile = { ...binding, name: "Lab", protocol: "open_ai_chat_completions", verification: "configured",
-      normalized_route: "https://example.invalid/chat/completions", allowed_models: ["visual"], has_credential: true,
-      capabilities: {}, auth_mode: "bearer_key" } as harnessApi.ManagedProviderProfile;
+      allowed_models: ["visual"], capabilities: {}, auth_mode: "none_local_trusted" } as harnessApi.ManagedProviderProfile;
     vi.spyOn(harnessApi, "listHarnessProfiles").mockResolvedValue({ profiles: [profile] });
     vi.spyOn(harnessApi, "getEffectiveHarnessModel").mockResolvedValue({ scope: { kind: "global" }, effective: null });
     const models = [{ id: "lab:visual", label: "Lab · visual", input_modalities: ["image"], options: [] }];
-    useModelStore.setState({ byEngine: { "orbyn-harness": { models, options: [] } as unknown as EngineModels } });
+    vi.spyOn(api, "models").mockResolvedValue({ models, options: [], error: null } as unknown as EngineModels);
+    await useModelStore.getState().reload("orbyn-harness");
     const { upload, start } = await mountSolo(false, binding);
     profile.probe_generation = "replaced";
     await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
