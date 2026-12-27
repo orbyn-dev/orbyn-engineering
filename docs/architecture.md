@@ -29,6 +29,9 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+At the official DeepSeek root, Messages uses `/anthropic/v1/messages` and
+Responses uses `/responses`. Both discover models at `/models`. Explicit paths
+and full routes keep their existing handling.
 The Orbyn Harness catalog and native driver enable direct DeepSeek controls only for https://api.deepseek.com.
 Provider default omits thinking and effort overrides. Off disables thinking,
 On leaves effort to the provider, and Low, High and Max set the Chat
