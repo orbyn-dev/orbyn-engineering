@@ -234,24 +234,39 @@ test("open files have one tab stop with arrow, Home, End and Delete navigation",
 
 test("recent folders show different path endings even when names and prefixes match", async ({ page }) => {
   const shared = "/Users/dev/code/" + "long-parent-".repeat(7);
+  const ids = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"];
   await page.route("**/api/projects", async (route) => {
     const response = await route.fetch();
     const [project] = await response.json();
-    await route.fulfill({ response, json: ["alpha", "bravo"].map((id) => ({
+    await route.fulfill({ response, json: ids.map((id) => ({
       ...project, id, name: "Atlas", path: shared + "/" + id + "/atlas",
     })) });
   });
   await page.goto("/#/new");
   await page.reload();
   await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
-  const paths = code(page).locator(".code-roots .code-muted");
-  await expect(paths).toHaveCount(2);
+  const paths = code(page).getByRole("region", { name: "Recent projects" }).locator(".code-muted");
+  await expect(paths).toHaveCount(ids.length);
   for (const width of [320, 599, 900, 1440]) {
     await page.setViewportSize({ width, height: 760 });
-    await expect(paths).toHaveText([shared + "/alpha/atlas", shared + "/bravo/atlas"]);
+    await expect(paths).toHaveText(ids.map(id => shared + "/" + id + "/atlas"));
     const clipped = await paths.evaluateAll(nodes => nodes.some(node =>
       node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 ||
       node.getBoundingClientRect().right > innerWidth));
     expect(clipped).toBe(false);
   }
+
+  // Wrapped paths can make the list taller than the launchpad. Both ends must be reachable.
+  await page.setViewportSize({ width: 320, height: 480 });
+  const launchpad = code(page).locator(".code-launchpad");
+  await launchpad.evaluate(node => { node.scrollTop = 0; });
+  for (const name of ["Open a folder", "Clone repository"]) {
+    const action = launchpad.getByRole("button", { name, exact: true });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await action.click({ trial: true });
+  }
+  const last = launchpad.getByRole("region", { name: "Recent projects" }).getByRole("button").last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await last.click({ trial: true });
 });

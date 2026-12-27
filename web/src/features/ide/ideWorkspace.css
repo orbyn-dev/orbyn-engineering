@@ -427,7 +427,7 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
 .code-center h2 { margin: 0; font-size: var(--text-heading); font-weight: 600; }
 .code-center p { max-width: 52ch; margin: 0; overflow-wrap: anywhere; color: var(--color-muted); }
 .code-center > svg, .code-muted { color: var(--color-muted); }
-.code-launchpad { gap: 10px; padding: 32px 24px; }
+.code-launchpad { justify-content: safe center; gap: 10px; padding: 32px 24px; }
 .code-launchpad > .logo { margin-bottom: 4px; color: var(--color-text); }
 .code-launchpad h2 { font-size: clamp(20px, 3vw, 24px); letter-spacing: -0.02em; }
 .code-launchpad-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
@@ -471,7 +471,7 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
   opacity: 0.9;
   transform: translateX(1px);
 }
-.code-launchpad-card > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
+.code-launchpad-card > bdi { white-space: normal; overflow-wrap: anywhere; font-size: var(--text-meta); }
 .code-root-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
 .code-add-root {
   display: flex;
