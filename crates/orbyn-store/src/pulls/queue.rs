@@ -690,8 +690,8 @@ impl Store {
         self.commit(|tx, _| {
             let path = Self::draft_attachment_path(tx, id)?;
             tx.execute(
-                "DELETE FROM attachment_sources WHERE attachment_id = ?1",
-                [id],
+                "DELETE FROM send_attempts WHERE thread_id = (SELECT thread_id FROM attachments WHERE id = ?1)
+                 AND attempt_key = ':harness-image:' || ?1", [id],
             )?;
             tx.execute("DELETE FROM attachments WHERE id = ?1", [id])?;
             Ok(path)

@@ -94,7 +94,14 @@ async fn enqueue(
     headers: HeaderMap,
     ApiJson(body): ApiJson<EnqueueMessage>,
 ) -> ApiResult<impl IntoResponse> {
-    let attempt = super::runs::send_attempt(&state, &id, &headers, "queue", &body)?;
+    let attempt = super::runs::send_attempt(
+        &state,
+        &id,
+        &headers,
+        "queue",
+        &body,
+        body.expected_harness.as_ref(),
+    )?;
     if let Some(key) = &attempt
         && let Some(message) = state.core.runs.replay_queue(&id, key, &body.prompt)?
     {
@@ -108,7 +115,12 @@ async fn enqueue(
     let thread = state.core.thread(&id)?;
     state
         .core
-        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .check_turn_with_uploads(
+            &thread,
+            &wanted,
+            &body.attachment_ids,
+            body.expected_harness.as_ref(),
+        )
         .await?;
     let runs = &state.core.runs;
     let message = if let Some(key) = &attempt {

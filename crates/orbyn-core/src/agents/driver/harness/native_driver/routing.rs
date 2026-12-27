@@ -320,6 +320,7 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         super::media::check(spec, Some((&managed, &model)))?;
+        super::media::check_binding(store, spec, &managed, &model)?;
         let (profile, policy) = super::managed_turn(
             &managed,
             &model,

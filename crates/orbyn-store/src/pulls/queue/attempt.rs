@@ -38,6 +38,7 @@ impl Store {
                 return Ok((message, true));
             }
             attempt.check_mode(tx, thread)?;
+            attempt.pin_images(tx, thread, attachments)?;
             let id = enqueue_in(tx, thread, prompt, attachments, selection, false, false)?;
             if let Some(expected) = attempt.expected {
                 tx.execute(

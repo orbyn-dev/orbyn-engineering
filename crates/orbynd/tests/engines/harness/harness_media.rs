@@ -239,8 +239,38 @@ async fn queued_visual_turn_delivers_two_images_once_and_does_not_replay_bytes()
         parts.push(json!({"type":"image_url","image_url":{"url":marker}}));
         markers.push(marker);
     }
-    let body =
-        json!({"prompt":"Compare these markers","model":"media:visual","attachment_ids":ids});
+    let profiles = svc.json("/api/harness/profiles").await;
+    let profile = &profiles["profiles"][0];
+    let body = json!({"prompt":"Compare these markers","model":"media:visual","attachment_ids":ids,
+        "expected_harness":{"profile_id":"media", "model_id":"visual", "revision":profile["revision"],
+        "probe_generation":profile["probe_generation"]}});
+    for operation in ["runs", "queue"] {
+        let url = format!("/api/threads/{thread}/{operation}");
+        let (status, _) = svc.send(&url, body.clone()).await;
+        assert_eq!(status, 400);
+        for (field, replacement) in [
+            ("model_id", json!("plain")),
+            ("profile_id", json!("other")),
+            ("revision", json!(0)),
+            ("probe_generation", json!("stale")),
+        ] {
+            let mut stale = body.clone();
+            stale["expected_harness"][field] = replacement;
+            let refused = svc
+                .post(&url)
+                .header("Idempotency-Key", format!("stale-{operation}-{field}"))
+                .json(&stale)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                refused.status().as_u16(),
+                409,
+                "{operation} accepted stale {field}"
+            );
+        }
+    }
+    assert!(server.post_requests().is_empty());
     let enqueue = || {
         svc.post(&path)
             .header("Idempotency-Key", "queue-5642")

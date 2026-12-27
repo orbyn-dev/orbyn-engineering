@@ -46,6 +46,7 @@ pub(super) fn send_attempt(
     headers: &HeaderMap,
     operation: &str,
     body: &impl serde::Serialize,
+    expected: Option<&orbyn_contracts::ExpectedHarness>,
 ) -> ApiResult<Option<orbyn_core::SendAttempt>> {
     let mut modes = headers.get_all("x-orbyn-expected-mode").iter();
     let mode = match modes.next().map(|value| value.as_bytes()) {
@@ -61,6 +62,11 @@ pub(super) fn send_attempt(
     }
     let mut keys = headers.get_all("idempotency-key").iter();
     let Some(value) = keys.next() else {
+        if expected.is_some() {
+            return Err(
+                CoreError::Invalid("A reviewed image send requires a send key.".into()).into(),
+            );
+        }
         return Ok(None);
     };
     if keys.next().is_some() {
@@ -73,7 +79,7 @@ pub(super) fn send_attempt(
     if let Some(expected) = mode {
         attempt = attempt.expecting(expected, state.core.runs.channel_mode(thread))?;
     }
-    Ok(Some(attempt))
+    Ok(Some(attempt.expecting_harness(expected)?))
 }
 
 async fn start_run(
@@ -110,7 +116,14 @@ async fn start_run(
             });
         needs_key(wanted, current)?;
     }
-    let attempt = send_attempt(&state, &id, &headers, "runs", &body)?;
+    let attempt = send_attempt(
+        &state,
+        &id,
+        &headers,
+        "runs",
+        &body,
+        body.expected_harness.as_ref(),
+    )?;
     if let Some(key) = &attempt
         && let Some(run) = state.core.runs.replay_run(&id, key)?
     {
@@ -123,7 +136,12 @@ async fn start_run(
     };
     state
         .core
-        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .check_turn_with_uploads(
+            &thread,
+            &wanted,
+            &body.attachment_ids,
+            body.expected_harness.as_ref(),
+        )
         .await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
         // Reauthorize after the await and bind that decision to the writer transaction.
@@ -169,6 +187,11 @@ async fn send_without_approvals(
         )
         .into());
     }
+    if body.expected_harness.is_some() {
+        return Err(
+            CoreError::Invalid("Send a reviewed image with approvals enabled.".into()).into(),
+        );
+    }
     if body.permission_mode.is_some() {
         return Err(CoreError::Invalid(
             "This sends once without approvals and saves no mode. Leave the permission mode out."
@@ -184,7 +207,12 @@ async fn send_without_approvals(
     let thread = state.core.thread(&id)?;
     state
         .core
-        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .check_turn_with_uploads(
+            &thread,
+            &wanted,
+            &body.attachment_ids,
+            body.expected_harness.as_ref(),
+        )
         .await?;
     if !selection::is_empty(&wanted) {
         let patch = UpdateThread {
