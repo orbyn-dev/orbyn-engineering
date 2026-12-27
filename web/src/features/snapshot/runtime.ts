@@ -173,7 +173,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     if (started) return started;
     started = (async () => {
       if (get().status !== "idle") return;
-      const gate = await readSnapShotGate();
+      // Retain the platform for the plugin explanation, without exposing a capture client.
+      const gate = await readSnapShotGate((state) => set({ state }));
       if (!gate) {
         set({ status: "hidden" });
         const stop = await snapshotTransport()?.listen("snapshot://requested", () => {

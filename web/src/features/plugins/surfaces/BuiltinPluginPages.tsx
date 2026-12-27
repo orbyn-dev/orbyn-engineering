@@ -53,6 +53,8 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
   const desktopUnavailable =
     snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported);
 
+  const windowsUnavailable = snapshotState?.platform === "windows" && !snapshotState.supported;
+  const unavailableLabel = windowsUnavailable ? "Unavailable on Windows" : "Desktop app required";
   return (
     <PluginDetailChrome
       pluginId="snap_shot"
@@ -66,16 +68,17 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
       saving={saving || desktopUnavailable}
       onToggle={onToggle}
       headerExtra={
-        desktopUnavailable ? <StatusPill tone="idle" label="Desktop app required" /> : undefined
+        desktopUnavailable ? <StatusPill tone="idle" label={unavailableLabel} /> : undefined
       }
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
       {desktopUnavailable ? (
-        <section className="plugins-detail-card" aria-label="Desktop app required">
-          <h2>Available in the Orbyn desktop app</h2>
+        <section className="plugins-detail-card" aria-label={unavailableLabel}>
+          <h2>{windowsUnavailable ? "Point and Chat capture is unavailable on Windows" : "Available in the Orbyn desktop app"}</h2>
           <p className="plugins-subtitle">
-            Point and Chat desktop capture requires the Orbyn desktop app. Open this page in the desktop
-            app to configure global shortcuts, region capture, and OS screen-recording permissions.
+            {windowsUnavailable
+              ? "You can still open saved images in your threads."
+              : "Point and Chat desktop capture requires the Orbyn desktop app. Open this page in the desktop app to configure global shortcuts, region capture, and OS screen-recording permissions."}
           </p>
         </section>
       ) : null}

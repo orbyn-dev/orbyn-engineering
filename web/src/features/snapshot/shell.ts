@@ -147,12 +147,16 @@ export async function snapshotTransportReady(): Promise<SnapShotTransport | null
 }
 
 /** Reads the shell's state and decides whether the whole feature exists. A throw or supported:false hides it. */
-export async function readSnapShotGate(): Promise<SnapShotGate | null> {
+export async function readSnapShotGate(onUnsupported?: (state: SnapShotState) => void): Promise<SnapShotGate | null> {
   const transport = await snapshotTransportReady();
   if (!transport) return null;
   try {
     const state = stateOf(await transport.invoke("snapshot_state"));
-    return state.supported ? { client: clientOf(transport), state } : null;
+    if (!state.supported) {
+      onUnsupported?.(state);
+      return null;
+    }
+    return { client: clientOf(transport), state };
   } catch {
     return null;
   }
