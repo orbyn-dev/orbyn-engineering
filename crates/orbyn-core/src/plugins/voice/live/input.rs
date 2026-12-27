@@ -54,6 +54,10 @@ impl CaptureOwner {
             let _ = driver.await;
         }
         let tts = {
+            // The speech drain outlives the driver. Invalidate its generation
+            // before publishing the error, with the same ordering as playback.
+            let _playback = owner.hybrid_cancel.playback_guard();
+            owner.hybrid_cancel.cancel_active_turn();
             let mut state = owner
                 .state
                 .lock()

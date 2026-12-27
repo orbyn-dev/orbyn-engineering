@@ -324,13 +324,16 @@ async fn muted_live_output_skips_unavailable_device_until_unmuted() {
             Duration::from_secs(5),
             router
                 .clone()
-                .drain_tts(rx, TtsSpeakOptions::default(), gen_id, tok),
+                .drain_tts(rx, TtsSpeakOptions::default(), gen_id, tok.clone()),
         )
         .await
         .expect("silent turns must not wait for playback");
         if muted {
             assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
             assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+            // Simulate the drain resuming after input teardown won the playback guard.
+            router.cancel_active_turn();
+            router.muted_listening(gen_id, &tok);
         } else {
             assert!(
                 matches!(events.try_recv(), Ok(LiveTalkerEvent::Error { message }) if message == "Speech output is unavailable.")
