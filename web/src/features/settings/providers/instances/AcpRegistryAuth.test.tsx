@@ -140,6 +140,32 @@ describe("AcpRegistryView: Update and Sign in / Auth panel", () => {
     expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Gemini CLI signed out");
   });
 
+  it("retries only the status read after sign-out without reviving stale credentials", async () => {
+    const user = userEvent.setup();
+    render(<AcpRegistryView onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Sign in options for Gemini CLI" }));
+    const panel = within(await screen.findByLabelText("Sign in for Gemini CLI"));
+    await user.type(await panel.findByLabelText("gemini API key"), "fixture-only");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+    const signOut = await panel.findByRole("button", { name: "Sign out of Gemini CLI" });
+    await waitFor(() => expect(signOut).toBeEnabled());
+    expect(panel.getByRole("list", { name: "Saved secret keys" })).toBeVisible();
+
+    mock.fail("/api/acp/registry/gemini/auth", 2, 502, "status_failed", "Status unavailable.", "GET");
+    await user.click(signOut);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await panel.findByRole("alert")).toHaveTextContent("Status unavailable.");
+      expect(panel.queryByRole("list", { name: "Saved secret keys" })).toBeNull();
+      expect(panel.queryByRole("button", { name: "Sign out of Gemini CLI" })).toBeNull();
+      await user.click(panel.getByRole("button", { name: "Retry" }));
+    }
+    expect(await panel.findByLabelText("gemini API key")).toHaveValue("");
+    expect(panel.queryByRole("alert")).toBeNull();
+    expect(panel.queryByRole("list", { name: "Saved secret keys" })).toBeNull();
+    expect(wireWrites().filter(({ path }) => path.startsWith("/api/acp/registry/gemini/auth")).map(({ path }) => path))
+      .toEqual(["/api/acp/registry/gemini/auth/login", "/api/acp/registry/gemini/auth/logout"]);
+  });
+
   it("round-trips ACP agent provider list/set/disable endpoints through settings API and mock", async () => {
     const initial = await listAcpAgentProviders("gemini");
     expect(initial.providers).toEqual([]);

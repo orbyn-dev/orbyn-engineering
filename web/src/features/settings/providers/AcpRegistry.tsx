@@ -182,6 +182,8 @@ function AcpAgentAuthPanel({ entry, onAuthChanged }: { entry: AcpRegistryEntry; 
     setError(null);
     try {
       await acpAgentAuthLogout(entry.id);
+      // The previous account is no longer valid, even if the status refresh fails.
+      setStatus(null);
       setAuthUrl(null);
       setSecretInputs({});
       setTerminalCommands({});
