@@ -64,11 +64,19 @@ it("keeps attached prompts queued and never steers a later message by shortcut",
     threads: { t1: thread }, run,
     queue: [first, { ...first, id: "q2", prompt: "Later", attachment_ids: [] }],
   });
-  const view = render(<Composer thread={thread} engine={steerEngine} showContext />);
-  expect(await screen.findByRole("button", { name: "Add to the running turn: Later" })).toBeEnabled();
+  // The row can render before useCommand publishes the new queue to the shortcut.
+  // Resolve each load inside act so both the blocked and accepted dispatch see that queue.
+  const mountQueue = async () => {
+    const load = transport.defer("GET", "/api/threads/t1/queue");
+    const view = render(<Composer thread={thread} engine={steerEngine} showContext />);
+    await act(async () => { load.resolveJson(transport.queue); });
+    expect(screen.getByRole("button", { name: "Add to the running turn: Later" })).toBeEnabled();
+    return view;
+  };
+  const view = await mountQueue();
   expect(screen.queryByRole("button", { name: "Add to the running turn: Read files" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send now: Read files" })).toBeEnabled();
-  await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
+  act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
   expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(0);
   expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(0);
   expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(0);
@@ -76,8 +84,7 @@ it("keeps attached prompts queued and never steers a later message by shortcut",
   // Once the attached row leaves the queue, the same command works for the next text prompt.
   view.unmount();
   transport.queue.shift();
-  render(<Composer thread={thread} engine={steerEngine} showContext />);
-  await screen.findByRole("button", { name: "Add to the running turn: Later" });
+  await mountQueue();
   const pendingSteer = transport.defer("POST", "/api/threads/t1/steer");
   act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
   await waitFor(() => expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(1));
