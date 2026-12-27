@@ -8,10 +8,10 @@ const HELD = "Another answer is being saved";
 export type OpenDialog = "comment" | "revert";
 
 /** The link to the revert's own task when the read names one (a forge merge is reverted through a corrective task); a revert made on the branch has no page, so none is drawn. */
-function OpenRevert({ taskId }: { taskId: string | undefined }) {
+function OpenRevert({ taskId, title }: { taskId: string | undefined; title: string }) {
   if (taskId === undefined || !isCrewTaskId(taskId)) return null;
   return (
-    <LinkButton small tone="primary" href={routeHref({ name: "crew", tab: "flow", task: taskId })}>
+    <LinkButton small tone="primary" aria-label={`Open the revert: ${title}`} href={routeHref({ name: "crew", tab: "flow", task: taskId })}>
       Open the revert
     </LinkButton>
   );
@@ -74,37 +74,37 @@ export function ReviewCard({
       <div className="crew-apq-ac">
         {entry.state === "reverted" ? (
           <>
-            {entry.revert ? <OpenRevert taskId={entry.revert.taskId} /> : <Act label="Open the revert" primary />}
+            {entry.revert ? <OpenRevert taskId={entry.revert.taskId} title={entry.title} /> : <Act label="Open the revert" aria-label={`Open the revert: ${entry.title}`} primary />}
             {onProposeCheck && isCrewTaskId(entry.id) ? (
-              <Button small onClick={() => onProposeCheck(entry)}>
+              <Button small aria-label={`Propose a check: ${entry.title}`} onClick={() => onProposeCheck(entry)}>
                 Propose a check
               </Button>
             ) : null}
             {/* The service refuses a comment on a reverted merge, so a live card (which carries its revert) draws none. */}
             {ask && !entry.revert ? (
-              <Button small onClick={() => ask(entry, "comment")}>
+              <Button small aria-label={`Comment: ${entry.title}`} onClick={() => ask(entry, "comment")}>
                 Comment
               </Button>
             ) : null}
           </>
         ) : batch ? (
           <>
-            <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
+            <Act label={`Looks good for all ${batch}`} aria-label={`Looks good for all ${batch}: ${entry.title}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
             {onOpen ? (
-              <Button small onClick={() => onOpen(entry)}>
+              <Button small aria-label={`Open the ${batch}: ${entry.title}`} onClick={() => onOpen(entry)}>
                 {`Open the ${batch}`}
               </Button>
             ) : null}
           </>
         ) : (
           <>
-            <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
+            <Act label="Looks good" aria-label={`Looks good: ${entry.title}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
             {ask ? (
               <>
-                <Button small onClick={() => ask(entry, "comment")}>
+                <Button small aria-label={`Comment: ${entry.title}`} onClick={() => ask(entry, "comment")}>
                   Comment
                 </Button>
-                <Button small onClick={() => ask(entry, "revert")}>
+                <Button small aria-label={`Revert: ${entry.title}`} onClick={() => ask(entry, "revert")}>
                   Revert
                 </Button>
               </>

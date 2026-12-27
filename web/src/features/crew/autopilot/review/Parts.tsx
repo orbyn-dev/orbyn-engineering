@@ -19,12 +19,14 @@ export const unavailable = {
  */
 export function Act({
   label,
+  "aria-label": ariaLabel,
   primary,
   onAct,
   busy,
   held,
 }: {
   label: string;
+  "aria-label"?: string;
   primary?: boolean;
   onAct?: () => void | Promise<void>;
   busy?: boolean;
@@ -33,15 +35,15 @@ export function Act({
 }) {
   const content = label;
   return onAct && held ? (
-    <Button small tone={primary ? "primary" : "secondary"} disabled aria-disabled title={held} aria-description={held}>
+    <Button small tone={primary ? "primary" : "secondary"} aria-label={ariaLabel} disabled aria-disabled title={held} aria-description={held}>
       {content}
     </Button>
   ) : onAct ? (
-    <Button small tone={primary ? "primary" : "secondary"} onClick={() => void onAct()} busy={busy}>
+    <Button small tone={primary ? "primary" : "secondary"} aria-label={ariaLabel} onClick={() => void onAct()} busy={busy}>
       {content}
     </Button>
   ) : (
-    <Button small tone={primary ? "primary" : "secondary"} {...unavailable}>
+    <Button small tone={primary ? "primary" : "secondary"} aria-label={ariaLabel} {...unavailable}>
       {content}
     </Button>
   );

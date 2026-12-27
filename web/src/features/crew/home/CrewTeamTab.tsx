@@ -169,6 +169,7 @@ export function CrewTeamTab({
                       variant="secondary"
                       size="sm"
                       className="cr-pill-btn"
+                      aria-label={`Edit ${role.name}`}
                       onClick={() => onEditRole(projectId)}
                     >
                       Edit
