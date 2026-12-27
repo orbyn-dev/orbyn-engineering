@@ -118,6 +118,7 @@
 .hunk-banner,
 .hunk-toast {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 8px 12px 0;
@@ -132,8 +133,11 @@
 .hunk-banner > svg {
   flex: none;
 }
-.hunk-banner > span {
-  flex: 1;
+.hunk-banner > span,
+.hunk-toast > span:not(.ta) {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .hunk-toast {
   background: var(--color-surface);

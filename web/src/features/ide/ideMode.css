@@ -68,4 +68,5 @@
 @media (max-width: 640px), (pointer: coarse) {
   .ide-mode-switch { height: 44px; padding: 0; border-block: 0; }
   .ide-mode-switch .ide-mode-btn { min-height: 44px; height: 44px; }
+  .ide-mode-switch .ide-mode-btn:focus-visible { outline-offset: -2px; }
 }
