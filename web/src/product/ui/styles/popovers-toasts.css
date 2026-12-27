@@ -5,9 +5,9 @@
   flex-direction: column;
   /* Its own width, not what is left before the window edge, so placement sees an overflow. */
   width: max-content;
-  min-width: 160px;
-  max-width: min(320px, calc(100vw - 16px));
-  max-height: min(520px, calc(100dvh - 16px));
+  min-width: min(160px, var(--menu-available-width, calc(100vw - 16px)));
+  max-width: min(320px, var(--menu-available-width, calc(100vw - 16px)));
+  max-height: min(520px, var(--menu-available-height, calc(100dvh - 16px)));
   padding: 5px;
   overflow-y: auto;
   overscroll-behavior: contain;

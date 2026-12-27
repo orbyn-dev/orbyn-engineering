@@ -34,19 +34,18 @@ export interface MenuItem {
   onSelect?(): void;
 }
 
-/** Keeps the menu 8px inside the window, measured by layout size so the opening scale can't shrink it. */
-const placed = (element: HTMLElement) => {
-  const rect = element.getBoundingClientRect();
-  const width = element.offsetWidth;
-  const height = element.offsetHeight;
-  const maxLeft = Math.max(8, window.innerWidth - width - 8);
-  const maxTop = Math.max(8, window.innerHeight - height - 8);
-  if (rect.left < 8 || rect.left + width > window.innerWidth - 8) {
-    element.style.left = `${Math.min(Math.max(8, rect.left), maxLeft)}px`;
-  }
-  if (rect.top < 8 || rect.top + height > window.innerHeight - 8) {
-    element.style.top = `${Math.min(Math.max(8, rect.top), maxTop)}px`;
-  }
+// Anchors and viewport bounds are in screen CSS pixels. Fixed positions and
+// layout sizes are in the app's zoomed coordinates, before the opening animation.
+const appZoom = () => Number.parseFloat(document.documentElement.style.zoom) || 1;
+
+const placed = (element: HTMLElement, x: number, y: number) => {
+  const zoom = appZoom();
+  const width = window.innerWidth / zoom;
+  const height = window.innerHeight / zoom;
+  element.style.setProperty("--menu-available-width", `${width - 16}px`);
+  element.style.setProperty("--menu-available-height", `${height - 16}px`);
+  element.style.left = `${Math.max(8, Math.min(x / zoom, width - element.offsetWidth - 8))}px`;
+  element.style.top = `${Math.max(8, Math.min(y / zoom, height - element.offsetHeight - 8))}px`;
 };
 
 function MenuList({
@@ -85,7 +84,7 @@ function MenuList({
     if (closing) clearTimeout(hoverTimer.current);
   }, [closing]);
 
-  useLayoutEffect(() => { if (ref.current) placed(ref.current); }, [x, y]);
+  useLayoutEffect(() => { if (ref.current) placed(ref.current, x, y); }, [x, y]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -98,14 +97,15 @@ function MenuList({
   useLayoutEffect(() => {
     const element = ref.current;
     if (closing || !element || document.activeElement !== element) return;
-    placed(element);
+    placed(element, x, y);
     element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
-  }, [items, closing]);
+  }, [items, closing, x, y]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
-    const fits = rect.right + 200 < window.innerWidth;
-    setOpen({ label: item.label, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
+    const zoom = appZoom();
+    const fits = rect.right + 200 * zoom < window.innerWidth;
+    setOpen({ label: item.label, x: fits ? rect.right + 4 : rect.left - 200 * zoom - 4, y: rect.top - 4 });
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -147,7 +147,7 @@ function MenuList({
         tabIndex={-1}
         aria-label={label}
         data-menu-root
-        style={{ left: x, top: y, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
+        style={{ left: x, top: y, transformOrigin: origin, ...(minWidth ? { minWidth: `min(${minWidth}px, var(--menu-available-width))` } : {}) }}
         data-origin={origin}
         onKeyDown={onKeyDown}
         onPointerLeave={() => {
