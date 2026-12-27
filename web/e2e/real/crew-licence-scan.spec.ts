@@ -8,6 +8,7 @@ import type { FlowTaskArtifacts } from "../../src/generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
 import {
   bootCrewWorkerProject,
+  expectTaskReference,
   git,
   startCrewWorkerTask,
   type CrewWorkerHarness,
@@ -188,7 +189,7 @@ async function verifyTaskScreens(
   }
   await expect(drawer).toContainText(opts.outcome, { timeout: PAGE_READY });
   await expect(drawer.locator("header").getByText(opts.statusLabel, { exact: true })).toBeVisible({ timeout: PAGE_READY });
-  await expect(drawer.locator("code")).toHaveText(task);
+  await expectTaskReference(drawer, task);
   const progress = drawer.getByRole("region", { name: "Progress" });
   await expect(progress).toBeVisible();
   await expect(progress).toContainText(opts.progressStep);
