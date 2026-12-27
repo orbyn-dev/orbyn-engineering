@@ -27,20 +27,23 @@ export const resize = async (page: Page, width: number) => {
   }, width);
   // The strip refits on the next resize observation; wait for the layout to stop changing.
   await expect.poll(async () => {
-    const first = JSON.stringify(await slots(page));
+    const first = JSON.stringify(await slots(page, "viewport"));
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    return first === JSON.stringify(await slots(page));
+    return first === JSON.stringify(await slots(page, "viewport"));
   }).toBe(true);
 };
-/** The left edge and width of each tab slot, plus the "+" button, by name. */
-export const slots = (page: Page) =>
-  page.evaluate(() =>
+/** Compare layout positions by default. Resize also waits for scrolling to settle. */
+export const slots = (page: Page, coordinates: "layout" | "viewport" = "layout") =>
+  page.evaluate((space) =>
     [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-add")].map((slot) => {
       const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
       // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
       const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;
-      return { name: slot.getAttribute("aria-label"), x: Math.round(box.x - left), w: Math.round(box.width), h: Math.round(box.height) };
+      // Selecting a clipped tab scrolls its list. The adjacent "+" stays fixed.
+      const scroll = space === "viewport" ? 0 : (slot.closest(".ctx-tabs")?.scrollLeft ?? 0);
+      return { name: slot.getAttribute("aria-label"), x: Math.round(box.x - left + scroll), w: Math.round(box.width), h: Math.round(box.height) };
     }),
+    coordinates,
   );
 
 /** The side panel starts with no tab: opens these from the + launcher, the way a person does. */
