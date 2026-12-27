@@ -48,11 +48,8 @@ function PluginCard({
 }) {
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saving = usePluginsStore((state) => state.savingIds[plugin.id] === true);
-  const snapshotStatus = useSnapshot((state) => state.status);
-  const snapshotState = useSnapshot((state) => state.state);
-  const snapshotUnavailable =
-    plugin.id === "snap_shot" &&
-    (snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported));
+  const snapshotReady = useSnapshot((state) => state.status === "ready" && state.state?.supported);
+  const snapshotUnavailable = plugin.id === "snap_shot" && !snapshotReady;
   const Icon = iconForPlugin(plugin.id, plugin.source);
   const target = detailRouteFor(plugin);
   const href = routeHref(target);

@@ -50,8 +50,8 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
   );
   const snapshotStatus = useSnapshot((state) => state.status);
   const snapshotState = useSnapshot((state) => state.state);
-  const desktopUnavailable =
-    snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported);
+  const snapshotReady = snapshotStatus === "ready" && snapshotState?.supported === true;
+  const desktopUnavailable = snapshotStatus !== "idle" && !snapshotReady;
 
   return (
     <PluginDetailChrome
@@ -62,8 +62,8 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
-      enabled={desktopUnavailable ? false : enabled}
-      saving={saving || desktopUnavailable}
+      enabled={snapshotReady && enabled}
+      saving={saving || !snapshotReady}
       onToggle={onToggle}
       headerExtra={
         desktopUnavailable ? <StatusPill tone="idle" label="Desktop app required" /> : undefined
