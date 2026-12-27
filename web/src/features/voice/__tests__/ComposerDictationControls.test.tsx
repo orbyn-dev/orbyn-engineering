@@ -428,6 +428,36 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(insert).not.toHaveBeenCalled();
   });
 
+  it.each([0, 200])("keeps an aborted draft when recognition ends %i ms before hold release", delay => {
+    vi.useFakeTimers();
+    try {
+      const recs = installFakeSpeechRec();
+      const insert = vi.fn();
+      render(<div className="composer">
+        <ComposerDictationBar threadId={THREAD_ID} onInsertTranscript={insert} />
+        <ComposerDictateButton threadId={THREAD_ID} onInsertTranscript={insert} />
+      </div>);
+      const keys = { key: "d", code: "KeyD", ...modKeyInit() };
+      fireEvent.keyDown(document, keys);
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(useDictationStore.getState().mode).toBe("hold");
+      act(() => {
+        recs[0]!.onresult?.({ results: [{ 0: { transcript: "Partial draft" } }] });
+        recs[0]!.onerror?.({ error: "aborted" });
+        recs[0]!.onend?.();
+        vi.advanceTimersByTime(delay);
+      });
+      fireEvent.keyUp(window, keys);
+      expect(insert).not.toHaveBeenCalled();
+      expect(recs).toHaveLength(1);
+      expect(screen.getByRole("alert")).toHaveTextContent(/interrupted/i);
+      fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      expect(insert).toHaveBeenCalledExactlyOnceWith("Partial draft");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["keyboard", "pointer", "pointerup without click", "pointercancel"])("keeps text for explicit insertion after losing the mic during a %s hold", async input => {
     vi.useFakeTimers();
     try {
