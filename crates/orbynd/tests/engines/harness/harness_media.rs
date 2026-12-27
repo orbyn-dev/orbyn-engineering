@@ -190,3 +190,32 @@ async fn removed_harness_model_cannot_dispatch_to_the_global_fallback() {
     assert_eq!(kept["model"], "media:visual");
     svc.stop().await;
 }
+
+#[tokio::test]
+async fn explicit_provider_default_on_creation_suppresses_saved_high_on_the_wire() {
+    let dir = TempDir::new();
+    let (svc, server, project, mut profile) = setup(&dir).await;
+    profile["model_settings"]["visual"]["preferred_effort"] = json!("high");
+    let (status, saved) = svc.send("/api/harness/profiles", profile).await;
+    assert_eq!(status, 200, "{saved}");
+    for effort in [None, Some("default")] {
+        let mut request = json!({
+            "project_id": project, "engine": "orbyn-harness", "model": "media:visual",
+            "title": "Effort control", "worktree": null, "skill_profile": null
+        });
+        if let Some(value) = effort {
+            request["effort"] = json!(value);
+        }
+        let (status, thread) = svc.send("/api/threads", request).await;
+        assert_eq!(status, 201, "{thread}");
+        assert_eq!(thread["effort"].as_str(), effort);
+        let id = thread["id"].as_str().unwrap();
+        svc.admit(id, "Check effort").await;
+        assert_eq!(svc.finished(id).await, "completed");
+    }
+    let requests = server.post_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body["reasoning_effort"], "high");
+    assert!(requests[1].body.get("reasoning_effort").is_none());
+    svc.stop().await;
+}
