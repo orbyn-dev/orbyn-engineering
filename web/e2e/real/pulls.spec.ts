@@ -237,8 +237,8 @@ test("comments edit, react, reply and resolve", async ({ page }) => {
   await page.getByRole("menuitem", { name: /rocket/ }).click();
   await expect.poll(() => (service.ghPull(1).issueComments as { reactions?: string[] }[])[0]?.reactions).toEqual(["rocket"]);
 
-  await article.getByLabel("Reply on src/a.ts").fill("Done, renamed.");
-  await article.getByRole("button", { name: "Reply" }).click();
+  await article.getByRole("textbox", { name: "Reply on src/a.ts", exact: true }).fill("Done, renamed.");
+  await article.getByRole("button", { name: "Reply on src/a.ts:2", exact: true }).click();
   await expect(article.getByText("Done, renamed.")).toBeVisible();
   await article.getByRole("button", { name: /^Resolve / }).click();
   await expect(article.getByText("Resolved", { exact: true })).toBeVisible();
