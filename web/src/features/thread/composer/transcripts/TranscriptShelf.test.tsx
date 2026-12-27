@@ -47,6 +47,42 @@ it("shows a refused transcript's reason in a red chip and offers the plain file 
   expect(addAsFile).toHaveBeenCalledWith(expect.objectContaining({ key: "b.orbyn.json" }));
 });
 
+it("identifies each refused file and its reason when tabbing between recovery actions", async () => {
+  const user = userEvent.setup();
+  const addAsFile = vi.fn();
+  const entries = ["開始", "終了"].map((suffix): TranscriptEntry => ({
+    key: suffix,
+    file: file(`Überprüfung des Anmeldevorgangs – Zusammenfassung der Sitzung – ${suffix}.orbyn.json`),
+    state: "refused",
+    reason: "This isn’t a transcript Orbyn can read.",
+    canAddAsFile: true,
+  }));
+  render(<TranscriptShelf entries={entries} remove={vi.fn()} addAsFile={addAsFile} />);
+  for (const entry of entries) {
+    await user.tab();
+    expect(document.activeElement).toHaveAccessibleName("Add as a file");
+    expect(document.activeElement).toHaveAccessibleDescription(`${entry.file.name} This isn’t a transcript Orbyn can read.`);
+    await user.keyboard("{Enter}");
+    expect(addAsFile).toHaveBeenLastCalledWith(entry);
+    await user.tab();
+    expect(document.activeElement).toHaveAccessibleName(`Remove ${entry.file.name}`);
+  }
+});
+
+it("keeps recovery descriptions local when two shelves share an entry key", () => {
+  const shelf = (name: string, reason: string) => (
+    <TranscriptShelf
+      entries={[{ key: "shared", file: file(name), state: "refused", reason, canAddAsFile: true }]}
+      remove={vi.fn()}
+      addAsFile={vi.fn()}
+    />
+  );
+  render(<>{shelf("first.orbyn.json", "First refusal.")}{shelf("second.orbyn.json", "Second refusal.")}</>);
+  const actions = screen.getAllByRole("button", { name: "Add as a file" });
+  expect(actions[0]).toHaveAccessibleDescription("first.orbyn.json First refusal.");
+  expect(actions[1]).toHaveAccessibleDescription("second.orbyn.json Second refusal.");
+});
+
 it("shows a transcript being read with a spinner and a cancel", () => {
   const remove = vi.fn();
   render(<TranscriptShelf entries={[{ key: "k", file: file("a.orbyn.json"), state: "reading" }]} remove={remove} addAsFile={vi.fn()} />);
