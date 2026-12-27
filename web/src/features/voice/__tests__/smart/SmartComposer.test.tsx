@@ -84,6 +84,21 @@ it.each(["legacy", "disabled", "offline"])("keeps a plain draft when %s without 
   expect(refine).not.toHaveBeenCalled();
 });
 
+it.each(["opt-in", "off-on", "model"])("keeps the recording raw after a mid-capture %s change", async change => {
+  const refine = vi.spyOn(api, "voiceRefine").mockResolvedValue(ok);
+  const prefs = readSmartPrefs("p");
+  if (change === "opt-in") saveSmartPrefs("p", { ...prefs, enabled: false });
+  render(<Editor />);
+  act(() => useDictationStore.setState({ active: true, threadId: "chat" }));
+  if (change === "off-on") saveSmartPrefs("p", { ...prefs, enabled: false });
+  saveSmartPrefs("p", change === "model" ? { ...prefs, model: { profileId: "local", modelId: "editor" } } : prefs);
+  act(() => useDictationStore.setState({ active: false, threadId: null }));
+  await act(async () => { fireEvent.click(screen.getByText("Insert")); });
+  expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + raw);
+  expect(api.listHarnessProfiles).not.toHaveBeenCalled();
+  expect(refine).not.toHaveBeenCalled();
+});
+
 it("corrects a selection, compares and restores without touching surrounding text", async () => {
   const request = vi.spyOn(api, "voiceRefine").mockResolvedValue(ok);
   render(<Editor />);

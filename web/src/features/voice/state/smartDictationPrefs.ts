@@ -42,9 +42,13 @@ const saved = new EventTarget();
 
 // Storage events can arrive after the response. Check the exact saved revision
 // at each async boundary, including when settings have been switched off and back.
-export function watchSmartPrefs(projectId: string, invalidate: () => void) {
+export function captureSmartPrefsRevision(projectId: string) {
   const initial = storedPrefs(projectId);
-  const current = () => initial !== null && storedPrefs(projectId) === initial;
+  return () => initial !== null && storedPrefs(projectId) === initial;
+}
+
+export function watchSmartPrefs(projectId: string, invalidate: () => void) {
+  const current = captureSmartPrefsRevision(projectId);
   const check = () => { if (!current()) invalidate(); };
   const onStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === key(projectId)) check();
