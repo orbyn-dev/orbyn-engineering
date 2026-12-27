@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "../../../api/endpoints/harness";
+import { applyModelEdits } from "./HarnessModelDetails";
 import { HarnessSetupForm } from "./HarnessSetupForm";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HARNESS_PRESETS } from "./harnessPresets";
@@ -250,4 +251,15 @@ it("enables image input only for direct Flash IDs unless a gateway declares it",
   await user.clear(endpoint);
   await user.type(endpoint, "https://api.deepseek.com.example.org");
   expect(input.getByLabelText("Image")).not.toBeChecked();
+});
+
+it("sends an explicit reset for one manual model and preserves the sibling's reply limit", () => {
+  const route: api.DiscoverHarnessModelsPayload = {
+    endpoint_url: "https://example.com", auth_mode: "bearer_key", protocol: "open_ai_chat_completions",
+    url_mode: "base_url", explicit_local_trust: false,
+  };
+  const a = { overrides: { id: "a", max_output_tokens: 512 } };
+  const b = { overrides: { id: "b", max_output_tokens: 128 } };
+  const result = applyModelEdits(["a", "b"], { a, b }, new Map([["b", {}]]), route);
+  expect(result).toEqual({ a, b: {} });
 });

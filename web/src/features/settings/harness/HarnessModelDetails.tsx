@@ -95,7 +95,8 @@ export function applyModelEdits(ids: string[], current: Record<string, HarnessMo
       throw new Error(`${id} · Choose a supported effort level.`);
     }
     const manual = Object.keys(overrides).length > 1 ? overrides : undefined;
-    if (!known && !manual && !preferred) saved.delete(id);
+    // The service keeps omitted siblings. An empty entry clears this model only.
+    if (!known && !manual && !preferred) saved.set(id, {});
     else saved.set(id, { ...previous, overrides: manual, preferred_effort: preferred });
   }
   const first = ids[0];
