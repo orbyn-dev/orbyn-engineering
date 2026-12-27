@@ -213,3 +213,59 @@ fn task_history_upgrade_keeps_old_runs_and_waiting_prompts_unknown() {
     assert_eq!(latest.id, fresh.0);
     assert_eq!(latest.destination.unwrap().cwd, "/repo");
 }
+
+#[test]
+fn switching_harness_models_clears_live_and_replayed_context_but_not_billing() {
+    use orbyn_contracts::{AgUiEvent, ThreadUsage, UpdateThread};
+    for engine in ["orbyn-harness", "codex"] {
+        let (_dir, store, project) = open();
+        let id = thread(&store, &project, engine, Some("a"));
+        let run = store
+            .admit_run(super::Admission {
+                thread_id: &id,
+                prompt: "hello",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&run.id).unwrap();
+        store.mark_running(&run.id).unwrap();
+        let reading = ThreadUsage {
+            total_tokens: Some(270),
+            context_window: Some(500),
+            raw: json!({"schema":"orbyn-harness-usage-v1","context_used_tokens":150}),
+        };
+        store.record_usage(&run.id, &reading).unwrap();
+        store
+            .finish_run(&run.id, RunState::Completed, None)
+            .unwrap();
+        let select = |model: &str| {
+            store
+                .update_thread(
+                    &id,
+                    &UpdateThread {
+                        model: Some(model.into()),
+                        ..Default::default()
+                    },
+                    "tester",
+                )
+                .unwrap()
+        };
+        select("a");
+        assert_eq!(store.usage(&id).unwrap(), Some(reading.clone()));
+        select("unknown-b");
+        let latest = store.latest_custom_event_row(&id, "usage").unwrap();
+        if engine == "orbyn-harness" {
+            assert!(store.usage(&id).unwrap().is_none());
+            assert!(
+                matches!(latest.unwrap().event, AgUiEvent::Custom {value,..} if value.is_null())
+            );
+        } else {
+            assert_eq!(store.usage(&id).unwrap(), Some(reading));
+            assert!(latest.is_none());
+        }
+        assert_eq!(
+            store.thread_cumulative_tokens(&id).unwrap().tokens_total,
+            Some(270)
+        );
+    }
+}

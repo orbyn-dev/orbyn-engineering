@@ -35,6 +35,21 @@ pub(crate) fn apply_selection(
         if let Some(previous) = old {
             let switched = model
                 .is_some_and(|m| Some(m.trim()).filter(|v| !v.is_empty()) != previous.as_deref());
+            if switched {
+                // Clear the current meter and supersede earlier occupancy on replay.
+                // Run usage and request rows still belong to the prior model.
+                tx.execute("UPDATE threads SET usage = NULL WHERE id = ?1", [id])?;
+                insert_event(
+                    tx,
+                    appended,
+                    id,
+                    None,
+                    &AgUiEvent::Custom {
+                        name: "usage".into(),
+                        value: Value::Null,
+                    },
+                )?;
+            }
             if effort.is_some() || (switched && !changes.contains_key(alias)) {
                 changes.insert(alias.into(), String::new());
             }

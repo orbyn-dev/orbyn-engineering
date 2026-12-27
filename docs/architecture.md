@@ -43,6 +43,9 @@ The composer, Usage sessions, Crew and context recovery use only the
 final request's reported occupancy in
 `raw.context_used_tokens`. Missing occupancy or model capacity hides the
 percentage, including after a model change or a continuation without usage.
+When a thread switches Harness models, the selection transaction clears
+the stored reading and appends a null usage event. Live views and replay
+therefore forget the previous window while run billing remains intact.
 
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
