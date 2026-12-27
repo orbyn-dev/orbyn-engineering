@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
 import { PageView } from "./PageView";
@@ -102,4 +103,64 @@ it("keeps the pointer stream and its cue across a navigation of the tab", async 
   rerender(<PageView threadId="t" tab={{ ...tab, url: "http://localhost:3000/next" }} />);
   expect(pointers()).toHaveLength(1);
   expect(container.querySelector("[data-agent-browser-cursor]")).not.toBeNull();
+});
+
+it("lets Tab, Shift+Tab, and Escape leave the preview frame instead of trapping focus", async () => {
+  const inputs: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/input") && typeof init?.body === "string") {
+      inputs.push(JSON.parse(init.body) as Record<string, unknown>);
+    }
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("ResizeObserver", Observer);
+  const user = userEvent.setup();
+  render(
+    <div className="browser-panel">
+      <input data-preview-address aria-label="Search or enter URL" />
+      <PageView threadId="t" tab={tab} />
+      <button type="button">After frame</button>
+    </div>,
+  );
+  await waitFor(() => expect(FakeSocket.last?.onmessage).toBeTypeOf("function"));
+  act(() => FakeSocket.all.find((socket) => !socket.url.includes("/pointer"))?.onmessage?.({ data: "frame" }));
+  const frame = await screen.findByRole("img", { name: /^Page at/ });
+  const address = screen.getByRole("textbox", { name: "Search or enter URL" });
+  const after = screen.getByRole("button", { name: "After frame" });
+
+  frame.focus();
+  expect(document.activeElement).toBe(frame);
+  await user.tab();
+  expect(document.activeElement).toBe(after);
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(frame);
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(address);
+
+  frame.focus();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(address);
+  expect(inputs.filter((entry) => entry.text === "Tab" || entry.text === "Escape")).toHaveLength(0);
+
+  // Printable keys are still forwarded to the remote page.
+  frame.focus();
+  await user.keyboard("a");
+  await waitFor(() => expect(inputs).toContainEqual({ kind: "text", text: "a" }));
+});
+
+it("blurs a standalone preview frame on Escape when no browser address bar exists", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("ResizeObserver", Observer);
+  const user = userEvent.setup();
+  render(<PageView threadId="t" tab={tab} />);
+  await waitFor(() => expect(FakeSocket.last?.onmessage).toBeTypeOf("function"));
+  act(() => FakeSocket.all.find((socket) => !socket.url.includes("/pointer"))?.onmessage?.({ data: "frame" }));
+  const frame = await screen.findByRole("img", { name: /^Page at/ });
+
+  frame.focus();
+  expect(document.activeElement).toBe(frame);
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).not.toBe(frame);
 });

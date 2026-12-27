@@ -96,4 +96,32 @@ describe("HistoryPop as the input-history frames draw it", () => {
     expect(screen.getByText("Nothing run from this editor yet.")).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Search history" })).toHaveValue("kubectl rollo");
   });
+
+  it("picks a history row on pointer click and closes on Escape from the scope button without bubbling", async () => {
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    const onOuterKeyDown = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <div onKeyDown={onOuterKeyDown}>
+        <HistoryPop
+          shell={[entry("export API_TOKEN=secret123"), entry("git status")]}
+          project={[]}
+          scope="shell"
+          onPick={onPick}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    const options = screen.getAllByRole("option");
+    await user.click(options[1]!);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("export API_TOKEN=secret123");
+
+    const scopeButton = screen.getByRole("button", { name: "This shell, widen to this project" });
+    scopeButton.focus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onOuterKeyDown).not.toHaveBeenCalled();
+  });
 });
