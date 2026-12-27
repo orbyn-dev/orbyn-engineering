@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { NativeButton } from "../../../ui/native";
 
@@ -30,6 +30,9 @@ export function HarnessModelChecklist({
   onFetchModels,
 }: HarnessModelChecklistProps) {
   const idPrefix = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const checkboxRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const pendingDefaultFocusRef = useRef<string | null>(null);
   const [manual, setManual] = useState("");
   const candidateId = manual.trim();
   const [filter, setFilter] = useState("");
@@ -83,11 +86,25 @@ export function HarnessModelChecklist({
   };
 
   const makeDefault = (target: string) => {
+    pendingDefaultFocusRef.current = target;
     onModelIdChange(target);
     if (!selectedSet.has(target)) {
       onAllowedModelsChange([...selectedSet, target]);
     }
   };
+
+  useLayoutEffect(() => {
+    const target = pendingDefaultFocusRef.current;
+    if (!target) return;
+    pendingDefaultFocusRef.current = null;
+    if (modelId.trim() !== target) return;
+    const active = document.activeElement;
+    const safeToFocus =
+      !active || active === document.body || active === document.documentElement || listRef.current?.contains(active);
+    if (safeToFocus) {
+      checkboxRefs.current.get(target)?.focus();
+    }
+  }, [modelId]);
 
   return (
     <div className="oh-models-block">
@@ -138,7 +155,7 @@ export function HarnessModelChecklist({
             </div>
           ) : null}
 
-          <div className="oh-checklist-list" role="group" aria-label="Enabled models">
+          <div ref={listRef} className="oh-checklist-list" role="group" aria-label="Enabled models">
             {visibleModels.length === 0 ? (
               <p className="oh-muted oh-checklist-empty">No models match “{filter.trim()}”.</p>
             ) : (
@@ -149,6 +166,10 @@ export function HarnessModelChecklist({
                   <div key={candidate} className="oh-checklist-row" data-checked={checked ? "true" : undefined}>
                     <label className="oh-checklist-label">
                       <input
+                        ref={(node) => {
+                          if (node) checkboxRefs.current.set(candidate, node);
+                          else checkboxRefs.current.delete(candidate);
+                        }}
                         type="checkbox"
                         checked={checked}
                         disabled={offline}
@@ -162,6 +183,7 @@ export function HarnessModelChecklist({
                       <button
                         type="button"
                         className="oh-set-default-btn"
+                        aria-label={`Set default model ${candidate}`}
                         disabled={offline}
                         onClick={() => makeDefault(candidate)}
                       >

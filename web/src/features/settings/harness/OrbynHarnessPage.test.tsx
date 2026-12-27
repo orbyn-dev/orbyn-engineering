@@ -519,4 +519,63 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
       expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_out");
     });
   });
+
+  it("returns focus to preset, Add API provider, or profile Edit triggers when HarnessSetupForm closes", async () => {
+    const user = userEvent.setup();
+    render(<StandaloneHarness />);
+
+    // Empty state: opening a preset and cancelling via Cancel or Close X returns focus to that preset button.
+    const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
+    const ollamaPreset = within(presetGroup).getByRole("button", { name: /^Ollama\b/i });
+    await user.click(ollamaPreset);
+    const addForm = await screen.findByRole("form", { name: "Connect Ollama / Local" });
+    await user.click(within(addForm).getByRole("button", { name: "Cancel" }));
+    expect(ollamaPreset).toHaveFocus();
+
+    await user.click(ollamaPreset);
+    const addFormAgain = await screen.findByRole("form", { name: "Connect Ollama / Local" });
+    await user.click(within(addFormAgain).getByRole("button", { name: "Close form" }));
+    expect(ollamaPreset).toHaveFocus();
+
+    // Saving the first profile unmounts the empty preset grid and focuses "Add API provider".
+    await user.click(ollamaPreset);
+    const saveForm = await screen.findByRole("form", { name: "Connect Ollama / Local" });
+    await user.click(within(saveForm).getByRole("button", { name: "Save provider" }));
+    const addBtn = await screen.findByRole("button", { name: "Add API provider" });
+    expect(addBtn).toHaveFocus();
+
+    // Non-empty state: opening Add API provider -> preset -> Cancel returns focus to "Add API provider".
+    await user.click(addBtn);
+    const drawerPresets = screen.getByRole("group", { name: "Quick-connect API provider presets" });
+    await user.click(within(drawerPresets).getByRole("button", { name: /^Anthropic\b/i }));
+    const drawerForm = await screen.findByRole("form", { name: "Connect Anthropic" });
+    await user.click(within(drawerForm).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add API provider" })).toHaveFocus();
+
+    // Inline edit: Cancel, Close X, and Save changes return focus to the profile's Edit button.
+    const card = screen.getByRole("article", { name: "API provider Ollama Local" });
+    const editBtn = within(card).getByRole("button", { name: "Edit" });
+    await user.click(editBtn);
+    const editForm = await within(card).findByRole("form", { name: "Edit Ollama Local" });
+    await user.click(within(editForm).getByRole("button", { name: "Cancel" }));
+    expect(editBtn).toHaveFocus();
+
+    await user.click(editBtn);
+    const editFormX = await within(card).findByRole("form", { name: "Edit Ollama Local" });
+    await user.click(within(editFormX).getByRole("button", { name: "Close form" }));
+    expect(editBtn).toHaveFocus();
+
+    await user.click(editBtn);
+    const editFormSave = await within(card).findByRole("form", { name: "Edit Ollama Local" });
+    await user.click(within(editFormSave).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(within(card).queryByRole("form", { name: "Edit Ollama Local" })).toBeNull());
+    expect(editBtn).toHaveFocus();
+
+    // Clicking "Add API provider" while editing must not steal focus back to Edit.
+    await user.click(editBtn);
+    await within(card).findByRole("form", { name: "Edit Ollama Local" });
+    const addTrigger = screen.getByRole("button", { name: "Add API provider" });
+    await user.click(addTrigger);
+    expect(addTrigger).toHaveFocus();
+  });
 });

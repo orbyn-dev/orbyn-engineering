@@ -307,3 +307,16 @@ it("disables the custom header remove button when the form is offline", async ()
   expect(screen.getByRole("button", { name: "Add header" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove header 1" })).toBeDisabled();
 });
+
+it("labels Set default buttons with the model ID and moves focus to that row's checkbox after promotion", async () => {
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValueOnce(result);
+  const { user } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+
+  const promote = screen.getByRole("button", { name: `Set default model ${facts.id}` });
+  expect(promote).toHaveTextContent("Set default");
+  await user.click(promote);
+
+  expect(screen.getByRole("checkbox", { name: facts.id })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Set default model qwen2.5-coder:14b" })).toBeVisible();
+});
