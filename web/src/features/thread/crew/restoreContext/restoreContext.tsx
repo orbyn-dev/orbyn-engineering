@@ -447,9 +447,14 @@ export function getRestoreCandidates(threadId: string, workerThreadId: string, s
     { fresh: true },
   ).then((value) => {
     const parsed = restoreCandidatesOf(value);
-    if (!parsed) throw new ApiFailure("invalid_response", "The restore candidates response could not be read.", 502);
+    if (parsed?.workerThreadId !== workerThreadId) throw new ApiFailure("invalid_response", "The restore candidates response could not be read.", 502);
     return parsed;
   });
+}
+
+function selectionReply(value: unknown, input: { episode: string; selectionId: string }): RestoreSummary | null {
+  const parsed = restoreSummaryOf({ context_restore: value });
+  return parsed?.episode === input.episode && parsed.selectionId === input.selectionId ? parsed : null;
 }
 
 export function selectRestore(
@@ -463,7 +468,7 @@ export function selectRestore(
     { worker_thread_id: input.workerThreadId, episode: input.episode, selection_id: input.selectionId, items: input.items.map((item) => ({ id: item.id, source_digest: item.sourceDigest })) },
     signal,
   ).then((value) => {
-    const parsed = restoreSummaryOf({ context_restore: value });
+    const parsed = selectionReply(value, input);
     if (!parsed) throw new ApiFailure("invalid_response", "The restore response could not be read; the selection may not have been saved.", 502);
     return parsed;
   });
@@ -480,7 +485,7 @@ export function cancelRestore(
     { worker_thread_id: input.workerThreadId, episode: input.episode, selection_id: input.selectionId },
     signal,
   ).then((value) => {
-    const parsed = restoreSummaryOf({ context_restore: value });
+    const parsed = selectionReply(value, input);
     if (!parsed) throw new ApiFailure("invalid_response", "The cancel response could not be read; check the state before retrying.", 502);
     return parsed;
   });
