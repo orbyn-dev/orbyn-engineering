@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, readdirSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
+import { linkEngine, suffix } from "./service/linkEngine";
 import { startProject, type Service } from "./service";
 
 /**
@@ -17,29 +18,6 @@ let service: Service;
 let root = "";
 let forgeBin = "";
 
-const suffix = process.platform === "win32" ? ".exe" : "";
-const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd")), `orbyn-fake-engine${suffix}`);
-
-/**
- * A PATH entry that runs the protocol double: a link where the OS allows one, and a copy on a stock Windows box, which
- * refuses a file symlink without Developer Mode (EPERM, or EACCES when a policy takes the right away). A copy runs the
- * same, so discovery reads the same on either machine.
- */
-function linkEngine(name: string, folder = forgeBin): string {
-  const target = join(folder, `${name}${suffix}`);
-  if (!existsSync(target)) {
-    try {
-      symlinkSync(executable, target);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw error;
-      copyFileSync(executable, target);
-    }
-  }
-  chmodSync(target, 0o755);
-  return target;
-}
-
 /**
  * The program path the service reports for a PATH entry. Windows resolves a bare engine name to its `.exe` and spells
  * the extension as PATHEXT does (`cline.EXE`), while a path it was given already carries the extension and reads back
@@ -54,7 +32,7 @@ test.beforeAll(async () => {
   // A PATH folder of the service host holding two engine names, both links to the protocol double.
   root = mkdtempSync(join(tmpdir(), "orbyn-provider-discovery-"));
   forgeBin = mkdtempSync(join(root, "bin-"));
-  for (const name of ["cline", "cursor-agent"]) linkEngine(name);
+  for (const name of ["cline", "cursor-agent"]) linkEngine(forgeBin, name);
   ({ service } = await startProject({ discoverKnownEngines: true, path: [forgeBin], fakeEngines: false }));
 });
 
@@ -85,7 +63,7 @@ test("a fake engine named on PATH and a cursor-agent binary are discovered with 
 test("an instance's program override outside PATH is the program the service uses", async () => {
   // A folder that is not on the service's PATH: only the configured `program` can reach it, so this is the override alone.
   const off = mkdtempSync(join(root, "override-"));
-  const away = linkEngine("away-agent", off);
+  const away = linkEngine(off, "away-agent");
   const lone = { id: "offpath", driver: "_local_acp", name: "Off PATH override", program: away, args: [], enabled: true };
   await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone] } });
   const engines = await service.api<Engine[]>("GET", "/api/engines");
@@ -99,7 +77,7 @@ test("an instance's program override outside PATH is the program the service use
 });
 
 test("an instance's program override is the program the service uses", async () => {
-  const override = linkEngine("custom-agent");
+  const override = linkEngine(forgeBin, "custom-agent");
   const instance = { id: "pathless", driver: "_local_acp", name: "Pathless override", program: override, args: [], enabled: true };
   await service.api("PUT", "/api/preferences", { values: { provider_instances: [instance] } });
   const engines = await service.api<Engine[]>("GET", "/api/engines");
@@ -120,6 +98,7 @@ test("Settings › Providers lists the engines the service found on PATH as inst
     await expect(row).not.toContainText(/not installed/i);
     // A provider can be installed without being ready to run. Check the installation stage itself.
     await providers.locator(open).click();
+    await page.getByRole("tab", { name: "Advanced", exact: true }).click();
     await page.getByText("Runtime diagnostics", { exact: true }).click();
     const steps = page.getByRole("list", { name: "Readiness steps" });
     const installed = steps.getByRole("listitem").filter({ has: page.getByText("Installed", { exact: true }) });
