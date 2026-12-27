@@ -49,21 +49,27 @@ pub(crate) fn legacy_db_at(
     if foreign_keys {
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     }
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
+    // Commit the historical fixture before the test opens or upgrades it. On
+    // Windows each autocommitted statement can require another disk flush.
+    let fixture = conn.unchecked_transaction().unwrap();
+    fixture
+        .execute_batch(
+            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .unwrap();
     for (version, sql) in crate::migrations::MIGRATIONS
         .iter()
         .filter(|(version, _)| *version <= through)
     {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
+        fixture.execute_batch(sql).unwrap();
+        fixture
+            .execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
+                [version],
+            )
+            .unwrap();
     }
+    fixture.commit().unwrap();
     (dir, path, conn)
 }
 
