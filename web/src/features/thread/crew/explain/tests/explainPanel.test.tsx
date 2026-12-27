@@ -172,7 +172,7 @@ describe("ExplainPanel", () => {
     expect(screen.getByRole("radio", { name: "This worker" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "All chats" })).toBeInTheDocument();
     expect(screen.getByText(/Switch to All chats to search whole messages across chats/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Jump to / })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(screen.getByText(/brief only/)).toBeInTheDocument();
     expect(screen.getByText(/unfinished turns, later messages, other workspaces, and inherited permissions/)).toBeInTheDocument();

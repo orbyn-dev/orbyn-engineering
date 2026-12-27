@@ -385,11 +385,11 @@ describe("Composer", () => {
         title: "Redirect loop on logout",
       });
       expect(screen.getByTitle("Redirect loop on logout")).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Copy thread chip: Redirect loop on logout" }));
       await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Chip copied"));
       expect(copied).toHaveLength(1);
       expect(copied[0]).toContain("Redirect loop on logout");
-      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip" }));
+      await userEvent.click(screen.getByRole("button", { name: "Remove thread chip: Redirect loop on logout" }));
       expect(useComposerChips.getState().chips.t1).toHaveLength(0);
       expect(box()).toHaveValue("Also check ");
 
@@ -446,8 +446,8 @@ describe("Composer", () => {
       url: "https://github.com/o/r/pull/77",
     });
     expect(screen.getByTitle("#77 Tidy the docs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy pull chip" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip" }));
+    expect(screen.getByRole("button", { name: "Copy pull chip: #77 Tidy the docs" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove pull chip: #77 Tidy the docs" }));
     expect(useComposerChips.getState().chips.t1).toHaveLength(0);
     expect(box()).toHaveValue("see ");
     await userEvent.type(box(), "#7");

@@ -127,7 +127,7 @@ describe("pull request popover", () => {
   it("thread-prs-watch: turns Watch on and off at once, with the tooltip text", async () => {
     serve(three);
     const user = await open();
-    const switches = await screen.findAllByRole("switch", { name: "Watch" });
+    const switches = await screen.findAllByRole("switch", { name: /^Watch / });
     expect(switches[0]!.closest("label")).toHaveAttribute("title", WATCH_TIP);
     await user.click(switches[0]!);
     expect(switches[0]).toBeChecked();
@@ -487,7 +487,7 @@ describe("pull request frames", () => {
       expect(within(row).getByText("Open")).toBeInTheDocument();
       expect(within(row).getByText("2 of 4 checks done")).toBeInTheDocument();
       expect(within(row).getByText("orbyn-engineering · fix/login")).toBeInTheDocument();
-      expect(within(dialog).getByRole("switch", { name: "Watch" })).not.toBeChecked();
+      expect(within(dialog).getByRole("switch", { name: "Watch #142" })).not.toBeChecked();
       expect(within(dialog).queryByText("Review requested")).not.toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Link a pull request…" })).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
@@ -544,7 +544,7 @@ describe("pull request frames", () => {
     await waitFor(() => expect(rows[0]).toHaveFocus());
     expect(chip).toHaveAttribute("aria-expanded", "true");
     await user.tab();
-    expect(within(dialog).getAllByRole("switch", { name: "Watch" })[0]).toHaveFocus();
+    expect(within(dialog).getAllByRole("switch", { name: /^Watch / })[0]).toHaveFocus();
     await user.keyboard("{Escape}");
     // The leaving popover is aria-hidden and inert at once but stays mounted until its exit ends; the chip is pressed until then.
     await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
@@ -588,7 +588,7 @@ describe("pull request frames", () => {
       expect(await within(sheet).findAllByRole("button", { name: /^#\d+ / })).toHaveLength(3);
       expect(within(sheet).getAllByText("3 linked pull requests").length).toBeGreaterThan(0);
       expect(within(sheet).getByRole("button", { name: "Close" })).toBeInTheDocument();
-      expect(within(sheet).getAllByRole("switch", { name: "Watch" })).toHaveLength(3);
+      expect(within(sheet).getAllByRole("switch", { name: /^Watch / })).toHaveLength(3);
       expect(within(sheet).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));

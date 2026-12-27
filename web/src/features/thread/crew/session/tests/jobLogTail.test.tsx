@@ -60,7 +60,7 @@ describe("Background job log tail", () => {
         state: "running", stoppable: true, outputTail: "preview", logPath: "/etc/passwd",
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
     expect(await screen.findByText("Tailing log · live")).toBeInTheDocument();
     const pre = screen.getByLabelText("Log of npm test -- keyboard");
     expect(pre.textContent).toBe("line 1\n");
@@ -86,7 +86,7 @@ describe("Background job log tail", () => {
       return json(log({ text: "z".repeat(JOB_LOG_BUFFER_LIMIT + 5), next_cursor: 20, truncated: true, ended: true }));
     };
     renderJobs();
-    fireEvent.click(screen.getByRole("button", { name: "Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
     expect(await screen.findByText(JOB_LOG_COPY.skipped)).toBeInTheDocument();
     const pre = screen.getByLabelText("Log of npm test -- keyboard");
     expect(pre.textContent).toBe("tail window\n");
@@ -103,7 +103,7 @@ describe("Background job log tail", () => {
   it("shows the ended-without-output copy honestly", async () => {
     handler = () => json(log({ ended: true }));
     renderJobs();
-    fireEvent.click(screen.getByRole("button", { name: "Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
     expect(await screen.findByText(JOB_LOG_COPY.ended)).toBeInTheDocument();
     expect(screen.getByText(JOB_LOG_COPY.emptyEnded)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: JOB_LOG_COPY.copy })).toBeNull();
@@ -113,7 +113,7 @@ describe("Background job log tail", () => {
   it("shows unavailable without polling, and surfaces an error with a retry that recovers", async () => {
     handler = () => json(log({ available: false, text: "", next_cursor: 0 }));
     const unavailable = renderJobs();
-    fireEvent.click(screen.getByRole("button", { name: "Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
     expect(await screen.findByText(JOB_LOG_COPY.unavailable)).toBeInTheDocument();
     expect(screen.queryByLabelText("Log of npm test -- keyboard")).toBeNull();
     expect(screen.queryByRole("button", { name: JOB_LOG_COPY.stop })).toBeNull();
@@ -127,7 +127,7 @@ describe("Background job log tail", () => {
     calls = [];
     handler = () => json({ code: "log_unreadable", message: "Log reader is unavailable." }, 503);
     renderJobs();
-    fireEvent.click(screen.getByRole("button", { name: "Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
     expect(await screen.findByText("Couldn't read this job's log · Log reader is unavailable.")).toBeInTheDocument();
     await sleep(250);
     expect(calls).toHaveLength(1);
@@ -154,7 +154,7 @@ describe("Background job log tail", () => {
       renderJobs();
       // Opening while the tab is hidden fetches nothing until the tab is visible.
       hidden = true;
-      fireEvent.click(screen.getByRole("button", { name: "Log" }));
+      fireEvent.click(screen.getByRole("button", { name: "Log: npm test -- keyboard" }));
       await sleep(250);
       expect(calls).toHaveLength(0);
 
@@ -196,7 +196,7 @@ describe("Background job log tail", () => {
       const closeBtn = screen.getByRole("button", { name: JOB_LOG_COPY.close });
       closeBtn.focus();
       fireEvent.click(closeBtn);
-      expect(screen.getByRole("button", { name: JOB_LOG_COPY.affordance })).toHaveFocus();
+      expect(screen.getByRole("button", { name: `${JOB_LOG_COPY.affordance}: npm test -- keyboard` })).toHaveFocus();
     } finally {
       visibility.mockRestore();
       if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);

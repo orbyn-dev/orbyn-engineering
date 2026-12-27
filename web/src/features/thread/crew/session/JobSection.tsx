@@ -315,6 +315,7 @@ export function JobSection({
                     ref={bindRef(stopBtnRefs.current, job.task_id)}
                     type="button"
                     className="crew-sp-stop"
+                    aria-label={`${busy ? "Stopping…" : "Stop"} ${row.title}`}
                     disabled={busy || connection === "offline"}
                     onClick={() => void stop(row)}
                   >
@@ -325,6 +326,7 @@ export function JobSection({
                   ref={bindRef(outputBtnRefs.current, job.task_id)}
                   type="button"
                   className="crew-sp-link"
+                  aria-label={`${open ? "Hide output" : "Show output"}: ${row.title}`}
                   aria-expanded={open}
                   onClick={() => setOpenId(open ? null : job.task_id)}
                 >
@@ -334,6 +336,7 @@ export function JobSection({
                   ref={bindRef(logBtnRefs.current, job.task_id)}
                   type="button"
                   className="crew-sp-link"
+                  aria-label={`${logOpen ? JOB_LOG_COPY.hide : JOB_LOG_COPY.affordance}: ${row.title}`}
                   aria-expanded={logOpen}
                   onClick={() => setOpenLogId(logOpen ? null : job.task_id)}
                 >
