@@ -18,30 +18,35 @@ test("Back restores the skills list position and focus after opening a card", as
   await page.setViewportSize({ width: 1024, height: 768 });
   // The list can arrive after the route has already been displayed.
   await mockSkillsCatalog(page, 300);
-  await page.goto("/__mock/scenario/default");
-  await page.goto("/#/skills");
+  await page.goto("/__mock/scenario/default?to=/%23/skills");
   const content = page.locator(".skills-content");
   const card = page.locator('[data-skill="skill-21"]');
   await expect(card).toBeAttached();
-  await content.evaluate((element) => { element.scrollTop = 700; });
-  await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBe(700);
+  // Row heights depend on wrapping. Leave the whole card visible at a non-default
+  // offset so neither the click nor focus restoration has to reveal a clipped row.
+  await card.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  const position = await content.evaluate((element) => {
+    element.scrollTop -= 80;
+    return element.scrollTop;
+  });
+  expect(position).toBeGreaterThan(0);
+  await expect(card).toBeInViewport({ ratio: 1 });
   await card.click();
   await expect(page.getByRole("heading", { name: "skill-21" })).toBeFocused();
   await page.goBack();
   await expect(card).toBeFocused();
-  await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBe(700);
+  await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBe(position);
   await page.goForward();
   await expect(page.getByRole("heading", { name: "skill-21" })).toBeFocused();
   await page.goBack();
   await expect(card).toBeFocused();
-  await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBe(700);
+  await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBe(position);
 });
 
 test("Back keeps the focused skill visible after the layout changes", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await mockSkillsCatalog(page);
-  await page.goto("/__mock/scenario/default");
-  await page.goto("/#/skills");
+  await page.goto("/__mock/scenario/default?to=/%23/skills");
   const content = page.locator(".skills-content");
   const card = page.locator('[data-skill="skill-21"]');
   await expect(card).toBeAttached();
