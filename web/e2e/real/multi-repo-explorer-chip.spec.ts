@@ -2,10 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
-import { makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
+import { expectFilePreview, makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
 
 /** Changes and the thread header share one repository choice. Open files through Changes
- * to check that the editor reads the correct checkout after the sidebar explorer was removed. */
+ * to check that the viewer reads the correct checkout after the sidebar explorer was removed. */
 
 test.setTimeout(120_000);
 
@@ -54,7 +54,7 @@ async function openChangedFile(page: Page, id: string, file: string, text: strin
   const response = await read;
   expect(response.status()).toBe(200);
   expect(new URL(response.url()).searchParams.get("repo_id")).toBe(repoId);
-  await expect(panel.getByRole("textbox", { name: `Edit ${file}` })).toHaveValue(text);
+  await expectFilePreview(panel, file, text);
 }
 
 test("Changes shares the repository choice with the header and opens files in their own checkout", async ({ page }) => {

@@ -3,13 +3,13 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, send, settled, startProject, type Service } from "./service";
-import { makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
+import { expectFilePreview, makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
 import { openTabMenu, tabMenuAction } from "../support/workspacePanel";
 
 /**
  * F70 / #1060: a multi-repository thread's file tab of ANOTHER repository, through a real `orbynd` and the real page.
  *
- * The tab renders that repository's own Markdown preview, its source, its plain-text editor and its own media: an image
+ * The tab renders that repository's own Markdown preview, its source, its plain-text preview and its own media: an image
  * of the second repository is drawn from that repository's worktree. A line comment and the file chip name
  * `<repository>/<path>`; Copy path is the file's absolute path, `<thread folder>/<name>/<path>`, since a repository's
  * worktree is a folder of the thread's task folder. This runs a real service with ORBYN_MULTI_REPO=1 and a
@@ -137,7 +137,7 @@ async function openFile(group: Locator, name: string) {
   await page.getByRole("menuitem", { name: "Open in tab", exact: true }).click();
 }
 
-test("the foreign tab renders that repository's Markdown preview, its source and its plain-text editor", async ({ page }) => {
+test("the foreign tab renders that repository's Markdown preview, its source and its plain-text preview", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
@@ -156,17 +156,17 @@ test("the foreign tab renders that repository's Markdown preview, its source and
   await expect(viewer.locator(".file-comment-source")).toContainText("Only the second repository says this.");
   await expect(viewer.locator(".file-comment-source")).not.toContainText("Only the primary repository says this.");
 
-  // A plain text file of that repository is the editor, holding that repository's text, not the primary's.
+  // The preview must show the second checkout’s text.
   await openFile(group, "notes.txt");
   await expect(page.getByRole("tab", { name: `notes.txt (${secondName})`, exact: true })).toBeVisible();
-  await expect(viewer.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_NOTES);
+  await expectFilePreview(viewer, "notes.txt", SECOND_NOTES);
 
   // The primary repository's file opens as the thread's own tab that names the repository (#1706), while its content stays
   // the primary repository's own.
   group = await pickRepository(page, primaryName, "primary-only.txt");
   await openFile(group, "README.md");
-  await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
-  await expect(page.locator(".ctx-title b")).toHaveText(`README.md (${primaryName})`);
+  await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true, selected: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
   await expect(viewer.getByRole("heading", { name: "Primary checkout" })).toBeVisible();
 });
 
@@ -283,8 +283,8 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   // repository, exactly as the panel's own naming does: "<file> (<repository>)".
   const group = await pickRepository(page, primaryName, "primary-only.txt");
   await openFile(group, "README.md");
-  await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
-  await expect(page.locator(".ctx-title b")).toHaveText(`README.md (${primaryName})`);
+  await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true, selected: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
   // The tab still reads as the thread's own: the preview is the primary repository's file, not another repository's.
   await expect(page.locator(".files-viewer").getByRole("heading", { name: "Primary checkout" })).toBeVisible();
 
@@ -308,7 +308,7 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("README.md");
   await palette.getByRole("option", { name: /README\.md/ }).first().click();
-  await expect(page.getByRole("tab", { name: "README.md", exact: true })).toBeVisible();
-  await expect(page.locator(".ctx-title b")).toHaveText("README.md");
+  await expect(page.getByRole("tab", { name: "README.md", exact: true, selected: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "README.md", exact: true })).toBeVisible();
   await expect(page.locator(".files-viewer").getByRole("heading", { name: "Repo" })).toBeVisible();
 });

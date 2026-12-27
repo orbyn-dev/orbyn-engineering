@@ -95,8 +95,10 @@ test("a question and an approval are answered from the composer", async ({ page 
   // The default access mode can run commands without prompting.
   await page.getByRole("button", { name: "Composer actions" }).click();
   await page.getByRole("menuitem", { name: /^Permissions: / }).click();
-  await page.getByRole("menuitemradio", { name: "Supervised", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  const supervised = page.getByRole("menuitemradio", { name: "Supervised", exact: true });
+  await supervised.click();
+  await expect(supervised).toBeChecked();
+  await page.keyboard.press("Escape");
   await send(page, "[approve] change a file");
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Deny", exact: true }).click();
