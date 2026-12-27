@@ -203,6 +203,9 @@
   overflow: hidden;
   border-radius: var(--radius-md);
 }
+.trace :is(button, a, summary, [tabindex]):focus-visible {
+  outline-offset: -2px;
+}
 .trace-summary {
   display: flex;
   align-items: center;
