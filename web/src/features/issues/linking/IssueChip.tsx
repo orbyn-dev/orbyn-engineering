@@ -11,6 +11,7 @@ import { ToolbarPopover } from "../../pulls";
 import { issuesApi, useTrackers } from "../api";
 import { TRACKER_NAMES, type IssueRef } from "../contract";
 import { IssueGlyph } from "../list/IssueGlyph";
+import { moveListboxOption } from "./LinkIssueDialog";
 import { useThreadIssues } from "../model/links";
 import { notFoundWords, numberOf, refKey, stateWord } from "../model/model";
 
@@ -73,27 +74,32 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
   const [value, setValue] = useState("");
   const [options, setOptions] = useState<IssueRef[]>([]);
   const [chosen, setChosen] = useState<IssueRef | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [error, setError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   // Search as the person types, after a short pause, and ignore an answer that a newer search has passed.
   const latest = useRef(0);
   useEffect(() => {
     const text = value.trim();
     const id = ++latest.current;
     setSearchError(null);
+    setActiveIndex(-1);
     if (!text) { setOptions([]); return; }
     const timer = setTimeout(() => {
       issuesApi().find(text).then(
         (found) => {
           if (id === latest.current) {
             setOptions(found);
+            setActiveIndex(-1);
             setSearchError(null);
           }
         },
         (failure: unknown) => {
           if (id === latest.current) {
             setOptions([]);
+            setActiveIndex(-1);
             setSearchError(toFailure(failure).message);
           }
         },
@@ -101,6 +107,14 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
     }, 150);
     return () => clearTimeout(timer);
   }, [value]);
+  const active = activeIndex >= 0 && activeIndex < options.length ? activeIndex : -1;
+  const selectOption = (option: IssueRef) => {
+    setChosen(option);
+    setValue(`${option.display_key} ${option.title}`);
+    setOptions([option]);
+    setActiveIndex(-1);
+    setError(null);
+  };
   const first = rows?.find((row) => row.connected) ?? null;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -140,16 +154,35 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
           aria-expanded={options.length > 0}
           aria-controls="iss-link-options"
           aria-autocomplete="list"
+          aria-activedescendant={active >= 0 ? `iss-link-option-${active}` : undefined}
           autoFocus
           value={value}
           data-invalid={error || searchError ? "" : undefined}
-          onChange={(event) => { setValue(event.target.value); setChosen(null); setError(null); setSearchError(null); }}
+          onChange={(event) => { setValue(event.target.value); setChosen(null); setActiveIndex(-1); setError(null); setSearchError(null); }}
+          onKeyDown={(event) => {
+            if (options.length === 0) return;
+            if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex((i) => Math.min(options.length - 1, i + 1)); }
+            else if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex((i) => (i <= 0 ? 0 : i - 1)); }
+            else if (event.key === "Enter" && active >= 0 && options[active]) { event.preventDefault(); selectOption(options[active]!); }
+          }}
         />
       </label>
       {options.length > 0 ? (
-        <ul id="iss-link-options" role="listbox" aria-label="Matching issues" className="iss-options">
-          {options.map((option) => (
-            <li key={refKey(option)} role="option" aria-selected={chosen !== null && refKey(chosen) === refKey(option)} tabIndex={-1} onClick={() => { setChosen(option); setValue(`${option.display_key} ${option.title}`); setOptions([option]); }}>
+        <ul id="iss-link-options" ref={list} role="listbox" aria-label="Matching issues" className="iss-options">
+          {options.map((option, index) => (
+            <li
+              key={refKey(option)}
+              id={`iss-link-option-${index}`}
+              role="option"
+              aria-selected={active >= 0 ? active === index : (chosen !== null && refKey(chosen) === refKey(option))}
+              tabIndex={-1}
+              onClick={() => selectOption(option)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectOption(option); }
+                else if (event.key === "ArrowDown") { setActiveIndex(Math.min(options.length - 1, index + 1)); moveListboxOption(list.current, event, 1); }
+                else if (event.key === "ArrowUp") { setActiveIndex(Math.max(0, index - 1)); moveListboxOption(list.current, event, -1); }
+              }}
+            >
               <span className="iss-key">{option.display_key}</span><b>{option.title}</b>
               <span className="iss-state"><IssueGlyph state={option.state} size={12} />{stateWord(option.state)}</span><span className="iss-quiet">{TRACKER_NAMES[option.tracker]}</span>
             </li>

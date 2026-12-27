@@ -1,13 +1,13 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createIssuesMock } from "../../../../mock/issues";
 import { IssueTrackersSettings } from "./TrackerTokens";
 import { setIssuesApi } from "../api";
 import type { TrackerRow } from "../contract";
 
-afterEach(() => { setIssuesApi(null); });
+afterEach(() => { setIssuesApi(null); vi.restoreAllMocks(); });
 
 const GITLAB: TrackerRow[] = [{ tracker: "github", connected: true }, { tracker: "gitlab", connected: true, host: "https://gitlab.com" }, { tracker: "forgejo", connected: false }];
 const FORGEJO: TrackerRow[] = [{ tracker: "github", connected: true }, { tracker: "gitlab", connected: false }, { tracker: "forgejo", connected: true, host: "https://git.orbyn.dev" }];
@@ -222,4 +222,29 @@ it("under StrictMode a refused bind still shows its words and Save works again",
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(SAID);
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+it("focuses the repository input on open and restores trigger focus on close without stealing external focus", async () => {
+  const mock = createIssuesMock({ trackers: GITLAB });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<div><button type="button">Outside</button><IssueTrackersSettings projectId="p1" /></div>);
+  await screen.findByRole("table", { name: "Issue trackers" });
+  const row = await repoRow();
+  await user.click(within(row).getByRole("button", { name: "Choose…" }));
+  expect(await screen.findByRole("searchbox", { name: "Filter repositories" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(within(row).getByRole("button", { name: "Choose…" })).toHaveFocus();
+
+  let release!: () => void;
+  const bind = mock.bind.bind(mock);
+  vi.spyOn(mock, "bind").mockImplementationOnce(async (...args) => { await new Promise<void>((r) => { release = r; }); return bind(...args); });
+  await user.click(within(row).getByRole("button", { name: "Choose…" }));
+  await user.click(await screen.findByRole("radio", { name: "group/web" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const outside = screen.getByRole("button", { name: "Outside" });
+  outside.focus();
+  await act(async () => { release(); });
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Change…" })).toBeVisible());
+  expect(outside).toHaveFocus();
 });
