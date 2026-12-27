@@ -3,13 +3,14 @@ import { useState } from "react";
 import type { PullGuide as Guide } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { chooseDraftEngine } from "../../../product/engines/draftEngine";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Markdown } from "../../content";
-import { pullsIn } from "../api";
+import { pullsIn, readPreferences } from "../api";
 import { reviewChatChoice } from "./sections/reviewChatChoice";
 import { repoPart, usePullRepo } from "./pullRepo";
 
@@ -26,7 +27,6 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
   const pushToast = useUi((store) => store.pushToast);
   const setDraft = useUi((store) => store.setDraft);
   const [busy, setBusy] = useState(false);
-  const engine = engines?.find((entry) => entry.installed)?.id;
 
   if (state.status === "loading") return <Loading label="Loading the review guide" rows={3} />;
   if (state.status === "error") {
@@ -35,13 +35,28 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
   const { enabled, guide } = state.data;
 
   const write = async () => {
-    if (!engine) {
+    const installed = engines?.filter((entry) => entry.installed) ?? [];
+    if (!installed.length) {
       pushToast("Install an engine first.");
       return;
     }
     setBusy(true);
     try {
-      const thread = await api.writeGuide(projectId, number, engine);
+      const preferences = await readPreferences(projectId);
+      const disabled = preferences.find(({ key }) => key === "disabled_engines")?.value;
+      if (!Array.isArray(disabled) || !disabled.every((id) => typeof id === "string")) {
+        pushToast("Couldn't check which engines are enabled for this project.");
+        return;
+      }
+      const enabledEngines = installed.filter(({ id }) => !disabled.includes(id));
+      const engine = chooseDraftEngine(enabledEngines.filter(({ auth }) => auth !== "logged_out"), null, false);
+      if (!engine) {
+        pushToast(enabledEngines.length
+          ? "Sign in with the engine's own app or Settings > Providers."
+          : "Enable an engine for this project first.");
+        return;
+      }
+      const thread = await api.writeGuide(projectId, number, engine.id);
       await refreshAll();
       navigate({ name: "thread", id: thread.id });
     } catch (failure) {

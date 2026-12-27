@@ -149,7 +149,7 @@ function detailsResponseFor(
 }
 
 test.beforeAll(async () => {
-  // PullGuide chooses the first installed engine, and only the fake codex driver executes `[mcp-call:...]` turns.
+  // Keep the unconfigured Harness listed. Only the scripted Codex driver handles the guide tool call.
   ({ service, projectId } = await startProject({
     multiRepo: true,
     fakeEngines: true,
@@ -288,6 +288,7 @@ test("second repository PR generates and renders its own review guide without mi
   });
   await secondArticle.getByRole("button", { name: "Write a guide", exact: true }).click();
   const writeRes = await writeGuide;
+  expect(writeRes.request().postDataJSON()).toMatchObject({ engine: "codex" });
   expect(writeRes.status()).toBe(201);
   const created = (await writeRes.json()) as { id: string };
   await expect(page).toHaveURL(new RegExp(`#/threads/${created.id}$`));

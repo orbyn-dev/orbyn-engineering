@@ -5,6 +5,7 @@ import type { EngineStatus, PullGuideState } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { PullGuide, guideIsStale } from "./PullGuide";
+import * as preferences from "../../../api/preferences";
 import { pullsApi } from "../../../api/pulls";
 
 const navigateTo = vi.hoisted(() => vi.fn());
@@ -29,7 +30,10 @@ const guide: NonNullable<PullGuideState["guide"]> = {
   ],
 };
 
+const disabledEngines = (value: string[]) => [{ key: "disabled_engines", value, default: [], source: "project", project_scoped: true }];
+
 beforeEach(() => {
+  vi.spyOn(preferences, "readPreferences").mockResolvedValue(disabledEngines([]));
   useWorkspace.setState({
     engines: { loading: false, error: null, data: [{ id: "codex", installed: true } as EngineStatus] },
     refreshAll: vi.fn(async () => {}),
@@ -63,6 +67,64 @@ describe("PullGuide", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Write a guide" }));
     expect(write).toHaveBeenCalledWith("p", 7, "codex");
     expect(navigateTo).toHaveBeenCalledWith({ name: "thread", id: "t-new" });
+  });
+
+  it.each([
+    "logged_in", "unknown", "not_applicable",
+  ] as const)("chooses %s Codex when Harness is signed out", async (auth) => {
+    useWorkspace.setState({
+      engines: { loading: false, error: null, data: [
+        { id: "absent", installed: false, auth: "logged_in" },
+        { id: "orbyn-harness", installed: true, auth: "logged_out" },
+        { id: "codex", installed: true, auth },
+      ] as EngineStatus[] },
+    });
+    vi.spyOn(pullsApi, "guide").mockResolvedValue({ enabled: true, guide: null });
+    const write = vi.spyOn(pullsApi, "writeGuide").mockResolvedValue({ id: "t-new" });
+    render(<PullGuide projectId="p" number={7} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Write a guide" }));
+    expect(write).toHaveBeenCalledExactlyOnceWith("p", 7, "codex");
+  });
+
+  it("directs the person to sign in without creating a guide job when all engines are signed out", async () => {
+    useWorkspace.setState({
+      engines: { loading: false, error: null, data: [
+        { id: "orbyn-harness", installed: true, auth: "logged_out" },
+        { id: "codex", installed: true, auth: "logged_out" },
+      ] as EngineStatus[] },
+    });
+    useUi.setState({ toasts: [] });
+    vi.spyOn(pullsApi, "guide").mockResolvedValue({ enabled: true, guide: null });
+    const write = vi.spyOn(pullsApi, "writeGuide").mockResolvedValue({ id: "t-new" });
+    render(<PullGuide projectId="p" number={7} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Write a guide" }));
+    expect(useUi.getState().toasts.at(-1)?.text).toMatch(/Sign in.*Settings > Providers/);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("skips disabled engines and never starts a guide when the enabled set cannot be determined", async () => {
+    useWorkspace.setState({
+      engines: { loading: false, error: null, data: [
+        { id: "codex", installed: true, auth: "logged_in" },
+        { id: "local", installed: true, auth: "not_applicable" },
+      ] as EngineStatus[] },
+    });
+    vi.mocked(preferences.readPreferences)
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(disabledEngines(["codex", "local"]))
+      .mockResolvedValueOnce(disabledEngines(["codex"]));
+    vi.spyOn(pullsApi, "guide").mockResolvedValue({ enabled: true, guide: null });
+    const write = vi.spyOn(pullsApi, "writeGuide").mockResolvedValue({ id: "t-new" });
+    render(<PullGuide projectId="p" number={7} />);
+    const button = await screen.findByRole("button", { name: "Write a guide" });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await userEvent.click(button);
+      expect(write).not.toHaveBeenCalled();
+    }
+    await userEvent.click(button);
+    expect(preferences.readPreferences).toHaveBeenCalledWith("p");
+    expect(write).toHaveBeenCalledExactlyOnceWith("p", 7, "local");
   });
 
   it("offers no writing while guides are off", async () => {
