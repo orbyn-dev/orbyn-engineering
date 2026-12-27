@@ -6,7 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { getProjectCrewProfile, postThreadChannel } from "../../crew";
 import { snapshotRefused, withSnapshotUploads } from "../../snapshot";
 import { getDirectAttachmentCapabilities, postDirectBotMessage, rememberInitialThreadMode } from "../../thread";
-import { imageCheck, inaccessible, type Destination } from "./destinations";
+import { checkDestination, inaccessible, type Destination } from "./destinations";
 
 type Shot = { file: File; source: unknown };
 export interface Receipt {
@@ -51,12 +51,13 @@ async function resolveThread(target: Destination, shots: readonly { file: { size
     return existing;
   }
   if (existing && (existing.engine !== engine || existing.model !== model)) blocked();
-  const reason = (await imageCheck(engines.find((e) => e.id === engine)))(model);
+  const reason = await checkDestination(target, engines);
   if (reason) blocked(reason);
   if (!current()) blocked();
   if (existing) return existing;
-  const created = await api.createThread({ project_id: projectId, engine, model, title: null, worktree: null, skill_profile: null });
-  if (created.project_id !== projectId || created.engine !== engine || (model && created.model !== model)) blocked();
+  const selected = target.harness?.id ?? model;
+  const created = await api.createThread({ project_id: projectId, engine, model: selected, title: null, worktree: null, skill_profile: null });
+  if (created.project_id !== projectId || created.engine !== engine || (selected && created.model !== selected)) blocked();
   // Only a new thread needs an initial mode. Set it before publishing the
   // thread to the workspace, without posting the user's prompt to the router.
   if (!current() || created.active_run) blocked();
@@ -75,6 +76,7 @@ async function route(thread: Thread, target: Destination, current: () => boolean
   const [latest, approvals, queue] = await Promise.all([api.thread(thread.id), api.pendingApprovals(), api.queue(thread.id)]);
   if (!current() || inaccessible(latest) || latest.id !== thread.id || latest.project_id !== target.projectId ||
     latest.model !== thread.model || latest.engine !== thread.engine) blocked();
+  if (target.harness && await checkDestination(target)) blocked();
   if (latest.active_run?.state === "awaiting_approval" || approvals.some((a) => a.thread_id === thread.id)) {
     blocked("Review the pending request in the conversation first.");
   }

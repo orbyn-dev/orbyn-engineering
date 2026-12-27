@@ -1,3 +1,5 @@
+import { getEffectiveHarnessModel, listHarnessProfiles } from "../../../api/endpoints/harness";
+import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { api } from "../../../api/client";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -19,6 +21,7 @@ export interface Destination {
   preferred: boolean;
   engine: string;
   model: string | null;
+  harness?: { id: string; binding: string };
 }
 
 export function inaccessible(thread: Thread) {
@@ -26,12 +29,42 @@ export function inaccessible(thread: Thread) {
     (thread.lifecycle?.relation && thread.lifecycle.relation !== "fork");
 }
 
-export async function imageCheck(engine: EngineStatus | undefined) {
+async function imageCheck(engine: EngineStatus | undefined) {
   if (!engine?.installed || engine.auth === "logged_out" || engine.updating) {
     return () => "Connect this engine before sending.";
   }
-  const catalog = await api.models(engine.id).catch(() => null);
-  return (model: string | null) => {
+  const harness = isOrbynHarnessEngine(engine.id);
+  const [catalog, profiles] = await Promise.all([
+    api.models(engine.id).catch(() => null),
+    harness ? listHarnessProfiles().catch(() => null) : null,
+  ]);
+  const load = (project_id: string) => getEffectiveHarnessModel({ project_id }).then((r) => r.effective).catch(() => null);
+  const inherited = new Map<string, ReturnType<typeof load>>();
+  return async (row: Destination, reviewing = false) => {
+    let model = row.model;
+    if (harness) {
+      const unavailable = "Couldn’t verify this model. Choose another conversation.";
+      const project = row.projectId;
+      if (model === null && !inherited.has(project)) inherited.set(project, load(project));
+      const effective = model === null ? await inherited.get(project) : null;
+      if (effective) model = `${effective.profile_id}:${effective.model_id}`;
+      if (!model || !profiles) return unavailable;
+      const matches = profiles.profiles.filter((profile) =>
+        (profile.allowed_models.length ? profile.allowed_models : [profile.model_id])
+          .some((id) => `${profile.profile_id}:${id}` === model));
+      const profile = matches[0];
+      if (!profile || matches.length !== 1 || profile.credential_revoked ||
+          (profile.auth_mode !== "none_local_trusted" && !profile.has_credential) ||
+          profile.verification === "restricted" || (effective && (effective.verification === "restricted" ||
+            effective.profile_id !== profile.profile_id || effective.revision !== profile.revision ||
+            effective.protocol !== profile.protocol || effective.normalized_route !== profile.normalized_route))) return unavailable;
+      // The panel gets labels only. Keep the reviewed identity private to the delivery session.
+      const binding = JSON.stringify([model, profile.revision, profile.probe_generation, profile.protocol, profile.normalized_route]);
+      if (reviewing) {
+        row.harness = { id: model, binding };
+        row.id = JSON.stringify([row.id, binding]);
+      } else if (row.harness?.binding !== binding) return unavailable;
+    }
     const chosen = model ? catalog?.models.find((item) => item.id === model)
       : catalog?.models.find((item) => item.is_default) ?? catalog?.models[0];
     if (!chosen) return "Couldn’t verify this model. Choose another conversation.";
@@ -40,6 +73,11 @@ export async function imageCheck(engine: EngineStatus | undefined) {
     if (!inputs.some((input) => input.toLowerCase() === "image")) return "This model can’t take images.";
     return undefined;
   };
+}
+
+export async function checkDestination(row: Destination, engines?: EngineStatus[]) {
+  const engine = (engines ?? await api.engines()).find((e) => e.id === row.engine);
+  return (await imageCheck(engine))(row);
 }
 
 // A different window can change the mode. Only a saved value identifies a
@@ -133,7 +171,7 @@ export async function listDestinations(): Promise<Destination[]> {
     if (row.reason || row.kind === "bot") return;
     const check = checks.get(row.engine) ?? imageCheck(engines.find((e) => e.id === row.engine));
     checks.set(row.engine, check);
-    row.reason = (await check)(row.model);
+    row.reason = await (await check)(row, true);
   }));
   return rows;
 }
