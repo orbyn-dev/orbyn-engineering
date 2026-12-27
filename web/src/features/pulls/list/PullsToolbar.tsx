@@ -16,6 +16,7 @@ export function PullsToolbar(props: ToolbarProps) {
   const field = useRef<HTMLInputElement>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
   const count = chips.length;
+  const filtersLabel = count > 0 ? `Filters · ${count}` : "Filters";
   const project = props.projects.find((entry) => entry.id === filters.project);
   const repos = props.repositories ?? [];
   const showRepoControl = project !== undefined && repos.length > 1;
@@ -161,7 +162,7 @@ export function PullsToolbar(props: ToolbarProps) {
             ) : null}
             <button type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
               <SlidersHorizontal size={14} aria-hidden />
-              {count > 0 ? `Filters · ${count}` : "Filters"}
+              {filtersLabel}
             </button>
             <button type="button" className="pulls-sel" aria-haspopup="menu" aria-expanded={menu?.kind === "sort"} data-on={menu?.kind === "sort" || undefined} onClick={open("sort")}>
               Sort: {sortName(sort)}
@@ -372,6 +373,7 @@ export function PullsToolbar(props: ToolbarProps) {
       {menu?.kind === "filters" ? (
         <ToolbarPopover
           anchor={menu.anchor}
+          triggerLabel={filtersLabel}
           label="Filters"
           layout={menu.sheet ? "sheet" : "popover"}
           width={470}

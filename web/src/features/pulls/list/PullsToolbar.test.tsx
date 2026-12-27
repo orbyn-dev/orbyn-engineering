@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PullsToolbar } from "./PullsToolbar";
 import { defaultSort, noFilters, pullData, type PullData, type PullFilters } from "../model/pullModel";
 
@@ -210,6 +210,64 @@ describe("Filters popover focus", () => {
     expect(panel).not.toHaveAttribute("inert");
     expect(panel).not.toHaveAttribute("data-closing");
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument());
+  });
+
+  it("keeps the desktop Filters popover open when toggling multiple filters resizes its trigger, while preserving Escape, outside-click, and viewport resize dismissal (UX-267)", async () => {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; callbacks.add(cb); }
+      observe() {}
+      disconnect() { callbacks.delete(this.cb); }
+    });
+    const notifyResize = () => act(() => { for (const cb of [...callbacks]) cb(); });
+    try {
+      const user = userEvent.setup();
+      render(<Harness />);
+      const trigger = screen.getByRole("button", { name: "Filters" });
+      vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => {
+        const text = trigger.textContent ?? "";
+        const width = text.includes("· 2") ? 112 : text.includes("· 1") ? 104 : 84;
+        return new DOMRect(900 - width, 64, width, 28);
+      });
+
+      await user.click(trigger);
+      const panel = screen.getByRole("dialog", { name: "Filters" });
+
+      await user.click(within(panel).getByRole("checkbox", { name: "Approved" }));
+      notifyResize();
+      expect(trigger).toHaveTextContent("Filters · 1");
+      expect(panel).not.toHaveAttribute("inert");
+      expect(panel).not.toHaveAttribute("data-closing");
+      expect(within(panel).getByRole("checkbox", { name: "Approved" })).toHaveAttribute("aria-checked", "true");
+
+      await user.click(within(panel).getByRole("checkbox", { name: "Failing" }));
+      notifyResize();
+      expect(trigger).toHaveTextContent("Filters · 2");
+      expect(panel).not.toHaveAttribute("inert");
+      expect(panel).not.toHaveAttribute("data-closing");
+      expect(within(panel).getByRole("checkbox", { name: "Failing" })).toHaveAttribute("aria-checked", "true");
+
+      // Escape still closes it.
+      await user.keyboard("{Escape}");
+      expect(panel).toHaveAttribute("inert");
+      await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+      // Outside click still closes it.
+      await user.click(trigger);
+      const panel2 = screen.getByRole("dialog", { name: "Filters" });
+      fireEvent.pointerDown(document.body);
+      expect(panel2).toHaveAttribute("inert");
+      await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+      // Real viewport resize still closes it.
+      await user.click(trigger);
+      const panel3 = screen.getByRole("dialog", { name: "Filters" });
+      fireEvent(window, new Event("resize"));
+      expect(panel3).toHaveAttribute("inert");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("offers Review requested from with Me and the people asked, once reviews are known, and chips the choice", async () => {

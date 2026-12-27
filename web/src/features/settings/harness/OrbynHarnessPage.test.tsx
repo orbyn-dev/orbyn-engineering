@@ -86,7 +86,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
       expect(anchor).not.toBeNull();
       expect(anchor).toHaveFocus();
     });
-    expect(document.getElementById("harness-default-model")).not.toBeNull();
+    expect(document.getElementById("harness-status")).not.toBeNull();
     expect(document.getElementById("harness-providers")).not.toBeNull();
     // Single Default model control across Providers & Models (no duplicate inside embedded Harness status card).
     expect(screen.queryByRole("combobox", { name: "Default model for this scope" })).toBeNull();
