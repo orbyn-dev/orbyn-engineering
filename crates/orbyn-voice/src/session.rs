@@ -116,8 +116,6 @@ impl VoiceSession {
             });
         }
 
-        self.cancelled.store(false, Ordering::SeqCst);
-        self.finish_requested.store(false, Ordering::SeqCst);
         self.speech_seen = false;
 
         match engine.start_stream(&self.session_id, &self.config.locale) {
@@ -338,6 +336,12 @@ impl VoiceSession {
     }
 
     fn set_state(&mut self, next: VoiceSessionState) {
+        // The driver publishes the handles before its blocking worker starts.
+        // Retire requests here so start cannot erase a pending cancel or finish.
+        if next == VoiceSessionState::Idle {
+            self.cancelled.store(false, Ordering::SeqCst);
+            self.finish_requested.store(false, Ordering::SeqCst);
+        }
         self.state = next;
         self.emit(VoiceEvent::StateChanged { state: next });
     }
@@ -433,6 +437,36 @@ mod tests {
             .expect("cancelled step");
         assert_eq!(outcome, StepOutcome::Cancelled);
         assert_eq!(session.state(), VoiceSessionState::Idle);
+    }
+
+    #[test]
+    fn requests_before_worker_start_survive_until_the_first_step() {
+        let config = VoiceConfig::default();
+        let mut session = VoiceSession::new("queued", config.clone());
+        let engine = FakeAsrBackend::with_transcript("must not be sent on cancel");
+        let mut vad = EnergyVad::from_config(&config);
+        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+        session.cancel_handle().store(true, Ordering::SeqCst);
+        let result = session.run_to_completion(&engine, &mut audio, &mut vad);
+        assert!(result.unwrap().is_none());
+        assert!(audio.is_stopped());
+        assert_eq!(session.state(), VoiceSessionState::Idle);
+
+        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+        session.finish_handle().store(true, Ordering::SeqCst);
+        session.start(&engine).unwrap();
+        let first = session.step_chunk(&mut audio, &mut vad).unwrap();
+        assert_eq!(first, StepOutcome::StreamEnded);
+        session.stop(&mut audio).unwrap();
+        assert!(audio.is_stopped());
+
+        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+        session.start(&engine).unwrap();
+        assert_eq!(
+            session.step_chunk(&mut audio, &mut vad).unwrap(),
+            StepOutcome::Continue
+        );
+        session.stop(&mut audio).unwrap();
     }
 
     #[test]
