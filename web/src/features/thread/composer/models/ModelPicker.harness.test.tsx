@@ -4,7 +4,8 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
-import { useModelStore } from "../../../../product/state/modelStore";
+import { harnessMediaError } from "../attachments/harnessSend";
+import { resolveModel, useModelStore } from "../../../../product/state/modelStore";
 import { installMockFetch } from "../../../../test-support";
 import { ModelPickerTrigger } from "./ModelPicker";
 
@@ -188,4 +189,24 @@ describe("ModelPicker Orbyn Harness grouping", () => {
     expect(harnessOpt.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
     expect(harnessOpt.textContent).not.toContain("reasoning_effort");
   });
+});
+
+it("checks the exact account and model before sending media, including a refresh after editing", async () => {
+  const engine = harnessCatalog.engine;
+  const thread = { engine, model: "one:vendor/Flash" };
+  const image = [{ file: new File(["image"], "shot.png", { type: "image/png" }) }];
+  const text = { ...harnessCatalog.models[0]!, id: thread.model, input_modalities: ["text"] };
+  const vision = { ...text, id: "two:vendor/Flash", input_modalities: ["text", "image"] };
+  const initial = { ...harnessCatalog, models: [text, vision] };
+  seedModels({ [engine]: initial });
+  expect(harnessMediaError(thread, image, false)).toMatch(/remove the images/);
+  expect(harnessMediaError({ engine, model: vision.id }, image, false)).toBeNull();
+  expect(resolveModel(initial, "two:vendor/flash")).toBeNull();
+  expect(harnessMediaError(thread, [], false)).toBeNull();
+  mock.setEngineModels(engine, { ...initial, models: [{ ...vision, id: thread.model }] });
+  const reload = useModelStore.getState().reload(engine);
+  expect(harnessMediaError(thread, image, false)).toMatch(/Refresh/);
+  await reload;
+  expect(harnessMediaError(thread, image, false)).toBeNull();
+  expect(harnessMediaError(thread, [], true)).toMatch(/attached files/);
 });

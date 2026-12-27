@@ -36,6 +36,7 @@ import {
   ComposerActionContributions,
   type ComposerActionContributionProps,
 } from "./contributions/composerActionContributions";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { useAttachments } from "./attachments/useAttachments";
 import { useComposerSnapshot } from "./attachments/useComposerSnapshot";
 import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./composerConstants";
@@ -585,6 +586,7 @@ export function Composer({
             traits={controls.traits}
           />
           {controls.traits.menu}
+          {controls.effortReset && <ConfirmDialog {...controls.effortReset} />}
         </div>
       </form>
       {goal.dialog}

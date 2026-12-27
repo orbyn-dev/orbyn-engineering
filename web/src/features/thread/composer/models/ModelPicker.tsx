@@ -360,7 +360,8 @@ export function ModelPopover({
       : null;
   const loading = engines.some((engine) => Boolean(loadingByEngine[engine.id]) || (byEngine[engine.id] === undefined && !errorByEngine[engine.id])) && ordered.length === 0;
   const selectedModelId = useMemo(
-    () => matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
+    () => isOrbynHarnessEngine(selected.engine) && selected.model !== null
+      ? selected.model : matchSelectedModelId(selected.model, byEngine[selected.engine]?.models ?? []),
     [byEngine, selected.engine, selected.model],
   );
   const isSelected = (entry: SectionRow) =>
@@ -469,8 +470,8 @@ export function ModelPopover({
                 const isHarness = isOrbynHarnessEngine(section.engine.id);
                 const viaOllama = !isHarness && resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
                 const reasoningOption =
-                  entry.row.model.options.find((option) => option.id === "config:reasoning_effort")
-                  ?? byEngine[section.engine.id]?.options?.find((option) => option.id === "config:reasoning_effort");
+                  entry.row.model.options.find((option) => option.id === "config:reasoning_effort" || (isHarness && option.id === "effort" && option.values.length > 1))
+                  ?? (isHarness ? null : byEngine[section.engine.id]?.options?.find((option) => option.id === "config:reasoning_effort"));
                 const reasoningEffortLabel = reasoningOption
                   ? formatCapabilityLabel(reasoningOption.label?.trim() || reasoningOption.id)
                   : null;

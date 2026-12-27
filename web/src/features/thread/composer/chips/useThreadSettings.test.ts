@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../../../api/types";
 import { ApiFailure } from "../../../../api/client";
+import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../api";
@@ -119,4 +120,22 @@ it("exposes the workspace's putThread", () => {
   const { result } = setup();
   act(() => result.current.putThread(updated));
   expect(useWorkspace.getState().threads.t).toBe(updated);
+});
+
+it("asks before resetting a hidden legacy effort and clears both keys in the model patch", async () => {
+  const original = { ...thread, engine: "orbyn-harness", model: "one:A", options: { "config:reasoning_effort": "high" } };
+  const next = { engine: original.engine, model: "two:B" };
+  const patch = vi.spyOn(api, "patchThread").mockResolvedValue({ ...original, ...next, options: {} });
+  useModelStore.setState({ byEngine: { [next.engine]: {
+    engine: next.engine, favorites: [], checked_at: "", error: null, source: "engine",
+    models: [{ id: next.model, label: "B", options: [], description: null, custom: false, is_default: true }],
+  } } });
+  const { result } = renderHook(() => useThreadSettings(original, vi.fn()));
+  await act(async () => result.current.pickModel(next));
+  expect(patch).not.toHaveBeenCalled();
+  act(() => result.current.effortReset!.onClose());
+  expect(patch).not.toHaveBeenCalled();
+  await act(async () => result.current.pickModel(next));
+  await act(async () => result.current.effortReset!.onConfirm());
+  expect(patch).toHaveBeenCalledWith("t", { model: "two:B", effort: "", options: { "config:reasoning_effort": "" } });
 });

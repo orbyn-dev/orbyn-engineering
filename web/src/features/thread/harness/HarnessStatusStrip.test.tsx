@@ -365,7 +365,7 @@ describe("ModelPopover & Composer integration for orbyn-harness", () => {
     const deepseekOpt = within(group).getByRole("option", { name: /deepseek-reasoner/i });
     expect(deepseekOpt.querySelector('svg.provider-logo[data-provider="deepseek"]')).not.toBeNull();
     expect(within(deepseekOpt).getByText("DeepSeek")).toBeVisible();
-    expect(within(deepseekOpt).getByText("Text-only · verify coding tools")).toBeVisible();
+    expect(within(deepseekOpt).getByText("Coding tools unverified")).toBeVisible();
 
     await userEvent.click(deepseekOpt);
     expect(onPick).toHaveBeenCalledWith({ engine: ORBYN_HARNESS_ENGINE_ID, model: "deepseek:deepseek-reasoner" });

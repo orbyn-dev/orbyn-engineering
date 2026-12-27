@@ -5,6 +5,7 @@ import { asBackground } from "../../api/lanes";
 import { queryPreferences, updatePreferences } from "../../api/preferences";
 import type { EngineModels, ModelInfo } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
+import { isOrbynHarnessEngine } from "../engines/harnessModel";
 import { useUi } from "./ui";
 import { clearLegacyModelPrefs, pendingLegacyModelPrefs } from "./ui/savedPrefs";
 
@@ -172,6 +173,11 @@ export function matchSelectedModelId(selectedModel: string | null, models: reado
 
 export function resolveModel(models: EngineModels | null, id: string | null): ModelInfo | null {
   if (!models) return null;
+  // Harness IDs are opaque and scoped to a connection. Never borrow another
+  // account's capabilities through suffix matching or engine-wide defaults.
+  if (isOrbynHarnessEngine(models.engine)) {
+    return id === null ? defaultModel(models.models) : models.models.find((model) => model.id === id) ?? null;
+  }
   // An incomplete catalog cannot tell us the label or capabilities of an unlisted saved model.
   const matchedId = matchSelectedModelId(id, models.models);
   const found = matchedId ? models.models.find((model) => model.id === matchedId) ?? null : null;
