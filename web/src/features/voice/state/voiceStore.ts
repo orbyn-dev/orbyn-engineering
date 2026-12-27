@@ -3,7 +3,7 @@ import type { VoiceTranscriptEvent } from "../../../api/types";
 import { create } from "zustand";
 import { canSendPersonKey } from "../../../api/personKey";
 import {
-  cancelStartingDraft,
+  cancelManualStart,
   deliverVoiceTranscript,
   loadVoiceBootstrapSnapshot,
   resetVoiceBridgeState,
@@ -88,6 +88,19 @@ export const setNativeVoiceHotkeyRegistered = (next: boolean): void => { nativeH
 
 export const useVoiceStore = create<VoiceState>((set, get) => {
   let earlyFinals: VoiceTranscriptEvent[] | null = null;
+  let discardedSession: string | null | undefined;
+  const dismissCapture = async (closePill: boolean) => {
+    const rSeq = resetSeq;
+    if (!inFlightStopPromise) startSeq += 1;
+    const s = get();
+    const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+      ? s.stopListening({ send: false, cancel: true }) : null;
+    const myStartSeq = startSeq;
+    if ((stop && !(await stop)) || rSeq !== resetSeq || myStartSeq !== startSeq) return;
+    set({ ...(closePill ? { pillOpen: false } : {}), phase: "idle", paused: false, vadActive: false,
+      partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
+  };
+
   const scheduleReconnect = (rSeq: number) => {
     if (rSeq !== resetSeq || streamSubscribers <= 0 || stopStreamSubscription) return;
     if (streamReconnectTimer !== null) return;
@@ -230,6 +243,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
       const rSeq = resetSeq;
       const sSeq = ++startSeq;
+      discardedSession = undefined;
       ensureStream();
 
       const explicitNoThread = threadId === null;
@@ -315,6 +329,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (opts?.send && !get().autoDeliver) return false;
       if (inFlightStopPromise) {
         // Join the same backend stop, but let cancellation veto pending delivery.
+        if (opts?.cancel && stopAwaitingStart) cancelManualStart();
         if (opts?.cancel) stopIntent ??= opts.pause ? "pause" : "discard";
         return inFlightStopPromise;
       }
@@ -327,7 +342,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const draft = !before.autoDeliver && !shouldSend && !opts?.cancel ? opts?.onDraftFinal : undefined;
       const shouldCancel = !draft && (opts?.cancel === true || !shouldSend);
 
-      stopIntent = opts?.pause ? "pause" : opts?.cancel ? "discard" : null;
+      const retryDiscard = discardedSession === before.activeSessionId;
+      stopIntent = opts?.pause ? "pause" : opts?.cancel || retryDiscard ? "discard" : null;
       const stopToken = ++inFlightStopToken;
       const stopTask: Promise<boolean> = (async () => {
         try {
@@ -337,7 +353,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             before.activeSessionId !== null;
           if (inFlightStartPromise) {
             stopAwaitingStart = true;
-            if (opts?.cancel && !before.autoDeliver) cancelStartingDraft();
+            if (opts?.cancel) cancelManualStart();
             pendingOrphanStop = false;
             try {
               await inFlightStartPromise.catch(() => undefined);
@@ -354,6 +370,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             : { stopped: false, session_id: null, last_transcript: null };
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
 
+          discardedSession = undefined;
           if (stopIntent === "pause") {
             set({
               phase: "idle", paused: true, vadActive: false, error: null,
@@ -444,7 +461,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           return true;
         } catch (failure: unknown) {
           if (rSeq !== resetSeq || myStartSeq !== startSeq || !get().voiceEnabled) return false;
-          // A failed stop is not evidence that capture ended. Keep its owner for retry.
+          // Keep cancelled audio out of late finals and any subsequent stop-and-send retry.
+          if (before.autoDeliver && (stopIntent || before.voiceMode === "push_to_talk")) discardedSession = before.activeSessionId;
           set({ error: toVoiceErrorMessage(failure) });
           return false;
         }
@@ -483,29 +501,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       await get().stopListening({ cancel: true, pause: true });
     },
 
-    async closePill() {
-      const rSeq = resetSeq;
-      if (!inFlightStopPromise) startSeq += 1;
-      const s = get();
-      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
-        ? s.stopListening({ send: false, cancel: true }) : null;
-      const myStartSeq = startSeq;
-      if (stop && !(await stop)) return;
-      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
-      set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
-    },
-
-    async dismissTray() {
-      const rSeq = resetSeq;
-      if (!inFlightStopPromise) startSeq += 1;
-      const s = get();
-      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
-        ? s.stopListening({ send: false, cancel: true }) : null;
-      const myStartSeq = startSeq;
-      if (stop && !(await stop)) return;
-      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
-      set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
-    },
+    closePill: () => dismissCapture(true),
+    dismissTray: () => dismissCapture(false),
 
     toggleIncludeActiveWindow() {
       set((state) => ({
@@ -519,7 +516,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     setActiveThreadId(activeThreadId) {
       // A late native final or stop response must never target the newly opened chat.
-      if (inFlightStopPromise && get().autoDeliver && activeThreadId !== get().activeThreadId) stopIntent ??= "discard";
+      if (inFlightStopPromise && get().autoDeliver && activeThreadId !== get().activeThreadId) {
+        stopIntent ??= "discard";
+        if (stopAwaitingStart) cancelManualStart();
+      }
       set({ activeThreadId });
     },
 
@@ -538,8 +538,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     handleTranscriptEvent(event) {
       // Pause cancels the turn. A late final must neither deliver it nor unlock Resume.
-      if (stopIntent) return;
       const prev = get();
+      if (stopIntent || discardedSession === prev.activeSessionId) return;
       // Until Start acknowledges ownership, a native final may belong to the previous draft.
       if (earlyFinals && !prev.activeSessionId) {
         if (event.is_final) earlyFinals.push(event);
@@ -578,6 +578,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     reset() {
+      discardedSession = undefined;
       resetSeq += 1;
       bootstrapSeq += 1;
       startSeq += 1;

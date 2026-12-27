@@ -136,16 +136,35 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       void useLiveVoiceCallStore.getState().refreshLiveStatus();
     };
     let hold: { key: string; revision: number } | null = null;
+    let pendingRelease: number | null = null;
     const finishHold = (send: boolean) => {
       const held = hold;
       hold = null;
       const state = useVoiceStore.getState();
       if (!held || held.revision !== voiceCaptureRevision() || state.phase !== "listening" || !state.autoDeliver) return;
       const deliver = send && canSendPersonKey() && !useDictationStore.getState().active;
-      void state.stopListening(deliver ? { send: true } : { cancel: true });
+      const stopping = state.stopListening(deliver ? { send: true } : { cancel: true });
+      if (deliver && !state.activeSessionId) {
+        // A quick release can still be waiting for microphone permission.
+        const revision = voiceCaptureRevision();
+        pendingRelease = revision;
+        void stopping.finally(() => { if (pendingRelease === revision) pendingRelease = null; });
+      }
     };
-    const cancelHold = () => finishHold(false);
+    const cancelHold = () => {
+      if (pendingRelease === voiceCaptureRevision() && voiceStopPending()) {
+        void useVoiceStore.getState().stopListening({ cancel: true });
+      }
+      pendingRelease = null;
+      finishHold(false);
+    };
     const onVisibility = () => { if (document.hidden) cancelHold(); };
+    const onHeldRepeat = (event: KeyboardEvent) => {
+      if (event.repeat && hold && (event.code || event.key.toLowerCase()) === hold.key) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     const onKeyUp = (event: KeyboardEvent) => {
       if (hold && (event.code || event.key.toLowerCase()) === hold.key) finishHold(true);
     };
@@ -175,6 +194,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     window.addEventListener("focus", onFocus);
     window.addEventListener("orbyn:plugins-updated", onPluginsUpdated);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onHeldRepeat, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", cancelHold);
     document.addEventListener("visibilitychange", onVisibility);
@@ -182,6 +202,7 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("orbyn:plugins-updated", onPluginsUpdated);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onHeldRepeat, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", cancelHold);
       document.removeEventListener("visibilitychange", onVisibility);

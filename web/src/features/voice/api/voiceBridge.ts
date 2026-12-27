@@ -72,18 +72,21 @@ function nextStartupId(): number {
   return lastStartupId;
 }
 
-type StartingDraft = { id: number; cancel?: Promise<VoiceStopResponse | null> };
-let startingDraft: StartingDraft | null = null;
+type ManualStart = { id?: number; cancel?: Promise<VoiceStopResponse | null> };
+let manualStart: ManualStart | null = null;
 
 // Keep the serialized Start pending until both IPCs
 // settle so a delayed cancellation cannot reach the next recording.
-export function cancelStartingDraft(): void {
-  if (startingDraft) startingDraft.cancel ??= invokeNativeVoiceStop(true, startingDraft.id).catch(() => null);
+export function cancelManualStart(): void {
+  if (!manualStart) return;
+  manualStart.cancel ??= (manualStart.id === undefined
+    ? stopHttpVoiceSession(true)
+    : invokeNativeVoiceStop(true, manualStart.id)).catch(() => null);
 }
 
 /** Resets module-level voice bridge capture ownership state (used on store reset/tests). */
 export function resetVoiceBridgeState(): void {
-  startingDraft = null;
+  manualStart = null;
   activeStartupId = undefined;
   activeCaptureOwner = null;
 }
@@ -157,33 +160,26 @@ export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus
 /** Starts Streaming Voice capture, using Tauri `voice_start` exclusively on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
   const payload = buildVoiceStartPayload(req);
-  if (isNativeVoiceBridgeAvailable()) {
-    const draft: StartingDraft | null = payload.manual_stop ? { id: nextStartupId() } : null;
-    startingDraft = draft;
-    let parsed: VoiceStartResponse | null;
-    let cancelled: VoiceStopResponse | null = null;
-    try {
-      parsed = await invokeNativeVoiceStart(payload, draft?.id);
-    } finally {
-      if (startingDraft === draft) startingDraft = null;
-      if (draft?.cancel) cancelled = await draft.cancel;
-    }
-    if (!parsed) {
-      throw new Error("Desktop voice bridge returned an invalid start response.");
-    }
-    if (cancelled?.stopped && cancelled.session_id === parsed.session_id) {
-      activeCaptureOwner = null;
-      return { ...parsed, listening: false };
-    }
-    activeStartupId = parsed.listening ? draft?.id : undefined;
-    activeCaptureOwner = parsed.listening ? "native" : null;
-    if (parsed.listening) {
-      void stopVoiceTts();
-    }
-    return parsed;
+  const native = isNativeVoiceBridgeAvailable();
+  const start: ManualStart | null = payload.manual_stop ? { id: native ? nextStartupId() : undefined } : null;
+  manualStart = start;
+  let response: VoiceStartResponse | null;
+  let cancelled: VoiceStopResponse | null = null;
+  try {
+    response = native ? await invokeNativeVoiceStart(payload, start?.id) : await startHttpVoiceSession(payload);
+  } finally {
+    if (manualStart === start) manualStart = null;
+    if (start?.cancel) cancelled = await start.cancel;
   }
-  const response = await startHttpVoiceSession(payload);
-  activeCaptureOwner = response.listening ? "http" : null;
+  if (!response) throw new Error("Desktop voice bridge returned an invalid start response.");
+  if (cancelled?.stopped && cancelled.session_id && cancelled.session_id === response.session_id) {
+    activeCaptureOwner = null;
+    activeStartupId = undefined;
+    return { ...response, listening: false };
+  }
+  activeStartupId = response.listening ? start?.id : undefined;
+  activeCaptureOwner = response.listening ? (native ? "native" : "http") : null;
+  if (native && response.listening) void stopVoiceTts();
   return response;
 }
 

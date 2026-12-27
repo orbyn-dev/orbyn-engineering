@@ -385,6 +385,88 @@ describe("Voice shell & composer integration", () => {
       expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
     });
 
+    it.each(["blur", "unmount", "thread", "release-blur", "release-unmount", "release-thread"])(
+      "revokes pending desktop permission on %s", async (timing) => {
+        const reason = timing.replace("release-", "");
+        let ready!: () => void;
+        const invoke = vi.fn((cmd: string, _args?: { options?: { startup_id?: number } }) => {
+          if (cmd === "voice_start") return new Promise((resolve) => {
+            ready = () => resolve({ session_id: "held", listening: true, ready: true });
+          });
+          if (cmd === "voice_cancel") return { stopped: true, session_id: "held" };
+          return null;
+        });
+        vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+        try {
+          const { deliver, view } = mountHold();
+          await act(async () => { fireEvent.keyDown(document, shortcut); });
+          if (timing.startsWith("release-")) fireEvent.keyUp(document, shortcut);
+          const startupId = invoke.mock.calls.find(([cmd]) => cmd === "voice_start")?.[1]?.options?.startup_id;
+          expect(startupId).toEqual(expect.any(Number));
+          await act(async () => {
+            if (reason === "blur") fireEvent.blur(window);
+            if (reason === "unmount") view.unmount();
+            if (reason === "thread") useVoiceStore.getState().setActiveThreadId("other");
+          });
+          const calls = invoke.mock.calls.slice();
+          await act(async () => { ready(); });
+          expect(calls).toContainEqual(["voice_cancel", { startupId }]);
+          expect(invoke.mock.calls.filter(([cmd]) => cmd === "voice_cancel")).toHaveLength(1);
+          expect(useVoiceStore.getState().phase).toBe("idle");
+          expect(deliver).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllGlobals();
+        }
+    });
+
+    it("requests HTTP cancellation before startup settles and cleans up a late start", async () => {
+      const { start, stop, deliver } = mountHold();
+      let ready!: () => void;
+      start.mockImplementationOnce(() => new Promise((resolve) => {
+        ready = () => resolve({ session_id: "held", listening: true, engine: "os_native", ready: true });
+      }));
+      stop.mockResolvedValueOnce({ stopped: false, session_id: null, last_transcript: null });
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => { fireEvent.blur(window); });
+      const immediate = stop.mock.calls.slice();
+      await act(async () => { ready(); });
+      expect(immediate).toEqual([[{ cancel: true }]]);
+      expect(stop.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])("discards late finals after a rejected stop (released=%s)", async (released) => {
+      const { stop, deliver } = mountHold();
+      stop.mockRejectedValueOnce(new Error("Stop failed"));
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      if (released) await act(async () => { fireEvent.keyUp(document, shortcut); });
+      await act(async () => { useVoiceStore.getState().setActiveThreadId("other"); });
+      expect(useVoiceStore.getState()).toMatchObject({ activeSessionId: "held", error: "Stop failed" });
+      await act(async () => {
+        useVoiceStore.getState().handleTranscriptEvent({
+          session_id: "held", source: "native", text: "private", is_final: true, vad_active: false,
+        });
+        await useVoiceStore.getState().stopListening({ send: true });
+      });
+      expect(deliver).not.toHaveBeenCalled();
+      expect(stop.mock.calls).toEqual([[{ cancel: !released }], [{ cancel: true }]]);
+      expect(useVoiceStore.getState().phase).toBe("idle");
+    });
+
+    it("consumes repeats of a held custom panel shortcut", async () => {
+      const { start } = mountHold();
+      const panel = vi.spyOn(useUi.getState(), "togglePanel");
+      act(() => { useVoiceStore.setState({ hotkey: "Alt+2" }); });
+      const key = { altKey: true, code: "Digit2", key: "2" };
+      await act(async () => {
+        fireEvent.keyDown(document, key);
+        fireEvent.keyDown(document, { ...key, repeat: true });
+        fireEvent.keyUp(document, key);
+      });
+      expect(panel).not.toHaveBeenCalled();
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves a recording started elsewhere alone", async () => {
       const { stop } = mountHold();
       await act(async () => { await useVoiceStore.getState().startListening(thread.id); });
