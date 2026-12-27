@@ -91,6 +91,7 @@ export function HarnessSetupForm({
     if (initial) return getProfileModels(initial);
     return preset?.defaultModelId ? [preset.defaultModelId] : [];
   });
+  const [detailModel, setDetailModel] = useState("");
   const [edits, setEdits] = useState<ModelEdits>(() => new Map());
   const enabledModels = [...new Set([modelId.trim(), ...allowedModels].filter(Boolean))];
   const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => pairsFromRecord(initial?.extra_headers));
@@ -200,7 +201,7 @@ export function HarnessSetupForm({
 
     let settings;
     try {
-      settings = applyModelEdits(enabledModels, settingsFor(enabledModels), edits);
+      settings = applyModelEdits(enabledModels, settingsFor(enabledModels), edits, route);
     } catch (failure) {
       return setError(formatHarnessError(failure));
     }
@@ -404,11 +405,13 @@ export function HarnessSetupForm({
         allowedModels={allowedModels}
         {...checklist}
         offline={offline || actionLocked}
+        onManualAdd={setDetailModel}
         onModelIdChange={setModelId}
         onAllowedModelsChange={setAllowedModels}
       />
 
-      <ModelDetailsEditor ids={enabledModels} settings={settingsFor(enabledModels)} edits={edits} onChange={setEdits}
+      <ModelDetailsEditor selected={detailModel} setSelected={setDetailModel} route={route}
+        ids={enabledModels} settings={settingsFor(enabledModels)} edits={edits} onChange={setEdits}
         disabled={offline || actionLocked} context={maxContextTokens} />
 
       <HarnessAdvancedFields

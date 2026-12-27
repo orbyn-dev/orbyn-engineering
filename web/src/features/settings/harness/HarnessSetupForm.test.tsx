@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "../../../api/endpoints/harness";
@@ -16,9 +16,9 @@ const result = {
   error: null,
 };
 
-function setup() {
+function setup(preset = "ollama") {
   const save = vi.fn(async (_spec: api.UpsertProfileSpec) => {});
-  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === "ollama")} existingProfileIds={[]}
+  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
     saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
   return { save, user: userEvent.setup() };
 }
@@ -71,17 +71,20 @@ it("refreshes detected limits without erasing the user's preferences or carrying
   hook.rerender({ ...route, endpoint_url: "https://new.example.com" });
   expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
   expect(hook.result.current.checklist.discoveredModels).toEqual([]);
+  hook.rerender({ ...route, extra_headers: {} });
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toEqual(facts);
 });
 
 it("edits sparse model facts and saves preferred effort without granting tools", async () => {
   const { user, save } = setup();
   await user.click(screen.getByText("Model details"));
   await user.type(screen.getByLabelText("Display name"), "Local");
-  await user.type(screen.getByLabelText("Input types"), "text, image");
-  await user.type(screen.getByLabelText("Output types"), "text");
-  await user.type(screen.getByLabelText("Effort levels"), "low, high");
+  for (const [group, values] of [["Input types", ["text", "image"]], ["Output types", ["text"]], ["Effort levels", ["low", "high"]]] as const) {
+    const choices = within(screen.getByRole("group", { name: group }));
+    for (const value of values) await user.click(choices.getByRole("checkbox", { name: new RegExp("^" + value + "$", "i") }));
+  }
   await user.click(screen.getByLabelText("Preferred effort"));
-  await user.click(await screen.findByRole("option", { name: "high" }));
+  await user.click(await screen.findByRole("option", { name: "High" }));
   await user.type(screen.getByLabelText("Context window"), "32000");
   await user.type(screen.getByLabelText("Max response"), "4096");
   await user.click(screen.getByRole("button", { name: "Save provider" }));
@@ -110,10 +113,38 @@ it("blocks increases over detected limits and resets only the selected model", a
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("8192");
   await user.clear(screen.getByLabelText("Context window"));
-  await user.type(screen.getByLabelText("Input types"), "image");
-  await user.click(submit);
-  expect(save).not.toHaveBeenCalled();
+  expect(within(screen.getByRole("group", { name: "Input types" })).queryByLabelText("Image")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Reset to detected" }));
   await user.click(submit);
   expect(save.mock.calls[0]?.[0].model_settings).toEqual({ [id]: { detected } });
+});
+
+it("opens details for the last keyboard addition without switching the default", async () => {
+  const { user, save } = setup();
+  await user.type(screen.getByLabelText("Additional model ID"), "vendor/model:8b{Enter}");
+  await user.click(screen.getByText("Model details"));
+  expect(screen.getByLabelText("Model to edit")).toHaveTextContent("vendor/model:8b");
+  await user.type(screen.getByLabelText("Display name"), "Vendor");
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save.mock.calls[0]?.[0]).toMatchObject({
+    model_id: "qwen2.5-coder:14b",
+    model_settings: { "vendor/model:8b": { overrides: { name: "Vendor" } } },
+  });
+});
+
+it("limits direct DeepSeek preferences to supported choices and clears a deselected level", async () => {
+  const id = "deepseek-chat";
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: ["low", "turbo", "max"] }],
+  });
+  const { user } = setup("deepseek");
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  const preferred = screen.getByLabelText("Preferred effort");
+  await user.click(preferred);
+  expect(screen.queryByRole("option", { name: /turbo/i })).toBeNull();
+  expect(screen.getByRole("option", { name: "Off" })).toBeVisible();
+  await user.click(screen.getByRole("option", { name: "Max" }));
+  await user.click(screen.getByLabelText("Max"));
+  expect(preferred).toHaveTextContent("Provider default");
 });

@@ -7,6 +7,16 @@ import {
 } from "../../../api/endpoints/harness";
 import { formatHarnessError } from "./harnessPresets";
 
+function sameRoute(a: DiscoverHarnessModelsPayload, b: DiscoverHarnessModelsPayload) {
+  const left = a.extra_headers ?? {};
+  const right = b.extra_headers ?? {};
+  return a.protocol === b.protocol && a.url_mode === b.url_mode && a.endpoint_url === b.endpoint_url
+    && a.auth_mode === b.auth_mode && a.api_key === b.api_key && a.credential_ref === b.credential_ref
+    && a.profile_id === b.profile_id && a.explicit_local_trust === b.explicit_local_trust
+    && Object.keys(left).length === Object.keys(right).length
+    && Object.entries(left).every(([name, value]) => Object.hasOwn(right, name) && right[name] === value);
+}
+
 export function useHarnessDiscovery(
   route: DiscoverHarnessModelsPayload,
   model: string,
@@ -14,25 +24,18 @@ export function useHarnessDiscovery(
   saved?: Record<string, HarnessModelSettings>,
 ) {
   const pending = useRef<AbortController | null>(null);
-  const [listing, setListing] = useState<DiscoverHarnessModelsResult>();
+  const [original] = useState(route);
+  const [preview, setPreview] = useState<{ route: DiscoverHarnessModelsPayload; result: DiscoverHarnessModelsResult }>();
+  const listing = preview && sameRoute(preview.route, route) ? preview.result : undefined;
   const [discoverError, setError] = useState<string | null>(null);
   const [discovering, setBusy] = useState(false);
-  const [useSavedFacts, setUseSavedFacts] = useState(true);
+  const useSavedFacts = sameRoute(original, route);
 
   useLayoutEffect(() => {
     setBusy(false);
     setError(null);
     return () => pending.current?.abort();
   }, [route, model, enabled]);
-
-  const lastRoute = useRef(route);
-  useLayoutEffect(() => {
-    if (route !== lastRoute.current) {
-      setListing(undefined);
-      setUseSavedFacts(false);
-      lastRoute.current = route;
-    }
-  }, [route]);
 
   async function onFetchModels() {
     if (!route.endpoint_url) return setError("Enter an endpoint URL before fetching models.");
@@ -45,7 +48,7 @@ export function useHarnessDiscovery(
       const result = await discoverHarnessModels(route, request.signal);
       if (request.signal.aborted) return;
       if (result.error) setError(result.error);
-      else setListing(result);
+      else setPreview({ route, result });
     } catch (error) {
       if (!request.signal.aborted) setError(formatHarnessError(error));
     } finally {

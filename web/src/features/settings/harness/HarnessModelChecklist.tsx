@@ -10,6 +10,7 @@ export interface HarnessModelChecklistProps {
   discoverError: string | null;
   discoverUrl: string | null;
   offline: boolean;
+  onManualAdd(id: string): void;
   onModelIdChange(next: string): void;
   onAllowedModelsChange(next: string[]): void;
   onFetchModels(): Promise<void>;
@@ -23,6 +24,7 @@ export function HarnessModelChecklist({
   discoverError,
   discoverUrl,
   offline,
+  onManualAdd,
   onModelIdChange,
   onAllowedModelsChange,
   onFetchModels,
@@ -55,6 +57,7 @@ export function HarnessModelChecklist({
     if (!canAdd) return;
     onAllowedModelsChange([...selectedSet, candidateId]);
     if (!modelId.trim()) onModelIdChange(candidateId);
+    onManualAdd(candidateId);
     setManual("");
     setFilter("");
   };
