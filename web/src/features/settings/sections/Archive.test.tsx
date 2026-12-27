@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
@@ -45,7 +45,7 @@ it("retains an archived chat when restore fails and lets the person try again", 
   expect(screen.getByText(thread.title)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Unarchive" }));
   expect(await screen.findByText("No archived chats")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Back to chats" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Back to chats" })).toHaveFocus();
   expect(screen.queryByText("Chats you archive from the sidebar appear here.")).toBeNull();
   expect(restore).toHaveBeenCalledTimes(2);
 });
@@ -72,6 +72,7 @@ it("restores only the selected chat to its project and makes it searchable at th
   expect(useWorkspace.getState().threadIds["p-app"]?.data).toEqual([]);
   expect(screen.queryByRole("region", { name: "marketing-site" })).toBeNull();
   expect(screen.getByText(thread.title)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Unarchive" })).toHaveFocus();
   expect(window.location.hash).toBe("#/archive");
   view.unmount();
   render(<CommandPalette start="root" onClose={() => undefined} />);
@@ -104,4 +105,22 @@ it("offers Retry when the archive cannot be read and uses the client locale for 
   await user.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Review configuration")).toBeVisible();
   expect(format).toHaveBeenCalledWith([], { day: "numeric", month: "short" });
+});
+
+it("moves focus to the next row or Back to chats after deleting, ahead of page-title fallback", async () => {
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  const first = archived("del-1", "First archived", { project_id: "p-app", updated_at: "2026-04-02T00:00:00Z" });
+  const second = archived("del-2", "Second archived", { project_id: "p-app", updated_at: "2026-04-01T00:00:00Z" });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([first, second]);
+  vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<><h1 data-page-title tabIndex={-1}>Settings</h1><ArchiveSection /></>);
+  await screen.findByText("First archived");
+  await user.click(screen.getAllByRole("button", { name: "Delete" })[0]!);
+  await user.click(await screen.findByRole("button", { name: "Delete thread" }));
+  await waitFor(() => expect(screen.queryByText("First archived")).toBeNull());
+  expect(screen.getByRole("button", { name: "Unarchive" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  await user.click(await screen.findByRole("button", { name: "Delete thread" }));
+  expect(await screen.findByRole("button", { name: "Back to chats" })).toHaveFocus();
 });

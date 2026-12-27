@@ -1,5 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { useComputerControlStore } from "../../computer";
 import { resetPluginsStore, usePluginsStore } from "../../plugins";
@@ -21,6 +23,7 @@ describe("PermissionsSafetySection", () => {
     clearTauriBridge();
     resetPluginsStore();
     useComputerControlStore.getState().reset();
+    useUi.setState({ snapshotExcludedApps: [] });
     vi.restoreAllMocks();
   });
 
@@ -73,5 +76,18 @@ describe("PermissionsSafetySection", () => {
     const headings = [...container.querySelectorAll("h2")].map((el) => el.textContent?.trim());
     expect(headings).not.toContain("Protected apps blocklist");
     expect(container.querySelector("#safety-protected-apps")).toHaveTextContent("Protected apps blocklist");
+  });
+
+  it("relocates focus when removing protected apps instead of dropping to body", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ snapshotExcludedApps: ["1Password", "Keychain"] });
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Remove protected app 1Password" }));
+    expect(screen.getByRole("button", { name: "Remove protected app Keychain" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Remove protected app Keychain" }));
+    expect(screen.getByRole("textbox", { name: "Add protected app" })).toHaveFocus();
   });
 });

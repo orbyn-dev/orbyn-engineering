@@ -1,5 +1,5 @@
 import { Archive } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -22,6 +22,9 @@ export function ArchiveSection() {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Thread | null>(null);
   const [reload, setReload] = useState(0);
+  const rowActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const emptyActionRef = useRef<HTMLButtonElement>(null);
+  const pendingRowFocus = useRef<{ id: string; index: number } | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     api.archivedThreads(abort.signal).then(
@@ -37,11 +40,22 @@ export function ArchiveSection() {
     return () => abort.abort();
   }, [reload]);
   const remove = async (thread: Thread) => {
-    await api.deleteThread(thread.id);
-    setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
+    const index = orderedThreadIds.indexOf(thread.id);
+    if (index >= 0) pendingRowFocus.current = { id: thread.id, index };
+    try {
+      await api.deleteThread(thread.id);
+      setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
+    } catch (failure) {
+      if (pendingRowFocus.current?.id === thread.id) pendingRowFocus.current = null;
+      throw failure;
+    }
   };
-  const restore = async (thread: Thread) => {
+  const restore = async (thread: Thread, trigger: HTMLButtonElement) => {
     if (restoring || thread.project_removed) return;
+    const index = orderedThreadIds.indexOf(thread.id);
+    if (index >= 0 && trigger.contains(document.activeElement)) {
+      pendingRowFocus.current = { id: thread.id, index };
+    }
     setRestoring(thread.id);
     setError(null);
     try {
@@ -49,6 +63,7 @@ export function ArchiveSection() {
       useWorkspace.getState().putThread(restored);
       setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
     } catch (failure) {
+      if (pendingRowFocus.current?.id === thread.id) pendingRowFocus.current = null;
       setError(toFailure(failure).message);
     } finally {
       setRestoring(null);
@@ -71,6 +86,17 @@ export function ArchiveSection() {
       return { key: id, name: owned[0]?.removed_project_name ?? id, removed: true, owned };
     }),
   ].filter((group) => group.owned.length > 0);
+  const orderedThreadIds = groups.flatMap((group) => group.owned.map((thread) => thread.id));
+  useLayoutEffect(() => {
+    const pending = pendingRowFocus.current;
+    if (!pending || restoring !== null || deleting !== null || orderedThreadIds.includes(pending.id)) return;
+    pendingRowFocus.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    const nextId = orderedThreadIds[Math.min(pending.index, orderedThreadIds.length - 1)];
+    if (nextId) rowActionRefs.current.get(nextId)?.focus({ preventScroll: true });
+    else emptyActionRef.current?.focus({ preventScroll: true });
+  }, [orderedThreadIds, restoring, deleting]);
   return (
     <>
       {error ? (
@@ -87,7 +113,7 @@ export function ArchiveSection() {
         <div className="archive-empty">
           <Archive size={20} strokeWidth={1.5} aria-hidden />
           <Empty title="No archived chats">
-            <NativeButton variant="primary" size="sm" onClick={() => navigate({ name: "home" })}>
+            <NativeButton ref={emptyActionRef} variant="primary" size="sm" onClick={() => navigate({ name: "home" })}>
               Back to chats
             </NativeButton>
           </Empty>
@@ -110,15 +136,22 @@ export function ArchiveSection() {
                           </span>
                         ) : (
                           <NativeButton
+                            ref={(el) => { if (el) rowActionRefs.current.set(thread.id, el); else rowActionRefs.current.delete(thread.id); }}
                             size="sm"
                             disabled={!!restoring}
                             busy={restoring === thread.id}
-                            onClick={() => void restore(thread)}
+                            onClick={(event) => void restore(thread, event.currentTarget)}
                           >
                             Unarchive
                           </NativeButton>
                         )}
-                        <NativeButton size="sm" variant="danger" disabled={restoring === thread.id} onClick={() => setDeleting(thread)}>
+                        <NativeButton
+                          ref={group.removed ? (el) => { if (el) rowActionRefs.current.set(thread.id, el); else rowActionRefs.current.delete(thread.id); } : undefined}
+                          size="sm"
+                          variant="danger"
+                          disabled={restoring === thread.id}
+                          onClick={() => setDeleting(thread)}
+                        >
                           Delete
                         </NativeButton>
                       </span>

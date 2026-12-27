@@ -153,7 +153,7 @@ describe("inline Activity receipts", () => {
     render(<ActivityRecords projectId="p1" />);
     await screen.findByText(/1 open observation · 1 active runner/);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(await screen.findByText(/Could not refresh always-on\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
+    expect(await screen.findByText(/Could not dismiss observation\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.queryByRole("alert")).toBeNull(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     expect(gets).toBeGreaterThanOrEqual(2);

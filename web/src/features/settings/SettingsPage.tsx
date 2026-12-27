@@ -107,6 +107,8 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const searchInput = useRef<HTMLInputElement>(null);
   const narrowSearchBtn = useRef<HTMLButtonElement>(null);
   const narrowStrip = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const pendingNoteDismissFocus = useRef(false);
   const focusSearch = useRef(false);
   const searchFocused = useRef(false);
   const restoreSearchFocus = useRef(false);
@@ -156,6 +158,15 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     searchInput.current?.focus();
     searchInput.current?.select();
   }, [narrow, narrowSearchOpen]);
+  const noteKey = note?.key ?? null;
+  useEffect(() => {
+    if (!pendingNoteDismissFocus.current || (noteKey !== null && dismissed !== noteKey)) return;
+    pendingNoteDismissFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      titleRef.current?.focus({ preventScroll: true });
+    }
+  }, [dismissed, noteKey]);
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -505,14 +516,17 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
         ) : null}
         {/* The page owns the only h1; its sections start at h2. */}
         <header className="settings-head">
-          <h1 className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
+          <h1 ref={titleRef} className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (
               <div className="settings-note" role="status">
                 <span>{note.text}</span>
-                <NativeButton size="sm" onClick={() => setDismissed(note.key)}>Dismiss</NativeButton>
+                <NativeButton size="sm" onClick={(event) => {
+                  pendingNoteDismissFocus.current = event.currentTarget.contains(document.activeElement);
+                  setDismissed(note.key);
+                }}>Dismiss</NativeButton>
               </div>
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}

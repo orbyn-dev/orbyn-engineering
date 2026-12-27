@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { PermissionMode } from "../../../api/types";
 import { ACCESS } from "../../../product/composer/access";
@@ -28,6 +28,31 @@ export function PermissionsSafetySection() {
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal), hydrateProject = useCrewProfiles((state) => state.hydrateProject), saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
   const [crewReady, setCrewReady] = useState(false), [crewError, setCrewError] = useState<string | null>(null), [crewAttempt, setCrewAttempt] = useState(0);
   const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), inputId = useId();
+  const addAppInputRef = useRef<HTMLInputElement>(null);
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingRemoveFocus = useRef<{ app: string; index: number } | null>(null);
+  const wakeInputRef = useRef<HTMLInputElement>(null);
+  const pendingCrewRetryFocus = useRef(false);
+  useEffect(() => {
+    const pending = pendingRemoveFocus.current;
+    if (!pending || excludedApps.includes(pending.app)) return;
+    pendingRemoveFocus.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    const nextApp = excludedApps[Math.min(pending.index, excludedApps.length - 1)];
+    if (nextApp) removeBtnRefs.current.get(nextApp)?.focus({ preventScroll: true });
+    else addAppInputRef.current?.focus({ preventScroll: true });
+  }, [excludedApps]);
+  useEffect(() => {
+    if (!pendingCrewRetryFocus.current) return;
+    if (crewError) { pendingCrewRetryFocus.current = false; return; }
+    if (!crewReady) return;
+    pendingCrewRetryFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      wakeInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [crewReady, crewError]);
   useEffect(() => { if (!computerUse) void loadOverview(); }, [computerUse, loadOverview]);
   useEffect(() => {
     const abort = new AbortController(); setCrewReady(false); setCrewError(null);
@@ -102,16 +127,16 @@ export function PermissionsSafetySection() {
       <SettingGroup ariaLabel="Protected apps blocklist">
         <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Point and Chat screen capture (system keychains remain protected; up to 64 apps)." stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
-            <input id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
+            <input ref={addAppInputRef} id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
             <NativeButton type="submit" size="sm" variant="secondary" icon={<Plus size={13} aria-hidden />}>Add app</NativeButton>
           </form>
-          {excludedApps.length > 0 ? <ul className="settings-tag-list" aria-label="Protected apps">{excludedApps.map((app) => <li key={app} className="settings-tag-item"><span>{app}</span><NativeButton size="sm" variant="ghost" aria-label={`Remove protected app ${app}`} icon={<Trash2 size={12} aria-hidden />} onClick={() => setPrefs({ snapshotExcludedApps: excludedApps.filter((x) => x !== app) })} /></li>)}</ul> : <p className="setting-line-desc">No extra apps excluded yet (system keychains remain protected).</p>}
+          {excludedApps.length > 0 ? <ul className="settings-tag-list" aria-label="Protected apps">{excludedApps.map((app, index) => <li key={app} className="settings-tag-item"><span>{app}</span><NativeButton ref={(el) => { if (el) removeBtnRefs.current.set(app, el); else removeBtnRefs.current.delete(app); }} size="sm" variant="ghost" aria-label={`Remove protected app ${app}`} icon={<Trash2 size={12} aria-hidden />} onClick={(event) => { if (event.currentTarget.contains(document.activeElement)) pendingRemoveFocus.current = { app, index }; setPrefs({ snapshotExcludedApps: excludedApps.filter((x) => x !== app) }); }} /></li>)}</ul> : <p className="setting-line-desc">No extra apps excluded yet (system keychains remain protected).</p>}
         </SettingRow>
       </SettingGroup>
       <SettingGroup title="Safety guardrails">
         <SettingRow settingId="safety-guardrails" title="Stall & crash-loop protection" description="Orbyn pauses workers that get stuck or repeatedly crash. Your worktree stays intact."><StatusPill tone="done" label="Active" /></SettingRow>
         <SettingRow title="Chief wake ceiling" description={projectId ? (crewError ?? "After this many automatic wakes in a row, the Chief of Staff pauses for your input. Applies to this project only.") : `Configured per project under Crew & Bots (default ${DEFAULT_CHIEF_WAKE_CEILING} automatic wakes before pausing).`}>
-          {projectId ? (crewError ? <><StatusPill tone="failed" label="Load failed" /><NativeButton size="sm" variant="secondary" onClick={() => setCrewAttempt((n) => n + 1)}>Retry</NativeButton></> : <span className="unit-field"><input type="number" min={1} max={200} disabled={!crewReady} aria-label="Chief wake ceiling" value={wakeDraft} onChange={(e) => { const raw = e.target.value; setWakeDraft(raw); const n = Number(raw); if (crewReady && raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 200) saveProjectProfile(projectId, { ...(scopedProfile ?? {}), status: scopedProfile?.status ?? "unconfigured", chiefWakeCeiling: n, useGlobalDefaults: false }); }} onBlur={() => setWakeDraft(String(wakeCeiling))} /><span className="t3">wakes</span></span>) : <StatusPill tone="idle" label={`Default ${DEFAULT_CHIEF_WAKE_CEILING} wakes / project`} />}
+          {projectId ? (crewError ? <><StatusPill tone="failed" label="Load failed" /><NativeButton size="sm" variant="secondary" onClick={(event) => { pendingCrewRetryFocus.current = event.currentTarget.contains(document.activeElement); setCrewAttempt((n) => n + 1); }}>Retry</NativeButton></> : <span className="unit-field"><input ref={wakeInputRef} type="number" min={1} max={200} disabled={!crewReady} aria-label="Chief wake ceiling" value={wakeDraft} onChange={(e) => { const raw = e.target.value; setWakeDraft(raw); const n = Number(raw); if (crewReady && raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 200) saveProjectProfile(projectId, { ...(scopedProfile ?? {}), status: scopedProfile?.status ?? "unconfigured", chiefWakeCeiling: n, useGlobalDefaults: false }); }} onBlur={() => setWakeDraft(String(wakeCeiling))} /><span className="t3">wakes</span></span>) : <StatusPill tone="idle" label={`Default ${DEFAULT_CHIEF_WAKE_CEILING} wakes / project`} />}
         </SettingRow>
       </SettingGroup>
     </>

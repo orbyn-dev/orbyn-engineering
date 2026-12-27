@@ -146,37 +146,42 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   const choiceRow = (part: Choice) => {
     const isAvailable = available(part);
     const isChecked = effective[part];
+    const inputId = `${dialogId}-opt-${part}`;
     return (
       <li key={part} className={`rp-opt ${isAvailable ? "" : "rp-dis"}`}>
         <input
+          id={inputId}
           type="checkbox"
           aria-label={WORDS[part].name}
           checked={isChecked}
           disabled={!isAvailable}
           onChange={(event) => setChosen({ ...chosen, [part]: event.target.checked })}
         />
-        <span>
+        <label htmlFor={inputId}>
           <b>{WORDS[part].name}</b>
           <small>{!isAvailable ? unavailableOf(model, part) : isChecked ? WORDS[part].note : WORDS[part].off}</small>
-        </span>
+        </label>
         <span className="rp-sz">{isAvailable ? kb(sizes[part]) : ""}</span>
       </li>
     );
   };
+
+  const resultId = `${dialogId}-opt-result`;
+  const secretsId = `${dialogId}-opt-secrets`;
 
   return (
     <Dialog id={dialogId} title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
       <p className="rp-muted">Orbyn uploads nothing. Choose what a reader will see; Save as file and Copy PR comment use the same choices.</p>
       <ul className="rp-opts" aria-label="What is included">
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Result" checked disabled />
-          <span><b>Result</b><small>Included.</small></span>
+          <input id={resultId} type="checkbox" aria-label="Result" checked disabled />
+          <label htmlFor={resultId}><b>Result</b><small>Included.</small></label>
           <span className="rp-sz">{kb(sizes.result)}</span>
         </li>
         {CHOICES.map(choiceRow)}
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Secrets hidden" checked disabled />
-          <span><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></span>
+          <input id={secretsId} type="checkbox" aria-label="Secrets hidden" checked disabled />
+          <label htmlFor={secretsId}><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></label>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
       </ul>

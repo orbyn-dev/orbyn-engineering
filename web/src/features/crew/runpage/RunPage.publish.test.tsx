@@ -410,4 +410,14 @@ describe("the Run page's save or copy panel", () => {
     expect(chooser.contains(document.activeElement)).toBe(true);
     expect(within(chooser).getByRole("checkbox", { name: "Route" })).toHaveFocus();
   });
+
+  it("runpage-publish-labels: clicking option label text toggles its checkbox", async () => {
+    const { dialog, user } = await open();
+    const routeBox = within(dialog).getByRole("checkbox", { name: "Route" });
+    expect(routeBox).toBeChecked();
+    await user.click(within(dialog).getByText("Route"));
+    expect(routeBox).not.toBeChecked();
+    await user.click(within(dialog).getByText("Route"));
+    expect(routeBox).toBeChecked();
+  });
 });

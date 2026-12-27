@@ -552,7 +552,7 @@ it("clears a failed write after the project record reload succeeds", async () =>
   render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
   await screen.findByText("Workspace theme persistence");
   await user.click(screen.getAllByRole("button", { name: "Pause watcher" })[0]!);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh feature health.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not update watcher.");
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => { resolveReload(sampleMaintenance); });
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

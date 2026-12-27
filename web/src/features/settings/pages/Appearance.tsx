@@ -172,17 +172,27 @@ const SIZES: { key: "chatSize" | "codeSize" | "terminalSize"; title: string; min
 function FontRow({ title, label, value, save }: { title: string; label: string; value: string; save(next: string): void }) {
   const [draft, setDraft] = useState(value);
   const [seen, setSeen] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pendingResetFocus = useRef(false);
   if (seen !== value) { setSeen(value); setDraft(value); }
+  useEffect(() => {
+    if (value !== "" || !pendingResetFocus.current) return;
+    pendingResetFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [value]);
   const commit = () => { const next = draft.trim(); if (next !== value) save(next); };
   return (
     <SettingRow title={title} description="Any installed font name">
-      <input aria-label={label} placeholder="Any installed font" value={draft} spellCheck={false}
+      <input ref={inputRef} aria-label={label} placeholder="Any installed font" value={draft} spellCheck={false}
         onChange={(event) => setDraft(event.target.value)} onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); commit(); }
           else if (event.key === "Escape") setDraft(value);
         }} />
-      {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset to default: ${label}`} onClick={() => { setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
+      {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset to default: ${label}`} onClick={(event) => { pendingResetFocus.current = event.currentTarget.contains(document.activeElement); setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
     </SettingRow>
   );
 }
@@ -214,6 +224,17 @@ function TypographyGroup() {
   const typography = useUi((state) => state.typography);
   const theme = useUi((state) => state.theme);
   const setPrefs = useUi((state) => state.setPrefs);
+  const inputRefs = useRef<Partial<Record<"chatSize" | "codeSize" | "terminalSize", HTMLInputElement | null>>>({});
+  const pendingResetKey = useRef<"chatSize" | "codeSize" | "terminalSize" | null>(null);
+  useEffect(() => {
+    const key = pendingResetKey.current;
+    if (!key || typography[key] !== SIZE_DEFAULTS[key]) return;
+    pendingResetKey.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      inputRefs.current[key]?.focus({ preventScroll: true });
+    }
+  }, [typography]);
   const update = (patch: Partial<Typography>) => {
     setPrefs({ typography: { ...typography, ...patch } });
     applyTheme(theme);
@@ -225,6 +246,7 @@ function TypographyGroup() {
           <SettingRow key={key} title={title} description={SIZE_NOTES[key]}>
             <span className="unit-field">
               <input
+                ref={(el) => { inputRefs.current[key] = el; }}
                 type="number"
                 aria-label={title}
                 min={min}
@@ -237,7 +259,10 @@ function TypographyGroup() {
               />
               <span className="t3">px</span>
               {typography[key] !== SIZE_DEFAULTS[key] ? (
-                <NativeButton size="sm" aria-label={`Reset ${title}`} onClick={() => update({ [key]: SIZE_DEFAULTS[key] })}>Reset</NativeButton>
+                <NativeButton size="sm" aria-label={`Reset ${title}`} onClick={(event) => {
+                  if (event.currentTarget.contains(document.activeElement)) pendingResetKey.current = key;
+                  update({ [key]: SIZE_DEFAULTS[key] });
+                }}>Reset</NativeButton>
               ) : null}
             </span>
           </SettingRow>
