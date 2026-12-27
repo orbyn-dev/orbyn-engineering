@@ -337,7 +337,8 @@ export function createSession<D extends Audience, R>(ports: Ports<D, R>) {
     if (action.kind === "ready") { ready = true; return update(); }
     if (action.kind === "discard") return finish();
     if (action.kind === "cancel") {
-      if (view.phase === "edit" || view.phase === "expired") return update({ confirm: true });
+      const hasUnsentRetry = view.phase === "retry" && (Boolean(view.prompt?.trim()) || shots.length > 0 || view.picks.length > 0);
+      if (view.phase === "edit" || view.phase === "expired" || hasUnsentRetry) return update({ confirm: true });
       return finish();
     }
     if (action.kind === "open_settings") { ports.setup(); return finish(true); }

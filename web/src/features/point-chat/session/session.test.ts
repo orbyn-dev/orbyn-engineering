@@ -568,3 +568,20 @@ it.each([
     await finish();
   }
 });
+
+it("UX-289: requests discard confirmation on cancel during retry with unsent work instead of closing immediately", async () => {
+  const { act, ports, deliver, attempt, view } = await fixture();
+  attempt.uncertain = true;
+  deliver.mockRejectedValueOnce(new Error("lost response"));
+  await act(send);
+  expect(view()).toMatchObject({ phase: "retry", prompt: "Compare", picks: [{ label: "one" }] });
+
+  // Cancel (e.g. native close or Close button) must confirm before discarding the unsent retry.
+  await act({ kind: "cancel" });
+  expect(view().confirm).toBe(true);
+  expect(ports.ended).not.toHaveBeenCalled();
+
+  // Explicit discard ends the session; retry remains available until discarded.
+  await act({ kind: "discard" });
+  expect(ports.ended).toHaveBeenCalledOnce();
+});

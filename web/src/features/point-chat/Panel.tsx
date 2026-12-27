@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PointChatAction, PointChatView } from "./model";
 
 type Sheet = "choose" | "discard" | number | null;
-type Props = { view: PointChatView; act: (action: PointChatAction) => void };
+type Props = { view: PointChatView; act: (action: PointChatAction) => void; onUnsentChange?: (hasUnsent: boolean) => void };
 
 function isFocusDropped(container: HTMLElement | null): boolean {
   const active = document.activeElement;
@@ -20,7 +20,7 @@ function focusRecoveryTarget(node: HTMLElement): HTMLElement | null {
   );
 }
 
-export function Panel({ view, act }: Props) {
+export function Panel({ view, act, onUnsentChange }: Props) {
   const [question, setQuestion] = useState(view.prompt ?? "");
   const [sheet, setSheet] = useState<Sheet>(null);
   const panel = useRef<HTMLElement>(null);
@@ -33,9 +33,15 @@ export function Panel({ view, act }: Props) {
   }
   const destination = destinations[selected];
   const editing = phase === "edit" || phase === "expired";
+  const hasRetryWork = phase === "retry" && (Boolean((view.prompt ?? question).trim()) || picks.length > 0);
+  const hasUnsent = (editing && (Boolean(question) || picks.length > 0)) || hasRetryWork;
   const reason = destination?.reason;
   const blocked = busy || !destination || !!reason || !picks.length;
   const canSend = !blocked && view.canSend !== false && !!question.trim();
+
+  useEffect(() => {
+    onUnsentChange?.(hasUnsent);
+  }, [hasUnsent, onUnsentChange]);
 
   useEffect(() => {
     setPending(false);
@@ -60,7 +66,7 @@ export function Panel({ view, act }: Props) {
 
   function dismiss() {
     if (sheet !== null) return setSheet(null);
-    if (editing && (question || picks.length)) return setSheet("discard");
+    if ((editing && (question || picks.length)) || hasRetryWork) return setSheet("discard");
     act({ kind: editing ? "discard" : "cancel" });
   }
 
@@ -71,11 +77,11 @@ export function Panel({ view, act }: Props) {
 
   function body() {
     if (sheet === "discard") return <>
-      <h3>Discard this question and selection?</h3>
-      <p>Your original draft stays unchanged.</p>
+      <h3>{phase === "retry" ? "Discard this unsent message?" : "Discard this question and selection?"}</h3>
+      <p>{phase === "retry" ? "Delivery wasn’t confirmed. Closing now discards your draft and retry." : "Your original draft stays unchanged."}</p>
       <footer>
         <button disabled={busy} onClick={() => act({ kind: "discard" })}>Discard</button>
-        <button data-initial className="pc-primary" onClick={dismiss}>Keep editing</button>
+        <button data-initial className="pc-primary" onClick={dismiss}>{phase === "retry" ? "Keep" : "Keep editing"}</button>
       </footer>
     </>;
     if (phase === "expired") return <>
@@ -84,7 +90,7 @@ export function Panel({ view, act }: Props) {
       <footer><button onClick={dismiss}>Cancel</button>
         <button className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Retake</button></footer>
     </>;
-    if (phase !== "edit") return <Result view={{ ...view, busy, prompt: view.prompt ?? question }} act={submit} />;
+    if (phase !== "edit") return <Result view={{ ...view, busy, prompt: view.prompt ?? question }} act={submit} onClose={dismiss} />;
     if (!picks.length && view.error) return <>
       <h3>{destinations.length ? "Selection unavailable" : "Choose a project"}</h3>
       <p role="alert">{view.error}</p>
@@ -171,7 +177,7 @@ function localImage(url?: string) {
   return url && /^data:image\/(png|jpeg|webp);base64,/.test(url);
 }
 
-function Result({ view, act }: Props) {
+function Result({ view, act, onClose }: Props & { onClose: () => void }) {
   const audience = view.destinations[view.selected]?.label;
   const retry = view.phase === "retry";
   const approval = view.phase === "approval";
@@ -187,7 +193,7 @@ function Result({ view, act }: Props) {
     {retry ? <p role="alert">{view.error ?? view.message ?? "Couldn’t confirm delivery."}</p> :
       <div role="status"><b>{status}</b><p>{view.message ?? (approval && "Review the requested action in the conversation.")}</p></div>}
     <footer>
-      <button onClick={() => act({ kind: "cancel" })}>Close</button>
+      <button onClick={onClose}>Close</button>
       {!retry && <button onClick={() => act({ kind: "collapse" })}>Collapse</button>}
       <button className={retry ? "" : "pc-primary"} onClick={() => act({ kind: "open_thread" })}>
         {retry ? "Open in Orbyn" : approval ? "Review request" : "Open thread"}

@@ -37,6 +37,8 @@ export interface PullSideColumnProps {
   tab: Tab;
   waitingForChecks: boolean;
   reviewing: boolean;
+  reviewPending: boolean;
+  onReviewPendingChange: (pending: boolean) => void;
   canMerge: boolean;
   open: boolean;
   method: string;
@@ -81,6 +83,8 @@ export function PullSideColumn({
   tab,
   waitingForChecks,
   reviewing,
+  reviewPending,
+  onReviewPendingChange,
   canMerge,
   open,
   method,
@@ -173,6 +177,8 @@ export function PullSideColumn({
           own={own}
           ownKnown={forges.status === "ready"}
           forge={forgeLabel}
+          reviewPending={reviewPending}
+          onReviewPendingChange={onReviewPendingChange}
           {...card}
         />
       ) : null}
