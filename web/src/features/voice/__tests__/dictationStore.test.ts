@@ -110,7 +110,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     expect(insert).toHaveBeenCalledExactlyOnceWith("go home go home");
   });
 
-  it("keeps the draft when input fails while a hold release awaits final text", () => {
+  it.each(["audio-capture", "aborted"])("keeps the draft on %s while a hold release awaits final text", error => {
     const recs = installFakeSpeechRec({ delayed: true });
     const insert = vi.fn();
     const store = useDictationStore.getState();
@@ -119,7 +119,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     rec.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
     const lateEnd = rec.onend;
     store.stopDictation(insert);
-    rec.onerror?.({ error: "audio-capture" });
+    rec.onerror?.({ error });
     lateEnd?.();
     expect(insert).not.toHaveBeenCalled();
     expect(useDictationStore.getState()).toMatchObject({ active: false, interimText: "Draft", error: expect.stringMatching(/microphone/i) });

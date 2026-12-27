@@ -102,7 +102,7 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
       const downAt = pDownAt.current;
       pDownAt.current = null;
       pStopOnUp.current = false;
-      if (!(event.target instanceof Node && btnRef.current?.contains(event.target))) {
+      if (event.type === "pointercancel" || !(event.target instanceof Node && btnRef.current?.contains(event.target))) {
         skipClick.current = false;
       }
       if (stopNow || (downAt !== null && Date.now() - downAt >= DICTATION_HOLD_MS)) stopDictation(onInsertRef.current);
@@ -203,7 +203,11 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   };
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (skipClick.current) { skipClick.current = false; return; }
+    // A long hold can end without a click. Never consume the next keyboard activation.
+    if (skipClick.current) {
+      skipClick.current = false;
+      if (event.detail !== 0) return;
+    }
     if (effectiveDisabled) return;
     if (active || hasSalvageable) stopDictation(onInsertRef.current);
     else {

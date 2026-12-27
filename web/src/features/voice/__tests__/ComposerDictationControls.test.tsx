@@ -428,7 +428,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
     expect(insert).not.toHaveBeenCalled();
   });
 
-  it.each(["keyboard", "pointer"])("keeps text for explicit insertion after losing the mic during a %s hold", input => {
+  it.each(["keyboard", "pointer", "pointerup without click", "pointercancel"])("keeps text for explicit insertion after losing the mic during a %s hold", async input => {
     vi.useFakeTimers();
     try {
       const recs = installFakeSpeechRec();
@@ -441,7 +441,7 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
       const mic = screen.getByTestId("composer-dictate-btn");
       const keys = { key: "d", code: "KeyD", ...modKeyInit() };
       if (input === "keyboard") fireEvent.keyDown(document, keys);
-      else fireEvent.pointerDown(mic, { button: 0 });
+      else { mic.focus(); fireEvent.pointerDown(mic, { button: 0 }); }
       act(() => { vi.advanceTimersByTime(400); });
       expect(useDictationStore.getState().mode).toBe("hold");
       const rec = recs[0]!;
@@ -451,11 +451,21 @@ describe("ComposerDictationBar pause/resume, error preservation, and shortcut fl
         rec.onerror?.({ error: "audio-capture" });
       });
       if (input === "keyboard") fireEvent.keyUp(window, keys);
-      else { fireEvent.pointerUp(mic); fireEvent.click(mic); }
+      else if (input === "pointercancel") fireEvent.pointerCancel(mic);
+      else {
+        fireEvent.pointerUp(mic);
+        if (input === "pointer") fireEvent.click(mic, { detail: 1 });
+      }
       expect(insert).not.toHaveBeenCalled();
       expect(rec.abort).toHaveBeenCalledOnce();
       expect(useDictationStore.getState()).toMatchObject({ active: false, interimText: "Keep this" });
-      fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      if (input === "keyboard") fireEvent.click(screen.getByRole("button", { name: "Insert dictation" }));
+      else {
+        expect(screen.getByRole("button", { name: "Finish dictation" })).toHaveFocus();
+        vi.useRealTimers();
+        const user = userEvent.setup();
+        await user.keyboard("{Enter}");
+      }
       expect(insert).toHaveBeenCalledExactlyOnceWith("Keep this");
       fireEvent.click(mic);
       act(() => late({ results: [{ 0: { transcript: "Late" } }] }));

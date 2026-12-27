@@ -122,6 +122,10 @@ function startBrowserRec(seq: number): void {
       if (seq !== dictationSeq || activeRec !== rec) return;
       const code = typeof event?.error === "string" ? event.error.trim().toLowerCase() : "";
       if (code === "aborted") {
+        if (pending) {
+          failBrowserRec("Microphone capture was interrupted. Check the text before inserting it.");
+          return;
+        }
         sawAbort = true;
         consecutiveAborts += 1;
         if (consecutiveAborts < BROWSER_MAX_CONSECUTIVE_ABORTS) return;
