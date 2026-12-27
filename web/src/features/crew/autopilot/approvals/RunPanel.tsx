@@ -1,5 +1,5 @@
 import { ChevronLeft } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, type RefObject } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { isCrewTaskId, routeHref } from "../../../../product/state/route";
 import { ErrorState, Loading } from "../../../../product/ui/states";
@@ -13,6 +13,8 @@ export interface RunPanelProps {
   runId: string;
   /** Back to Recent runs, the list the run page belongs to; a run the read does not have also returns there. */
   onBack(): void;
+  /** Optional ref to the detail root for return-focus guards. */
+  sectionRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface RunPanelProps {
  * read — and nothing else: no log, no tail, no action and no cost. A run the read does not know answers 404: nothing of it
  * is drawn and the page goes back to Recent runs, as the button did while the read did not exist.
  */
-export function RunPanel({ runId, onBack }: RunPanelProps) {
+export function RunPanel({ runId, onBack, sectionRef }: RunPanelProps) {
   const read = useBackgroundRun(runId);
   const missing = read.error instanceof ApiFailure && read.error.status === 404;
   useEffect(() => {
@@ -39,7 +41,7 @@ export function RunPanel({ runId, onBack }: RunPanelProps) {
   );
   if (read.status === "error") {
     return (
-      <section className="ap-page ap-watch" aria-label="Background run">
+      <section ref={sectionRef} className="ap-page ap-watch" aria-label="Background run">
         {back}
         <ErrorState title="Can’t read this run" failure={read.error} onRetry={() => void read.reload()} />
       </section>
@@ -50,7 +52,7 @@ export function RunPanel({ runId, onBack }: RunPanelProps) {
   const taskId = detail.task_id ?? detail.run.task_id ?? null;
   const flowHref = taskId && isCrewTaskId(taskId) ? routeHref({ name: "crew", tab: "flow", task: taskId }) : null;
   return (
-    <section className="ap-page ap-watch" aria-label={detail.name + " run"}>
+    <section ref={sectionRef} className="ap-page ap-watch" aria-label={detail.name + " run"}>
       <header className="ap-set-head ap-watch-head">
         <button type="button" className="ap-watch-back" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden />
