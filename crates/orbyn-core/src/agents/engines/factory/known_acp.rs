@@ -123,6 +123,7 @@ mod tests {
     #[tokio::test]
     async fn known_acp_deepseek_instance_passes_env_and_bound_secrets() {
         let dir = TempDir::new();
+        #[cfg(unix)]
         let capture = dir.path().join("env.capture");
         let program = dir
             .path()

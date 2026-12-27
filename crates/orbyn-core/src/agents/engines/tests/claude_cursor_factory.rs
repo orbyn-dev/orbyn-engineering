@@ -5,7 +5,9 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::time::Duration;
 
-use orbyn_contracts::{CustomEngine, EngineTier, ProviderInstance};
+#[cfg(unix)]
+use orbyn_contracts::ProviderInstance;
+use orbyn_contracts::{CustomEngine, EngineTier};
 
 use super::codex_factory::{assert_same_descriptor as same_desc, save_pref, secrets};
 #[cfg(unix)]

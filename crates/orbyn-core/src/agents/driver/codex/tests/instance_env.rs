@@ -1,7 +1,9 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-use crate::credentials::{InstanceSecrets, MemoryBackend};
+use crate::credentials::InstanceSecrets;
+#[cfg(unix)]
+use crate::credentials::MemoryBackend;
 use orbyn_contracts::ProviderInstance;
 
 pub(in crate::agents::driver) fn env_for(

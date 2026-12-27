@@ -1,15 +1,19 @@
 //! Unified 6-provider limits, `keepLastGoodReadings`, and `credential_fingerprint` tests.
 
+#[cfg(unix)]
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use orbyn_contracts::{EngineLimits, LimitWindow};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 
 use super::fingerprint::{has_shared_fingerprint_data, resolve_engine_fingerprint};
 use super::limits::{limit_windows, pool_windows};
 use super::limits_tests::{FakeLimits, core as test_core};
 use crate::agents::driver::host::cursor;
+#[cfg(unix)]
 use crate::app::Core;
 use crate::error::CoreError;
 use crate::testing::TempDir;

@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
 #[cfg(unix)]
