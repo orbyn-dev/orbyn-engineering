@@ -17,6 +17,7 @@ use crate::tools::skills_refresh::{
 };
 use crate::util::sha256_hex;
 
+use super::device::{local_names, missing_area};
 use super::types::{IndexedSkill, SkillFileDigest, SkillIndex, SkillOmission, SkillOrigin};
 
 /// One budget per origin per scan. A large skill can use the spare capacity of
@@ -196,40 +197,6 @@ fn valid_skill_name(name: &str) -> bool {
         && name != ".."
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
-}
-
-// Windows can report NotFound for a child of a regular file. Only a missing
-// path below a directory counts as an empty device area, including on cache hits.
-fn missing_area(root: &Path) -> bool {
-    for path in root.ancestors() {
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) => {
-                return path != root
-                    && (metadata.is_dir() || (metadata.is_symlink() && path.is_dir()));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return false,
-        }
-    }
-    true
-}
-
-fn local_names(local: &LocalSkills) -> (bool, Vec<String>) {
-    match std::fs::read_dir(local.root()) {
-        Ok(entries) => {
-            let mut names: Vec<String> = entries
-                .filter_map(std::result::Result::ok)
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-                .collect();
-            names.sort();
-            (true, names)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (missing_area(local.root()), Vec::new())
-        }
-        Err(_) => (false, Vec::new()),
-    }
 }
 
 fn slash_path(path: &Path) -> String {

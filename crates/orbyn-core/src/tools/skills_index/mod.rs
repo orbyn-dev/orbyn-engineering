@@ -17,11 +17,13 @@
 //! token (CONSERVATIVE_BYTES_PER_TOKEN), including JSON formatting and page metadata.
 //! Entries left out stay reachable through pagination.
 //!
-//! The implementation is split by owner: types (identity and snapshot shape), scan
+//! The implementation is split by owner: types (identity and snapshot shape),
+//! device (device area enumeration), scan
 //! (filesystem read, digests, change detection and partial-scan retention), store
 //! (atomic publication and coalesced rescans) and discovery (ranking, pagination and
 //! the bounded catalog).
 
+mod device;
 mod discovery;
 mod scan;
 mod store;
