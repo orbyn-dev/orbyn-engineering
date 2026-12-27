@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use orbyn_harness::protocol::deepseek::DeepSeekThinking;
 use orbyn_harness::{
     AdmittedProviderPlan, AnthropicRequestOptions, CacheInputAccounting, ChatRequestOptions,
     DeepSeekChatOptions, DeepSeekMessagesOptions, ModelChunk, ModelTransport, NormalizedUsage,
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::super::request_budget::RequestBudget;
 use super::OrbynHarnessConfig;
 use super::catalog::{anthropic_thinking_budget_for_effort, normalize_effort};
 use super::coding::CodingModePolicy;
@@ -108,6 +110,24 @@ impl RoutedTransport {
         raw_url: &str,
         effort: Option<&str>,
     ) -> Result<Self> {
+        Self::from_plan_for_route(
+            plan,
+            credentials,
+            tools,
+            raw_url,
+            effort,
+            is_deepseek_route(plan.protocol, &plan.normalized_route),
+        )
+    }
+
+    pub(super) fn from_plan_for_route(
+        plan: &AdmittedProviderPlan,
+        credentials: Arc<dyn HarnessCredentialResolver>,
+        tools: Vec<ToolDefinition>,
+        raw_url: &str,
+        effort: Option<&str>,
+        direct_deepseek: bool,
+    ) -> Result<Self> {
         let map_err = |msg: String| {
             CoreError::Invalid(scrub_endpoint_text(&msg, &plan.normalized_route, raw_url))
         };
@@ -116,8 +136,12 @@ impl RoutedTransport {
             ProviderProtocol::OpenAiChatCompletions => {
                 let mut t = OpenAiChatTransport::new(plan.clone(), credentials, tools)
                     .map_err(|e| map_err(e.to_string()))?;
-                if is_deepseek_chat_route(plan) {
-                    t = t.with_deepseek_options(DeepSeekChatOptions::default());
+                if direct_deepseek {
+                    t = t.with_deepseek_options(DeepSeekChatOptions {
+                        thinking: DeepSeekThinking::from_effort(effort)
+                            .map_err(|msg| CoreError::Invalid(msg.into()))?,
+                        ..Default::default()
+                    });
                 } else if let Some(effort_val) = normalized_effort {
                     t = t.with_request_options(ChatRequestOptions {
                         reasoning_effort: Some(effort_val),
@@ -144,8 +168,12 @@ impl RoutedTransport {
             ProviderProtocol::AnthropicMessages => {
                 let mut t = AnthropicMessagesTransport::new(plan.clone(), credentials, tools)
                     .map_err(|e| map_err(e.to_string()))?;
-                if is_deepseek_messages_route(plan) {
-                    t = t.with_deepseek_options(DeepSeekMessagesOptions::default());
+                if direct_deepseek {
+                    t = t.with_deepseek_options(DeepSeekMessagesOptions {
+                        thinking: DeepSeekThinking::from_effort(effort)
+                            .map_err(|msg| CoreError::Invalid(msg.into()))?,
+                        ..Default::default()
+                    });
                 } else if let Some(budget) = normalized_effort
                     .as_deref()
                     .and_then(anthropic_thinking_budget_for_effort)
@@ -262,7 +290,10 @@ pub(crate) fn resolve_admitted_route(
             prior_binding.as_ref(),
         )?
     {
-        let profile = managed_to_provider_profile(&managed);
+        let resolved = super::resolution::resolve(&managed, &model);
+        super::media::check(spec, managed.model_settings.get(&model))?;
+        let effort = resolved.effort(spec.effort.as_deref())?;
+        let profile = resolved.constrain(managed_to_provider_profile(&managed));
         return admit_profile(
             &profile,
             &model,
@@ -272,12 +303,18 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            spec.effort.as_deref(),
+            effort.as_deref(),
+            RequestBudget::for_model(&managed, &model, resolved.context),
         );
     }
 
     if let Some((cfg, local_profile)) = local_fallback {
-        let model = thread_model.unwrap_or(&local_profile.model_id);
+        if prior_binding.is_some() || thread_model.is_some_and(|id| id != local_profile.model_id) {
+            return Err(CoreError::Invalid(
+                "Harness selection is unavailable. Choose a configured model.".into(),
+            ));
+        }
+        let model = &local_profile.model_id;
         return admit_profile(
             local_profile,
             model,
@@ -288,6 +325,7 @@ pub(crate) fn resolve_admitted_route(
             verification_profiles,
             crew_delegation_enabled,
             spec.effort.as_deref(),
+            RequestBudget::default(),
         );
     }
 
@@ -308,6 +346,7 @@ fn admit_profile(
     verification_profiles: &[ApprovedVerificationProfile],
     crew_delegation_enabled: bool,
     effort: Option<&str>,
+    budget: RequestBudget,
 ) -> Result<AdmittedRoute> {
     let tools_permitted = profile.capabilities.tools_verified(profile.verification);
     let mut tools = coding_policy.advertised_tools(tools_permitted, verification_profiles);
@@ -323,13 +362,14 @@ fn admit_profile(
             ))
         },
     )?;
-    let transport = Arc::new(RoutedTransport::from_plan_with_effort(
-        &plan,
-        credentials,
-        tools,
-        raw_url,
-        effort,
-    )?);
+    let mut transport =
+        RoutedTransport::from_plan_with_effort(&plan, credentials, tools, raw_url, effort)?;
+    match &mut transport.inner {
+        TransportKind::OpenAiChat(t) => t.budget = budget,
+        TransportKind::OpenAiResponses(t) => t.budget = budget,
+        TransportKind::AnthropicMessages(t) => t.budget = budget,
+    }
+    let transport = Arc::new(transport);
     Ok(AdmittedRoute {
         plan,
         source,
@@ -343,31 +383,44 @@ fn explicit_profile(
     thread_model: Option<&str>,
     prior_binding: Option<&HarnessSessionBinding>,
 ) -> Result<Option<(ManagedProviderProfile, String)>> {
-    if let Some(raw) = thread_model
-        && let Some((pid, mid)) = raw.split_once(':')
-    {
-        let pid = pid.trim();
-        if !pid.is_empty()
-            && let Ok(profile) = mgr.get_profile(pid)
-        {
-            if let Some(b) = prior_binding
-                && b.profile_id == profile.profile_id
-            {
-                mgr.validate_session_binding(&b.profile_id, b.revision)
-                    .map_err(map_conn_err)?;
-            }
-            ensure_not_revoked(&profile)?;
-            let m = mid.trim();
-            let selected = if m.is_empty() {
-                profile.model_id.clone()
-            } else {
-                m.to_owned()
-            };
-            return Ok(Some((profile, selected)));
-        }
+    let Some((pid, mid)) = thread_model.and_then(|id| id.split_once(':')) else {
+        return Ok(None);
+    };
+    if pid.is_empty() || mid.is_empty() || pid.trim() != pid || mid.trim() != mid {
+        return Err(CoreError::Invalid(
+            "Invalid Harness model selection.".into(),
+        ));
     }
+    let lookup = match prior_binding.filter(|b| b.profile_id == pid) {
+        Some(b) => mgr.validate_session_binding(pid, b.revision),
+        None => mgr.get_profile(pid),
+    };
+    let profile = match lookup {
+        // A legacy bare ID can itself contain a colon. Only the complete
+        // string can match the inherited allowlist or configured local model.
+        Err(HarnessConnectionError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(map_conn_err(err)),
+        Ok(profile) => profile,
+    };
+    checked_selection(profile, mid.to_owned()).map(Some)
+}
 
-    Ok(None)
+fn checked_selection(
+    profile: ManagedProviderProfile,
+    model: String,
+) -> Result<(ManagedProviderProfile, String)> {
+    ensure_not_revoked(&profile)?;
+    if !profile.is_usable() {
+        return Err(CoreError::Invalid(
+            "Connect the Harness provider before using this model.".into(),
+        ));
+    }
+    if !profile.allows_model(&model) {
+        return Err(CoreError::Invalid(
+            "Model unavailable. Choose an enabled Harness model.".into(),
+        ));
+    }
+    Ok((profile, model))
 }
 
 /// Match the typed Chief chat's managed selection. A qualified picker entry
@@ -383,13 +436,8 @@ pub(crate) fn resolve_chat_profile(
         None => None,
     };
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let (managed, selected) = match model.and_then(|m| m.split_once(':')) {
-        Some((profile, id)) => {
-            if profile.trim().is_empty() || id.trim().is_empty() {
-                return None;
-            }
-            explicit_profile(mgr, model, prior.as_ref()).ok()??
-        }
+    let (managed, selected) = match explicit_profile(mgr, model, prior.as_ref()).ok()? {
+        Some(selection) => selection,
         None => {
             if !valid_scope_part(project_id) {
                 return None;
@@ -400,13 +448,13 @@ pub(crate) fn resolve_chat_profile(
             inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
         }
     };
-    if !managed.is_usable()
-        || !(managed.allowed_models.contains(&selected)
-            || (managed.allowed_models.is_empty() && managed.model_id == selected))
-    {
-        return None;
-    }
-    Some((managed_to_provider_profile(&managed), selected))
+    let resolved = super::resolution::resolve(&managed, &selected);
+    resolved.text.then(|| {
+        (
+            resolved.constrain(managed_to_provider_profile(&managed)),
+            selected,
+        )
+    })
 }
 
 fn resolve_managed_selection(
@@ -438,11 +486,8 @@ fn inherited_selection(
         let profile = mgr
             .validate_session_binding(&b.profile_id, b.revision)
             .map_err(map_conn_err)?;
-        let selected = thread_model
-            .filter(|m| !m.is_empty())
-            .or_else(|| (!b.model_id.trim().is_empty()).then_some(b.model_id.as_str()))
-            .map_or_else(|| profile.model_id.clone(), str::to_owned);
-        return Ok(Some((profile, selected)));
+        let selected = thread_model.unwrap_or(&b.model_id);
+        return checked_selection(profile, selected.to_owned()).map(Some);
     }
 
     let Some(eff) = mgr
@@ -452,11 +497,7 @@ fn inherited_selection(
         return Ok(None);
     };
     let profile = mgr.get_profile(&eff.profile_id).map_err(map_conn_err)?;
-    ensure_not_revoked(&profile)?;
-    Ok(Some((
-        profile,
-        thread_model.map_or(eff.model_id, str::to_owned),
-    )))
+    checked_selection(profile, thread_model.map_or(eff.model_id, str::to_owned)).map(Some)
 }
 
 fn scope_for_run(spec: &RunSpec, project_id: Option<&str>) -> EffectiveScope {
@@ -528,40 +569,15 @@ pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &
     }
 }
 
-fn is_deepseek_chat_route(plan: &AdmittedProviderPlan) -> bool {
-    plan.protocol == ProviderProtocol::OpenAiChatCompletions
-        && (route_has_deepseek_host(&plan.normalized_route)
-            || plan
-                .requested_model
-                .to_ascii_lowercase()
-                .starts_with("deepseek-")
-            || route_path(&plan.normalized_route) == "/chat/completions")
-}
-
-fn is_deepseek_messages_route(plan: &AdmittedProviderPlan) -> bool {
-    plan.protocol == ProviderProtocol::AnthropicMessages
-        && (route_has_deepseek_host(&plan.normalized_route)
-            || plan
-                .requested_model
-                .to_ascii_lowercase()
-                .starts_with("deepseek-")
-            || route_path(&plan.normalized_route).ends_with("/anthropic/v1/messages"))
-}
-
-fn route_has_deepseek_host(route: &str) -> bool {
-    let authority = route
-        .split_once("://")
-        .map_or(route, |(_, rest)| rest)
-        .split('/')
-        .next()
-        .unwrap_or("");
-    let host = authority.split(':').next().unwrap_or("");
-    host.eq_ignore_ascii_case("api.deepseek.com")
-        || host.to_ascii_lowercase().ends_with(".deepseek.com")
-}
-
-fn route_path(route: &str) -> &str {
-    let no_q = route.split_once('?').map_or(route, |(p, _)| p);
-    let rest = no_q.split_once("://").map_or(no_q, |(_, r)| r);
-    rest.find('/').map_or("", |i| &rest[i..])
+/// Shared by the picker and both native adapters. A compatible gateway may
+/// expose a DeepSeek model name without implementing DeepSeek's wire format.
+pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool {
+    protocol != ProviderProtocol::OpenAiResponses
+        && reqwest::Url::parse(route).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str() == Some("api.deepseek.com")
+                && url.port().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
 }

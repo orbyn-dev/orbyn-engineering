@@ -109,7 +109,8 @@ async fn crud_probe_inheritance_and_restart_persistence() {
     assert_eq!(c["revision"], 1);
     assert_eq!(c["verification"], "configured");
     assert_eq!(c["is_local_loopback"], true);
-    let p_proj = local_payload("project-local", "Project Local", &url);
+    let mut p_proj = local_payload("project-local", "Project Local", &url);
+    p_proj["allowed_models"] = json!(["custom-proj-model"]);
     assert_eq!(post_profile(&svc, p_proj, None).await.0, 200);
     assert_eq!(server.request_count(), 0);
 

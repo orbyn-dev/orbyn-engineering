@@ -49,6 +49,7 @@ fn tool() -> ToolDefinition {
 
 fn input(with_tool: bool) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-ds-1".into(),
         thread_id: "thread-ds-1".into(),
         user_prompt: "inspect README".into(),
@@ -187,6 +188,39 @@ fn reasoning_continuation_is_private_redacted_and_fails_closed() {
         .expect("assistant");
     assert_eq!(assistant["reasoning_content"], secret);
 
+    let flash = ds_plan(
+        ProviderProtocol::OpenAiChatCompletions,
+        DEEPSEEK_CHAT_ROUTE,
+        "deepseek-flash",
+    );
+    let explicit = DeepSeekChatOptions {
+        thinking: DeepSeekThinking::High,
+        ..Default::default()
+    };
+    assert!(matches!(
+        build_deepseek_chat_request(&flash, &inp, &[tool()], &explicit, &store),
+        Err(DeepSeekError::MissingReasoningContinuation { .. })
+    ));
+    switched.record(DEEPSEEK_CHAT_ROUTE, "deepseek-flash", &inp.run_id, secret);
+    for option in [&opts, &explicit] {
+        let body = build_deepseek_chat_request(&flash, &inp, &[tool()], option, &switched)
+            .expect("matching continuation");
+        assert!(
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|msg| msg["role"] == "assistant" && msg["reasoning_content"] == secret)
+        );
+    }
+    let off = DeepSeekChatOptions {
+        thinking: DeepSeekThinking::Off,
+        ..Default::default()
+    };
+    let body =
+        build_deepseek_chat_request(&flash, &inp, &[tool()], &off, &switched).expect("disabled");
+    assert!(!body.to_string().contains(secret));
+
     // Whitespace-only clears entry.
     store.record(DEEPSEEK_CHAT_ROUTE, "deepseek-reasoner", "run-ds-1", "   ");
     assert!(store.is_empty());
@@ -240,6 +274,7 @@ fn chat_thinking_params_tool_choice_and_messages_cache_control() {
         "deepseek-chat",
     );
     let bad_msg = DeepSeekMessagesOptions {
+        thinking: Default::default(),
         base: AnthropicRequestOptions {
             enable_cache_control: true,
             ..Default::default()
@@ -256,6 +291,7 @@ fn chat_thinking_params_tool_choice_and_messages_cache_control() {
     ));
 
     let ok_msg = DeepSeekMessagesOptions {
+        thinking: Default::default(),
         base: AnthropicRequestOptions::default(),
         tool_choice: Some(DeepSeekToolChoice::Required),
     };
@@ -328,4 +364,64 @@ fn usage_reconciliation_and_private_stream_reasoning_capture() {
     );
     assert_eq!(parser.take_reasoning_content(), None);
     assert_eq!(parser.usage().and_then(|u| u.cached_read_tokens), Some(60));
+}
+
+#[test]
+fn images_stay_on_the_user_message_across_tool_continuations() {
+    use crate::TurnImage;
+    use crate::responses::{ResponsesRequestOptions, build_responses_request};
+    let chat = ds_plan(
+        ProviderProtocol::OpenAiChatCompletions,
+        DEEPSEEK_CHAT_ROUTE,
+        "deepseek-flash",
+    );
+    let messages = ds_plan(
+        ProviderProtocol::AnthropicMessages,
+        DEEPSEEK_MESSAGES_ROUTE,
+        "deepseek-flash",
+    );
+    let mut responses = chat.clone();
+    responses.protocol = ProviderProtocol::OpenAiResponses;
+    for continued in [false, true] {
+        let mut turn = input(continued);
+        turn.images = vec![
+            TurnImage::from_bytes(b"GIF89aONE".to_vec()).unwrap(),
+            TurnImage::from_bytes(b"GIF89aTWO".to_vec()).unwrap(),
+        ];
+        let chat_body = build_deepseek_chat_request(
+            &chat,
+            &turn,
+            &[tool()],
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let messages_body =
+            build_deepseek_messages_request(&messages, &turn, &[tool()], &Default::default())
+                .unwrap();
+        let responses_body =
+            build_responses_request(&responses, &turn, &[], &ResponsesRequestOptions::default())
+                .unwrap();
+        for (body, path) in [
+            (&chat_body, "/messages/1/content"),
+            (&messages_body, "/messages/0/content"),
+            (&responses_body, "/input/1/content"),
+        ] {
+            let parts = body.pointer(path).unwrap().as_array().unwrap();
+            assert_eq!(parts.len(), 3);
+            assert_eq!(parts[0]["text"], turn.user_prompt);
+            for (index, marker) in [(1, "R0lGODlhT05F"), (2, "R0lGODlhVFdP")] {
+                assert_eq!(body.to_string().matches(marker).count(), 1);
+                let url = format!("data:image/gif;base64,{marker}");
+                let expected = match path {
+                    "/messages/1/content" => json!({"type":"image_url","image_url":{"url":url}}),
+                    "/messages/0/content" => {
+                        json!({"type":"image","source":{"type":"base64","media_type":"image/gif","data":marker}})
+                    }
+                    _ => json!({"type":"input_image","image_url":url}),
+                };
+                assert_eq!(parts[index], expected);
+            }
+        }
+    }
 }

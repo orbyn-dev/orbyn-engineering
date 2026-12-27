@@ -311,6 +311,7 @@ impl CrewWorkerExecutor for NativeCrewWorkerExecutor {
         let mut limits = self.env.limits.clone();
         limits.max_steps = limits.max_steps.clamp(4, 12);
         let input = TurnInput {
+            images: Vec::new(),
             run_id: child_id.clone(),
             thread_id: self.env.thread_id.clone(),
             user_prompt: spec.prompt.clone(),

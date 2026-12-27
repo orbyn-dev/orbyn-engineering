@@ -47,6 +47,8 @@ struct SaveSecretRequest {
 
 #[derive(Debug, Default, Deserialize)]
 struct TestProfileRequest {
+    expected: Option<orbyn_core::agents::driver::harness::connections::ProbeBinding>,
+    model_id: Option<String>,
     #[serde(default)]
     allow_metered_text_probe: bool,
     #[serde(default)]
@@ -182,7 +184,7 @@ async fn test_profile(
     let result = state
         .core
         .harness_connections
-        .test_profile_connection_with_policy(&id, policy, cancel)
+        .test_bound_model_connection(&id, req.model_id.as_deref(), req.expected, policy, cancel)
         .await
         .map_err(map_error)?;
     invalidate_harness_state(&state).await;

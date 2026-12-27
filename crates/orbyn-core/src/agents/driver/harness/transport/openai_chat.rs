@@ -61,6 +61,7 @@ fn format_retry_after(secs: Option<u64>) -> String {
 
 /// Direct HTTP/SSE `ModelTransport` for OpenAI Chat Completions and local endpoints.
 pub struct OpenAiChatTransport {
+    pub(crate) budget: crate::agents::driver::harness::request_budget::RequestBudget,
     plan: AdmittedProviderPlan,
     credentials: Arc<dyn HarnessCredentialResolver>,
     tools: Vec<ToolDefinition>,
@@ -101,6 +102,7 @@ impl OpenAiChatTransport {
             .build()
             .map_err(|e| TransportError::ClientInit(redact_and_bound_result(&e.to_string())))?;
         Ok(Self {
+            budget: Default::default(),
             plan,
             credentials,
             tools,
@@ -197,7 +199,7 @@ impl OpenAiChatTransport {
         if cancel.is_cancelled() {
             return Err(TransportError::Cancelled);
         }
-        let payload = if let Some(ds_opts) = &self.deepseek_options {
+        let mut payload = if let Some(ds_opts) = &self.deepseek_options {
             let continuation = self
                 .reasoning_continuation
                 .lock()
@@ -207,6 +209,17 @@ impl OpenAiChatTransport {
         } else {
             build_chat_request_with_options(&self.plan, input, &self.tools, &self.request_options)?
         };
+        self.budget
+            .apply(
+                &mut payload,
+                if self.deepseek_options.is_some() {
+                    "max_tokens"
+                } else {
+                    "max_completion_tokens"
+                },
+                &input.images,
+            )
+            .map_err(TransportError::RequestFailed)?;
         let secret = self.credentials.resolve(&self.plan)?;
 
         let mut req = self

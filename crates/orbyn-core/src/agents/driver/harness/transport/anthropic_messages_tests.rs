@@ -47,6 +47,7 @@ fn anthropic_plan(url: &str, auth: AuthMode, tools: bool) -> AdmittedProviderPla
 
 fn turn_input() -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
         user_prompt: "inspect two files".into(),

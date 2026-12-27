@@ -10,6 +10,8 @@
 
 mod discover;
 mod http;
+mod listing;
+use listing::parse_discovered_models;
 
 use std::time::Duration;
 
@@ -25,8 +27,8 @@ use tokio_util::sync::CancellationToken;
 pub use discover::{DiscoverModelsResult, discover_models_for_endpoint};
 use http::{
     DEFAULT_PROBE_TIMEOUT, MAX_DISCOVER_MODELS_BODY_BYTES, MAX_PROBE_BODY_BYTES,
-    build_probe_client, extract_and_scrub_error, format_http_error, parse_discovered_models,
-    read_bounded_body, redirect_err, send_authed,
+    build_probe_client, extract_and_scrub_error, format_http_error, read_bounded_body,
+    redirect_err, send_authed,
 };
 
 use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
@@ -85,6 +87,7 @@ pub struct ProbeOutcome {
     pub models_probe_url: Option<String>,
     pub metered_tokens_sent: bool,
     pub discovered_models: Vec<String>,
+    pub model_details: Vec<orbyn_harness::HarnessModelDetails>,
     pub capabilities: CustomEndpointCapabilities,
     pub verification_state: VerificationState,
     pub manual_model_fallback: bool,
@@ -97,6 +100,7 @@ struct ProbeState {
     final_request_url: String,
     models_probe_url: Option<String>,
     discovered_models: Vec<String>,
+    model_details: Vec<orbyn_harness::HarnessModelDetails>,
     capabilities: CustomEndpointCapabilities,
     manual_model_fallback: bool,
 }
@@ -115,6 +119,7 @@ impl ProbeState {
             models_probe_url: self.models_probe_url,
             metered_tokens_sent: metered,
             discovered_models: self.discovered_models,
+            model_details: self.model_details,
             capabilities: self.capabilities,
             verification_state: vs,
             manual_model_fallback: self.manual_model_fallback,
@@ -160,6 +165,7 @@ pub async fn probe_custom_endpoint_at_revision(
         final_request_url: preview.final_request_url.clone(),
         models_probe_url: preview.models_probe_url.clone(),
         discovered_models: Vec::new(),
+        model_details: Vec::new(),
         capabilities: preview.capabilities,
         manual_model_fallback: preview.models_probe_url.is_none(),
     };
@@ -211,10 +217,11 @@ pub async fn probe_custom_endpoint_at_revision(
                 Ok(body) => body,
                 Err(err) => return Ok(state.failed(false, err)),
             };
-            state.discovered_models = match parse_discovered_models(&body) {
+            state.model_details = match parse_discovered_models(&body, secret.as_ref()) {
                 Ok(models) => models,
                 Err(err) => return Ok(state.failed(false, err)),
             };
+            state.discovered_models = state.model_details.iter().map(|m| m.id.clone()).collect();
             state.capabilities.model_listing = CapabilitySupport::Verified;
             state.manual_model_fallback = state.discovered_models.is_empty();
         } else if matches!(

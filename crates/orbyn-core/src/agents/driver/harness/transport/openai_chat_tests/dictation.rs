@@ -32,6 +32,8 @@ async fn refine_dictation_pins_an_allowed_model_and_sends_no_tools() {
             credential_ref: None,
             api_key: None,
             model_id: "small".into(),
+            model_settings: None,
+            clear_context_limit: false,
             allowed_models: None,
             explicit_local_trust: true,
             extra_headers: Default::default(),

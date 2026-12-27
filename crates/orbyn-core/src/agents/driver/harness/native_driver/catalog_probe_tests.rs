@@ -1,8 +1,9 @@
+mod readiness;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use orbyn_contracts::{AuthState, ReadinessStageStatus, ReadinessStep};
 use orbyn_harness::{
     AdmittedProviderPlan, AuthMode, CapabilitySnapshot, EndpointUrlMode, ModelTransport,
     ProviderProfile, ProviderProtocol, TurnInput, TurnLimits, VerificationState,
@@ -15,16 +16,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::catalog::catalog_from_connections;
 use super::routing::{RoutedTransport, resolve_admitted_route};
-use super::{ORBYN_HARNESS_ENGINE_ID, OrbynHarnessDriver};
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionsManager, UpsertProfileSpec,
 };
-use crate::agents::driver::harness::credentials::{
-    InstanceSecretHarnessResolver, MemoryHarnessCredentialResolver,
-};
-use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
-use crate::agents::providers::readiness::provider_readiness_with;
-use crate::credentials::{INSTANCE_ENV_DEV_SERVICE, InstanceSecrets, MemoryBackend};
+use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+use crate::agents::driver::{RunKind, RunSpec};
 use crate::store::Store;
 use crate::testing::TempDir;
 
@@ -75,118 +71,13 @@ fn upsert_spec(
         credential_ref: None,
         api_key: api_key.map(crate::agents::driver::harness::credentials::RedactedSecret::new),
         model_id: model_id.into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: allowed,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),
         max_context_tokens: Some(64_000),
     }
-}
-
-#[tokio::test]
-async fn honest_probe_reports_logged_out_without_usable_profiles_and_logged_in_once_configured() {
-    let dir = TempDir::new();
-    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
-    let secrets =
-        InstanceSecrets::new(Arc::new(MemoryBackend::default()), INSTANCE_ENV_DEV_SERVICE);
-    let resolver = Arc::new(InstanceSecretHarnessResolver::new(secrets));
-    let mgr = Arc::new(HarnessConnectionsManager::new(
-        Arc::clone(&store),
-        resolver.clone(),
-    ));
-    let driver = OrbynHarnessDriver::with_connections(store, Arc::clone(&mgr), resolver, None)
-        .expect("driver");
-
-    // 1. 0 profiles -> LoggedOut with clear setup note, and readiness fails Authenticated (not Ready!).
-    let p0 = driver.probe().await;
-    assert_eq!(p0.auth, Some(AuthState::LoggedOut));
-    assert_eq!(
-        p0.problem.as_deref(),
-        Some("Add an API key or local endpoint in Settings › Orbyn Harness")
-    );
-    let status: orbyn_contracts::EngineStatus = serde_json::from_value(json!({
-        "id": ORBYN_HARNESS_ENGINE_ID,
-        "name": "Orbyn Harness",
-        "tier": "native",
-        "capabilities": {
-            "streaming": true, "approvals": true, "resume": true, "mcp": true,
-            "sandbox": false, "managed": false, "skill_delivery": [],
-            "steer": false, "fork": false, "revert": false,
-            "permission_modes": orbyn_contracts::PermissionMode::ALL,
-        },
-        "installed": true,
-        "path": "orbyn-harness",
-        "version": "native",
-        "auth": "logged_out",
-        "installer": "unknown",
-        "latest": null,
-        "support": "tested",
-        "update_command": null,
-        "manual_hint": null,
-        "sign_in_command": null,
-        "updating": false,
-        "problem": p0.problem,
-    }))
-    .expect("engine status");
-    let report = provider_readiness_with(&status, None, None, 0, "local", "2026-12-24T00:00:00Z");
-    let step = |s: ReadinessStep| report.stages.iter().find(|r| r.step == s).unwrap();
-    assert_eq!(
-        step(ReadinessStep::RuntimeInstalled).status,
-        ReadinessStageStatus::Ready
-    );
-    assert_eq!(
-        step(ReadinessStep::RuntimeReachable).status,
-        ReadinessStageStatus::Ready
-    );
-    assert_eq!(
-        step(ReadinessStep::Authenticated).status,
-        ReadinessStageStatus::Failed
-    );
-    assert_eq!(
-        step(ReadinessStep::Authenticated).detail.as_deref(),
-        Some("Add an API key or local endpoint in Settings › Orbyn Harness")
-    );
-
-    // 2. Keyed profile WITHOUT saved secret -> still LoggedOut!
-    mgr.upsert_profile(upsert_spec(
-        "openai-no-key",
-        "OpenAI No Key",
-        "https://api.openai.com/v1",
-        AuthMode::BearerKey,
-        None,
-        "gpt-4o",
-        None,
-    ))
-    .unwrap();
-    assert_eq!(driver.probe().await.auth, Some(AuthState::LoggedOut));
-
-    // 3. Save secret -> now usable -> LoggedIn with problem: None!
-    mgr.save_profile_secret(
-        "openai-no-key",
-        crate::agents::driver::harness::credentials::RedactedSecret::new("sk-live-key-123"),
-    )
-    .unwrap();
-    let p_ready = driver.probe().await;
-    assert_eq!(p_ready.auth, Some(AuthState::LoggedIn));
-    assert!(p_ready.problem.is_none());
-
-    // 4. Revoke -> back to LoggedOut!
-    mgr.revoke_profile_credential("openai-no-key").unwrap();
-    assert_eq!(driver.probe().await.auth, Some(AuthState::LoggedOut));
-
-    // 5. Local loopback profile -> LoggedIn!
-    mgr.upsert_profile(upsert_spec(
-        "ollama",
-        "Ollama Local",
-        "http://127.0.0.1:11434/v1",
-        AuthMode::NoneLocalTrusted,
-        None,
-        "qwen2.5-coder:7b",
-        None,
-    ))
-    .unwrap();
-    let p_local = driver.probe().await;
-    assert_eq!(p_local.auth, Some(AuthState::LoggedIn));
-    assert!(p_local.problem.is_none());
 }
 
 #[test]
@@ -199,7 +90,7 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
         creds.clone(),
     ));
 
-    mgr.upsert_profile(upsert_spec(
+    let mut local = upsert_spec(
         "ollama",
         "Ollama Local",
         "http://127.0.0.1:11434/v1",
@@ -207,8 +98,44 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
         None,
         "qwen2.5-coder:7b",
         Some(vec!["qwen2.5-coder:7b".into(), "deepseek-r1:14b".into()]),
-    ))
-    .unwrap();
+    );
+    let id = "deepseek-r1:14b".to_owned();
+    let entry = crate::agents::driver::harness::connections::HarnessModelSettings {
+        detected: Some(orbyn_harness::HarnessModelDetails {
+            id: id.clone(),
+            context_window: Some(32000),
+            effort_levels: Some(vec!["low".into(), "high".into(), "unknown".into()]),
+            ..Default::default()
+        }),
+        preferred_effort: Some("high".into()),
+        overrides: None,
+    };
+    local.model_settings = Some(BTreeMap::from([(id.clone(), entry)]));
+    let mut saved = mgr.upsert_profile(local).unwrap();
+    saved.verification = VerificationState::ToolsVerified;
+    saved.capabilities.observed_tools = Some(true);
+    saved.tools_permitted = true;
+    assert!(super::resolution::resolve(&saved, &saved.model_id).tools);
+    let resolved = super::resolution::resolve(&saved, &id);
+    assert!(!resolved.tools);
+    assert_eq!(resolved.effort(None).unwrap().as_deref(), Some("high"));
+    assert_eq!(resolved.effort(Some("default")).unwrap(), None);
+    assert!(resolved.effort(Some("medium")).is_err());
+    let mut other = upsert_spec(
+        "other",
+        "Other",
+        "http://127.0.0.1:9999/v1",
+        AuthMode::NoneLocalTrusted,
+        None,
+        &id,
+        None,
+    );
+    other.max_context_tokens = Some(12345);
+    let second = mgr.upsert_profile(other).unwrap();
+    let independent = super::resolution::resolve(&second, &id);
+    assert!(independent.options().is_empty());
+    assert_eq!(independent.context, Some(12345));
+    mgr.delete_profile("other").unwrap();
     mgr.upsert_profile(upsert_spec(
         "revoked-one",
         "Revoked Profile",
@@ -235,12 +162,25 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
     // Without effective global selection, first model is default; revoked and keyless profiles are hidden.
     let cat1 = catalog_from_connections(Some(&mgr), None);
     assert_eq!(cat1.models.len(), 2);
+    assert!(cat1.models[0].options.is_empty());
+    assert_eq!(cat1.models[1].context_window, Some(32000));
+    assert_eq!(
+        cat1.models[1].options[0]
+            .values
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["default", "low", "high"]
+    );
     assert_eq!(cat1.models[0].id, "ollama:qwen2.5-coder:7b");
     assert_eq!(cat1.models[0].label, "Ollama Local · qwen2.5-coder:7b");
     assert_eq!(cat1.models[0].description.as_deref(), Some("Ollama Local"));
     assert!(cat1.models[0].is_default);
     assert_eq!(cat1.models[1].id, "ollama:deepseek-r1:14b");
     assert!(!cat1.models[1].is_default);
+    let values = &cat1.models[1].options[0].values;
+    assert_eq!(values.iter().filter(|value| value.default).count(), 1);
+    assert!(values[2].default, "the saved high effort must be selected");
 
     // Once a key is saved on the keyed profile, it becomes usable and appears in the catalog.
     mgr.save_profile_secret(
@@ -399,11 +339,30 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             "anth-msg",
             Some("low"),
         ),
+        (
+            ProviderProtocol::OpenAiChatCompletions,
+            format!("http://127.0.0.1:{port}/chat/completions"),
+            AuthMode::BearerKey,
+            "ds-chat",
+            None,
+        ),
+        (
+            ProviderProtocol::AnthropicMessages,
+            format!("http://127.0.0.1:{port}/anthropic/v1/messages"),
+            AuthMode::AnthropicApiKey,
+            "ds-msg",
+            None,
+        ),
     ];
 
     for (protocol, route, auth_mode, id, effort) in cases {
         let cred_ref = format!("harness:{id}/API_KEY");
         creds.put_bound(&cred_ref, &route, 1, "sk-real-token");
+        let model = if id.starts_with("ds-") {
+            "deepseek-flash"
+        } else {
+            "test-model"
+        };
         let profile = ProviderProfile {
             profile_id: id.into(),
             revision: 1,
@@ -413,43 +372,67 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             normalized_route: route.clone(),
             auth_mode,
             credential_ref: Some(cred_ref),
-            model_id: "test-model".into(),
+            model_id: model.into(),
             capabilities: CapabilitySnapshot::default(),
             verification: VerificationState::TextVerified,
             explicit_local_trust: true,
             extra_headers: extra.clone(),
         };
-        let mut plan = AdmittedProviderPlan::from_profile(&profile, "test-model", 0).unwrap();
+        let mut plan = AdmittedProviderPlan::from_profile(&profile, model, 0).unwrap();
         // Also defensively test smuggling a forbidden header directly onto the plan.
         plan.extra_headers
             .insert("authorization".into(), "Bearer smuggled".into());
-        let transport = RoutedTransport::from_plan_with_effort(
-            &plan,
-            creds.clone(),
-            Vec::new(),
-            &route,
-            effort,
-        )
-        .unwrap();
-        let (tx, mut rx) = mpsc::channel(16);
-        let input = TurnInput {
-            run_id: format!("run-{id}"),
-            thread_id: "t1".into(),
-            user_prompt: "hi".into(),
-            context: String::new(),
-            model: Some("test-model".into()),
-            limits: TurnLimits::default(),
-            tool_results: Vec::new(),
+        let options = if id.starts_with("ds-") {
+            for invalid in ["medium", "xhigh", "bad value"] {
+                assert!(
+                    RoutedTransport::from_plan_for_route(
+                        &plan,
+                        creds.clone(),
+                        Vec::new(),
+                        &route,
+                        Some(invalid),
+                        true
+                    )
+                    .is_err()
+                );
+            }
+            std::iter::once(None)
+                .chain(["off", "on", "low", "high", "max"].map(Some))
+                .collect::<Vec<_>>()
+        } else {
+            vec![effort]
         };
-        transport
-            .stream_turn(&input, tx, CancellationToken::new())
-            .await
-            .expect("stream ok");
-        while rx.recv().await.is_some() {}
+        for effort in options {
+            let transport = RoutedTransport::from_plan_for_route(
+                &plan,
+                creds.clone(),
+                Vec::new(),
+                &route,
+                effort,
+                id.starts_with("ds-"),
+            )
+            .unwrap();
+            let (tx, mut rx) = mpsc::channel(16);
+            let input = TurnInput {
+                images: Vec::new(),
+                run_id: format!("run-{id}"),
+                thread_id: "t1".into(),
+                user_prompt: "hi".into(),
+                context: String::new(),
+                model: Some(model.into()),
+                limits: TurnLimits::default(),
+                tool_results: Vec::new(),
+            };
+            transport
+                .stream_turn(&input, tx, CancellationToken::new())
+                .await
+                .expect("stream ok");
+            while rx.recv().await.is_some() {}
+        }
     }
 
     let captured = seen.lock().unwrap().clone();
-    assert_eq!(captured.len(), 3);
+    assert_eq!(captured.len(), 15);
     for req in &captured {
         assert_eq!(
             req.headers.get("http-referer").map(String::as_str),
@@ -460,7 +443,6 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             Some("Orbyn")
         );
     }
-    // Real auth headers preserved (smuggled extra_header was skipped).
     assert_eq!(
         captured[0].headers.get("authorization").map(String::as_str),
         Some("Bearer sk-real-token")
@@ -475,7 +457,6 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     );
     assert!(!captured[2].headers.contains_key("authorization"));
 
-    // Reasoning effort serialized cleanly per protocol.
     assert_eq!(captured[0].body["reasoning_effort"], "high");
     assert_eq!(captured[1].body["reasoning"], json!({ "effort": "medium" }));
     assert_eq!(
@@ -484,6 +465,69 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
     );
     assert_eq!(captured[2].body["max_tokens"], 5120);
 
+    for (rows, is_chat) in [(&captured[3..9], true), (&captured[9..], false)] {
+        assert!(rows[0].body.get("thinking").is_none());
+        assert_eq!(rows[1].body["thinking"], json!({"type":"disabled"}));
+        for row in &rows[..3] {
+            assert!(row.body.get("reasoning_effort").is_none());
+            assert!(row.body.get("output_config").is_none());
+        }
+        for row in &rows[2..] {
+            assert_eq!(row.body["thinking"], json!({"type":"enabled"}));
+        }
+        for (row, level) in rows[3..].iter().zip(["low", "high", "max"]) {
+            if is_chat {
+                assert_eq!(row.body["reasoning_effort"], level);
+                assert!(row.body.get("output_config").is_none());
+            } else {
+                assert_eq!(row.body["output_config"], json!({"effort":level}));
+                assert!(row.body.get("reasoning_effort").is_none());
+            }
+        }
+    }
     stop.cancel();
     task.abort();
+}
+
+#[test]
+fn direct_deepseek_catalog_defaults_to_provider_on_both_routes() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "epoch").unwrap());
+    let creds = Arc::new(MemoryHarnessCredentialResolver::new());
+    let mgr = HarnessConnectionsManager::new(store, creds);
+    for (id, protocol, url) in [
+        (
+            "chat",
+            ProviderProtocol::OpenAiChatCompletions,
+            "https://api.deepseek.com",
+        ),
+        (
+            "messages",
+            ProviderProtocol::AnthropicMessages,
+            "https://api.deepseek.com/anthropic",
+        ),
+    ] {
+        let mut spec = upsert_spec(
+            id,
+            id,
+            url,
+            AuthMode::BearerKey,
+            Some("sk-fixture-deepseek"),
+            "deepseek-flash",
+            None,
+        );
+        spec.protocol = protocol;
+        mgr.upsert_profile(spec).unwrap();
+    }
+    let catalog = catalog_from_connections(Some(&mgr), None);
+    assert_eq!(catalog.models.len(), 2);
+    for model in catalog.models {
+        let levels = &model.options[0].values;
+        assert_eq!(
+            levels.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            ["default", "off", "on", "low", "high", "max"]
+        );
+        assert!(levels[0].default);
+        assert!(levels.iter().skip(1).all(|v| !v.default));
+    }
 }

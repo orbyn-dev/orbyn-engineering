@@ -29,6 +29,54 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+The Orbyn Harness catalog and native driver enable direct DeepSeek controls only for https://api.deepseek.com.
+Provider default omits thinking and effort overrides. Off disables thinking,
+On leaves effort to the provider, and Low, High and Max set the Chat
+`reasoning_effort` or Messages `output_config.effort` field. A Chat tool
+continuation reuses reasoning only for the same route, model and run.
+
+Harness connections store model declarations and preferences under each exact enabled ID.
+Omitting the map preserves it on the same route. An empty map clears it. Removing an ID
+drops its settings. Profile context is inherited unless set or explicitly cleared.
+Declarations cannot authorize tools. A probe publishes only against the route and
+capability revision it tested. Catalog and admission resolve the same per-model effort
+choices and context ceiling. Only the probed model can use verified tools.
+
+The managed native chat transports check each serialized request before dispatch,
+including tool continuations and image reserves. Estimated input and reserved output
+must fit known limits. Thinking consumes the output allowance once.
+
+An explicit connection test can name an enabled model. Omitting the ID tests the
+primary model. Settings includes the revision, credential generation and
+capability version shown at confirmation. Core checks that binding on the
+snapshot it will probe before any provider contact. Older callers may omit it.
+Core records the result by exact ID, preserving the primary profile
+summary for legacy clients. Replacing credentials, headers or destination clears
+prior proof. A stale or competing probe cannot publish into a newer generation.
+Removing a model or changing its tool permissions drops its proof. A failed or
+negative tool test withdraws it. An ordinary reachability or text check, renaming
+a model and changing its preferred effort preserve earlier tool proof.
+
+Deletion first records the largest retired revision in a separate setting.
+New profiles start above that number, so old session bindings stay invalid
+after restart and ID reuse. Older clients rewriting just the profile list
+preserve the setting, though they cannot enforce it during a downgrade.
+
+Harness turn images are ephemeral ordered bytes. Core owns authorization,
+decoding and limits before admission. Turn serialization excludes image bytes,
+and a resumed turn must reauthorize its original attachment references.
+Each stateless request keeps the prompt and ordered images together in one
+user message before tool continuations. Chat and Responses carry inline data
+URLs. Messages carries base64 image blocks. Text-only wire shapes stay stable.
+
+The native Harness admits images only when the exact selected model declares
+image input and no known input list excludes it. It checks current-turn paths
+against that thread’s stored uploads at execution, including queued turns, and
+decodes PNG, JPEG or WebP with limits of four images, 10 MiB each, 20 MiB
+combined base64, 8192 pixels per side and 16 megapixels each. It never injects
+these paths into generated context or silently resends earlier turns’ images.
+Missing, unsupported and invalid files stop the turn before provider dispatch.
+
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
@@ -433,6 +481,11 @@ one-hour tokens, otherwise Anthropic's documented five minutes. It is not offere
 while a run is active, and no other engine has that cache, so none is offered it.
 
 ## Models
+
+Orbyn Harness discovery keeps the ordered `discovered_models` IDs for existing
+clients. Its additive `model_details` entries describe the same IDs. Missing
+limits, modalities and effort choices are unknown. Listing a model grants no
+tool access and never enables it automatically.
 
 `GET /api/engines/:id/models` comes from the engine itself. Claude answers the
 `initialize` control request of a print-mode process that never gets a prompt, which
@@ -7451,6 +7504,7 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
 - The service advertises enabled optional features in `GET /api/voice/status` under `capabilities`. Without `smart_dictation`, keep plain draft entry and hide correction controls. Native microphone readiness does not establish service support.
 - Desktop dictation reports Listening only after the recognizer and microphone have started. During startup the composer shows “Starting microphone…” and accepts Cancel. A cancelled start cannot insert text or take over the next recording. While composer dictation owns capture, native shortcuts and delayed floating pill actions cannot start, mute or end that recording.
 - Local-only `GET /api/voice/live/chief-model?thread_id=…` reads the same trusted Team chat selection as the voice runtime, including inherited managed profiles. Return only thread, profile and model IDs and verified tool capability. Recheck at turn time. A lookup does not start a call or authorize tools.
+- **Harness model admission** checks the exact enabled ID when saving a scope override and again at run time. Empty legacy lists allow only the profile default. A known profile prefix binds the route. Otherwise a colon belongs to the full model ID, which must match an enabled inherited or bound model or the configured local fallback. Never retry just the suffix on another account.
 - **Chief chat voice routing** (`chief_chat`) is opt-in. A Local Hybrid call pins the current Team Chief thread and routing policy for its lifetime. Before each conversational turn, resolve the managed Orbyn Harness selection from the chat picker, then the saved session, then the project’s effective selection. Check trust, eligibility, account revision and allowed models. An invalid explicit picker entry or session binding stops resolution. A model change applies to the next turn. Conversation history stays within one managed account and revision and clears on lost access. Unsupported engines, unavailable models and transport errors stop that turn without submitting speech as a thread run or consulting a FastTalker override. For a tool-verified account, a finalized, explicit action request (“Investigate the login failure” or “Ask Chief to …”) and one empty-argument delegate decision can send the spoken task to this Chief only. A durable Team queue receipt binds the server call and turn to the original instruction. Idle queues drain immediately. The local live stream reports a `chief_handoff` receipt. Provider event payloads, partial speech and model-generated arguments cannot dispatch work. Playback interruption never cancels a Chief run.
 - Voice Agent checks the saved routing mode and Local Hybrid provider before launch. The service rejects an `expected_routing_mode` mismatch before capture. Older callers can omit the field. A Solo chat keeps its draft and can switch to dictation or choose a Team chat from the current trusted project. The chooser reads saved thread modes in batches of at most 64. Missing modes never authorize a call. Core checks the selected Chief again at start.
 - Navigation stops the bound session and clears its captions. Resume starts a fresh call only after explicit confirmation. A same-chat picker write mutes input without interrupting playback or clearing context. Its successful save updates the model label and restores prior mute state. Failed changes keep capture stopped. A reloaded client stops an unidentified Local Hybrid call because status alone cannot prove its original routing policy. Changing routing ends the call. Interrupting audio does not cancel accepted work.

@@ -110,6 +110,28 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     expect(insert).toHaveBeenCalledExactlyOnceWith("go home go home");
   });
 
+  it.each([
+    ["audio-capture", "after"],
+    ["aborted", "after"],
+    ["aborted", "before"],
+  ])("keeps the draft on %s %s hold release until explicit insertion", (error, order) => {
+    const recs = installFakeSpeechRec({ delayed: true });
+    const insert = vi.fn();
+    const store = useDictationStore.getState();
+    store.startDictation("one", "hold");
+    const rec = recs[0]!;
+    rec.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
+    const lateEnd = rec.onend;
+    if (order === "before") rec.onerror?.({ error });
+    store.stopDictation(insert);
+    if (order === "after") rec.onerror?.({ error });
+    lateEnd?.();
+    expect(insert).not.toHaveBeenCalled();
+    expect(useDictationStore.getState()).toMatchObject({ active: false, interimText: "Draft", error: expect.stringMatching(/microphone/i) });
+    store.stopDictation(insert);
+    expect(insert).toHaveBeenCalledExactlyOnceWith("Draft");
+  });
+
   it("discards late callbacks after cancellation or replacement and preserves timed out text", () => {
     vi.useFakeTimers();
     const recs = installFakeSpeechRec({ delayed: true });
@@ -248,7 +270,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
       vi.advanceTimersByTime(2_500);
     }
     expect(recs).toHaveLength(base + 5);
-    expect(useDictationStore.getState().error).toMatch(/stopped responding/i);
+    expect(useDictationStore.getState()).toMatchObject({ active: false, mode: "idle", error: expect.stringMatching(/stopped responding/i) });
     useDictationStore.getState().cancelDictation();
 
     // 3 consecutive aborted errors terminate with honest error.
@@ -260,7 +282,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
       vi.advanceTimersByTime(2_500);
     }
     expect(recs).toHaveLength(abortBase + 3);
-    expect(useDictationStore.getState().error).toMatch(/aborted repeatedly/i);
+    expect(useDictationStore.getState()).toMatchObject({ active: false, mode: "idle", error: expect.stringMatching(/aborted repeatedly/i) });
     useDictationStore.getState().cancelDictation();
 
     // Fatal permission/device errors surface immediately and do not restart.

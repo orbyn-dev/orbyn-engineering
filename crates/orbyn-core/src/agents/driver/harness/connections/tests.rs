@@ -16,13 +16,13 @@ use crate::agents::driver::harness::credentials::{
 };
 use crate::testing::TempDir;
 
-fn open_mgr(dir: &TempDir) -> HarnessConnectionsManager {
+pub(super) fn open_mgr(dir: &TempDir) -> HarnessConnectionsManager {
     let store =
         Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "test-epoch").expect("open store"));
     HarnessConnectionsManager::new(store, Arc::new(MemoryHarnessCredentialResolver::new()))
 }
 
-fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
+pub(super) fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
     UpsertProfileSpec {
         profile_id: id.into(),
         name: name.into(),
@@ -33,6 +33,8 @@ fn local_spec(id: &str, name: &str, url: &str) -> UpsertProfileSpec {
         credential_ref: None,
         api_key: None,
         model_id: "local-manual-model".into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: None,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),
@@ -161,8 +163,9 @@ fn persists_profiles_and_inherited_selections_across_restarts() {
             ("worker-prof", "Worker Local", 11436),
         ] {
             let url = format!("http://127.0.0.1:{port}");
-            mgr.upsert_profile(local_spec(id, name, &url))
-                .expect("upsert");
+            let mut spec = local_spec(id, name, &url);
+            spec.allowed_models = Some(vec!["proj-m".into(), "work-m".into()]);
+            mgr.upsert_profile(spec).expect("upsert");
         }
         mgr.set_scope_selection(EffectiveScope::Global, Some("global-prof".into()), None)
             .expect("g");
@@ -178,6 +181,14 @@ fn persists_profiles_and_inherited_selections_across_restarts() {
             Some("work-m".into()),
         )
         .expect("w");
+        assert!(matches!(
+            mgr.set_scope_selection(
+                worker_scope.clone(),
+                Some("worker-prof".into()),
+                Some("disabled".into())
+            ),
+            Err(HarnessConnectionError::InvalidModelId(_))
+        ));
     }
 
     let restarted = open_mgr(&dir);
@@ -423,4 +434,108 @@ async fn keyed_profile_probe_revision_secret_isolation_revocation_and_reset() {
         mgr.set_scope_selection(EffectiveScope::Global, None, Some("orphan-model".into())),
         Err(HarnessConnectionError::InvalidModelId(_))
     ));
+}
+
+#[test]
+fn model_settings_survive_legacy_updates_and_expire_with_membership_and_route() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    let id = "vendor/B:2".to_owned();
+    spec.allowed_models = Some(vec![id.clone()]);
+    let entry = HarnessModelSettings {
+        detected: Some(orbyn_harness::HarnessModelDetails {
+            id: id.clone(),
+            context_window: Some(8192),
+            supports_tools: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    spec.model_settings = Some(BTreeMap::from([(id.clone(), entry.clone())]));
+    let first = mgr.upsert_profile(spec.clone()).unwrap();
+    assert!(!first.tools_permitted);
+    assert_eq!(
+        mgr.get_profile("profile").unwrap().model_settings[&id],
+        entry
+    );
+    let mut legacy = spec.clone();
+    legacy.allowed_models = None;
+    legacy.model_settings = None;
+    legacy.max_context_tokens = None;
+    let saved = mgr.upsert_profile(legacy.clone()).unwrap();
+    assert_eq!(saved.model_settings, first.model_settings);
+    assert_eq!(saved.capabilities.max_context_tokens, Some(32768));
+    legacy.clear_context_limit = true;
+    legacy.allowed_models = Some(vec![]);
+    let cleared = mgr.upsert_profile(legacy.clone()).unwrap();
+    assert_eq!(cleared.capabilities.max_context_tokens, None);
+    assert!(cleared.model_settings.is_empty());
+    assert!(cleared.capabilities.version > first.capabilities.version);
+    mgr.upsert_profile(spec).unwrap();
+    legacy.endpoint_url = "http://127.0.0.1:8091/v1".into();
+    legacy.allowed_models = Some(vec![id]);
+    assert!(
+        mgr.upsert_profile(legacy)
+            .unwrap()
+            .model_settings
+            .is_empty()
+    );
+}
+
+#[test]
+fn model_settings_reject_mismatched_or_inflated_declarations_before_save() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    let id = spec.model_id.clone();
+    let details = orbyn_harness::HarnessModelDetails {
+        id: id.clone(),
+        supports_tools: Some(false),
+        ..Default::default()
+    };
+    for changed in [
+        orbyn_harness::HarnessModelDetails {
+            id: "unrelated".into(),
+            ..details.clone()
+        },
+        orbyn_harness::HarnessModelDetails {
+            supports_tools: Some(true),
+            ..details.clone()
+        },
+        orbyn_harness::HarnessModelDetails {
+            context_window: Some(0),
+            ..details.clone()
+        },
+    ] {
+        spec.model_settings = Some(BTreeMap::from([(
+            id.clone(),
+            HarnessModelSettings {
+                detected: Some(details.clone()),
+                overrides: Some(changed),
+                preferred_effort: None,
+            },
+        )]));
+        assert!(mgr.upsert_profile(spec.clone()).is_err());
+        assert!(mgr.get_profile("profile").is_err());
+    }
+}
+
+#[path = "evidence_tests.rs"]
+mod evidence_tests;
+
+#[test]
+fn unsupported_preference_is_rejected_before_saving_a_sparse_gateway() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("profile", "Profile", "http://127.0.0.1:8090/v1");
+    spec.model_settings = Some(BTreeMap::from([(
+        spec.model_id.clone(),
+        HarnessModelSettings {
+            preferred_effort: Some("turbo".into()),
+            ..Default::default()
+        },
+    )]));
+    assert!(mgr.upsert_profile(spec).is_err());
+    assert!(mgr.get_profile("profile").is_err());
 }
