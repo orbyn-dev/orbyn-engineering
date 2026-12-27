@@ -526,7 +526,12 @@ describe("CrewModelPicker", () => {
     const dialog = screen.getByRole("dialog", { name: "Crew harness model" });
     const group = within(dialog).getByRole("group", { name: "Orbyn Harness" });
     const anthropicOpt = within(group).getByRole("option", { name: /claude-sonnet-4-6/i });
-    expect(anthropicOpt.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    expect(anthropicOpt.querySelector(".model-option-primary .model-option-name svg.provider-logo[data-provider='claude']")).not.toBeNull();
+    expect(anthropicOpt.querySelector(".model-option-primary .model-option-name b")).toHaveTextContent("claude-sonnet-4-6");
+    expect(anthropicOpt.querySelector(".model-option-primary .model-via-pill")).toBeNull();
+    const anthropicPill = anthropicOpt.querySelector(".model-option-meta .model-via-pill");
+    expect(anthropicPill).toHaveAttribute("title", "Anthropic");
+    expect(anthropicPill?.querySelector("span")).toHaveTextContent("Anthropic");
     await user.click(anthropicOpt);
     expect(onSelect).toHaveBeenCalledWith("Orbyn Harness", "anthropic:claude-sonnet-4-6");
 
