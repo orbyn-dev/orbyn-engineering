@@ -25,6 +25,8 @@ export function RequestChangesCard({
   onCancel,
   onDone,
   onUnknown,
+  reviewPending = false,
+  onReviewPendingChange,
 }: {
   review: ReviewRevision;
   projectId: string;
@@ -41,6 +43,10 @@ export function RequestChangesCard({
   onDone(note: string): void;
   /** The forge did not answer: the review may have gone through, so the page reads its reviews again. */
   onUnknown(): void;
+  /** Another review submission on this pull request is currently in flight. */
+  reviewPending?: boolean;
+  /** Shares pending state with the pull request banner so Approve stays disabled while this review is in flight. */
+  onReviewPendingChange?(pending: boolean): void;
 }) {
   const detail = useContext(PullHost);
   const allowed = canRequestChanges(detail) && !!matchedReviewHead(detail, review.head);
@@ -52,18 +58,17 @@ export function RequestChangesCard({
   const [error, setError] = useState<string | null>(null);
   const [incomplete, setIncomplete] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const locked = busy || reviewPending;
   const send = async () => {
-    if (!review.head || !allowed || stale || incomplete || busy || own || !ownKnown || !note.trim()) return;
+    if (!review.head || !allowed || stale || incomplete || locked || own || !ownKnown || !note.trim()) return;
     setBusy(true);
+    onReviewPendingChange?.(true);
     setError(null);
     try {
       await api.review(projectId, number, "request_changes", note.trim(), [], undefined, review.head);
       onDone(note.trim());
     } catch (failure) {
-      if (review.reject(failure)) {
-        setBusy(false);
-        return;
-      }
+      if (review.reject(failure)) return;
       const known = toFailure(failure);
       // No answer, a timeout or a gateway error: the forge may have taken the review.
       const unknown = known.code === "review_incomplete" || known.status === 0 || known.status === 408 || known.status >= 502;
@@ -77,7 +82,9 @@ export function RequestChangesCard({
       );
       if (known.code === "review_incomplete") setIncomplete(true);
       else if (unknown) onUnknown();
+    } finally {
       setBusy(false);
+      onReviewPendingChange?.(false);
     }
   };
   const leave = () => (note.trim() ? setDiscarding(true) : onCancel());
@@ -87,7 +94,7 @@ export function RequestChangesCard({
       aria-label="Request changes"
       onKeyDown={(event) => {
         // From anywhere in the card: Escape closes it, and asks first when there is a note.
-        if (event.key === "Escape" && !discarding) {
+        if (event.key === "Escape" && !discarding && !locked) {
           event.stopPropagation();
           leave();
         }
@@ -100,7 +107,7 @@ export function RequestChangesCard({
         required
         rows={4}
         value={note}
-        disabled={busy || own || !ownKnown}
+        disabled={locked || own || !ownKnown}
         onChange={(event) => onNote(event.target.value)}
         autoFocus
       />
@@ -122,14 +129,14 @@ export function RequestChangesCard({
         <p className="pull-review-note">Your note is sent to the author.</p>
       )}
       <div className="pull-review-actions">
-        <Button small disabled={busy} onClick={leave}>
+        <Button small disabled={locked} onClick={leave}>
           Cancel
         </Button>
         <Button
           small
           tone="primary"
           busy={busy}
-          disabled={!review.head || !allowed || incomplete || stale || own || !ownKnown || !note.trim()}
+          disabled={!review.head || !allowed || incomplete || stale || locked || own || !ownKnown || !note.trim()}
           icon={error && !busy ? <RefreshCw size={14} aria-hidden /> : undefined}
           onClick={() => void send()}
         >

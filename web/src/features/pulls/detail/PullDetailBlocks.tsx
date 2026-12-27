@@ -17,6 +17,7 @@ export function PullStateBanner({
   failed,
   own,
   reviewing,
+  reviewPending = false,
   approvalCount,
   actions,
 }: {
@@ -28,6 +29,8 @@ export function PullStateBanner({
   own?: boolean;
   /** The review card is open: the Request changes button stays, pressed. */
   reviewing?: boolean;
+  /** A review submission is currently in flight for this pull request. */
+  reviewPending?: boolean;
   approvalCount?: number;
   actions: { reopen(): void; ready(): void; approve?(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
 }) {
@@ -135,10 +138,10 @@ export function PullStateBanner({
           icon={<TriangleAlert size={14} aria-hidden />}
           actions={allows(detail, "review") &&
             <>
-              <Button small tone="primary" disabled={own || !actions.approve} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
+              <Button small tone="primary" disabled={own || reviewPending || !actions.approve} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
                 Approve
               </Button>
-              {canRequestChanges(detail) && <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
+              {canRequestChanges(detail) && <Button small disabled={reviewPending} aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
                 Request changes
               </Button>}
             </>

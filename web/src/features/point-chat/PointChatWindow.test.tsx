@@ -359,3 +359,37 @@ it("omits the empty question bubble when prompt is cleared or whitespace while p
   rerender(<Panel view={{ ...view, phase: "reply", picks: [], prompt: "Why?", status: "Sent", message: "Delivered to conversation." }} act={send} />);
   expect(container.querySelector(".pc-question")).toHaveTextContent("Why?");
 });
+
+it("UX-289: confirms before discarding unsent work on retry close/Escape and on PointChatWindow IPC failure", async () => {
+  const send = vi.fn();
+  const { unmount } = render(<Panel view={{ ...view, phase: "retry", prompt: "Why did totals drop?", error: "Delivery unconfirmed." }} act={send} />);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByText("Why did totals drop?")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "discard" });
+  unmount();
+
+  let receive!: (event: unknown) => void;
+  const invoke = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("ipc disconnected")).mockResolvedValueOnce(undefined);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, unregisterCallback: vi.fn(), transformCallback(handler: typeof receive) { receive = handler; return 1; } });
+  render(<PointChatWindow session="capture-session-ipc-fail" />);
+  act(() => receive({ index: 0, message: view }));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Unsent comment" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t connect to Orbyn.");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByLabelText("Question")).toHaveValue("Unsent comment");
+  expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
+  expect(invoke).toHaveBeenLastCalledWith("point_chat_action", { session: "capture-session-ipc-fail", action: { kind: "discard" }, views: undefined });
+});

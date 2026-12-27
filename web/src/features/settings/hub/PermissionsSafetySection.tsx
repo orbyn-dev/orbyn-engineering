@@ -27,7 +27,7 @@ export function PermissionsSafetySection() {
   const globalCrew = useCrewProfiles((state) => state.global), projectsCrew = useCrewProfiles((state) => state.projects);
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal), hydrateProject = useCrewProfiles((state) => state.hydrateProject), saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
   const [crewReady, setCrewReady] = useState(false), [crewError, setCrewError] = useState<string | null>(null), [crewAttempt, setCrewAttempt] = useState(0);
-  const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), inputId = useId();
+  const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), [grantError, setGrantError] = useState<string | null>(null), inputId = useId();
   const addAppInputRef = useRef<HTMLInputElement>(null);
   const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pendingRemoveFocus = useRef<{ app: string; index: number } | null>(null);
@@ -72,18 +72,26 @@ export function PermissionsSafetySection() {
     return () => { cancelled = true; };
   }, [applyTccStatus, refreshPermissions]);
   const desktopBridge = permissions?.supported === true || tccStatus?.supported === true || isPermissionsBridgeAvailable();
+  const tccUnsupported = desktopBridge && tccStatus?.supported === false;
   const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
-  const companionOpen = tccStatus?.open === true && !allGranted;
+  const companionOpen = !tccUnsupported && tccStatus?.open === true && !allGranted;
   const scopedProfile = projectId ? projectsCrew[projectId] : undefined;
   const wakeCeiling = effectiveChiefWakeCeiling(scopedProfile, globalCrew.turnLimit);
   const [wakeDraft, setWakeDraft] = useState(String(wakeCeiling));
   useEffect(() => { setWakeDraft(String(wakeCeiling)); }, [wakeCeiling]);
+  useEffect(() => { if (allGranted || companionOpen) setGrantError(null); }, [allGranted, companionOpen]);
   const handleGrantComputerAccess = async () => {
+    const openError = "Couldn’t open the Computer Access guide. Try again or grant Accessibility and Screen Recording in System Settings.";
     setOpeningGrant(true);
+    setGrantError(null);
     try {
       const next = await openComputerUseGrantCompanion(permissions?.helper_bundle_path ?? tccStatus?.helper_bundle_path);
-      if (next) { applyTccStatus(next); void refreshPermissions(); }
-    } finally { setOpeningGrant(false); }
+      if (!next) return setGrantError(openError);
+      applyTccStatus(next);
+      void refreshPermissions();
+      if (!next.supported) setGrantError("The Computer Access guide isn’t supported on this device. Grant permissions in System Settings if needed.");
+      else if (!next.all_granted && !next.open) setGrantError(openError);
+    } catch { setGrantError(openError); } finally { setOpeningGrant(false); }
   };
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
   const screenRecordingGranted = tccStatus?.screen_recording ?? permissions?.screen_recording ?? false;
@@ -106,12 +114,14 @@ export function PermissionsSafetySection() {
       <SettingGroup title="Computer Use & macOS permissions">
         <SettingRow settingId="general-accessibility" title="Computer Use" description="Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions.">
           <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
-          {desktopBridge && !allGranted ? (
+          {desktopBridge && !allGranted && !tccUnsupported ? (
             <NativeButton size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
               {companionOpen ? "Companion open" : "Grant Computer Access"}
             </NativeButton>
           ) : desktopBridge && allGranted ? (
             <StatusPill tone="done" label="Access granted" />
+          ) : tccUnsupported ? (
+            <StatusPill tone="idle" label="Unsupported on this OS" />
           ) : null}
           <LinkButton small href={routeHref({ name: "plugins", plugin: "computer_use" })} onClick={go({ name: "plugins", plugin: "computer_use" })}>Configure</LinkButton>
         </SettingRow>
@@ -122,6 +132,7 @@ export function PermissionsSafetySection() {
           />
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Point and Chat</LinkButton>
         </SettingRow>
+        {grantError ? <SettingsBanner tone="err">{grantError}</SettingsBanner> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">
