@@ -89,7 +89,7 @@ function RecentThreadSwitcherModal({
       step(-1);
       return;
     }
-    if (event.key === "Tab") {
+    if (event.key === "Tab" && event.ctrlKey && items.length > 0) {
       event.preventDefault();
       event.stopPropagation();
       step(event.shiftKey ? -1 : 1);

@@ -224,6 +224,22 @@ it("uploads a file for a custom answer and keeps it with that question", async (
   } }]);
 });
 
+it("exposes Attach a file as a keyboard-focusable button that activates the hidden file input", async () => {
+  const user = userEvent.setup();
+  renderCard();
+  await screen.findByRole("group", { name: "Choose **follow-up**." });
+  const attachButton = screen.getByRole("button", { name: "Attach a file" });
+  const fileInput = screen.getByLabelText("Attach a file to Choose **follow-up**.") as HTMLInputElement;
+  expect(fileInput.type).toBe("file");
+  expect(fileInput.hidden).toBe(true);
+  const clickSpy = vi.spyOn(fileInput, "click");
+
+  attachButton.focus();
+  expect(attachButton).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(clickSpy).toHaveBeenCalledTimes(1);
+});
+
 it("keys 1-9 pick an option, and Enter submits only from the panel itself", async () => {
   ask.questions = [{ ...ask.questions[0]!, question: "See [the docs](https://example.com/docs)." }];
   const user = userEvent.setup();

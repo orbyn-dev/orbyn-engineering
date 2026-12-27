@@ -1,5 +1,5 @@
 import { Lock, Paperclip, X } from "lucide-react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { answerQuestion, api, pendingQuestions } from "../api";
 import { ApiFailure, request } from "../../../api/client";
 import type { Question } from "../../../api/types";
@@ -171,6 +171,45 @@ function QuestionRow({
         )
       ) : null}
     </fieldset>
+  );
+}
+
+function QuestionAttachControl({
+  question,
+  uploading,
+  disabled,
+  onAttach,
+}: {
+  question: Question;
+  uploading: boolean;
+  disabled: boolean;
+  onAttach(file: File): void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="file"
+        hidden
+        aria-label={`Attach a file to ${question.question}`}
+        disabled={disabled}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onAttach(file);
+          event.target.value = "";
+        }}
+      />
+      <button
+        type="button"
+        className="question-attach"
+        disabled={disabled}
+        onClick={() => inputRef.current?.click()}
+      >
+        <Paperclip size={12} aria-hidden />
+        {uploading ? "Attaching..." : "Attach a file"}
+      </button>
+    </>
   );
 }
 
@@ -369,21 +408,12 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
                 </button>
               </span>
             ))}
-            <label className="question-attach">
-              <Paperclip size={12} aria-hidden />
-              {uploading === question.id ? "Attaching..." : "Attach a file"}
-              <input
-                type="file"
-                hidden
-                aria-label={`Attach a file to ${question.question}`}
-                disabled={uploading !== null || !!connection}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void attach(question.id, file);
-                  event.target.value = "";
-                }}
-              />
-            </label>
+            <QuestionAttachControl
+              question={question}
+              uploading={uploading === question.id}
+              disabled={uploading !== null || !!connection}
+              onAttach={(file) => void attach(question.id, file)}
+            />
           </div>          ) : null}
         </Fragment>
       ))}

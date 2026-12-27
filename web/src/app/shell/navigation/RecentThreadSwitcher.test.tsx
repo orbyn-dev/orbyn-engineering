@@ -81,7 +81,7 @@ describe("RecentThreadSwitcher (Ctrl+Tab MRU modal)", () => {
     expect(screen.queryByRole("dialog", { name: "Recent threads" })).toBeNull();
   });
 
-  it("supports Ctrl+Shift+Tab, ArrowUp/ArrowDown, Tab cycling, and Escape without navigating", async () => {
+  it("supports Ctrl+Shift+Tab, ArrowUp/ArrowDown, Ctrl+Tab cycling, and Escape without navigating", async () => {
     render(<Harness route={{ name: "thread", id: "c" }} />);
 
     fireEvent.keyDown(document, { key: "Tab", ctrlKey: true, shiftKey: true });
@@ -93,7 +93,7 @@ describe("RecentThreadSwitcher (Ctrl+Tab MRU modal)", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(options[0]).toHaveAttribute("aria-selected", "true");
 
-    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Control>}{Tab}{/Control}");
     expect(options[1]).toHaveAttribute("aria-selected", "true");
 
     await userEvent.keyboard("{ArrowUp}");
@@ -102,6 +102,36 @@ describe("RecentThreadSwitcher (Ctrl+Tab MRU modal)", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Recent threads" })).toBeNull();
     expect(window.location.hash).toBe("#/threads/c");
+  });
+
+  it("allows plain Tab to reach the Close button with zero or more recent threads", async () => {
+    const user = userEvent.setup();
+    const savedThreads = useWorkspace.getState().threads;
+    useRecentThreads.getState().reset();
+    useWorkspace.setState({ threads: {} });
+    const first = render(<Harness route={{ name: "home" }} />);
+    fireEvent.keyDown(document, { key: "Tab", ctrlKey: true });
+
+    const emptyDialog = await screen.findByRole("dialog", { name: "Recent threads" });
+    const emptyClose = within(emptyDialog).getByRole("button", { name: "Close" });
+    expect(within(emptyDialog).getByText("No recent threads yet.")).toHaveFocus();
+
+    await user.tab();
+    expect(emptyClose).toHaveFocus();
+    first.unmount();
+
+    useWorkspace.setState({ threads: savedThreads });
+    useRecentThreads.getState().recordVisit("a");
+    useRecentThreads.getState().recordVisit("b");
+    render(<Harness route={{ name: "home" }} />);
+    fireEvent.keyDown(document, { key: "Tab", ctrlKey: true });
+
+    const listDialog = await screen.findByRole("dialog", { name: "Recent threads" });
+    const listClose = within(listDialog).getByRole("button", { name: "Close" });
+    expect(within(listDialog).getByRole("listbox", { name: "Recent threads" })).toHaveFocus();
+
+    await user.tab();
+    expect(listClose).toHaveFocus();
   });
 
   it("switches immediately when clicking a thread row", async () => {
