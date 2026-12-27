@@ -5,6 +5,7 @@ import { NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { HistoryImport } from "../maintenance/HistoryImport";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
+import { ScopeSentence } from "../rows/ScopeSentence";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
@@ -86,6 +87,7 @@ export function ChatSection({ hideAccessControls = false }: { hideAccessControls
         />
       </SettingGroup>
 
+      <ScopeSentence />
       <PreferenceGroups
         groups={[
           ...(!hideAccessControls ? [{

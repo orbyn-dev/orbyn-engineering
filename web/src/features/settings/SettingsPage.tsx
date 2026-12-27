@@ -213,7 +213,15 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     let frame = 0;
     let finished = false;
     let ringed: HTMLElement | null = null;
+    let layout: ResizeObserver | undefined;
+    const stopFollowing = () => {
+      layout?.disconnect();
+      layout = undefined;
+      page.removeEventListener("wheel", stopFollowing, true);
+      page.removeEventListener("touchmove", stopFollowing, true);
+    };
     const unring = () => {
+      stopFollowing();
       ringed?.removeAttribute("data-anchored");
       document.removeEventListener("pointerdown", unring, true);
       document.removeEventListener("keydown", unring, true);
@@ -232,6 +240,23 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
         if (row.closest("[hidden]")) return;
         row.scrollIntoView?.({ block: "center" });
         row.focus({ preventScroll: true });
+        // Preferences above and below a linked row can finish loading after the first scroll.
+        const scroller = row.closest(".settings-scroll");
+        const body = row.closest(".settings-body");
+        if (scroller && body && typeof ResizeObserver !== "undefined") {
+          layout = new ResizeObserver(() => {
+            if (ringed !== row) return;
+            const bounds = scroller.getBoundingClientRect();
+            const box = row.getBoundingClientRect();
+            if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
+              row.scrollIntoView?.({ block: "center" });
+            }
+          });
+          layout.observe(body);
+          layout.observe(scroller);
+          page.addEventListener("wheel", stopFollowing, { capture: true, passive: true });
+          page.addEventListener("touchmove", stopFollowing, { capture: true, passive: true });
+        }
         // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
         // it leaves a focused row that says it was put there on purpose.
         row.setAttribute("data-focus-kept", "true");

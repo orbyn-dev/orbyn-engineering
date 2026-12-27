@@ -51,10 +51,12 @@ test("Chat and Labs have no Plan mode switch, and Shift+Tab does not switch the 
   expect((await service.api<{ lifecycle: { plan_mode?: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBeUndefined();
   await page.goto(`${service.page}#/settings/chat`);
   await expect(settings(page).getByRole("switch", { name: "Context window indicator" })).toBeVisible();
-  await settings(page).getByRole("button", { name: "Advanced" }).click();
+  await settings(page).locator("#chat-advanced").getByRole("button", { name: "Advanced" }).click();
+  await expect(settings(page).getByRole("switch", { name: "Open Changes after large turns" })).toBeVisible();
   await expect(settings(page).getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
   await page.goto(`${service.page}#/plugins/labs`);
-  await expect(page.getByRole("heading", { name: "Labs" })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.hash === "#/settings/general");
+  await expect(settings(page).getByRole("switch", { name: "Context window indicator" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
 });
 
