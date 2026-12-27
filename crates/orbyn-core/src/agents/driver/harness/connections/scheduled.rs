@@ -37,7 +37,9 @@ impl HarnessConnectionsManager {
         let Some(selected) = state.selections.get(&scope.storage_key()) else {
             return Ok(None);
         };
-        if selected.profile_id.is_empty() {
+        // Routing splits the qualified ID at the first colon. A local profile
+        // can contain one, but only the model suffix can round-trip safely.
+        if selected.profile_id.is_empty() || selected.profile_id.contains(':') {
             return Err(HarnessConnectionError::InvalidScope(
                 "Choose a new Harness connection for the scheduled task.".into(),
             ));
@@ -150,5 +152,31 @@ mod tests {
             mgr.scheduled_model("p", "daily").unwrap().as_deref(),
             Some("deleted:local-manual-model")
         );
+    }
+
+    #[test]
+    fn schedule_rejects_ambiguous_profile_prefix_but_keeps_colons_in_the_model() {
+        let dir = TempDir::new();
+        let mgr = open_mgr(&dir);
+        let scope = EffectiveScope::ScheduledTask {
+            project_id: "p".into(),
+            schedule_id: "nightly".into(),
+        };
+        for (id, model) in [("lab", "qwen:8b"), ("lab:qwen", "8b")] {
+            let mut spec = local_spec(id, id, "http://127.0.0.1:11434");
+            spec.model_id = model.into();
+            mgr.upsert_profile(spec).unwrap();
+            mgr.set_scope_selection(scope.clone(), Some(id.into()), None)
+                .unwrap();
+            let result = mgr.scheduled_model("p", "nightly");
+            if id == "lab" {
+                assert_eq!(result.unwrap().as_deref(), Some("lab:qwen:8b"));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(HarnessConnectionError::InvalidScope(_))
+                ));
+            }
+        }
     }
 }
