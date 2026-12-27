@@ -188,11 +188,6 @@ pub fn format_shortcut_label(chord: &Chord, platform: &str) -> String {
     }
 }
 
-pub fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
-    let label = format_shortcut_label(chord, platform);
-    format!("Global shortcut {label} is held by another app — choose a new key in Settings.")
-}
-
 /// Records whether the requested shortcut registered while keeping any rolled-back live slot.
 fn record_shortcut_result(
     reg: &mut Registration,

@@ -1,7 +1,6 @@
 //! Pin in Quartz z-order. Never omit an unverified foreground surface.
 use super::{
-    MIN_MARQUEE_DRAG_PT, MIN_WINDOW_ALPHA, Point, Rect, SelectionOutcome, WindowCandidate,
-    normalize_marquee,
+    MIN_MARQUEE_DRAG_PT, MIN_WINDOW_ALPHA, Point, Rect, WindowCandidate, normalize_marquee,
 };
 
 /// Once the pointer leaves click tolerance, shrinking or flattening the
@@ -50,12 +49,27 @@ pub(crate) fn covers(window: &WindowCandidate, region: Rect) -> bool {
         && b.bottom() >= region.bottom()
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) enum PinFailure {
+    UnverifiedRegion,
+    Excluded { app_name: String },
+}
+
+impl From<PinFailure> for super::SelectionOutcome {
+    fn from(failure: PinFailure) -> Self {
+        match failure {
+            PinFailure::UnverifiedRegion => Self::UnverifiedRegion,
+            PinFailure::Excluded { app_name } => Self::Excluded { app_name },
+        }
+    }
+}
+
 pub(crate) fn pin(
     region: Rect,
     windows: &[WindowCandidate],
     own: i32,
     excluded: &dyn Fn(&str, &str) -> bool,
-) -> Result<Vec<WindowCandidate>, SelectionOutcome> {
+) -> Result<Vec<WindowCandidate>, PinFailure> {
     let mut pinned = Vec::new();
     let mut isolated_only = false;
     for w in windows {
@@ -63,16 +77,16 @@ pub(crate) fn pin(
             continue;
         }
         if !w.bounds.is_valid() {
-            return Err(SelectionOutcome::UnverifiedRegion);
+            return Err(PinFailure::UnverifiedRegion);
         }
         if w.bounds.intersection_area(region) <= 0. {
             continue;
         }
         if w.owner_pid == own {
-            return Err(SelectionOutcome::UnverifiedRegion);
+            return Err(PinFailure::UnverifiedRegion);
         }
         if excluded(&w.app_id, &w.app_name) {
-            return Err(SelectionOutcome::Excluded {
+            return Err(PinFailure::Excluded {
                 app_name: w.app_name.clone(),
             });
         }
@@ -89,7 +103,7 @@ pub(crate) fn pin(
             || !matches!(w.layer, 0 | 3)
             || !(MIN_WINDOW_ALPHA..=1.).contains(&w.alpha)
         {
-            return Err(SelectionOutcome::UnverifiedRegion);
+            return Err(PinFailure::UnverifiedRegion);
         }
         pinned.push(WindowCandidate {
             title: String::new(),
@@ -102,7 +116,7 @@ pub(crate) fn pin(
         }
     }
     if pinned.is_empty() {
-        return Err(SelectionOutcome::UnverifiedRegion);
+        return Err(PinFailure::UnverifiedRegion);
     }
     Ok(pinned)
 }
@@ -147,7 +161,7 @@ mod tests {
         }
     }
 
-    fn freeze(windows: &[WindowCandidate]) -> Result<Vec<WindowCandidate>, SelectionOutcome> {
+    fn freeze(windows: &[WindowCandidate]) -> Result<Vec<WindowCandidate>, PinFailure> {
         pin(AREA, windows, 99, &|id, _| id == "test.55")
     }
 
@@ -159,8 +173,8 @@ mod tests {
             ..window(1, -60.)
         };
         assert_eq!(
-            freeze(&[front.clone(), own.clone()]).unwrap(),
-            [front.clone()]
+            freeze(&[front.clone(), own.clone()]).unwrap().as_slice(),
+            std::slice::from_ref(&front)
         );
         for list in [
             [own.clone(), front.clone()],
@@ -173,7 +187,7 @@ mod tests {
                 own,
             ],
         ] {
-            assert_eq!(freeze(&list), Err(SelectionOutcome::UnverifiedRegion));
+            assert_eq!(freeze(&list), Err(PinFailure::UnverifiedRegion));
         }
     }
 
@@ -232,12 +246,12 @@ mod tests {
         ] {
             assert_eq!(
                 freeze(&[invalid, back.clone()]),
-                Err(SelectionOutcome::UnverifiedRegion)
+                Err(PinFailure::UnverifiedRegion)
             );
         }
         assert!(matches!(
             freeze(&[window(55, 49.), back]),
-            Err(SelectionOutcome::Excluded { .. })
+            Err(PinFailure::Excluded { .. })
         ));
         assert!(freeze(&[]).is_err());
     }

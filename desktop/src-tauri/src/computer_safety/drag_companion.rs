@@ -229,6 +229,7 @@ impl DragCompanionController {
         })
     }
 
+    #[cfg(test)]
     pub fn status_with(&self, checker: &dyn PermissionChecker) -> TccCompanionStatus {
         let (open, path) = self.active_state();
         build_status(

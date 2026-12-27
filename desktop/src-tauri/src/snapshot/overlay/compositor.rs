@@ -25,7 +25,7 @@ pub(super) fn matches_surface(w: &WindowCandidate, path: &[u8], screen: Rect) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snapshot::overlay::{Point, SelectionOutcome, pick_hovered_window, region};
+    use crate::snapshot::overlay::{Point, pick_hovered_window, region};
 
     const SCREEN: Rect = Rect::new(0., 0., 1800., 1170.);
     const AREA: Rect = Rect::new(155., 225., 563., 130.);
@@ -128,7 +128,7 @@ mod tests {
         for excluded in ["com.apple.dock", "test.invoice"] {
             assert!(matches!(
                 region::pin(AREA, &windows, 99, &|id, _| id == excluded),
-                Err(SelectionOutcome::Excluded { .. })
+                Err(region::PinFailure::Excluded { .. })
             ));
             assert_eq!(pick(&windows, &[excluded.into()]), None);
         }
