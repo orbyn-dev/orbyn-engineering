@@ -408,6 +408,7 @@ impl HarnessConnectionsManager {
                     entry.record_probe(
                         &model_id,
                         ok,
+                        policy.allow_metered_tool_probe,
                         outcome.verification_state,
                         outcome.capabilities,
                     );
