@@ -132,9 +132,13 @@ export function exhaustedUsageWindow(
       isWindowActive(w, now),
   );
   if (exhausted.length === 0) return undefined;
+  const family = engine?.instance_of ?? engine?.id ?? limits?.engine ?? "";
+  // Codex plan windows take precedence even when the provider chooses the model.
+  if (family === "codex" && allWindows.some((w) => w.id === "primary" || w.id === "secondary")) {
+    return exhausted.find((w) => w.id !== "individual" && !w.id.endsWith(":individual"));
+  }
   if (model === undefined) return exhausted[0];
 
-  const family = engine?.instance_of ?? engine?.id ?? limits?.engine ?? "";
   switch (family) {
     case "cursor": {
       const apiWin = exhausted.find((w) => w.id === "apiPercentUsed");
@@ -155,13 +159,6 @@ export function exhaustedUsageWindow(
         return exhausted.find((w) => w.id.startsWith("3p-"));
       }
       return exhausted.find((w) => !w.id.startsWith("gemini-") && !w.id.startsWith("3p-")) ?? exhausted[0];
-    }
-    case "codex": {
-      const hasPlanWindows = allWindows.some((w) => w.id === "primary" || w.id === "secondary");
-      if (hasPlanWindows) {
-        return exhausted.find((w) => w.id !== "individual" && !w.id.endsWith(":individual"));
-      }
-      return exhausted[0];
     }
     case "opencode": {
       if (model.startsWith("opencode-go/")) return exhausted[0];
