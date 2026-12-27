@@ -63,7 +63,7 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
               />
               <button
                 type="button"
-                className="icon-btn sign-in-toggle"
+                className="icon-btn"
                 aria-label={revealed ? "Hide access key" : "Show access key"}
                 aria-pressed={revealed}
                 title={revealed ? "Hide access key" : "Show access key"}

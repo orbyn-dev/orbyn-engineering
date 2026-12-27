@@ -194,17 +194,21 @@ impl VoiceService {
             ),
             VoiceEngineKind::OsNative => (Some(OS_NATIVE_MODEL_NAME.to_owned()), resolution.ready),
         };
+        let mut capabilities = Vec::new();
+        if config.enabled {
+            capabilities.push("smart_dictation".into());
+        }
+        // Playback can be configured before capture is enabled or ASR is ready.
+        if self.inner.tts.is_available() {
+            capabilities.push("tts_replies".into());
+        }
         let state = self
             .inner
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         VoiceStatus {
-            capabilities: Some(if config.enabled {
-                vec!["smart_dictation".into()]
-            } else {
-                vec![]
-            }),
+            capabilities: Some(capabilities),
             ready: config.enabled && model_installed && resolution.ready,
             engine: effective_engine,
             model_installed,

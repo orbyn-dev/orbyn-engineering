@@ -25,6 +25,13 @@ function Editor({ id = "chat" }: { id?: string }) {
   </>;
 }
 
+function activateReview(label: string) {
+  const button = screen.getByRole("button", { name: label });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.getByRole("textbox")).toHaveFocus();
+}
+
 beforeEach(() => {
   mockSmartCapability();
   useUi.setState({ drafts: { chat: "Keep old text" } });
@@ -92,10 +99,25 @@ it("corrects a selection, compares and restores without touching surrounding tex
   expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     profile_id: "local", model_id: "editor", allow_remote: false, text: raw,
   }), expect.any(AbortSignal));
-  fireEvent.click(screen.getByText("Undo correction"));
+  activateReview("Undo correction");
   expect(field).toHaveValue("Keep um check login text");
-  fireEvent.click(screen.getByText("Discard"));
+  activateReview("Discard");
   expect(field).toHaveValue("Keep old text");
+});
+
+it("returns focus when correction removes Stop and announces only the result", async () => {
+  let finish!: (value: typeof ok) => void;
+  vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  render(<Editor />);
+  fireEvent.click(screen.getByText("Insert"));
+  const stop = await screen.findByText("Stop correction");
+  stop.focus();
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Correcting draft…");
+  await act(async () => finish(ok));
+  expect(screen.getByRole("textbox")).toHaveFocus();
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Smart Dictation · Undo correction");
 });
 
 it("drops a stale selection when the user edits during capture", async () => {
@@ -120,13 +142,15 @@ it.each(["edit", "stop", "switch", "clear"])("does not apply stale results after
   fireEvent.click(screen.getByText("Insert"));
   await waitFor(() => expect(request).toHaveBeenCalledOnce());
   if (action === "edit") fireEvent.change(screen.getByRole("textbox"), { target: { value: "new" } });
-  if (action === "stop") fireEvent.click(screen.getByText("Stop correction"));
+  if (action === "stop") activateReview("Stop correction");
   if (action === "switch") view.rerender(<Editor id="elsewhere" />);
   if (action === "clear") act(() => useUi.getState().setDraft("chat", ""));
   await act(async () => finish(ok));
   if (action === "edit") {
     expect(screen.getByText("Copy suggestion")).toBeVisible();
     expect(screen.getByRole("textbox")).toHaveValue("new");
+    expect(screen.getByRole("status").textContent).toBe("Draft changed · Suggestion");
+    activateReview("Dismiss");
   } else {
     expect(request.mock.calls[0]![1].aborted).toBe(true);
     expect(screen.getByRole("textbox")).toHaveValue(action === "stop" ? "Keep old text " + raw : "");
@@ -137,7 +161,8 @@ it("retries an unavailable correction without reinserting the transcript", async
   vi.spyOn(api, "voiceRefine").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(ok);
   render(<Editor />);
   fireEvent.click(screen.getByText("Insert"));
-  fireEvent.click(await screen.findByText("Try again"));
+  await screen.findByText("Try again");
+  activateReview("Try again");
   expect(await screen.findByText("Compare")).toBeVisible();
   expect(screen.getByRole("textbox")).toHaveValue("Keep old text Check login.");
 });

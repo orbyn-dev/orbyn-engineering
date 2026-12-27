@@ -1,3 +1,4 @@
+import { macModifier } from "../../product/shell/shortcuts";
 import { DEFAULT_VOICE_HOTKEY } from "../../product/shell/shortcutLabels";
 
 export type LivePillMode = "ready" | "voice" | "approval";
@@ -79,7 +80,7 @@ export function formatElapsedTimer(totalSeconds: number): string {
 }
 
 /** Formats a configured hotkey string into a compact glyph badge. */
-export function formatShortcutBadge(hotkey: string, isMac = true): string {
+export function formatShortcutBadge(hotkey: string, isMac: boolean): string {
   const raw = hotkey.trim() || DEFAULT_LIVE_PILL_SHORTCUT;
   const parts = raw
     .split("+")
@@ -92,13 +93,13 @@ export function formatShortcutBadge(hotkey: string, isMac = true): string {
   for (const part of parts) {
     const lower = part.toLowerCase();
     if (lower === "cmd" || lower === "command" || lower === "meta" || lower === "super" || lower === "mod") {
-      tokens.push("⌘");
+      tokens.push(macModifier.command);
     } else if (lower === "option" || lower === "alt") {
-      tokens.push("⌥");
+      tokens.push(macModifier.option);
     } else if (lower === "shift") {
-      tokens.push("⇧");
+      tokens.push(macModifier.shift);
     } else if (lower === "ctrl" || lower === "control") {
-      tokens.push("⌃");
+      tokens.push(macModifier.control);
     } else if (lower === "space") {
       tokens.push("Space");
     } else {

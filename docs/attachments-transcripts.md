@@ -42,7 +42,7 @@ transcript…" chip reuses the converting chip (no new frame).
 Built: `POST /api/threads/{id}/attachments/convert?name=<label>` with the photo as the body (decision in
 `orbyn-core`'s `conversation/photo_conversion.rs`, route in `orbynd`'s `routes/composer.rs`, class `local`).
 
-- Web: `web/src/features/thread/composer/photoConversion.ts` answers the real client (`photoConversionClient.ts`) by default.
+- Web: `web/src/features/thread/composer/attachments/photoConversion.ts` answers the real client (`photoConversionClient.ts`) by default.
   The composer sends HEIC and HEIF (including a file whose system type is empty and whose name carries the ending) to this
   route, so the service's refusal message is shown instead of the file being silently uploaded; it sends WebP here so the
   service decodes it and writes it again from pixels, and it sends a PNG or JPEG over 10 MiB here to be shrunk. An ordinary
@@ -93,7 +93,7 @@ Plain JSON, one object. T3 Code has no transcript file (its drag of a thread is 
 
 - **Ending** `.orbyn.json`, **media type** `application/vnd.orbyn.transcript+json`. These are THE constants (in the service:
   `TRANSCRIPT_FILE_ENDING`, `TRANSCRIPT_MEDIA_TYPE` in `orbyn-contracts`; the web's two in `web/src/lib/transcript.ts`, re-exported by
-  `web/src/features/thread/composer/transcriptDrop.ts`). The service decides from the bytes, never from the ending or the type.
+  `web/src/features/thread/composer/transcripts/transcriptDrop.ts`). The service decides from the bytes, never from the ending or the type.
 - Shape (`TranscriptDocument`, generated as `web/src/generated/TranscriptDocument.ts`):
 
   ```json
