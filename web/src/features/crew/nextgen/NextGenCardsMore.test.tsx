@@ -92,6 +92,87 @@ const sampleMaintenance: CrewMaintenanceState = {
     expect(onToggleAllWatchers).toHaveBeenLastCalledWith(true);
   });
 
+  it("restores keyboard focus to the Pause watcher checkbox after an async disable cycle unless focus moved elsewhere", async () => {
+    const user = userEvent.setup();
+    const pausedState: CrewMaintenanceState = {
+      ...sampleMaintenance,
+      features: sampleMaintenance.features.map((feature) => ({ ...feature, watcherEnabled: false })),
+    };
+
+    const { rerender } = render(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "Pause watcher" });
+    checkbox.focus();
+    expect(checkbox).toHaveFocus();
+    await user.keyboard(" ");
+
+    // Async save disables the checkbox; real browsers drop focus to document.body (jsdom does not auto-blur on disabled).
+    checkbox.blur();
+    rerender(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={true} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(checkbox).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    // Once the save completes and re-enables the checkbox, focus returns to it.
+    rerender(
+      <>
+        <FeatureHealthCard state={pausedState} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(checkbox).toHaveFocus();
+
+    // Toggling again, then deliberately moving focus elsewhere while disabled, must NOT steal focus back.
+    await user.keyboard(" ");
+    rerender(
+      <>
+        <FeatureHealthCard state={pausedState} disabled={true} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    rerender(
+      <>
+        <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />
+        <button type="button">Outside control</button>
+      </>,
+    );
+    expect(outside).toHaveFocus();
+  });
+
+  it("restores focus to the Pause watcher checkbox when an async save rejects with allPaused unchanged", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "Pause watcher" });
+    checkbox.focus();
+    await user.keyboard(" ");
+    checkbox.blur();
+
+    // Save enters busy/disabled state, then rejects so disabled returns to false with unchanged state.
+    rerender(<FeatureHealthCard state={sampleMaintenance} disabled={true} onToggleAllWatchers={vi.fn()} />);
+    expect(checkbox).toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(<FeatureHealthCard state={sampleMaintenance} disabled={false} onToggleAllWatchers={vi.fn()} />);
+    expect(checkbox).not.toBeDisabled();
+    expect(checkbox).toHaveFocus();
+  });
+
   it("validates API path segments strictly and calls typed endpoints", async () => {
     for (const bad of ["", ".", "..", "a/b", "a\\b", "a..b", "foo%2fbar"]) {
       expect(() => validatePathSegment(bad)).toThrow("Invalid Crew Next-Gen path segment.");
