@@ -12,7 +12,7 @@ import { openPanelTab, startProject, type Service } from "./service";
  * then presses one control at a time — appearance, text size, a preset location and a permission — and asserts each
  * exact PUT body, its 200 answer, the x-orbyn-person header, and the matching adb argv and state file the fixture kept.
  *
- * The Accessibility tab (show elements) reads `GET /elements` only when Read again is pressed, from the fixture's default dump.
+ * The Accessibility tab (show elements) reads `GET /elements` only when Read screen is pressed, from the fixture's default dump.
  *
  * Not covered: iOS (the fixture never lists a simulator here), push (`POST /api/devices/{id}/push` is iOS-only), a
  * real adb or emulator (the fixture is a stand-in that records argv and writes the state files; no device is touched),
@@ -398,8 +398,8 @@ test("a permission press grants an installed app the service's permission consta
   expect(adbCount("-s", SERIAL, "shell", "pm", "grant", APP, "android.permission.CAMERA")).toBe(1);
 });
 
-// H26 show elements: nothing reads until Read again is pressed; one press is one Local GET, drawn from the stand-in adb's dump.
-test("the Accessibility tab reads the element list only when Read again is pressed", async ({ page }) => {
+// H26 show elements: nothing reads until Read screen is pressed; one press is one Local GET, drawn from the stand-in adb's dump.
+test("the Accessibility tab reads the element list only when Read screen is pressed", async ({ page }) => {
   const panel = await openPixel(page);
   const drawer = await openDrawer(page, panel);
   const asked: string[] = [];
@@ -415,7 +415,7 @@ test("the Accessibility tab reads the element list only when Read again is press
 
   const answered = page.waitForResponse((response) =>
     response.request().method() === "GET" && pathOf(response.url()) === ELEMENTS_PATH);
-  await drawer.getByRole("button", { name: "Read again", exact: true }).click();
+  await drawer.getByRole("button", { name: "Read screen", exact: true }).click();
   const response = await answered;
   expect(response.status()).toBe(200);
   expect(await response.json()).toEqual({

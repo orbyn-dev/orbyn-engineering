@@ -137,6 +137,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   };
 
   const onChanged = (next: Device) => setOverrides((held) => new Map(held).set(next.id, next));
+  const refresh = () => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); };
 
   if (list === null && !listError) return settled ? null : <section className="dev" aria-busy="true" aria-label="Devices" />;
   if (list === null) return <section className="dev"><p className="field-error" role="alert">{plain(listError?.message, 200)}</p></section>;
@@ -157,7 +158,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
         </div>
         <div className="dev-head-actions">
           {view !== "devices" ? <NativeButton size="sm" variant="ghost" onClick={() => setView("devices")}>Back to devices</NativeButton> : null}
-          <IconButton label="Refresh devices" onClick={() => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); }} disabled={busy}>
+          <IconButton label="Refresh devices" onClick={refresh} disabled={busy}>
             <RefreshCw size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
           <IconButton
@@ -227,7 +228,13 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
               )}
             </>
           ) : devices.length === 0 ? (
-            <p className="dev-note">No devices are listed.</p>
+            <div className="dev-empty">
+              <p className="dev-note">No devices are listed.</p>
+              <div className="dev-empty-actions">
+                <NativeButton size="sm" onClick={() => openHub(1)}>Setup and tools…</NativeButton>
+                <NativeButton size="sm" variant="ghost" disabled={busy} onClick={refresh}>Refresh</NativeButton>
+              </div>
+            </div>
           ) : (
             <>
               <p className="dev-note">Nothing is selected until a row is chosen.</p>

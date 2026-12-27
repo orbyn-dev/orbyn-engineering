@@ -234,3 +234,41 @@ it("distinguishes concurrent requests by the same agent on different threads bef
   expect(remaining).not.toHaveTextContent("thread-alpha");
   expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
 });
+
+it("disables and marks busy all sibling request cards while an answer is in flight and re-enables on completion or error", async () => {
+  const first = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "t-1" };
+  const second = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "t-2" };
+  const agent = openPanel({ access: true, requests: [first, second] });
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const user = userEvent.setup();
+
+  agent.failNextWrite("agent_access_off");
+  const releaseFailure = agent.holdNextWrite();
+  const cards = screen.getAllByRole("group", { name: "Device permission request" });
+  await user.click(within(cards[0]!).getByRole("button", { name: "Deny" }));
+
+  for (const one of cards) {
+    expect(one).toHaveAttribute("aria-busy", "true");
+    for (const button of within(one).getAllByRole("button")) expect(button).toBeDisabled();
+  }
+  expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
+
+  releaseFailure();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent access is off.");
+  for (const one of screen.getAllByRole("group", { name: "Device permission request" })) {
+    expect(one).not.toHaveAttribute("aria-busy");
+    for (const button of within(one).getAllByRole("button")) expect(button).toBeEnabled();
+  }
+
+  const releaseSuccess = agent.holdNextWrite();
+  await user.click(within(screen.getAllByRole("group", { name: "Device permission request" })[0]!).getByRole("button", { name: "Allow once" }));
+  for (const one of screen.getAllByRole("group", { name: "Device permission request" })) {
+    expect(one).toHaveAttribute("aria-busy", "true");
+    for (const button of within(one).getAllByRole("button")) expect(button).toBeDisabled();
+  }
+  releaseSuccess();
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(1));
+  const nextCard = screen.getByRole("group", { name: "Device permission request" });
+  expect(nextCard).not.toHaveAttribute("aria-busy");
+  for (const button of within(nextCard).getAllByRole("button")) expect(button).toBeEnabled();
+});

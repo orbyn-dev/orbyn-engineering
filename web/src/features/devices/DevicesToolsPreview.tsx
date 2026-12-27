@@ -160,7 +160,7 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
     void loadDevMock<DevicesToolsMockModule>("devices").then((m) => {
       if (!live || !m) return;
       // The elements frames are Android only (iOS is the plain device-tools-accessibility frame); the person presses
-      // Read again, so each frame seeds the answer that press will get and never reads by itself.
+      // Read screen, so each frame seeds the answer that press will get and never reads by itself.
       const android = frame === "device-tools-push-android" || frame.startsWith("device-tools-accessibility-");
       const chosen = android ? m.stateFixture("booted", "android") : m.stateFixture("booted");
       setDevice(chosen);
