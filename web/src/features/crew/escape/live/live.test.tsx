@@ -111,6 +111,17 @@ describe("the escape log on the real routes", () => {
     await screen.findByText("Escapes");
     expect(posts(calls)).toHaveLength(0);
   });
+
+  it("UX-478: aligns What it feeds with Autopilot by area and Router rules", async () => {
+    render(<LiveEscapes view="log" />);
+    expect(await screen.findByText("What counts as an escape")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery\. Possible and dismissed escapes do not change Autopilot\. The Router doesn’t use escape counts/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/feed neither the circuit breaker/)).toBeNull();
+  });
 });
 
 /** Six escapes, as the design's sample page holds: enough for the panel's four-card limit to show. */

@@ -442,6 +442,15 @@ describe("autonomy navigation", () => {
     await user.click(screen.getByRole("button", { name: "Open the ledger" }));
     expect(window.location.hash).toBe("#/crew/inbox");
   });
+
+  it("UX-478: distinguishes confirmed escapes from possible escapes and notes Router behavior", async () => {
+    await open("crew-areas");
+    expect(
+      screen.getByText(
+        /Reverts, confirmed escapes, or requested changes drop it to On; possible escapes do not\. The Router doesn’t use escape counts\./,
+      ),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("autonomy-narrow", () => {
