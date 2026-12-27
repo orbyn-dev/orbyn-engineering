@@ -31,7 +31,9 @@ test("a committed icon survives an older in-flight project refresh", async ({ pa
     const catalog = await service.api<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", {});
     const group = catalog.groups.find((entry) => entry.members.some((member) => member.project_id === projectId))!;
     await page.goto(`${service.page}#/settings/projects?project=${encodeURIComponent(group.key)}`);
-    await page.getByRole("button", { name: "Choose a project icon", exact: true }).click();
+    await page.getByRole("button", { name: "Change icon…", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "Change project icon", exact: true });
+    await menu.getByRole("menuitem", { name: "Icon, emoji, or monogram…", exact: true }).click();
     const picker = page.getByRole("dialog", { name: "Choose project icon", exact: true });
     await picker.getByRole("button", { name: "Emoji", exact: true }).click();
     await picker.getByRole("button", { name: "Robot", exact: true }).click();
