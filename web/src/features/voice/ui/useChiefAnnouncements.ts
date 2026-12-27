@@ -18,6 +18,10 @@ function localVoice() {
 
 export function useChiefAnnouncements() {
   const receipt = useLiveVoiceCallStore(s => s.handoff);
+  // A replayed receipt must not run the cleanup that stops the current utterance.
+  const receiptSession = receipt?.session_id;
+  const request = receipt?.request_id;
+  const state = receipt?.state;
   const session = useLiveVoiceCallStore(s => s.chiefChat && s.active ? s.sessionId : null);
   const busy = useLiveVoiceCallStore(s => s.partialSpeech || s.status === "waiting_for_more" || s.micMuted || s.changingModel || s.pickerOpen ||
     s.status === "error" || s.status === "speaking" || s.status === "thinking");
@@ -50,12 +54,12 @@ export function useChiefAnnouncements() {
 
   useEffect(() => {
     if (!session) enable(null);
-    const key = receipt && JSON.stringify([receipt.session_id, receipt.request_id, receipt.state]);
+    const key = state ? JSON.stringify([receiptSession, request, state]) : null;
     const changed = previous.current !== key;
     if (key || !session) previous.current = key;
-    if (!changed || !receipt || !enabled || busy || speakerMuted || !available ||
-        receipt.session_id !== session || window.speechSynthesis.speaking) return;
-    const message = announcements[receipt.state];
+    if (!changed || !state || !enabled || busy || speakerMuted || !available ||
+        receiptSession !== session || window.speechSynthesis.speaking) return;
+    const message = announcements[state];
     const voice = localVoice();
     if (!message || !voice) return;
     const utterance = new SpeechSynthesisUtterance(message);
@@ -71,7 +75,7 @@ export function useChiefAnnouncements() {
     useLiveVoiceCallStore.setState({ announcing: true });
     try { window.speechSynthesis.speak(utterance); } catch { stop(); }
     return () => { stop(); };
-  }, [receipt, enabled, busy, speakerMuted, available, session, stop]);
+  }, [receiptSession, request, state, enabled, busy, speakerMuted, available, session, stop]);
 
   return { speaking, stop, enabled, available, toggle: () => enable(enabled ? null : session) };
 }

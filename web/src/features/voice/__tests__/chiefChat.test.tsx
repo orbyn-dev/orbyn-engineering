@@ -185,6 +185,11 @@ it("uses opt-in local alerts, interrupts without cancelling, and silences on dis
     act(() => stream.onEvent!(receipt));
     expect(speak).toHaveBeenCalledWith(expect.objectContaining({ voice, text: "Chief of Staff needs your approval." }));
     expect(live.getState().announcing).toBe(true);
+    cancel.mockClear();
+    act(() => stream.onEvent!({ ...receipt }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(live.getState().announcing).toBe(true);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(live.getState().announcing).toBe(false);
     expect(cancel).toHaveBeenCalled();
