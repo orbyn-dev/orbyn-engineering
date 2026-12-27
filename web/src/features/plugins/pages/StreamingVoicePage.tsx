@@ -93,9 +93,6 @@ function validateFastTalkerModel(raw: string): string | null {
 }
 
 function osVoiceCopy(platform = clientPlatform()): {
-  localLabel: string;
-  localDescription: string;
-  ttsDescription: string;
   hotkeyPlaceholder: string;
   hotkeyExamples: string;
   keychainLabel: string;
@@ -103,9 +100,6 @@ function osVoiceCopy(platform = clientPlatform()): {
 } {
   if (isMacPlatform(platform) || /\bdarwin\b/i.test(platform)) {
     return {
-      localLabel: "Local Speech + Apple Speech",
-      localDescription: "100% local speech recognition paired with native Apple speech synthesis.",
-      ttsDescription: "Read completed assistant replies aloud via in-process Apple AVSpeechSynthesizer. Speaking immediately interrupts playback.",
       hotkeyPlaceholder: "Option+Shift+Space",
       hotkeyExamples: "Option+Shift+Space or Command+Shift+V",
       keychainLabel: "your macOS Keychain",
@@ -114,9 +108,6 @@ function osVoiceCopy(platform = clientPlatform()): {
   }
   if (/\bwin(?:32|64|dows|ce|nt)?\b/i.test(platform)) {
     return {
-      localLabel: "Local Speech + Windows Speech",
-      localDescription: "100% local speech recognition paired with native Windows speech synthesis.",
-      ttsDescription: "Read completed assistant replies aloud via native Windows Speech (SAPI). Speaking immediately interrupts playback.",
       hotkeyPlaceholder: "Alt+Shift+Space",
       hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
       keychainLabel: "Windows Credential Manager",
@@ -124,9 +115,6 @@ function osVoiceCopy(platform = clientPlatform()): {
     };
   }
   return {
-    localLabel: "Local Speech + System Speech",
-    localDescription: "100% local speech recognition paired with native OS speech synthesis.",
-    ttsDescription: "Read completed assistant replies aloud via the operating system speech synthesizer. Speaking immediately interrupts playback.",
     hotkeyPlaceholder: "Alt+Shift+Space",
     hotkeyExamples: "Alt+Shift+Space or Ctrl+Shift+V",
     keychainLabel: "your system keyring",
@@ -134,11 +122,11 @@ function osVoiceCopy(platform = clientPlatform()): {
   };
 }
 
-function buildLiveProviderOptions(copy: ReturnType<typeof osVoiceCopy>) {
+function buildLiveProviderOptions() {
   return [
     { value: "openai_realtime" as const, label: "OpenAI Realtime", description: "Low-latency full-duplex speech-to-speech via OpenAI Realtime API." },
     { value: "gemini_live" as const, label: "Gemini Live", description: "Streaming bidirectional voice session via Gemini Live." },
-    { value: "local_hybrid" as const, label: copy.localLabel, description: copy.localDescription },
+    { value: "local_hybrid" as const, label: "Local Speech", description: "On-device recognition with local playback when available." },
   ];
 }
 
@@ -274,7 +262,13 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const controlsDisabled = saving || !overviewLoaded;
   const activeLiveProvider: LiveTalkerProvider = voice.live_provider ?? "local_hybrid";
   const voiceCopy = osVoiceCopy();
-  const liveProviderOptions = buildLiveProviderOptions(voiceCopy);
+  const liveProviderOptions = buildLiveProviderOptions();
+  const canSpeak = !statusFailureMessage && supportsVoiceFeature(voiceStatus, "tts_replies");
+  const spokenHint = canSpeak
+    ? "Read completed assistant replies aloud when Streaming Voice is enabled."
+    : statusFailureMessage ? "Couldn’t verify speech playback. Refresh status to try again."
+      : !voiceStatus ? "Checking speech playback…"
+        : "Unavailable. This service does not report a local speech synthesizer.";
   const effectiveLiveError = liveCallError ?? liveStatusError;
 
   const liveBadge: { tone: "done" | "waiting" | "failed" | "idle"; label: string } =
@@ -576,10 +570,10 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           <div className="setting-line">
             <ToggleSwitch
               className="pg-toggle-row"
-              label="Spoken replies (OS TTS)"
-              description={voiceCopy.ttsDescription}
+              label="Spoken replies"
+              description={spokenHint}
               checked={voice.tts_replies}
-              disabled={controlsDisabled}
+              disabled={controlsDisabled || (!canSpeak && !voice.tts_replies)}
               onChange={(checked) => updateField({ tts_replies: checked })}
             />
           </div>
