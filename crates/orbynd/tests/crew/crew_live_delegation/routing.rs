@@ -342,7 +342,28 @@ async fn unavailable_bot_provider_fails_cleanly_without_silent_swap_or_queue_han
     assert_eq!(status, 200, "{saved}");
 
     // Make Builder's provider unavailable before drain without modifying the profile.
+    #[cfg(not(windows))]
     std::fs::remove_file(&temp_claude).unwrap();
+    #[cfg(windows)]
+    {
+        // A readiness probe can still have the copied image mapped. Move it out of
+        // the configured path now and let TempDir delete it after service shutdown.
+        let retired = dir.path().join("retired-provider");
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            match std::fs::rename(&temp_claude, &retired) {
+                Ok(()) => break,
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                        && std::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("could not retire the fake provider: {error}"),
+            }
+        }
+    }
+    assert!(!temp_claude.try_exists().unwrap());
     let launches_before = service.launches().len();
 
     super::delegate(
