@@ -79,12 +79,17 @@ fn reply(step: usize, body: &Value) -> Value {
 }
 
 async fn serve(listener: TcpListener) {
+    let mut probes = ["profile-default", "model-a", "model-b"].into_iter();
     let mut step = 0;
     while step < 5 {
         let (mut socket, body) = request(&listener).await;
         let (mime, response) = if body.is_null() {
             ("application/json", json!({"data":[]}).to_string())
         } else if body["stream"] == false {
+            assert_eq!(
+                body["model"].as_str(),
+                Some(probes.next().expect("unexpected tool probe"))
+            );
             let ping = tool("probe", "ping", json!({}));
             assert_eq!(body["tools"][0]["function"]["name"], "ping");
             (
@@ -92,6 +97,7 @@ async fn serve(listener: TcpListener) {
                 json!({"id":"probe","choices":[{"index":0,"message":ping}]}).to_string(),
             )
         } else {
+            assert_eq!(probes.len(), 0);
             eprintln!("managed voice provider step {step}");
             let sse = stream(step, reply(step, &body));
             step += 1;
@@ -240,7 +246,7 @@ async fn journey(endpoint_url: String) {
         ..Default::default()
     })
     .unwrap();
-    let pick = |model: &str| {
+    let select = |model: &str| {
         core.store
             .update_thread(
                 &chat.id,
@@ -254,6 +260,26 @@ async fn journey(endpoint_url: String) {
             .unwrap();
         let selected = core.voice_chief_model(&chat.id).unwrap();
         assert_eq!(selected.model_id, model);
+        selected
+    };
+    // Neither the primary model nor a verified sibling authorizes this model.
+    for model in ["model-a", "model-b"] {
+        assert!(!select(model).tools_available);
+        let verified = core
+            .harness_connections
+            .test_model_connection(
+                "chat",
+                Some(model),
+                ProbePolicy::metered_tools(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified.model_id, model);
+        assert_eq!(verified.status, "tools_verified");
+    }
+    let pick = |model: &str| {
+        let selected = select(model);
         assert!(selected.tools_available);
     };
     // Captions may finish before FakeTtsEngine starts a sentence. Disable
