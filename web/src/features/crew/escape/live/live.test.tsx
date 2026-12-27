@@ -226,6 +226,23 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     expect(calls.filter(({ url }) => url.startsWith("/api/crew/escapes?"))).toHaveLength(2);
     expect(posts(calls)).toHaveLength(0);
   });
+
+  it("links the empty escape log to Reviewer activity with project context instead of an unavailable Review queue (UX-238)", async () => {
+    answers.log = {
+      status: 200,
+      body: log({
+        total: 0,
+        confirmed: 0,
+        possible: 0,
+        dismissed: 0,
+        rows: [],
+      }),
+    };
+    render(<LiveEscapes view="log" />);
+    expect(await screen.findByText(/No escapes in the last/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull();
+  });
 });
 
 describe("the route counts card on the real counts route", () => {

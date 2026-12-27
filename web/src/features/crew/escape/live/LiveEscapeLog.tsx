@@ -188,7 +188,7 @@ function LimitBanner() {
 }
 
 /** What a window with no escape says, at every width. */
-function LogEmpty({ log }: { log: EscapeLog }) {
+function LogEmpty({ log, project }: { log: EscapeLog; project: string }) {
   return (
     <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
       <b>No escapes in the last {log.window_days} days</b>
@@ -196,7 +196,7 @@ function LogEmpty({ log }: { log: EscapeLog }) {
         {merges(log.merges)}, and no possible, confirmed or dismissed escape. A revert appears here at once as a
         possible escape; so can a later fix or a failed check Crew notices. A merge you mark is confirmed at once.
       </p>
-      <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
+      <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "activity", filter: "reviewer", repo: project })}>Open Reviewer activity</a>
     </div>
   );
 }
@@ -294,7 +294,7 @@ export function LiveEscapeLog({
               ) : null}
               {log.total >= ESCAPES_LIMIT ? <LimitBanner /> : null}
               {log.total === 0 ? (
-                <LogEmpty log={log} />
+                <LogEmpty log={log} project={project} />
               ) : variant === "full" ? (
                 <>
                   <Tiles log={log} />

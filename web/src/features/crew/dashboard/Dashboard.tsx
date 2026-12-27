@@ -114,11 +114,11 @@ function RightNow({ live, hideNeedsYou = false }: { live: DashLive; hideNeedsYou
   );
 }
 
-function Empty() {
+function Empty({ project }: { project?: string }) {
   return (
     <div className="cx-cwstate">
       <b>No merges yet</b>
-      <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
+      <a className="cx-ghost" href={routeHref({ name: "crew", tab: "activity", filter: "reviewer", ...(project ? { repo: project } : {}) })}>Open Reviewer activity</a>
     </div>
   );
 }
@@ -210,7 +210,7 @@ function ProjectView({ client, id, days, compact, hideNeedsYou, metric, onMetric
   if (read.status === "error") return <><Failure failure={read.error} onRetry={() => void read.reload()} /><Unread /></>;
   const model = read.data;
   // Right now ignores the window: a repository with no merges still shows what waits for the person and what works.
-  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}<Empty /></>;
+  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}<Empty project={id} /></>;
   if (metric && model.weeks && model.weeks.length > 0 && !compact) return <MetricView model={model} metric={metric} onBack={() => onMetric(null)} />;
   const few = model.merges < model.minRate;
   return (
