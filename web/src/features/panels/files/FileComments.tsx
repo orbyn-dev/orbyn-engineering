@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
-import { CHIP_EXCERPT_LIMIT, charactersOver, chipId, chipLabel, promptWithChips } from "../../../product/composer/composerContext";
+import { type ReviewChip, CHIP_EXCERPT_LIMIT, charactersOver, chipId, chipLabel, promptWithChips } from "../../../product/composer/composerContext";
 
 /** A range captures exactly the displayed lines, never a second filesystem read. */
 export function fileCommentRange(text: string, start: number, end: number) {
@@ -17,7 +17,7 @@ export function fileCommentRange(text: string, start: number, end: number) {
   return { line, endLine, excerpt };
 }
 
-interface Where {
+export interface FileCommentTarget {
   threadId: string;
   cwd: string;
   path: string;
@@ -30,7 +30,7 @@ interface Where {
 export type LineSelection = { anchor: number; end: number };
 
 /** The comment box for a chosen range: it only adds a chip to the next message, and leaves the source bytes alone. */
-export function CommentForm({ threadId, cwd, path, revision, repoId, repoName, text, selection, onDone }: Where & { text: string; selection: LineSelection; onDone(): void }) {
+export function CommentForm({ threadId, cwd, path, revision, repoId, repoName, text, selection, onDone }: FileCommentTarget & { text: string; selection: LineSelection; onDone(): void }) {
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
   const range = fileCommentRange(text, selection.anchor, selection.end);
@@ -59,17 +59,22 @@ export function CommentForm({ threadId, cwd, path, revision, repoId, repoName, t
 }
 
 /** The comments already added for this file and revision, each removable before the message is sent. */
-export function CommentList({ threadId, cwd, path, revision, repoId }: Where) {
+export function useFileComments({ threadId, cwd, path, revision, repoId }: FileCommentTarget) {
   const all = useComposerChips((state) => state.chips[threadId]);
   // A comment belongs to one file of one checkout, and to the repository whose file it was made on.
-  const comments = (all ?? []).filter((chip) => chip.kind === "review" && chip.path === path
+  return (all ?? []).filter((chip): chip is ReviewChip => chip.kind === "review" && chip.path === path
     && chip.sourceRevision === revision && chip.sourceCwd === cwd && chip.repoId === repoId);
+}
+
+export function CommentList(target: FileCommentTarget) {
+  const { threadId } = target;
+  const comments = useFileComments(target);
   return comments.length ? <ul className="file-comment-list" aria-label="File comments">
     {comments.map((chip) => {
-      const stale = chip.kind === "review" && chip.stale === true;
-      const was = chip.kind === "review" ? (chip.excerpt?.split("\n")[0] ?? "") : "";
+      const stale = chip.stale === true;
+      const was = chip.excerpt?.split("\n")[0] ?? "";
       return <li key={chip.id} data-stale={stale || undefined}>
-        <strong>{chipLabel(chip)}</strong><p>{chip.kind === "review" ? chip.comment : ""}</p>
+        <strong>{chipLabel(chip)}</strong><p>{chip.comment}</p>
         {stale ? <span className="file-comment-stale"><Info size={12} aria-hidden />Out of date: the file was edited</span> : null}
         {stale && was ? <span className="file-comment-was">Was: {was}</span> : null}
         <Button small tone="quiet" onClick={() => useComposerChips.getState().remove(threadId, chip.id)}>Remove comment</Button>
@@ -79,7 +84,7 @@ export function CommentList({ threadId, cwd, path, revision, repoId }: Where) {
 }
 
 /** Line annotations only change composer context; source bytes remain untouched. */
-export function FileComments({ threadId, cwd, path, revision, repoId, repoName, text, revealedLine }: Where & { text: string; revealedLine: number | null }) {
+export function FileComments({ threadId, cwd, path, revision, repoId, repoName, text, revealedLine }: FileCommentTarget & { text: string; revealedLine: number | null }) {
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const source = useRef<HTMLPreElement>(null);
   // Scroll only when the reveal or the source changes, never on a selection or keystroke.
