@@ -464,7 +464,6 @@ function LastRun({ task }: { task: ScheduledTask }) {
 }
 /** Scheduled tasks as a page of their own, reached from the sidebar. */
 export function ScheduledTasksPage() {
-  const tasks = useTaskList();
   const [creating, setCreating] = useState(false);
   const [defaultsOpen, setDefaultsOpen] = useState(false);
   const offline = useConnectionKind() !== null;
@@ -473,7 +472,14 @@ export function ScheduledTasksPage() {
   const route = useRoute();
   const selection = route.name === "tasks" ? route : undefined;
   const linkedId = selection?.task;
-  const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
+  const tasks = useTaskList();
+  const current = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
+  // Keep the draft mounted if a delayed recovery read omits the task during editing.
+  const [snapshot, setSnapshot] = useState<ScheduledTask>();
+  const editingId = selection?.edit ? linkedId : undefined;
+  const draftTask = editingId === undefined ? undefined : snapshot?.id === editingId ? snapshot : current;
+  if (snapshot !== draftTask) setSnapshot(draftTask);
+  const openTask = current ?? draftTask;
   const select = (task?: string, edit?: boolean) => {
     if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
     else navigate({ name: "tasks", task, edit });
