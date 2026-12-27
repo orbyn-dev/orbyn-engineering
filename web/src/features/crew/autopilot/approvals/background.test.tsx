@@ -55,7 +55,7 @@ describe("Background crews on the Crew routes", () => {
     expect(stateChip("Dependency bump", "Running")).toHaveClass("ap-chip-dim");
     expect(stateChip("Flaky test finder", "Idle")).toHaveClass("ap-chip-dim");
     expect(statusTone("Stopped · Budget")).toBe("am");
-    expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI on" })).toHaveTextContent("On");
+    expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI, On" })).toHaveTextContent("On");
     expect(screen.queryByText(/Per-crew Autopilot/)).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("heading", { name: "Each run has a budget" })).toBeVisible();
@@ -77,23 +77,23 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    const switchOf = async () => await screen.findByRole("switch", { name: "Security advisories on" });
-    expect(await switchOf()).toHaveAttribute("aria-checked", "false");
-    await user.click(await switchOf());
-    await waitFor(async () => expect(await switchOf()).toHaveAttribute("aria-checked", "true"));
+    const switchOf = (on: boolean) => screen.findByRole("switch", { name: `Security advisories, ${on ? "On" : "Off"}` });
+    expect(await switchOf(false)).toHaveAttribute("aria-checked", "false");
+    await user.click(await switchOf(false));
+    await waitFor(async () => expect(await switchOf(true)).toHaveAttribute("aria-checked", "true"));
     mock.fail("/api/crew/background/bg-sec/disable", 1, 500, "internal", "The store is busy.");
-    await user.click(await switchOf());
+    await user.click(await switchOf(true));
     expect(await screen.findByRole("alert")).toHaveTextContent("The store is busy.");
-    expect(await switchOf()).toHaveAttribute("aria-checked", "true");
+    expect(await switchOf(true)).toHaveAttribute("aria-checked", "true");
   });
 
   it("keeps a write that worked on screen and says so when the read after it fails", async () => {
     mock.reset("crew-background");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("switch", { name: "Security advisories on" }));
+    await user.click(await screen.findByRole("switch", { name: "Security advisories, Off" }));
     mock.fail("/api/crew/background/bg-ci/runs", 1, 500, "internal", "The store is busy.");
-    await user.click(await screen.findByRole("switch", { name: "Fix failing CI on" }));
+    await user.click(await screen.findByRole("switch", { name: "Fix failing CI, On" }));
     expect(await screen.findByText("Can’t refresh background crews")).toBeVisible();
     expect(crewsTable()).toBeVisible();
   });
@@ -559,7 +559,7 @@ describe("The watch kind in the create dialog (KC6)", () => {
     expect(row).toHaveTextContent("Watch · no model · npm test web/nav/redirect");
     expect(row).toHaveTextContent("Every 1 hour · raises Needs you");
     expect(row).toHaveTextContent("Not checked yet");
-    expect(within(row).getByRole("switch", { name: "Redirect tests on" })).toHaveTextContent("Off");
+    expect(within(row).getByRole("switch", { name: "Redirect tests, Off" })).toHaveTextContent("Off");
     const create = vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => url === "/api/crew/background/create").at(-1);
     const sent = JSON.parse(String(create?.[1]?.body)) as { template: string; trigger: unknown; budget: unknown; daily: unknown };
     expect(sent.template).toBe("fix_failing_ci");

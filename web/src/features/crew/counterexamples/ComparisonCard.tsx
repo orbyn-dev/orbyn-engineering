@@ -299,7 +299,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                       <Button
                         small
                         tone="secondary"
-                        aria-label={`Choose fix ${index + 1}: ${trace.label}`}
+                        aria-label={`Choose ${trace.label} (Fix ${index + 1})`}
                         onClick={() => void decide(choice)}
                         disabled={!view.canChoose || busy !== null}
                       >

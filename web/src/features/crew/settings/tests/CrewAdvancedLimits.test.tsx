@@ -244,7 +244,9 @@ describe("Settings › Crew › Advanced limits, lessons toggle, and scope separ
     expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
     expect(screen.getByText("Not set up yet")).toBeVisible();
 
-    await user.click(within(projectsRegion).getByRole("button", { name: "Edit overrides for orbyn-app" }));
+    const selectBtn = within(projectsRegion).getByRole("button", { name: "Select orbyn-app to edit overrides" });
+    expect(selectBtn).toHaveTextContent("Select");
+    await user.click(selectBtn);
     expect(screen.getByRole("button", { name: "Applying settings for" })).toHaveTextContent("orbyn-app");
   });
 });

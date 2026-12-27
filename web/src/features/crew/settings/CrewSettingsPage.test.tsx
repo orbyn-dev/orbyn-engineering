@@ -270,7 +270,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     expect(await screen.findByLabelText("Crew turn budget")).toBeVisible();
     expect(screen.getByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Configure Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
     expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
 
     expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();

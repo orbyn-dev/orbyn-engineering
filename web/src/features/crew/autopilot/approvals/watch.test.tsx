@@ -44,7 +44,9 @@ describe("watches in the Background list", () => {
     expect(chip("Main build")).toEqual(["Passing"]);
     expect(chip("Lockfile check")).toEqual(["Could not run"]);
     expect(chip("Docs links")).toEqual(["Paused"]);
-    expect(within(rowOf("Docs links")).getByRole("switch", { name: "Docs links on" })).toHaveAttribute("aria-checked", "false");
+    const docsSwitch = within(rowOf("Docs links")).getByRole("switch", { name: "Docs links, Off" });
+    expect(docsSwitch).toHaveAttribute("aria-checked", "false");
+    expect(docsSwitch).toHaveTextContent("Off");
     // The designer's ruling: the screens no longer say triggers are planned, and no watch row claims Planned.
     expect(screen.queryByText("Not built yet")).toBeNull();
     expect(screen.queryByText("Triggers not built yet")).toBeNull();

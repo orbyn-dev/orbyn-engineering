@@ -261,7 +261,7 @@ export function CrewProjectsSummary({
               {meta.tone ? <StatusPill tone={meta.tone} label={meta.status} /> : <span className="crew-project-status">{meta.status}</span>}
             </div>
             <div className="crew-project-cta">
-              <NativeButton variant="ghost" size="sm" aria-label={`Edit overrides for ${project.name}`} onClick={() => onSelectProject(project.id)}>
+              <NativeButton variant="ghost" size="sm" aria-label={`Select ${project.name} to edit overrides`} onClick={() => onSelectProject(project.id)}>
                 Select
               </NativeButton>
               <LinkButton tone={meta.primary ? "primary" : undefined} small href={routeHref({ name: "crew", tab: "setup", repo: project.id })}>

@@ -93,11 +93,14 @@ function RunDiagram({ title, assignments, scope, onClose }: {
     <details><summary>Mermaid source</summary><pre>{code}</pre></details>
     <section aria-label="Relationship evidence">
       <strong>Relationship evidence</strong>
-      {visible.map(({ key, bot }, i) => <div className="run-evidence" key={key}>
-        <span>{bot.name} · {nodes.bots[i]!.status}{bot.summary && <small>{bot.summary}</small>}</span>
-        <a href={routeHref({ name: "thread", id: bot.workerThreadId || bot.threadId })} onClick={onClose}
-          aria-label={`Open evidence for ${bot.name}, relationship ${i + 1}`}>{bot.workerThreadId ? "Open evidence" : "Open source thread"}</a>
-      </div>)}
+      {visible.map(({ key, bot }, i) => {
+        const linkText = bot.workerThreadId ? "Open evidence" : "Open source thread";
+        return <div className="run-evidence" key={key}>
+          <span>{bot.name} · {nodes.bots[i]!.status}{bot.summary && <small>{bot.summary}</small>}</span>
+          <a href={routeHref({ name: "thread", id: bot.workerThreadId || bot.threadId })} onClick={onClose}
+            aria-label={`${linkText} for ${bot.name}, relationship ${i + 1}`}>{linkText}</a>
+        </div>;
+      })}
     </section>
     {error && <p role="alert">Couldn’t export the drawing. Try again or copy the Mermaid source.</p>}
   </Dialog>;
