@@ -94,7 +94,7 @@ export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNe
         {view.banner.action === "run" && (onOpenRun || flowHref) ? (
           <div className="ap-acts">
             {onOpenRun ? <Button small onClick={onOpenRun}>Open the run</Button> : null}
-            {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
+            {flowHref ? <LinkButton small href={flowHref}>Open in Activity</LinkButton> : null}
           </div>
         ) : null}
       </div>

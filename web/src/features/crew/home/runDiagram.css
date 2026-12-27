@@ -1,7 +1,8 @@
 .dialog.run-diagram { width: min(720px, calc(100vw - 24px)); }
 .run-diagram .dialog-body > * { min-width: 0; flex: none; overflow-wrap: anywhere; }
 .run-diagram .run-drawing { overflow: auto; max-height: 42vh; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-sunken); }
-.run-diagram .run-drawing svg { display: block; width: 100%; min-width: 540px; color: var(--color-text); font-size: 14px; }
+.run-diagram .run-drawing:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.run-diagram .run-drawing svg { display: block; width: 100%; height: auto; max-width: 100%; color: var(--color-text); font-size: 14px; }
 .run-diagram .run-drawing rect { fill: var(--color-surface); stroke: var(--color-muted); stroke-opacity: .75; }
 .run-diagram .run-drawing path { stroke: var(--color-muted); stroke-width: 1.5; }
 .run-diagram .run-drawing-fallback { padding: 12px; }

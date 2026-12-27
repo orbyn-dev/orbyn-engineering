@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -366,5 +368,35 @@ describe("runpage-stale", () => {
     expect(provedOf(pull, "not a hash")).toBeNull();
     expect(provedOf({ ...pull, proof: null }, NOW)).toBeNull();
     expect(provedOf(null, NOW)).toBeNull();
+  });
+
+  it("UX-469: qualifies the header status chip for failed latest checks, stale proof, and passing latest checks", async () => {
+    serve({ pull: { ...publishedPull, proof: proofOn(NOW, false) } });
+    const failed = await open(NOW);
+    const failedChip = failed.container.querySelector(".rp-head .rp-chip")!;
+    expect(failedChip).toHaveTextContent("Run passed · latest checks failed");
+    expect(failedChip).toHaveClass("rp-fail");
+    failed.unmount();
+
+    serve();
+    const stale = await open(NOW);
+    const staleChip = stale.container.querySelector(".rp-head .rp-chip")!;
+    expect(staleChip).toHaveTextContent("Run passed · stale");
+    expect(staleChip).not.toHaveClass("rp-fail");
+    stale.unmount();
+
+    serve({ pull: { ...publishedPull, proof: proofOn(NOW, true) } });
+    const passing = await open(NOW);
+    const passingChip = passing.container.querySelector(".rp-head .rp-chip")!;
+    expect(passingChip).toHaveTextContent("Run passed · latest checks passed");
+    expect(passingChip).not.toHaveClass("rp-fail");
+    passing.unmount();
+
+    serve();
+    const current = await open(PROOF);
+    expect(current.container.querySelector(".rp-head .rp-chip")).toHaveTextContent("Passed");
+
+    const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
+    expect(css).toMatch(/\.rp-head\s+\.rp-chip\s*\{[^}]*white-space:\s*normal;/);
   });
 });

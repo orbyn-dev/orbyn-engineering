@@ -235,3 +235,68 @@ it("moves focus into StepWatchSetup on open and restores focus to the trigger on
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByRole("button", { name: "Rebind step for PR #184" })).toHaveFocus();
 });
+
+it.each(["blocked", "assigned"] as const)("UX-175: promotes Open session and demotes Review fix with Crew when %s, while keeping retry working", async (state) => {
+  const user = userEvent.setup();
+  mock.reset(`crew-step-watch-${state}`);
+  render(<StepWatchCard watch={fixture()} />);
+  const reviewBtn = screen.getByRole("button", { name: "Review fix with Crew for PR #184" });
+  const initialLink = screen.getByRole("link", { name: "Open session for PR #184" });
+  expect(reviewBtn).toHaveClass("btn-primary");
+  expect(initialLink).not.toHaveClass("btn-primary");
+
+  await user.click(reviewBtn);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  const promotedLink = screen.getByRole("link", { name: "Open session for PR #184" });
+  expect(promotedLink).toHaveClass("btn-primary");
+  expect(reviewBtn).toHaveClass("btn-secondary");
+  expect(reviewBtn).toBeEnabled();
+  const actions = promotedLink.closest(".sw-actions")!;
+  expect(actions.firstElementChild).toBe(promotedLink);
+
+  mock.reset("crew-step-watch-failed");
+  await user.click(reviewBtn);
+  expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
+});
+
+it("UX-272: uses shared Set up watch heading with distinct Watch checks and Watch this step submit labels", async () => {
+  const user = userEvent.setup();
+  render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const group = screen.getByRole("group", { name: "Watch checks for PR #184" });
+  expect(within(group).getByText("Set up watch")).toBeVisible();
+  expect(within(group).queryByText("Watch this step")).toBeNull();
+  expect(within(group).getByRole("button", { name: "Watch checks" })).toBeVisible();
+
+  await user.click(await within(group).findByLabelText("Plan step"));
+  await user.click(screen.getByRole("option", { name: "Verify CSV" }));
+  expect(within(group).getByText("Set up watch")).toBeVisible();
+  expect(within(group).getByRole("button", { name: "Watch this step" })).toBeVisible();
+});
+
+it("UX-273: keeps focus on Reload plan across repeated plan errors and save failures, never dropping to document.body", async () => {
+  const user = userEvent.setup();
+  const planSpy = vi.spyOn(stepWatchApi, "plan")
+    .mockRejectedValueOnce(new Error("first"))
+    .mockRejectedValueOnce(new Error("second"));
+  render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const reloadBtn = await screen.findByRole("button", { name: "Reload plan" });
+  await waitFor(() => expect(reloadBtn).toHaveFocus());
+
+  await user.click(reloadBtn);
+  await waitFor(() => expect(planSpy).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reload plan" })).toHaveFocus());
+  expect(document.activeElement).not.toBe(document.body);
+
+  planSpy.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Reload plan" }));
+  const planSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(planSelect).toHaveFocus());
+
+  vi.spyOn(stepWatchApi, "start").mockRejectedValueOnce(new Error("save failed"));
+  await user.click(screen.getByRole("button", { name: "Watch checks" }));
+  const saveReload = await screen.findByRole("button", { name: "Reload plan" });
+  await waitFor(() => expect(saveReload).toHaveFocus());
+  expect(document.activeElement).not.toBe(document.body);
+});
