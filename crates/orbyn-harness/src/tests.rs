@@ -113,6 +113,33 @@ async fn slow_stream_cancellation_emits_cancelled_once_and_drops_late_output() {
 }
 
 #[tokio::test]
+async fn final_completion_reclaims_transport_before_usage_is_read() {
+    // Stay on one worker. An abort request alone cannot drop the sender
+    // before run_turn returns to its caller and the caller reads usage.
+    let transport = Arc::new(ScriptedModel::new(vec![
+        ScriptStep::Chunk(ModelChunk::Complete),
+        ScriptStep::WaitCancelled(Duration::from_secs(30)),
+    ]));
+    let producer = Arc::downgrade(&transport);
+    let (tx, rx) = mpsc::channel(8);
+    run_turn(
+        turn_input("finish"),
+        transport,
+        tx,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        producer.upgrade().is_none(),
+        "terminal producer still alive"
+    );
+    assert_eq!(
+        collect_all(rx).await,
+        [HarnessEvent::Finished(TurnOutcome::Completed)]
+    );
+}
+
+#[tokio::test]
 async fn duplicate_completion_emits_only_one_terminal_event_and_drops_late_chunks() {
     let transport = Arc::new(ScriptedModel::from_prompt_directives());
     let (tx, rx) = mpsc::channel(32);
