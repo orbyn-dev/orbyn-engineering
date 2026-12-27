@@ -292,3 +292,50 @@ async fn pause_and_resume_update_playback_without_releasing_the_next_sentence() 
         "stale waiter must not reset the replacement"
     );
 }
+
+#[tokio::test]
+async fn muted_live_output_skips_unavailable_device_until_unmuted() {
+    use crate::plugins::voice::VoiceService;
+    use crate::testing::TempDir;
+    use orbyn_voice::tts::OsNativeTts;
+
+    let dir = TempDir::new();
+    let voice = VoiceService::new_with_tts(dir.path(), Arc::new(OsNativeTts::disabled()));
+    let live = &voice.inner.live;
+    let router = LocalHybridRouter::new(
+        Arc::downgrade(live),
+        Arc::clone(&live.hybrid_cancel),
+        live.events_tx.clone(),
+        Arc::clone(&voice.inner.tts),
+        TtsSpeakOptions::default(),
+        false,
+    );
+    let mut events = router.events_tx.subscribe();
+    for muted in [true, false] {
+        voice.set_tts_muted(muted);
+        assert!(!voice.inner.tts.is_available());
+        let tok = CancellationToken::new();
+        let (gen_id, _) = router.cancel.swap_active(Some(tok.clone()));
+        let (tx, rx) = mpsc::channel(2);
+        tx.try_send("First.".into()).unwrap();
+        tx.try_send("Second.".into()).unwrap();
+        drop(tx);
+        timeout(
+            Duration::from_secs(5),
+            router
+                .clone()
+                .drain_tts(rx, TtsSpeakOptions::default(), gen_id, tok),
+        )
+        .await
+        .expect("silent turns must not wait for playback");
+        if muted {
+            assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+            assert_eq!(events.try_recv().unwrap(), LiveTalkerEvent::Listening);
+        } else {
+            assert!(
+                matches!(events.try_recv(), Ok(LiveTalkerEvent::Error { message }) if message == "Speech output is unavailable.")
+            );
+        }
+        assert!(events.try_recv().is_err());
+    }
+}

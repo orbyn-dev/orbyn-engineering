@@ -159,6 +159,15 @@ pub struct ManagedProviderProfile {
 }
 
 impl ManagedProviderProfile {
+    pub(crate) fn allows_model(&self, id: &str) -> bool {
+        !id.trim().is_empty()
+            && if self.allowed_models.is_empty() {
+                self.model_id == id
+            } else {
+                self.allowed_models.iter().any(|model| model == id)
+            }
+    }
+
     /// Returns `true` when this profile can currently serve requests (not revoked
     /// or restricted, and backed by a bound credential when `auth_mode` requires one).
     pub fn is_usable(&self) -> bool {

@@ -450,9 +450,9 @@ impl HarnessConnectionsManager {
         match profile_id {
             Some(raw_id) => {
                 let pid = raw_id.trim();
-                if !state.profiles.contains_key(pid) {
+                let Some(profile) = state.profiles.get(pid) else {
                     return Err(HarnessConnectionError::NotFound(raw_id));
-                }
+                };
                 let cleaned = match model_override {
                     Some(raw) => {
                         let t = raw.trim();
@@ -460,6 +460,11 @@ impl HarnessConnectionsManager {
                             return Err(HarnessConnectionError::InvalidModelId(
                                 "model_override must be non-empty without control characters"
                                     .into(),
+                            ));
+                        }
+                        if !profile.allows_model(t) {
+                            return Err(HarnessConnectionError::InvalidModelId(
+                                "Choose an enabled model for this profile.".into(),
                             ));
                         }
                         Some(t.to_owned())

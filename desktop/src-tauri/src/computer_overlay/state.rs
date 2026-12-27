@@ -36,12 +36,14 @@ impl OverlayModel {
         self.snapshot()
     }
 
+    #[cfg(test)]
     pub fn active_display(&self) -> Option<OverlayDisplayBounds> {
         self.active_display
     }
 
     /// Applies one overlay command in either `GuideOnly` or `Controlled` mode without
     /// changing the active display tracking.
+    #[cfg(test)]
     pub fn apply(
         &mut self,
         command: DesktopOverlayCommand,
@@ -53,6 +55,7 @@ impl OverlayModel {
     ///
     /// When the overlay switches from a different monitor, stale retained commands from the
     /// previous monitor are cleared so they never render at mismatched coordinates.
+    #[cfg(test)]
     pub fn apply_on_display(
         &mut self,
         command: DesktopOverlayCommand,

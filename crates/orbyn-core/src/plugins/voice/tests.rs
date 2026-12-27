@@ -22,7 +22,7 @@ use crate::agents::driver::{
 };
 use crate::app::{Core, CoreConfig};
 use crate::error::CoreError;
-use crate::testing::TempDir;
+use crate::testing::{TempDir, poll_until};
 
 #[test]
 fn unavailable_live_recognizers_never_start_capture() {
@@ -142,6 +142,12 @@ impl EngineDriver for CapturingDriver {
             .push(spec.prompt);
         let cancel = CancellationToken::new();
         let task = tokio::spawn(async move {
+            // An ordinary turn ending without a reply is correctly recorded as failed.
+            let reply = orbyn_contracts::AgUiEvent::TextMessageContent {
+                message_id: format!("reply-{}", spec.run_id),
+                delta: "Done.".into(),
+            };
+            events.send(reply.into()).await.unwrap();
             let _ = events
                 .send(EngineEvent::Finished(EngineOutcome::Completed))
                 .await;
@@ -337,14 +343,22 @@ async fn voice_service_rejects_when_disabled_and_stays_decoupled_from_computer_u
     assert!(!core.computer_use_config().unwrap().enabled);
 }
 
-async fn wait_idle(core: &Core) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while core.runs.active_count() > 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("runs never became idle");
+async fn expect_completed(core: &Core, run: &Run, deadline: tokio::time::Instant) {
+    assert!(!run.id.is_empty());
+    let mut events = core.subscribe_thread_events(&run.thread_id);
+    let state = || core.store.run(&run.id).unwrap().state;
+    while !state().is_terminal() {
+        tokio::time::timeout_at(deadline, events.changed())
+            .await
+            .unwrap_or_else(|_| panic!("run {} stalled in {:?}", run.id, state()))
+            .expect("thread events closed");
+    }
+    assert_eq!(state(), orbyn_contracts::RunState::Completed);
+    // The manager releases its active slot after publishing the terminal event.
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    poll_until(left, || (core.runs.active_count() == 0).then_some(()))
+        .await
+        .unwrap_or_else(|| panic!("run {} did not release its slot", run.id));
 }
 
 #[tokio::test]
@@ -361,14 +375,14 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
     // Computer Use remains off throughout.
     assert!(!core.computer_use_config().unwrap().enabled);
 
-    // 1. Blank transcript is ignored.
-    let blank = FinalTranscript {
-        session_id: "vs-blank".into(),
-        text: "   ".into(),
-        duration_ms: 160,
+    let transcript = |id: &str, text: &str, duration_ms| FinalTranscript {
+        session_id: id.into(),
+        text: text.into(),
+        duration_ms,
         engine: PipelineEngineKind::Fake,
         locale: "en-US".into(),
     };
+    let blank = transcript("vs-blank", "   ", 160);
     assert!(
         core.route_voice_transcript(&thread_id, &blank, None)
             .await
@@ -376,32 +390,17 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
             .is_none()
     );
 
-    // 2. Plain transcript without active window context.
-    let plain = FinalTranscript {
-        session_id: "vs-1".into(),
-        text: "  check CI status  ".into(),
-        duration_ms: 480,
-        engine: PipelineEngineKind::Fake,
-        locale: "en-US".into(),
-    };
+    // Both real checkpoint cycles share a single hang guard.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let plain = transcript("vs-1", "  check CI status  ", 480);
     let run1 = core
         .route_voice_transcript(&thread_id, &plain, None)
         .await
         .unwrap()
         .expect("run admitted");
-    assert!(!run1.id.is_empty());
+    expect_completed(&core, &run1, deadline).await;
 
-    // Wait for first run to finish before admitting second on same thread.
-    wait_idle(&core).await;
-
-    // 3. Transcript with advisory ActiveWindowContext (still zero computer_* coupling).
-    let with_ctx = FinalTranscript {
-        session_id: "vs-2".into(),
-        text: "explain this error".into(),
-        duration_ms: 640,
-        engine: PipelineEngineKind::Fake,
-        locale: "en-US".into(),
-    };
+    let with_ctx = transcript("vs-2", "explain this error", 640);
     let ctx = ActiveWindowContext {
         active_app_id: "com.apple.Terminal".into(),
         active_window_id: Some("win-99".into()),
@@ -413,9 +412,8 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
         .await
         .unwrap()
         .expect("run admitted with context");
-    assert!(!run2.id.is_empty());
-
-    wait_idle(&core).await;
+    assert_ne!(run1.id, run2.id);
+    expect_completed(&core, &run2, deadline).await;
 
     let seen = prompts
         .lock()

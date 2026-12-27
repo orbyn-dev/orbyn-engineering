@@ -17,10 +17,12 @@ use crate::agents::driver::harness::connections::{EffectiveScope, UpsertProfileS
 use crate::crew::channel_runner::tests::{TempDir, test_core_config};
 use crate::plugins::voice::{LiveTalkerStartRequest, LiveTalkerTranscriptRequest, VoiceService};
 
-async fn receive_request(listener: &TcpListener, unsolicited: bool) -> serde_json::Value {
+mod managed;
+
+async fn request(listener: &TcpListener) -> (tokio::net::TcpStream, serde_json::Value) {
     let (stream, _) = listener.accept().await.unwrap();
     let mut reader = BufReader::new(stream);
-    let mut size = None;
+    let mut size = 0;
     loop {
         let mut line = String::new();
         assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
@@ -28,11 +30,21 @@ async fn receive_request(listener: &TcpListener, unsolicited: bool) -> serde_jso
             break;
         }
         if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            size = Some(n.trim().parse::<usize>().unwrap());
+            size = n.trim().parse::<usize>().unwrap();
         }
     }
-    let mut bytes = vec![0; size.unwrap()];
+    let mut bytes = vec![0; size];
     reader.read_exact(&mut bytes).await.unwrap();
+    let body = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (reader.into_inner(), body)
+}
+
+async fn receive_request(listener: &TcpListener, unsolicited: bool) -> serde_json::Value {
+    let (mut stream, request) = request(listener).await;
     let delta = if unsolicited {
         serde_json::json!({"tool_calls":[{"index":0,"id":"bad","function":{"name":"delegate_task","arguments":r#"{"prompt":"unexpected task"}"#}}]})
     } else {
@@ -46,12 +58,8 @@ async fn receive_request(listener: &TcpListener, unsolicited: bool) -> serde_jso
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    reader
-        .get_mut()
-        .write_all(response.as_bytes())
-        .await
-        .unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+    stream.write_all(response.as_bytes()).await.unwrap();
+    request
 }
 
 #[tokio::test]

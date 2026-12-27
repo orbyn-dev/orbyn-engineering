@@ -1,6 +1,20 @@
 use super::overlays::{HiddenOverlays, OVERLAY_IDLE_TIMEOUT, Overlay};
 use super::*;
 
+fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
+    let failure = crate::desktop_coord::ShortcutApplyError::RegisterFailed {
+        error: String::from("busy"),
+        restored: None,
+        restore_error: None,
+    };
+    chord_helpers::coord_error(
+        &format_shortcut_label(chord, platform),
+        &failure,
+        true,
+        false,
+    )
+}
+
 #[test]
 fn default_shortcut_is_cmd_shift_k_on_mac_and_ctrl_shift_k_on_windows() {
     let chord = default_shortcut();

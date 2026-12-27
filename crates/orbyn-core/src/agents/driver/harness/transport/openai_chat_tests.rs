@@ -206,6 +206,7 @@ fn plan(url: String, tools: bool, auth: AuthMode) -> AdmittedProviderPlan {
 
 fn input() -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
         user_prompt: "read notes.txt".into(),

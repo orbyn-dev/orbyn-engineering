@@ -506,6 +506,7 @@ mod tests {
         let transport = Arc::new(PtrTrackingTransport(Mutex::new(Vec::new())));
         let (tx, mut rx) = mpsc::channel(32);
         let input = TurnInput {
+            images: Vec::new(),
             run_id: "r1".into(),
             thread_id: "t1".into(),
             user_prompt: "prompt".repeat(32),

@@ -49,6 +49,7 @@ fn tool() -> ToolDefinition {
 
 fn input(with_tool: bool) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-ds-1".into(),
         thread_id: "thread-ds-1".into(),
         user_prompt: "inspect README".into(),

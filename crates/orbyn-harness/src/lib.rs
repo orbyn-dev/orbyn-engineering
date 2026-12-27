@@ -35,7 +35,7 @@ pub use custom_endpoint::{
     EndpointUrlMode, ResolvedDestinationPreview, is_forbidden_header_name, resolve_custom_endpoint,
     sanitize_extra_headers, validate_extra_headers,
 };
-pub use event::{HarnessError, HarnessEvent, TurnInput, TurnLimits, TurnOutcome};
+pub use event::{HarnessError, HarnessEvent, TurnImage, TurnInput, TurnLimits, TurnOutcome};
 pub use loop_runner::{run_turn, run_turn_with_host};
 pub use model::{ModelChunk, ModelTransport};
 pub use model_details::HarnessModelDetails;

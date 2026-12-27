@@ -128,6 +128,7 @@ async fn suggest(
         }
     };
     let input = TurnInput {
+        images: Vec::new(),
         run_id: new_id(),
         thread_id: String::new(),
         user_prompt: serde_json::json!({"transcript":req.text,"spelling_hints":req.glossary})

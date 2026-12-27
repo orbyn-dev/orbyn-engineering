@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod types;
+#[cfg(any(windows, test))]
 pub mod windows;
 
 use std::sync::Mutex;
