@@ -459,14 +459,9 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
                     .is_err()
                 );
             }
-            vec![
-                None,
-                Some("off"),
-                Some("on"),
-                Some("low"),
-                Some("high"),
-                Some("max"),
-            ]
+            std::iter::once(None)
+                .chain(["off", "on", "low", "high", "max"].map(Some))
+                .collect::<Vec<_>>()
         } else {
             vec![effort]
         };
