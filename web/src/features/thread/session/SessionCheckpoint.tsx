@@ -1,5 +1,5 @@
 import { Clock } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { serviceUrl } from "../../../api/origin";
 import type { WireThreadEvent } from "../../../api/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
@@ -7,6 +7,7 @@ import { outcomeType } from "../../../product/timeline/snapshots";
 import type { ThreadLog } from "../../../product/timeline/types";
 import { CheckpointEvidence, type CheckpointFailure } from "../../panels";
 import { Button } from "../../../ui/controls";
+import { findThreadFallback, focusIfDropped } from "../focus/focusRestore";
 import "./sessionFollow.css";
 
 interface Marker { seq: number; timestamp: number }
@@ -93,6 +94,10 @@ export function SessionCheckpoint({ threadId }: { threadId: string }) {
 function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: string }) {
   const log = useThreadLogs((state) => state.logs[threadId]);
   const [{ marker, error }, setStored] = useState(() => readMarker(storageKey));
+  const sectionRef = useRef<HTMLElement>(null);
+  const saveBtnRef = useRef<HTMLButtonElement>(null);
+  const clearBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<"clear" | "save" | null>(null);
   const { latest, changes } = useMemo(() => {
     const end = log?.events.at(-1);
     if (!log || !end || end.seq !== log.lastSeq || log.events.some((event) => event.thread_id !== threadId)) {
@@ -100,12 +105,21 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
     }
     return { latest: markerOf(end), changes: marker && recap(log, marker) };
   }, [log, marker, threadId]);
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target || (target === "clear" ? !marker : Boolean(marker))) return;
+    pendingFocusRef.current = null;
+    focusIfDropped(target === "clear" ? clearBtnRef.current ?? findThreadFallback(sectionRef.current) : saveBtnRef.current ?? findThreadFallback(sectionRef.current));
+  }, [marker, latest, changes?.count]);
   function save(next: Marker | null) {
+    const hadFocus = Boolean(sectionRef.current?.contains(document.activeElement));
     try {
       if (next) localStorage.setItem(storageKey, JSON.stringify(next));
       else localStorage.removeItem(storageKey);
+      if (hadFocus) pendingFocusRef.current = next ? "clear" : "save";
       setStored({ marker: next, error: "" });
     } catch {
+      pendingFocusRef.current = null;
       setStored({ marker, error: next ? "Couldn’t save a checkpoint on this device." : "Couldn’t clear the checkpoint on this device." });
     }
   }
@@ -118,7 +132,7 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
         : !changes.count
           ? "No newer events in the loaded history."
           : `${changes.count} new ${changes.count === 1 ? "event" : "events"} in loaded history`;
-  return <section aria-label="Since you left" tabIndex={-1} className="sp-chk-strip">
+  return <section ref={sectionRef} aria-label="Since you left" tabIndex={-1} className="sp-chk-strip">
     <div className="sp-chk-top">
       <div className="sp-chk-lead">
         <Clock size={14} aria-hidden="true" />
@@ -126,10 +140,10 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
         <span className="sp-chk-text">{summaryText}</span>
       </div>
       <div className="sp-chk-actions">
-        {latest && (!marker || !changes || changes.count > 0) && <Button small onClick={() => save(latest)}>
+        {latest && (!marker || !changes || changes.count > 0) && <Button ref={saveBtnRef} small onClick={() => save(latest)}>
           {marker ? "Update checkpoint" : "Set checkpoint"}
         </Button>}
-        {marker && <Button small tone="quiet" onClick={() => save(null)}>Clear checkpoint</Button>}
+        {marker && <Button ref={clearBtnRef} small tone="quiet" onClick={() => save(null)}>Clear checkpoint</Button>}
       </div>
     </div>
     {marker && <p className="sp-chk-meta">Last marked event · {new Date(marker.timestamp).toLocaleString()}</p>}
