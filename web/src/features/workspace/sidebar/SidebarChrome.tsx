@@ -83,7 +83,7 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   return (
     <div className="sidebar-actions sidebar-top">
       <button type="button" className="nav-row sidebar-search-trigger" onClick={onQuickJump}
-        aria-label="Search chats" title={searchLabel ? `Quick jump (${searchLabel})` : "Quick jump"} aria-keyshortcuts={searchAria}>
+        aria-label="Quick jump, search chats" title={searchLabel ? `Quick jump (${searchLabel})` : "Quick jump"} aria-keyshortcuts={searchAria}>
         <Search size={16} aria-hidden />
         <span className="nav-row-label">Quick jump</span>
         {searchLabel ? <kbd aria-hidden>{searchLabel}</kbd> : null}

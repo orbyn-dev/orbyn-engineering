@@ -231,7 +231,7 @@ it("puts a visible Exit Focus control in the title bar and returns focus to the 
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
-  await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
+  await user.click(await screen.findByRole("button", { name: "Quick jump, search chats" }, { timeout: 8000 }));
   const palette = await screen.findByRole("dialog", { name: "Search chats" }, { timeout: 8000 });
   await user.click(within(palette).getByRole("option", { name: /^Focus view/ }));
   expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
