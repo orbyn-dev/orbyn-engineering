@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { readForgeState } from "./forge-state";
 import { settled, startProject, type Service } from "./service";
+import {
+  createIssueToolThread, mcpToolPrompt as prompt, parseToolAnswer as answered,
+  repositoryCallsSince, runDecidedIssueTool, runIssueTool, useGitHubOrigin,
+} from "./service/issueTools";
 
 /**
  * N24: the issue tools an engine calls over MCP, through a real `orbynd` with `ORBYN_ISSUES=1` and the stand-in `gh`.
@@ -69,38 +72,17 @@ let projectId = "";
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ fakeEngines: true, forge: true, issues: true }));
-  // The issue reader names a project's tracker from its origin remote, and only `https://github.com/owner/repo` (or
-  // the SSH forms) names GitHub. The forge fixture's local bare remote is a path, which the pull request reader
-  // accepts but this one does not, so point origin at the URL the stand-in `gh` already answers for; nothing is
-  // contacted by setting it.
-  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/o/r.git"], { cwd: service.repo });
+  useGitHubOrigin(service);
   await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
 });
 test.afterAll(() => service.stop());
 
-const prompt = (tool: string, args: Record<string, unknown>) => `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
-
-async function newThread(title: string, permission: "supervised" | "full_access" = "supervised") {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title });
-  await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: permission });
-  return thread.id;
-}
-
-/** One run for one tool call; the tool-result message is the assistant text the fake engine was answered with. */
-async function run(threadId: string, tool: string, args: Record<string, unknown>): Promise<string> {
-  const before = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`)).length;
-  await service.api("POST", `/api/threads/${threadId}/runs`, { prompt: prompt(tool, args) });
-  await settled(service, threadId);
-  const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`);
-  return messages.slice(before).filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
-}
-
-function answered<T>(text: string): T {
-  const marker = "tool error=false ";
-  const at = text.indexOf(marker);
-  if (at < 0) throw new Error(`the tool did not answer: ${text}`);
-  return JSON.parse(text.slice(at + marker.length)) as T;
-}
+const newThread = (title: string, permission: "supervised" | "full_access" = "supervised") =>
+  createIssueToolThread(service, projectId, title, permission);
+const run = (thread: string, tool: string, args: Record<string, unknown>) =>
+  runIssueTool(service, thread, tool, args);
+const runDecided = (thread: string, tool: string, args: Record<string, unknown>, allow: boolean) =>
+  runDecidedIssueTool(service, thread, tool, args, allow);
 
 /** The stand-in `gh` calls whose whole argv equals `args`. */
 const ghCalls = (...args: string[]) => service.ghCalls().filter((call) => call.join(" ") === args.join(" "));
@@ -144,11 +126,11 @@ test("a supervised write waits for approval, then create, comment and both close
   const body = "Steps: restart the worker while a job is running.";
   const create = { title, body, labels: ["bug"], assignees: ["ada"] };
 
-  // The write is held before any reader runs: nothing reaches gh and cancelling ends the held run.
+  // The write is held before any reader runs: no repository call reaches gh and cancelling ends the held run.
   const before = service.ghCalls().length;
   await service.api("POST", `/api/threads/${thread}/runs`, { prompt: prompt("orbyn_issue_create", create) });
   await expect.poll(async () => (await service.api<{ active_run: { id: string; state: string } | null }>("GET", `/api/threads/${thread}`)).active_run?.state, { timeout: 30_000 }).toBe("awaiting_approval");
-  expect(service.ghCalls().slice(before)).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toHaveLength(0);
   const held = (await service.api<{ active_run: { id: string } | null }>("GET", `/api/threads/${thread}`)).active_run;
   if (!held) throw new Error("the held run is gone");
   await service.api("POST", `/api/runs/${held.id}/cancel`, {});
@@ -196,27 +178,6 @@ test("a supervised write waits for approval, then create, comment and both close
     expect(audit.some((row) => row.action === "tool.call" && row.target === target)).toBe(true);
   }
 });
-
-/**
- * One run of a supervised thread: the run waits for an approval, nothing reaches `gh` until it is decided, then the
- * decision (`allow`, never remembered) is sent through POST /api/approvals/{id}/decide and the run's tool result is returned.
- */
-async function runDecided(threadId: string, tool: string, args: Record<string, unknown>, allow: boolean): Promise<string> {
-  const before = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`)).length;
-  const calls = service.ghCalls().length;
-  await service.api("POST", `/api/threads/${threadId}/runs`, { prompt: prompt(tool, args) });
-  let approvalId = "";
-  await expect.poll(async () => {
-    const pending = await service.api<{ id: string; thread_id: string }[]>("GET", "/api/approvals?state=pending");
-    approvalId = pending.find((approval) => approval.thread_id === threadId)?.id ?? "";
-    return approvalId;
-  }, { timeout: 30_000 }).not.toBe("");
-  expect(service.ghCalls().slice(calls)).toHaveLength(0);
-  await service.api("POST", `/api/approvals/${approvalId}/decide`, { allow, remember: false });
-  await settled(service, threadId);
-  const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`);
-  return messages.slice(before).filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
-}
 
 test("create, comment and set_state each wait for one approval decided through the approvals route", async () => {
   const thread = await newThread("Issue approvals");
@@ -271,36 +232,36 @@ test("a blank comment and refused fields send no write to the tracker", async ()
   const thread = await newThread("Issue refusals", "full_access");
   const before = service.ghCalls().length;
 
-  // The tool's own argument check runs before any reader: not one gh process is spawned.
+  // The tool's own argument check runs before any reader: no repository request is sent.
   const blank = await run(thread, "orbyn_issue_comment", { key: "7", body: "   " });
   expect(blank).toContain("tool error=true");
   expect(blank).toContain("body is required.");
-  expect(service.ghCalls().slice(before)).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toHaveLength(0);
 
   // A field the contract takes as a list of strings is refused by the tool before it reaches Core.
   const wrongType = await run(thread, "orbyn_issue_create", { title: "Refused", labels: "bug" });
   expect(wrongType).toContain("tool error=true");
   expect(wrongType).toContain("labels must be a list of strings.");
-  expect(service.ghCalls().slice(before)).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toHaveLength(0);
 
   // An unknown close reason is refused while the arguments are read, before the issue is even looked up.
   const unknownReason = await run(thread, "orbyn_issue_set_state", { key: "7", state: "Open", close_reason: "done" });
   expect(unknownReason).toContain("tool error=true");
   expect(unknownReason).toContain("close_reason must be completed or not_planned.");
-  expect(service.ghCalls().slice(before)).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toHaveLength(0);
 
   // An unknown template id is refused by the tracker's template lookup, and no issue is written. A template is one
   // `.md` file of `.github/ISSUE_TEMPLATE` (docs/issues.md, "As built (#1548, GitHub repository templates)"), so an id
-  // that is not a single `.md` name is no template before a request is sent: not one gh process is spawned.
+  // that is not a single `.md` name is no template before a request is sent: no repository request is sent.
   const notAFile = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing" });
   expect(notAFile).toContain("tool error=true");
   expect(notAFile).toContain("Unknown issue template.");
-  expect(service.ghCalls().slice(before)).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toHaveLength(0);
 
   // A well-formed id the folder does not hold is asked of the tracker once: that one file, never the listing.
   const unknownTemplate = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing.md" });
   expect(unknownTemplate).toContain("tool error=true");
   expect(unknownTemplate).toContain("Unknown issue template.");
-  expect(service.ghCalls().slice(before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE/missing.md"]]);
-  expect(service.ghCalls().slice(before).filter((call) => call.includes("POST") || call.includes("PATCH"))).toHaveLength(0);
+  expect(repositoryCallsSince(service, before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE/missing.md"]]);
+  expect(repositoryCallsSince(service, before).filter((call) => call.includes("POST") || call.includes("PATCH"))).toHaveLength(0);
 });
