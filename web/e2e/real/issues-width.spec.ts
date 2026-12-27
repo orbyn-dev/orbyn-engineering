@@ -75,7 +75,7 @@ test.describe("at 700 px", () => {
     await noHorizontalOverflow(page, ".main");
     // Filters is the popover of the wide layout: a dialog that is not modal, with Labels and Assignee. State stays in the toolbar.
     const states = page.locator(".iss-toolbar").getByRole("group", { name: "State" });
-    await expect(states.getByRole("button", { name: "Open · 2" })).toHaveAttribute("aria-pressed", "true");
+    await expect(states.getByRole("button", { name: "Open 2", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Filters" });
     await expect(panel).toBeVisible();

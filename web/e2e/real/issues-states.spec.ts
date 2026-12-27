@@ -33,6 +33,13 @@ const PHONE = { width: 390, height: 844 };
 const rows = (page: Page) => page.locator(".iss-rows > li");
 const search = (page: Page) => page.getByRole("search").getByRole("searchbox", { name: "Search issues" });
 
+async function expectNewIssueControl(page: Page) {
+  // This browser has no desktop bridge. Only the dev preview can send a Person key.
+  const create = page.getByRole("button", { name: "New issue", exact: true });
+  if (process.env.ORBYN_E2E_BUILT_UI === "0") await expect(create).toBeVisible();
+  else await expect(create).toHaveCount(0);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(WINDOW);
 });
@@ -47,29 +54,37 @@ test.describe("with the stand-in's issues", () => {
   test.afterAll(() => service.stop());
 
   test("a held list answer shows the loading state, and the real rows replace it", async ({ page }) => {
+    const status = page.getByRole("region", { name: "Issues list", exact: true }).getByRole("status");
     // The one list read is held at the browser, then continued unchanged to the real service: no invented answer.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
     await page.route(/\/api\/issues\?/, async (route) => {
       if (new URL(route.request().url()).pathname === "/api/issues") {
-        await new Promise((done) => setTimeout(done, 2_000));
+        await held;
       }
       await route.continue();
     });
-    await page.goto(`${service.page}#/issues`);
-    await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
-    // Before the answer lands the page says Loading, marks the table busy and keeps the queue filter available; the skeleton waits 400 ms.
-    await expect(page.locator(".iss-table")).toHaveAttribute("aria-busy", "true");
-    await expect(page.getByRole("status").filter({ hasText: "Loading" })).toBeVisible();
-    await expect(page.getByPlaceholder("Filter issues")).toBeVisible();
-    await expect(page.locator(".iss-head")).toBeHidden();
-    await expect(page.locator(".iss-skel > li")).toHaveCount(6);
-    await expect(rows(page)).toHaveCount(0);
+    try {
+      await page.goto(`${service.page}#/issues`);
+      await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
+      // Before the answer lands the page says Loading, marks the table busy and keeps the queue filter available; the skeleton waits 400 ms.
+      await expect(page.locator(".iss-table")).toHaveAttribute("aria-busy", "true");
+      await expect(status.filter({ hasText: /^Loading$/ })).toBeVisible();
+      await expect(search(page)).toBeVisible();
+      await expect(search(page)).toHaveAttribute("placeholder", "Filter…");
+      await expect(page.locator(".iss-head")).toBeHidden();
+      await expect(page.locator(".iss-skel > li")).toHaveCount(6);
+      await expect(rows(page)).toHaveCount(0);
+    } finally {
+      release();
+    }
     // The real answer replaces the state: both open issues, no skeleton, no busy table and an Updated line.
     await expect(rows(page)).toHaveCount(2, { timeout: 20_000 });
     await expect(rows(page).filter({ hasText: "Retry the queue" })).toContainText("#7 · GitHub · opened by grace");
     await expect(page.locator(".iss-skel")).toHaveCount(0);
     await expect(page.locator(".iss-table")).not.toHaveAttribute("aria-busy", "true");
-    await expect(page.getByRole("status").filter({ hasText: /^Updated / })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Loading" })).toHaveCount(0);
+    await expect(status.filter({ hasText: /^Updated / })).toBeVisible();
+    await expect(status.filter({ hasText: /^Loading$/ })).toHaveCount(0);
   });
 
   test("an issue with no thread says so in its Linked threads card and offers one way to start and one to link", async ({ page }) => {
@@ -77,14 +92,15 @@ test.describe("with the stand-in's issues", () => {
     await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible({ timeout: 30_000 });
     // No thread links this issue: the real GET /api/issues/links answers {}.
     expect(await service.api("GET", "/api/issues/links")).toEqual({});
-    const card = page.getByRole("group", { name: "Linked threads" });
+    const detail = page.getByRole("region", { name: "Issue details", exact: true });
+    const card = detail.getByRole("group", { name: "Linked threads" });
     await expect(card).toContainText("No thread is linked to this issue yet.");
-    await expect(page.getByRole("button", { name: /^Start a thread/ })).toHaveCount(1);
+    await expect(detail.getByRole("button", { name: /^Start a thread/ })).toHaveCount(1);
     await expect(card.getByRole("button", { name: "Link to a thread…" })).toBeVisible();
     await expect(card.locator(".iss-threads > li")).toHaveCount(0);
-    // The page itself offers Start a thread, and the header has no Linked threads chip without a link.
-    await expect(page.getByRole("button", { name: "Start a thread", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Linked threads", exact: true })).toHaveCount(0);
+    // Count actions in the detail because other issues have their own actions in the list.
+    await expect(detail.getByRole("button", { name: "Start a thread", exact: true })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Linked threads", exact: true })).toHaveCount(0);
   });
 
   test("at phone width the list and detail fit the page in their one-column layout", async ({ page }) => {
@@ -92,10 +108,10 @@ test.describe("with the stand-in's issues", () => {
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(rows(page)).toHaveCount(2);
-    // The shell's phone header is a Back to threads link; the page bar keeps only Refresh (no New issue, no Updated line).
+    // The phone header links back to threads and omits the Updated line.
     await expect(page.getByRole("link", { name: "Back to threads" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "New issue", exact: true })).toHaveCount(0);
+    await expectNewIssueControl(page);
     await expect(page.getByRole("button", { name: /^Tracker:/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: /^Updated / })).toHaveCount(0);
@@ -156,16 +172,13 @@ test.describe("with a stand-in holding no issues", () => {
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
     // The tracker's own counts are zero, the rows are gone, and the block names the connected scope.
-    await expect(page.getByRole("button", { name: "Open · 0" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Closed · 0" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open 0", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Closed 0", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toBeVisible();
     await expect(page.getByText("Open issues from o/r on GitHub show up here.")).toBeVisible();
     await expect(page.getByText("Issues are created in the tracker itself.")).toHaveCount(0);
     await expect(rows(page)).toHaveCount(0);
-    // This browser has no desktop bridge. Only the dev preview can send a Person key.
-    const create = page.getByRole("button", { name: "New issue", exact: true });
-    if (process.env.ORBYN_E2E_BUILT_UI === "0") await expect(create).toBeVisible();
-    else await expect(create).toHaveCount(0);
+    await expectNewIssueControl(page);
     // A filter with no match is the separate block, in the filter's own words, with Clear search in the toolbar.
     await search(page).fill("zebra");
     await search(page).press("Enter");
@@ -261,11 +274,19 @@ test.describe("when the stand-in cannot answer", () => {
       // GET /api/issues/item rejects (502), unlike the list: the page draws the error block with its one repair.
       expect(itemResponse.status()).toBe(502);
       expect(await itemResponse.json()).toEqual({ code: "tracker_unavailable", message: "GitHub did not answer." });
-      const failed = page.getByRole("alert").filter({ hasText: "Couldn’t load this issue" });
+      const detail = page.getByRole("region", { name: "Issue details", exact: true });
+      const failed = detail.getByRole("alert").filter({ hasText: "Couldn’t load this issue" });
+      const body = detail.locator(".iss-body");
+      const facts = detail.getByRole("group", { name: "Facts" });
+      const comment = detail.getByRole("form", { name: "Comment" });
       await expect(failed).toBeVisible({ timeout: 30_000 });
       await expect(failed).toContainText("Nothing changed.");
       await expect(failed.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-      await expect(page.locator(".iss-cols")).toHaveCount(0);
+      // The layout stays mounted to preserve drafts. A failed first read has no issue or actions.
+      await expect(body).toHaveCount(0);
+      await expect(facts).toHaveCount(0);
+      await expect(comment).toHaveCount(0);
+      await expect(detail.getByRole("button", { name: "Start a thread", exact: true })).toHaveCount(0);
       // The stand-in answers again, and Retry is the page's own real read: the issue appears without a reload.
       restoreState();
       const retried = page.waitForResponse(
@@ -274,8 +295,11 @@ test.describe("when the stand-in cannot answer", () => {
       await failed.getByRole("button", { name: "Retry", exact: true }).click();
       expect((await retried).status()).toBe(200);
       await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible();
-      await expect(page.locator(".iss-body").first()).toContainText("The queue stalls when the worker restarts.");
-      await expect(page.getByRole("alert").filter({ hasText: "Couldn’t load this issue" })).toHaveCount(0);
+      await expect(body.first()).toContainText("The queue stalls when the worker restarts.");
+      await expect(facts).toContainText("grace");
+      await expect(comment.getByRole("textbox", { name: "Comment" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Start a thread", exact: true })).toBeVisible();
+      await expect(failed).toHaveCount(0);
     } finally {
       restoreState();
     }
