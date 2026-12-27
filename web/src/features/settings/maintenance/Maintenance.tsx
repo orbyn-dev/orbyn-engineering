@@ -28,7 +28,7 @@ import { AccountComputeStatus } from "../../account";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
-import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, useDownloadedUpdate, VersionCard } from "./about/AboutParts";
+import { LicenceLists, SupportLegalGroup, ThisDeviceGroup, VersionCard } from "./about/AboutParts";
 import { ConnectionStatusBlock } from "./ConnectionStatusBlock";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
@@ -381,7 +381,7 @@ export function MaintenanceSection() {
   const info = useAsync("maintenance-platform", (signal) => api.info(signal), { keep: true });
   const prefs = useAsync("system-about-update-prefs", (signal) => queryPreferences({ scope: {}, keys: ["app_update_mode", "continue_threads_after_update"] }, signal), { keep: true });
   const [licences, setLicences] = useState(false);
-  const downloadedUpdate = useDownloadedUpdate();
+  const [later, setLater] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
@@ -452,6 +452,14 @@ export function MaintenanceSection() {
     } catch (problem) { setActionError(toFailure(problem).message); }
     finally { actionPending.current = false; setUpdating(false); }
   };
+  // Later moves the restart action to the update row. Both controls own the same in-flight request.
+  const downloadedUpdate = !later && (ready || installing) && app?.latest != null ? {
+    latest: app.latest,
+    error: actionError,
+    disabled: updating || installing || !app.can_apply,
+    later: () => setLater(true),
+    restart: () => void act(true),
+  } : null;
   const activeTrack = settings.data?.update_track ?? app?.track;
   const trackTag = activeTrack && activeTrack !== "stable" ? ` ${activeTrack === "nightly" ? "Nightly" : "Beta"}` : "";
   // No channel never reports the track tag, a checked time or "up to date": nothing was checked.
@@ -494,7 +502,7 @@ export function MaintenanceSection() {
           <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
-        {!noChannel && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
+        {!noChannel && !downloadedUpdate && actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         {prefError ? <SettingsBanner tone="err">{prefError}</SettingsBanner> : null}
         <SettingRow title={modeTitle} settingId="maintenance-app-update-mode" description={noChannel ? undefined : {
           automatic: "Orbyn installs updates when idle.",
