@@ -104,13 +104,13 @@ test("a hunk is reverted and a line edited through the file route, and the worki
   const press = async (name: string, nth = 0) => {
     const target = file.getByRole("button", { name, exact: true }).nth(nth);
     await target.scrollIntoViewIfNeeded();
-    await (name === "Edit this line" ? target.locator("xpath=..") : file.locator(".hh2").first()).hover();
+    await (/^Edit line \d+$/.test(name) ? target.locator("xpath=..") : file.locator(".hh2").first()).hover();
     await target.click();
   };
   await expect(file.getByRole("button", { name: "Revert hunk" })).toHaveCount(1);
 
   // Edit one line in place: only that line changes on disk.
-  await press("Edit this line", 1);
+  await press("Edit line 2");
   const field = file.getByRole("textbox", { name: /^Edit line/ });
   await field.fill("TWO!");
   await field.press("Meta+Enter");

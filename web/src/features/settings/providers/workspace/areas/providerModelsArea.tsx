@@ -151,7 +151,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   }, [account.id, hiddenKey]);
   const favouriteButton = (id: string, label: string, favorited: boolean) => (
     <IconButton
-      label={favorited ? "Remove favourite" : `Favourite ${label}`}
+      label={favorited ? `Remove ${label} from favourites` : `Favourite ${label}`}
       pressed={favorited}
       className="pw-favourite-toggle"
       data-favourite-toggle={id}

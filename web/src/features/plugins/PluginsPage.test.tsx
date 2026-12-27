@@ -278,4 +278,28 @@ describe("PluginsPage Hub", () => {
     expect(container.querySelector('.settings-search-menu a[aria-label="Plugins"]')).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
   });
+
+  it("uses human-readable plugin display names on the page landmark for built-in, legacy, MCP, loading, and unknown routes", async () => {
+    const cases = [
+      ["streaming_voice", "Plugin: Streaming Voice"],
+      ["computer_use", "Plugin: Computer Use"],
+      ["labs", "Plugin: Labs"],
+      ["mcp", "Plugin: MCP Servers"],
+      ["mcp:github", "Plugin: GitHub"],
+      ["totally_unknown_plugin", "Plugin not found"],
+    ] as const;
+
+    for (const [id, expectedLabel] of cases) {
+      resetPluginsStore();
+      const view = render(<PluginsPage plugin={id} />);
+      // Before overview finishes loading, raw IDs must never leak into the region label.
+      const initialSection = view.container.querySelector("section.plugins-page");
+      expect(initialSection?.getAttribute("aria-label")).not.toContain(id);
+      await waitFor(() => {
+        expect(screen.getByRole("region", { name: expectedLabel })).toBeInTheDocument();
+      });
+      expect(view.container.querySelector("section.plugins-page")?.getAttribute("aria-label")).toBe(expectedLabel);
+      view.unmount();
+    }
+  });
 });
