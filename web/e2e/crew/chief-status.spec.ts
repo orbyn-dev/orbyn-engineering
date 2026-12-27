@@ -55,7 +55,7 @@ test("a usage notice stays aligned with the composer at desktop and phone widths
   const banner = page.getByRole("group", { name: "Limited" });
   await expect(banner.getByRole("button", { name: "Resume" })).toBeVisible();
   await expect(banner).not.toContainText("Internal error");
-  for (const width of [1280, 800, 390]) {
+  for (const width of [1280, 800, 600, 599, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await expect.poll(() => banner.evaluate((el) => {
       const panel = el.getBoundingClientRect();

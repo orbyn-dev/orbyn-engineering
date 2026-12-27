@@ -541,8 +541,9 @@
 }
 
 @media (max-width: 599px) {
-  .composer {
-    padding: 0 8px 4px;
+  .thread-stage .composer {
+    --chat-inset: 8px;
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
   }
   .hero {
     padding: 0 16px 16px;
