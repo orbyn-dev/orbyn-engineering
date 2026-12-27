@@ -219,3 +219,72 @@ async fn explicit_provider_default_on_creation_suppresses_saved_high_on_the_wire
     assert!(requests[1].body.get("reasoning_effort").is_none());
     svc.stop().await;
 }
+
+#[tokio::test]
+async fn queued_visual_turn_delivers_two_images_once_and_does_not_replay_bytes() {
+    let dir = TempDir::new();
+    let (svc, server, project, _) = setup(&dir).await;
+    let thread = svc.thread(&project, "orbyn-harness").await;
+    let path = format!("/api/threads/{thread}/queue");
+    let mut ids = Vec::new();
+    let mut parts = vec![json!({"type":"text","text":"Compare these markers"})];
+    let mut markers = Vec::new();
+    for color in [[56, 42, 137], [10, 20, 30]] {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb(color)))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        ids.push(upload(&svc, &thread, png.get_ref()).await);
+        let marker = format!("data:image/png;base64,{}", STANDARD.encode(png.get_ref()));
+        parts.push(json!({"type":"image_url","image_url":{"url":marker}}));
+        markers.push(marker);
+    }
+    let body =
+        json!({"prompt":"Compare these markers","model":"media:visual","attachment_ids":ids});
+    let enqueue = || {
+        svc.post(&path)
+            .header("Idempotency-Key", "queue-5642")
+            .json(&body)
+    };
+    let accepted = enqueue().send().await.unwrap();
+    assert_eq!(accepted.status().as_u16(), 201);
+    let queued: Value = accepted.json().await.unwrap();
+    assert_eq!(queued["attachment_ids"], json!(ids));
+    assert!(queued["id"].is_string());
+    crate::support::poll_until(std::time::Duration::from_secs(10), || async {
+        (!server.post_requests().is_empty()).then_some(())
+    })
+    .await
+    .expect("queued turn never reached the visual model");
+    assert_eq!(svc.finished(&thread).await, "completed");
+    let replay = enqueue().send().await.unwrap();
+    assert_eq!(replay.status().as_u16(), 201);
+    assert_eq!(replay.json::<Value>().await.unwrap()["id"], queued["id"]);
+    assert_eq!(svc.json(&path).await, json!([]));
+    let requests = server.post_requests();
+    assert_eq!(requests.len(), 1);
+    let first = &requests[0].body;
+    assert_eq!(first["model"], "visual");
+    let user = first["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "user")
+        .unwrap();
+    assert_eq!(user["content"], json!(parts));
+    let (status, run) = svc
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({"model":"media:visual","prompt":"Text follow-up"}),
+        )
+        .await;
+    assert_eq!(status, 202, "{run}");
+    assert_eq!(svc.finished(&thread).await, "completed");
+    let requests = server.post_requests();
+    assert_eq!(requests.len(), 2);
+    for marker in markers {
+        assert_eq!(first.to_string().matches(&marker).count(), 1);
+        assert!(!requests[1].body.to_string().contains(&marker));
+    }
+    svc.stop().await;
+}
