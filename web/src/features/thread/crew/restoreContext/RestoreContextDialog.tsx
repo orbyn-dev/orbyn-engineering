@@ -23,6 +23,7 @@ import {
   restoreSelectionErrors,
   restoreSourceLabel,
   restoreStateDetail,
+  restoreStateNote,
   restoreStateTitle,
   RestoreItemsList,
   selectRestore,
@@ -274,7 +275,7 @@ export function RestoreContextDialog({
         {current.appliedAt ? " · applied " + (shortClock(current.appliedAt) ?? "time unknown") : ""}
       </small>
       <RestoreItemsList restore={current} scope="dialog" />
-      <small className="crew-restore-note">{current.note}</small>
+      <small className="crew-restore-note">{restoreStateNote(current)}</small>
       <small className="crew-restore-note">Summaries only; tool calls aren’t replayed.</small>
     </div>
   ) : null;

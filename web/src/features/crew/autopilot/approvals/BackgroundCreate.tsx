@@ -56,11 +56,11 @@ const RANGE = {
   name: `Use 1 to ${LIMITS.name} characters`,
   label: `Use 1 to ${LIMITS.text} characters`,
   command: `Use 1 to ${LIMITS.command} characters`,
-  hours: `Use 1 to ${LIMITS.hours} hours`,
-  turns: `Use 1 to ${LIMITS.turns} turns`,
-  minutes: `Use 1 to ${LIMITS.minutes} minutes`,
-  dailyRuns: `Use 1 to ${LIMITS.dailyRuns} runs a day`,
-  dailyTurns: `Use 1 to ${LIMITS.dailyTurns} turns a day`,
+  hours: `Use a whole number from 1 to ${LIMITS.hours} hours`,
+  turns: `Use a whole number from 1 to ${LIMITS.turns} turns`,
+  minutes: `Use a whole number from 1 to ${LIMITS.minutes} minutes`,
+  dailyRuns: `Use a whole number from 1 to ${LIMITS.dailyRuns} runs a day`,
+  dailyTurns: `Use a whole number from 1 to ${LIMITS.dailyTurns} turns a day`,
 } as const;
 
 const textRange = (text: string, max: number, message: string): string | undefined => {
