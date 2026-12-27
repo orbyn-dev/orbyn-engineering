@@ -39,9 +39,9 @@ export function UsageCostDetails({
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
   const currencies = costByCurrency(models);
-  const primary = currencies.find((entry) => entry.estimated !== null || entry.reported !== null) ?? currencies[0];
-  const other = currencies.filter((entry) => entry !== primary);
-  const currency = primary?.currency ?? "USD";
+  const amounts = (kind: "estimated" | "reported") =>
+    currencies.flatMap((entry) => entry[kind] === null ? [] : [formatCost(entry[kind], entry.currency)])
+      .join(" · ") || "Unavailable";
   // A missing page (a peer scope) is an honest empty reading; a wrong-shaped answer is not.
   const requestsReading = readRequestPage(requests);
   const requestPage = requestsReading.kind === "page" ? requestsReading.page : null;
@@ -55,8 +55,6 @@ export function UsageCostDetails({
     ? models.reduce((sum, model) => sum + model.unpriced_tokens, 0)
     : null;
   const unpricedValue = unpricedTokens === null || !Number.isSafeInteger(unpricedTokens) ? "Unavailable" : `${formatCount(unpricedTokens)} token${unpricedTokens === 1 ? "" : "s"}`;
-  const estimatedValue = primary?.estimated ?? null;
-  const reportedValue = primary?.reported ?? null;
   const modelRows = [...new Map(models.map((model) => [model.model, model])).values()].filter(
     (model) => model.estimated_cost !== null || model.reported_cost !== null || (model.pricing_source ?? "unpriced") !== "unpriced",
   );
@@ -74,20 +72,20 @@ export function UsageCostDetails({
       <section className="usage-reading-grid" aria-label="Totals">
         <ReadingCard
           label="Estimated"
-          value={formatCost(estimatedValue, currency)}
+          value={amounts("estimated")}
           note={`Rate card applied to measured tokens${requestNote}`}
         />
         <ReadingCard
           label="Reported"
-          value={formatCost(reportedValue, currency)}
+          value={amounts("reported")}
           note={`Provider charge replaces the estimate for the same request${requestNote}`}
         />
         <ReadingCard label="Unpriced" value={unpricedValue} note="No rate or reported charge" />
-        {other.length > 0 ? (
+        {currencies.length > 1 ? (
           <ReadingCard
-            label="Other currencies"
-            value={other.map((entry) => entry.currency).join(", ")}
-            note="Kept separate, never converted or combined"
+            label="Currencies"
+            value={currencies.map((entry) => entry.currency).join(", ")}
+            note="Amounts stay in their original currency."
           />
         ) : null}
       </section>

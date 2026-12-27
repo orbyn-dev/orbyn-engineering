@@ -231,6 +231,57 @@ describe("cacheHitOf", () => {
 });
 
 describe("usageSpendSummary", () => {
+  const date = "2026-11-10";
+  const now = new Date(date + "T12:00:00Z");
+  const split = [
+    { currency: "EUR", tokens: 100, estimated_cost: 48, reported_cost: null },
+    { currency: " usd ", tokens: 100, estimated_cost: null, reported_cost: 4 },
+  ];
+
+  it("keeps the USD component once across provider, model, tier and daily rollups", () => {
+    const daily = { date, tokens: 200, estimated_cost: 48, cost_currency: "EUR", reported_cost: 4, reported_currency: "USD" };
+    const mixed = {
+      ...model("mixed", 200, 48), cost_currency: "EUR", reported_cost: 4, reported_currency: "USD",
+      costs_by_currency: split, days: [daily],
+      tiers: [{ tier: "standard", tokens: 200, estimated_cost: 48, reported_cost: 4 }],
+    };
+    const report = engine({ models: [mixed], days: [daily], costs_by_currency: split });
+    const totals = usageTotals([report], 30, now);
+    expect(totals.cost).toBe(4);
+    expect(totals.costSplit).toBeNull();
+    expect(totals.tiers[0]?.cost).toBe(4);
+    expect(totals.engines[0]?.dailyCost.get(date)).toBe(4);
+    expect(costPerMillion(mixed)).toBeNull();
+    expect(usageSpendSummary([report], 30, now)).toMatchObject({
+      periodCost: 4, dailyCost: 4, totalTokens: 200, otherCurrencies: true,
+    });
+  });
+
+  it("recovers missing mixed-currency day totals from model days without adding a rollup twice", () => {
+    const usd = { ...model("a", 100, 3), days: [{ date, tokens: 100, estimated_cost: 3 }] };
+    const eur = { ...model("b", 100, 48), cost_currency: "EUR", days: [{ date, tokens: 100, estimated_cost: 48 }] };
+    const report = engine({ models: [usd, eur], days: [{ date, tokens: 200, estimated_cost: null }] });
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: 3, dailyCost: 3 });
+  });
+
+  it("keeps foreign prices out of unpriced counts and unlabelled daily USD totals", () => {
+    const eur = { ...model("eur", 200, 48), cost_currency: "EUR" };
+    const report = engine({ models: [eur], days: [{ date, tokens: 200, estimated_cost: 48 }] });
+    const totals = usageTotals([report], 1, now);
+    expect(totals.unpriced).toBe(false);
+    expect(totals.tiers[0]).toMatchObject({ cost: null, unpricedTokens: 0 });
+    expect(totals.engines[0]?.dailyCost.has(date)).toBe(false);
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: null, dailyCost: null });
+  });
+
+  it("respects explicit currencies on older daily and provider-only payloads", () => {
+    const daily = engine({ days: [{ date, tokens: 100, estimated_cost: 12, cost_currency: "GBP", reported_cost: 0 }] });
+    const other = engine({ engine: "pi", reported_cost: 7, reported_currency: "EUR" });
+    expect(usageSpendSummary([daily, other], 1, now)).toMatchObject({ periodCost: 0, dailyCost: 0, otherCurrencies: true });
+    const foreign = engine({ estimated_cost: 48, costs_by_currency: split.slice(0, 1) });
+    expect(usageSpendSummary([foreign], 1, now)).toMatchObject({ periodCost: null, dailyCost: null });
+  });
+
   it("matches usageTotals across priced models, disjoint reported + estimated costs, and unpriced providers", () => {
     const today = new Date("2026-11-10T12:00:00Z");
     const reports: EngineUsage[] = [
@@ -359,8 +410,8 @@ describe("usageSpendSummary", () => {
     ];
 
     const spend = usageSpendSummary(reports, 30, today);
-    expect(spend.periodCost).toBe(0);
-    expect(spend.dailyCost).toBe(0);
+    expect(spend.periodCost).toBeNull();
+    expect(spend.dailyCost).toBeNull();
     expect(spend.byProvider.map((p) => p.id)).toEqual(["cursor", "pi"]);
     expect(spend.byProvider[0]).toMatchObject({ id: "cursor", tokens: 500_000, cost: null, unpriced: true });
     expect(spend.byProvider[1]).toMatchObject({ id: "pi", tokens: 150_000, cost: null, unpriced: true });

@@ -183,7 +183,7 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   expect(card("Reported")).toHaveTextContent("$0.0020");
   expect(card("Unpriced")).toHaveTextContent("100 tokens");
   expect(card("Unpriced")).toHaveTextContent("No rate or reported charge");
-  expect(screen.queryByText("Other currencies")).toBeNull();
+  expect(screen.queryByText("Currencies")).toBeNull();
 
   await userEvent.click(screen.getByText("Request breakdown"));
   const reported = screen.getByRole("row", { name: /req-reported/ });

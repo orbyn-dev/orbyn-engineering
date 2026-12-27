@@ -1,23 +1,15 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { EngineUsage } from "../../../api/types";
 import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { UsageBudgetEditor } from "./UsageBudgetEditor";
 
-const ENGINES = [
-  {
-    engine: "claude",
-    input: 1_000_000,
-    output: 100_000,
-    cache_read: 0,
-    cache_write: 0,
-    reasoning: 0,
-    cost_usd: 12.5,
-    unpriced_tokens: 0,
-    days: [{ day: new Date().toISOString().slice(0, 10), input: 100_000, output: 10_000, cache_read: 0, cache_write: 0, reasoning: 0, cost_usd: 2.5, unpriced_tokens: 0 }],
-    models: [],
-  },
-];
+const ENGINES: EngineUsage[] = [{
+  engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0, history_path: null,
+  days: [{ date: new Date().toISOString().slice(0, 10), tokens: 110_000, estimated_cost: 2.5 }],
+  models: [],
+}];
 
 beforeEach(() => {
   useUi.getState().setPrefs({
@@ -26,9 +18,19 @@ beforeEach(() => {
 });
 
 describe("UsageBudgetEditor", () => {
+  it("never depicts unknown or foreign spend as a measured zero", () => {
+    const report = { ...ENGINES[0]!, days: [], reported_cost: 70, reported_currency: "EUR" };
+    const { rerender } = render(<UsageBudgetEditor engines={[report]} days={30} />);
+    expect(screen.getByText(/Unavailable/)).toHaveTextContent("USD only");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    rerender(<UsageBudgetEditor engines={[{ ...report, reported_cost: 0, reported_currency: "USD" }]} days={30} />);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+    expect(screen.getByRole("progressbar")).toHaveAccessibleName("Spend budget usage: $0.00 of $50.00");
+  });
+
   it("wires aria-controls, closes on Escape, and commits updates using latest store state", async () => {
     const user = userEvent.setup();
-    render(<UsageBudgetEditor engines={ENGINES as never} days={30} />);
+    render(<UsageBudgetEditor engines={ENGINES} days={30} />);
 
     const trigger = screen.getByRole("button", { name: "Edit budget" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -56,7 +58,7 @@ describe("UsageBudgetEditor", () => {
   it("shows Set budget empty state when no caps are configured", async () => {
     useUi.getState().setPrefs({ spendCaps: { ...defaultPrefs.spendCaps, monthlyCapUsd: null, dailyCapUsd: null, alertAtPercent: 80 } });
     const user = userEvent.setup();
-    render(<UsageBudgetEditor engines={ENGINES as never} days={30} />);
+    render(<UsageBudgetEditor engines={ENGINES} days={30} />);
 
     expect(screen.getByText(/No spend cap set yet/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Set budget" }));

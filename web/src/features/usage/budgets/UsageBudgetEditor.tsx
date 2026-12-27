@@ -7,7 +7,7 @@ import { usageSpendSummary } from "../usageModel";
 import "./usageBudgets.css";
 
 const ALERT_THRESHOLDS = ["50", "75", "80", "90"].map((value) => ({ value, label: `${value}%` }));
-const usd = (amount: number) => (amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`);
+const usd = (amount: number | null) => amount === null ? "Unavailable" : (amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`);
 
 /** Inline local budget tracker and cap editor directly inside #/usage (replaces separate Settings > Budgets tab). */
 export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineUsage[]; days: number }) {
@@ -46,15 +46,15 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
   };
 
   const hasCap = spendCaps.monthlyCapUsd !== null || spendCaps.dailyCapUsd !== null;
-  const { periodCost, dailyCost } = usageSpendSummary([...engines], days);
+  const { periodCost, dailyCost, otherCurrencies } = usageSpendSummary(engines, days);
   const cap = spendCaps.monthlyCapUsd ?? spendCaps.dailyCapUsd ?? 0;
   const spent = spendCaps.monthlyCapUsd !== null ? periodCost : dailyCost;
-  const pct = cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0;
-  const over = cap > 0 && spent >= cap;
+  const pct = spent !== null && cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0;
+  const over = spent !== null && cap > 0 && spent >= cap;
   const warn = cap > 0 && pct >= spendCaps.alertAtPercent;
   const dCap = spendCaps.dailyCapUsd;
-  const dPct = dCap && dCap > 0 ? Math.max(0, Math.min(100, Math.round((dailyCost / dCap) * 100))) : 0;
-  const dOver = dCap !== null && dCap > 0 && dailyCost >= dCap;
+  const dPct = dailyCost !== null && dCap && dCap > 0 ? Math.max(0, Math.min(100, Math.round((dailyCost / dCap) * 100))) : 0;
+  const dOver = dailyCost !== null && dCap !== null && dCap > 0 && dailyCost >= dCap;
   const dWarn = dCap !== null && dPct >= spendCaps.alertAtPercent;
   const tone = over ? "over" : warn ? "warn" : "normal";
 
@@ -76,6 +76,7 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
               <b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b>
               {" · "}
               {usd(spent)} / {usd(cap)}
+              {otherCurrencies ? " · Known USD only" : ""}
               {spendCaps.monthlyCapUsd !== null && dCap !== null ? ` · Today: ${usd(dailyCost)} / ${usd(dCap)}` : ""}
             </span>
             <span className="usage-spend-actions">
@@ -95,21 +96,23 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
               </NativeButton>
             </span>
           </div>
-          <div
-            className="usage-spend-track"
-            role="progressbar"
-            aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}`}
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div className="usage-spend-fill" data-tone={tone} style={{ width: `${pct}%` }} />
-          </div>
+          {spent !== null ? (
+            <div
+              className="usage-spend-track"
+              role="progressbar"
+              aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}${otherCurrencies ? ", known USD only" : ""}`}
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div className="usage-spend-fill" data-tone={tone} style={{ width: `${pct}%` }} />
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="usage-spend-empty">
           <span className="usage-spend-empty-copy">
-            <b>Local budget</b> · No spend cap set yet. Today: {usd(dailyCost)} · {days}-day: {usd(periodCost)}
+            <b>Local budget</b> · No spend cap set yet. Today: {usd(dailyCost)} · {days}-day: {usd(periodCost)}{otherCurrencies ? " · Known USD only" : ""}
           </span>
           <NativeButton
             size="sm"
