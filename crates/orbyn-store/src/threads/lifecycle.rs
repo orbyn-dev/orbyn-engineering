@@ -67,7 +67,7 @@ pub(crate) fn has_active_run(tx: &Transaction<'_>, id: &str) -> Result<bool> {
 }
 
 mod selection;
-pub(crate) use selection::apply_selection;
+pub(crate) use selection::{apply_selection, replace_engine_selection};
 
 pub(crate) fn notify(
     tx: &Transaction<'_>,

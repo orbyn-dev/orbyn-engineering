@@ -529,22 +529,8 @@ impl Store {
         selection: &ModelSelection,
         handoff: &str,
     ) -> Result<()> {
-        let options = serde_json::to_string(&selection.options)?;
-        self.commit(|tx, _| {
-            tx.execute(
-                "UPDATE threads SET engine = ?2, model = ?3, effort = ?4, options = ?5,
-                    engine_session = NULL, handoff = ?6
-                 WHERE id = ?1",
-                params![
-                    id,
-                    engine,
-                    selection.model,
-                    selection.effort,
-                    options,
-                    handoff
-                ],
-            )?;
-            Ok(())
+        self.commit(|tx, appended| {
+            super::lifecycle::replace_engine_selection(tx, appended, id, engine, selection, handoff)
         })
     }
 

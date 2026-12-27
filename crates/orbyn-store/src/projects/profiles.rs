@@ -489,27 +489,25 @@ impl Store {
                 }),
             )?;
             if let Some(switch) = &apply.switch {
-                let options = serde_json::to_string(&switch.selection.options)?;
-                tx.execute(
-                    "UPDATE threads SET engine = ?2, model = ?3, effort = ?4, options = ?5,
-                        engine_session = NULL, handoff = ?6 WHERE id = ?1",
-                    params![
-                        apply.thread_id,
-                        switch.engine,
-                        switch.selection.model,
-                        switch.selection.effort,
-                        options,
-                        switch.handoff
-                    ],
+                crate::threads::lifecycle::replace_engine_selection(
+                    tx,
+                    appended,
+                    apply.thread_id,
+                    &switch.engine,
+                    &switch.selection,
+                    &switch.handoff,
                 )?;
                 notify(tx, appended, apply.thread_id, "engine")?;
                 notify(tx, appended, apply.thread_id, "model")?;
             } else if let Some(model) = &apply.model {
-                tx.execute(
-                    "UPDATE threads SET model = ?2 WHERE id = ?1",
-                    params![apply.thread_id, model],
+                crate::threads::apply_selection(
+                    tx,
+                    appended,
+                    apply.thread_id,
+                    Some(model),
+                    None,
+                    None,
                 )?;
-                notify(tx, appended, apply.thread_id, "model")?;
             }
             tx.execute(
                 "UPDATE threads SET permission_mode = ?2 WHERE id = ?1",
