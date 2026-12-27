@@ -8,13 +8,22 @@ const html = readFileSync(resolve(__dirname, "../../../desktop/loader/index.html
 type Invoke = (name: string, ...rest: unknown[]) => Promise<unknown>;
 
 /** Loads the real loader page with its inline script running for the given query string. */
-function load(query: string, invoke: Invoke = () => new Promise(() => {})) {
+function load(
+  query: string,
+  invoke: Invoke = () => new Promise(() => {}),
+  options: { urlBase?: string; drawnFrame?: boolean; includeInternals?: boolean } = {},
+) {
   const mock = vi.fn(invoke);
-  const dom = new JSDOM(html, {
+  const source = options.drawnFrame
+    ? html.replace('<html lang="en">', '<html lang="en" data-frame="drawn">')
+    : html;
+  const dom = new JSDOM(source, {
     runScripts: "dangerously",
-    url: `http://loader.test/index.html${query}`,
+    url: `${options.urlBase ?? "http://loader.test/index.html"}${query}`,
     beforeParse(window) {
-      (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: mock };
+      if (options.includeInternals !== false) {
+        (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: mock };
+      }
     },
   });
   const doc = dom.window.document;
@@ -231,5 +240,58 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
     expect(page.button("log").disabled).toBe(false);
     expect(page.button("retry").disabled).toBe(true);
     expect(page.button("quit").disabled).toBe(true);
+  });
+});
+
+describe("loader page Windows borderless caption controls (NS-02)", () => {
+  it.each([
+    ["starting", ""],
+    ["restarting", "?state=restarting"],
+    ["failed", "?state=failed"],
+    ["repeated", "?state=repeated"],
+  ])("shows accessible Minimize and Close controls in %s state when data-frame=drawn", async (_name, query) => {
+    const page = load(query, () => Promise.resolve(), {
+      urlBase: "http://orbyn-startup.localhost/index.html",
+      drawnFrame: true,
+    });
+    const controls = page.el("window-controls");
+    expect(controls.hidden).toBe(false);
+    expect(controls.getAttribute("role")).toBe("group");
+    expect(controls.getAttribute("aria-label")).toBe("Window controls");
+
+    const minimize = page.button("win-minimize");
+    const close = page.button("win-close");
+    expect(minimize.type).toBe("button");
+    expect(minimize.getAttribute("aria-label")).toBe("Minimize");
+    expect(close.type).toBe("button");
+    expect(close.getAttribute("aria-label")).toBe("Close");
+
+    minimize.click();
+    close.click();
+    await page.flush();
+    expect(page.invoke.mock.calls).toEqual([["plugin:window|minimize"], ["plugin:window|close"]]);
+  });
+
+  it("keeps caption controls hidden and inert without data-frame=drawn, even on orbyn-startup.localhost", async () => {
+    for (const urlBase of ["http://loader.test/index.html", "http://orbyn-startup.localhost/index.html"]) {
+      for (const query of ["", "?state=restarting", "?state=failed", "?state=repeated"]) {
+        const page = load(query, () => Promise.resolve(), { urlBase, drawnFrame: false });
+        expect(page.el("window-controls").hidden).toBe(true);
+        page.button("win-minimize").click();
+        page.button("win-close").click();
+        await page.flush();
+        expect(page.invoke).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("ignores caption clicks safely when __TAURI_INTERNALS__ is absent", async () => {
+    const page = load("", () => Promise.resolve(), { drawnFrame: true, includeInternals: false });
+    expect(page.el("window-controls").hidden).toBe(false);
+    expect(() => {
+      page.button("win-minimize").click();
+      page.button("win-close").click();
+    }).not.toThrow();
+    await page.flush();
   });
 });
