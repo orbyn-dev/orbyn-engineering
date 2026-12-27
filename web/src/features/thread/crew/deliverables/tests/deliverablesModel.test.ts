@@ -31,6 +31,14 @@ const deliverable = (over: Partial<SessionDeliverable> = {}): SessionDeliverable
 });
 
 describe("deliverable model", () => {
+  it("keeps zero bytes distinct from an unrepresentable current size", () => {
+    const row = deliverableRowOf(deliverable({
+      state: "changed", size: 0n, current_size: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+    }), 0)!;
+    expect(row.size).toBe(0);
+    expect(row.detail).not.toContain("bytes");
+  });
+
   it("maps verified, presented, changed, missing and moved with honest copy and no invented states", () => {
     const verified = deliverableRowOf(deliverable(), 0)!;
     expect(verified).toMatchObject({

@@ -1,7 +1,7 @@
 import type { CrewBotRole } from "../../../../generated/CrewBotRole";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
-import { safeRelativePath, safeText } from "../explain/evidenceFormat";
+import { countOf, safeRelativePath, safeText } from "../explain/evidenceFormat";
 import { shortClock } from "../session/sessionFormat";
 
 export type DeliverableStateKey = "verified" | "presented" | "changed" | "missing" | "moved" | "unknown";
@@ -54,12 +54,6 @@ const STATE_COPY: Record<DeliverableStateKey, { label: string; tone: Deliverable
 };
 
 const EMPTY_OUTLINE: DeliverableOutline = { known: false, rows: [], verified: 0, presented: 0, changed: 0, missing: 0, moved: 0 };
-
-function countOf(value: number | bigint | null | undefined): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
-  if (typeof value === "bigint" && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
-  return null;
-}
 
 function digestShort(value: string): string {
   if (!value) return "sha256 Unknown";
