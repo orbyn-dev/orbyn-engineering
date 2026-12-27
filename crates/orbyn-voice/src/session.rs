@@ -304,6 +304,13 @@ impl VoiceSession {
         audio: &mut dyn AudioSource,
         vad: &mut dyn VadDetector,
     ) -> VoiceResult<Option<FinalTranscript>> {
+        // Cancellation can arrive while opening the source. Stop it without
+        // starting recognition or announcing a listening session.
+        if self.state == VoiceSessionState::Idle && self.cancelled.load(Ordering::SeqCst) {
+            audio.stop();
+            self.reset();
+            return Ok(None);
+        }
         self.start(engine)?;
         let mut last_final: Option<FinalTranscript> = None;
 
@@ -437,36 +444,6 @@ mod tests {
             .expect("cancelled step");
         assert_eq!(outcome, StepOutcome::Cancelled);
         assert_eq!(session.state(), VoiceSessionState::Idle);
-    }
-
-    #[test]
-    fn requests_before_worker_start_survive_until_the_first_step() {
-        let config = VoiceConfig::default();
-        let mut session = VoiceSession::new("queued", config.clone());
-        let engine = FakeAsrBackend::with_transcript("must not be sent on cancel");
-        let mut vad = EnergyVad::from_config(&config);
-        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
-        session.cancel_handle().store(true, Ordering::SeqCst);
-        let result = session.run_to_completion(&engine, &mut audio, &mut vad);
-        assert!(result.unwrap().is_none());
-        assert!(audio.is_stopped());
-        assert_eq!(session.state(), VoiceSessionState::Idle);
-
-        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
-        session.finish_handle().store(true, Ordering::SeqCst);
-        session.start(&engine).unwrap();
-        let first = session.step_chunk(&mut audio, &mut vad).unwrap();
-        assert_eq!(first, StepOutcome::StreamEnded);
-        session.stop(&mut audio).unwrap();
-        assert!(audio.is_stopped());
-
-        let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
-        session.start(&engine).unwrap();
-        assert_eq!(
-            session.step_chunk(&mut audio, &mut vad).unwrap(),
-            StepOutcome::Continue
-        );
-        session.stop(&mut audio).unwrap();
     }
 
     #[test]

@@ -85,3 +85,38 @@ fn continuous_stream_ended_with_empty_tail_preserves_last_final() {
         .expect("preserved final transcript");
     assert_eq!(last.text, "first utterance");
 }
+
+#[test]
+fn requests_before_worker_start_survive_until_the_first_step() {
+    let config = VoiceConfig::default();
+    let mut session = VoiceSession::new("queued", config.clone());
+    let engine = crate::asr::FakeAsrBackend::with_transcript("must not be sent on cancel");
+    let mut vad = EnergyVad::from_config(&config);
+    let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+    let mut events = session.subscribe();
+    session.cancel_handle().store(true, Ordering::SeqCst);
+    let result = session.run_to_completion(&engine, &mut audio, &mut vad);
+    assert!(result.unwrap().is_none());
+    assert!(audio.is_stopped());
+    assert_eq!(session.state(), VoiceSessionState::Idle);
+    assert!(matches!(
+        events.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+
+    let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+    session.finish_handle().store(true, Ordering::SeqCst);
+    session.start(&engine).unwrap();
+    let first = session.step_chunk(&mut audio, &mut vad).unwrap();
+    assert_eq!(first, StepOutcome::StreamEnded);
+    session.stop(&mut audio).unwrap();
+    assert!(audio.is_stopped());
+
+    let mut audio = FakeAudioSource::speech_with_silence(0, 640, 640);
+    session.start(&engine).unwrap();
+    assert_eq!(
+        session.step_chunk(&mut audio, &mut vad).unwrap(),
+        StepOutcome::Continue
+    );
+    session.stop(&mut audio).unwrap();
+}

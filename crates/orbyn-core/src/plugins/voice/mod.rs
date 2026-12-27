@@ -247,6 +247,11 @@ impl VoiceService {
         let app_resources_dir = self.inner.app_resources_dir.clone();
 
         let run_blocking = move || -> std::result::Result<(), String> {
+            // The worker can be queued while disable or a replacement cancels this session.
+            let cancelled = session.cancel_handle();
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let engine: Box<dyn VoiceEngine> = match resolved_engine {
                 VoiceEngineKind::BuiltinSherpa => Box::new(
                     BuiltinSherpaBackend::new(resolver, app_resources_dir)
@@ -255,6 +260,9 @@ impl VoiceService {
                 VoiceEngineKind::OsNative => Box::new(OsNativeBackend::new()),
             };
             let mut vad = SileroVad::from_config(&pipeline_cfg);
+            if cancelled.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let mut audio = open_default_live_input().map_err(|err| err.to_string())?;
             let mut session = session;
             session
