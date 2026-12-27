@@ -330,6 +330,11 @@ export function DiffViewerPane({
             ]}
             onChange={(next) => setPrefs({ diffLayout: next })}
           />
+          {!splitAllowed && (
+            <span className="ide-diff-split-note" role="note">
+              Split needs 560 px+
+            </span>
+          )}
 
           <IconButton
             label="Toggle wrap lines"

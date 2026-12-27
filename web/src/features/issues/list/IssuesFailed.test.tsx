@@ -101,10 +101,31 @@ it("puts the strip above the no-match block when only some trackers failed and t
   expect(screen.queryByRole("heading", { name: "Can’t reach 1 trackers" })).toBeNull();
 });
 
-it("puts the strip above the empty block when only some trackers failed and the unfiltered list is empty", async () => {
+it("suppresses No open issues and names checked and unavailable sources when only some trackers failed and the unfiltered list is empty", async () => {
   setIssuesApi(failing({ issues: [] }, [{ tracker: "forgejo", message: "Forgejo did not answer." }]));
   render(<IssuesPage />);
-  expect(await screen.findByRole("heading", { name: "No open issues" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Some issue sources couldn’t be checked" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "No open issues" })).toBeNull();
+  expect(screen.getByText("No open issues found in GitHub and Linear. Forgejo couldn’t be reached.")).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("Forgejo can’t be reached: Forgejo did not answer.");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(document.querySelector(".iss-strips")!.compareDocumentPosition(document.querySelector(".iss-block")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("suppresses No open issues and leads with project setup when a connected tracker has no scope", async () => {
+  const user = userEvent.setup();
+  setIssuesApi(createIssuesMock({
+    trackers: [
+      { tracker: "github", connected: true, scope: "orbyn-dev/orbyn-engineering" },
+      { tracker: "linear", connected: true, scope: null },
+    ],
+    issues: [],
+  }));
+  render(<IssuesPage />);
+  expect(await screen.findByRole("heading", { name: "Add a project to read Linear issues" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "No open issues" })).toBeNull();
+  expect(screen.getByText(/No open issues found in GitHub\./)).toBeVisible();
+  expect(screen.getByText("Linear: Add the project to read its issues.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add project in Settings" }));
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
 });

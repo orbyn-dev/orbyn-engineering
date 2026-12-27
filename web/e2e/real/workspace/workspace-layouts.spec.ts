@@ -64,7 +64,7 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
           await expect(content, label).toBeVisible();
           await expect(content, label).toBeInViewport();
           if (label === "preferences") await expect(themes.getByRole("radio", { name: theme, exact: true })).toBeChecked();
-          if (label === "issues") await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(trackers.length);
+          if (label === "issues") await expect(page.getByRole("button", { name: /^Connect / })).toHaveCount(trackers.length);
           if (label === "chat") await expect(content).toBeEnabled();
           if (label === "crew") await expect(page.getByRole("button", { name: "Set up with Chief of Staff" })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "Light" ? "light" : "dark");

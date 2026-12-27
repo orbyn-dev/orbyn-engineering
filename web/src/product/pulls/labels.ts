@@ -17,13 +17,17 @@ export function checksTone(pull: PullRequest): "fail" | "running" | "pass" | "sk
     return counts.total > 0 ? "skipped" : "none";
   }
   const state = checksOf(pull.checks_state);
-  return state === "fail" ? "fail" : state === "pending" ? "running" : state === "pass" ? "pass" : "none";
+  if (state === "fail") return "fail";
+  if (state === "pending") return "running";
+  if (state === "pass") return "pass";
+  return pull.checks_state === "none" ? "none" : "unknown";
 }
 
-/** The sentence under a row: "4 of 4 checks passed". Null when the forge gave a state but no counts. */
+/** The sentence under a row: "4 of 4 checks passed". Reports unavailable when counts and state are unreported. */
 export function checksSummary(pull: PullRequest): { tone: ReturnType<typeof checksTone>; text: string } | null {
   const tone = checksTone(pull);
   const counts = pull.checks;
+  if (tone === "unknown") return { tone, text: "Checks unavailable" };
   if (tone === "none") return { tone, text: "No checks" };
   if (!counts) return null;
   if (tone === "fail") return { tone, text: `${counts.failing} of ${counts.total} checks failed` };
