@@ -1,5 +1,5 @@
 import { FileDiff } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MAX_PROMPT_CHARS, charactersOver, chipLabel, promptWithChips, type ReviewChip } from "../../../product/composer/composerContext";
 import { reviewDrafts } from "../../../product/composer/reviewBatch";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -15,11 +15,47 @@ import { forgeGroups, useForgeComments } from "./useForgeComments";
 
 const NO_CHIPS: never[] = [];
 
+const focusWithinOrBody = (container: HTMLElement | null) => {
+  const active = document.activeElement;
+  return !active || active === document.body || Boolean(container?.contains(active));
+};
+
 /** One comment: where it is, its state and text (always as text), and what can be done with it. */
-function Item({ threadId, chip, sent, waiting }: { threadId: string; chip: ReviewChip; sent: boolean; waiting: boolean }) {
+function Item({
+  threadId,
+  chip,
+  sent,
+  waiting,
+  registerEditButton,
+  onDelete,
+}: {
+  threadId: string;
+  chip: ReviewChip;
+  sent: boolean;
+  waiting: boolean;
+  registerEditButton?: (id: string, element: HTMLButtonElement | null) => void;
+  onDelete?: (id: string) => void;
+}) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const itemRef = useRef<HTMLLIElement>(null);
+  const editBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreEditRef = useRef(false);
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
+  const label = chipLabel(chip);
+
+  useLayoutEffect(() => {
+    if (text !== null || !restoreEditRef.current) return;
+    restoreEditRef.current = false;
+    if (focusWithinOrBody(itemRef.current)) editBtnRef.current?.focus();
+  }, [text]);
+
+  const cancel = () => {
+    restoreEditRef.current = focusWithinOrBody(itemRef.current);
+    setText(null);
+    setError(null);
+  };
+
   const save = () => {
     if (text === null || !text.trim()) return;
     const next = { ...chip, comment: text.trim() };
@@ -29,20 +65,21 @@ function Item({ threadId, chip, sent, waiting }: { threadId: string; chip: Revie
       setError(`This comment would make your message too long (the limit is ${MAX_PROMPT_CHARS.toLocaleString()} characters). Shorten it.`);
       return;
     }
+    restoreEditRef.current = focusWithinOrBody(itemRef.current);
     useComposerChips.getState().update(threadId, next);
     setText(null);
     setError(null);
   };
-  return <li className="review-item" data-state={sent ? "open" : "draft"}>
+  return <li ref={itemRef} className="review-item" data-state={sent ? "open" : "draft"}>
     <div className="review-item-head">
-      <button type="button" className="review-path" title={chip.path} aria-label={`Open ${chipLabel(chip)}`}
+      <button type="button" className="review-path" title={chip.path} aria-label={`Open ${label}`}
         onClick={() => void openThreadFileInCode(threadId, chip.path, {
           line: chip.line,
           endLine: chip.endLine ?? null,
           cwd: chip.sourceCwd ?? cwd ?? "",
           repoId: chip.repoId,
         })}>
-        <bdi>{chipLabel(chip)}</bdi>
+        <bdi>{label}</bdi>
       </button>
       {sent ? <span className="review-badge">{waiting ? "Waiting for the agent" : "Sent"}</span>
         : <span className="review-badge">Draft</span>}
@@ -55,10 +92,28 @@ function Item({ threadId, chip, sent, waiting }: { threadId: string; chip: Revie
     </>}
     {sent ? null : <div className="review-actions">
       {text === null ? <>
-        <Button small tone="quiet" aria-label="Edit comment" onClick={() => setText(chip.comment)}>Edit</Button>
-        <Button small tone="quiet" aria-label="Delete comment" onClick={() => useComposerChips.getState().remove(threadId, chip.id)}>Delete</Button>
+        <Button
+          ref={(element) => {
+            editBtnRef.current = element;
+            registerEditButton?.(chip.id, element);
+          }}
+          small
+          tone="quiet"
+          aria-label={`Edit comment on ${label}`}
+          onClick={() => setText(chip.comment)}
+        >
+          Edit
+        </Button>
+        <Button
+          small
+          tone="quiet"
+          aria-label={`Delete comment on ${label}`}
+          onClick={() => (onDelete ? onDelete(chip.id) : useComposerChips.getState().remove(threadId, chip.id))}
+        >
+          Delete
+        </Button>
       </> : <>
-        <Button small onClick={() => { setText(null); setError(null); }}>Cancel</Button>
+        <Button small onClick={cancel}>Cancel</Button>
         <Button small tone="primary" disabled={!text.trim()} onClick={save}>Save</Button>
       </>}
     </div>}
@@ -77,7 +132,39 @@ export function ReviewPanel({ threadId }: { threadId: string }) {
   const open = reviewDrafts(useComposerChips((state) => state.sent[threadId] ?? NO_CHIPS));
   const [file, setFile] = useState("");
   const [confirming, setConfirming] = useState<ReviewChip[] | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const editButtonsRef = useRef(new Map<string, HTMLButtonElement>());
+  const pendingDeleteFocusRef = useRef<{ nextId: string | null; host: HTMLElement | null } | null>(null);
   const forge = forgeGroups(forgeRead.data);
+
+  useLayoutEffect(() => {
+    const pending = pendingDeleteFocusRef.current;
+    if (!pending) return;
+    pendingDeleteFocusRef.current = null;
+    if (!focusWithinOrBody(panelRef.current)) return;
+    if (pending.nextId) {
+      const nextBtn = editButtonsRef.current.get(pending.nextId);
+      if (nextBtn?.isConnected) {
+        nextBtn.focus();
+        return;
+      }
+    }
+    const panel = panelRef.current;
+    if (panel) {
+      const heading = panel.querySelector<HTMLElement>("section h4 button, section h4");
+      if (heading) {
+        if (heading.tagName !== "BUTTON" && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+        heading.focus();
+        return;
+      }
+    }
+    const emptyTarget = pending.host?.querySelector<HTMLElement>(".empty-title, .empty");
+    if (emptyTarget) {
+      if (!emptyTarget.hasAttribute("tabindex")) emptyTarget.tabIndex = -1;
+      emptyTarget.focus();
+    }
+  }, [drafts, open, forgeRead.status, forgeRead.data, file]);
+
   if (!thread) {
     return drafts.length === 0 && open.length === 0
       ? <Empty title="No review comments" />
@@ -89,31 +176,62 @@ export function ReviewPanel({ threadId }: { threadId: string }) {
   }
   const forgeFiles = [...forge.open, ...forge.resolved].flatMap((item) => item.path === null ? [] : [item.path]);
   const files = [...new Set([...drafts, ...open].map((chip) => chip.path).concat(forgeFiles))];
-  const shown = (list: ReviewChip[]) => list.filter((chip) => file === "" || chip.path === file);
-  return <div className="review-panel">
+  const activeFile = file !== "" && files.includes(file) ? file : "";
+  const shown = (list: ReviewChip[]) => list.filter((chip) => activeFile === "" || chip.path === activeFile);
+  const visibleDrafts = shown(drafts);
+  const visibleOpen = shown(open);
+
+  const registerEditButton = (id: string, element: HTMLButtonElement | null) => {
+    if (element) editButtonsRef.current.set(id, element);
+    else editButtonsRef.current.delete(id);
+  };
+
+  const handleDelete = (id: string) => {
+    if (focusWithinOrBody(panelRef.current)) {
+      const index = visibleDrafts.findIndex((chip) => chip.id === id);
+      const nextId =
+        (index >= 0 ? visibleDrafts[index + 1]?.id ?? visibleDrafts[index - 1]?.id : undefined) ?? null;
+      pendingDeleteFocusRef.current = { nextId, host: panelRef.current?.parentElement ?? null };
+    } else {
+      pendingDeleteFocusRef.current = null;
+    }
+    useComposerChips.getState().remove(threadId, id);
+  };
+
+  return <div ref={panelRef} className="review-panel">
     {files.length > 1 ? <label className="review-filter"><span className="sr-only">Filter by file</span>
       <NativeSelect
         ariaLabel="Filter by file"
-        value={file}
+        value={activeFile}
         options={[{ value: "", label: "All files" }, ...files.map((path) => ({ value: path, label: path }))]}
         onChange={setFile}
       /></label> : null}
-    {drafts.length > 0 ? <section aria-label="Drafts">
+    {visibleDrafts.length > 0 ? <section aria-label="Drafts">
       <div className="review-group-head">
-        <h4>Drafts · {drafts.length}</h4>
-        {shown(drafts).length > 0 ? (
-          <Button small tone="primary" icon={<FileDiff size={13} aria-hidden />} onClick={() => setConfirming(shown(drafts))}>
-            {shown(drafts).length === drafts.length ? "Send all to engine" : `Send ${shown(drafts).length} to engine`}
-          </Button>
-        ) : null}
+        <h4>Drafts · {visibleDrafts.length}</h4>
+        <Button small tone="primary" icon={<FileDiff size={13} aria-hidden />} onClick={() => setConfirming(visibleDrafts)}>
+          {visibleDrafts.length === drafts.length ? "Send all to engine" : `Send ${visibleDrafts.length} to engine`}
+        </Button>
       </div>
-      <ul className="review-list">{shown(drafts).map((chip) => <Item key={chip.id} {...{ threadId, chip }} sent={false} waiting={false} />)}</ul>
+      <ul className="review-list">
+        {visibleDrafts.map((chip) => (
+          <Item
+            key={chip.id}
+            threadId={threadId}
+            chip={chip}
+            sent={false}
+            waiting={false}
+            registerEditButton={registerEditButton}
+            onDelete={handleDelete}
+          />
+        ))}
+      </ul>
     </section> : null}
-    {open.length > 0 ? <section aria-label="Open">
-      <div className="review-group-head"><h4>Open · {open.length}</h4></div>
-      <ul className="review-list">{shown(open).map((chip) => <Item key={chip.id} {...{ threadId, chip }} sent waiting={thread.active_run !== null} />)}</ul>
+    {visibleOpen.length > 0 ? <section aria-label="Open">
+      <div className="review-group-head"><h4>Open · {visibleOpen.length}</h4></div>
+      <ul className="review-list">{visibleOpen.map((chip) => <Item key={chip.id} {...{ threadId, chip }} sent waiting={thread.active_run !== null} />)}</ul>
     </section> : null}
-    <ForgeComments threadId={threadId} cwd={thread.cwd} file={file} read={forgeRead} onRetry={forgeRead.reload} />
+    <ForgeComments threadId={threadId} cwd={thread.cwd} file={activeFile} read={forgeRead} onRetry={forgeRead.reload} />
     {confirming ? <SendAllDialog thread={thread} drafts={confirming} onClose={() => setConfirming(null)} /> : null}
   </div>;
 }
