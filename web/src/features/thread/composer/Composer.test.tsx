@@ -550,6 +550,21 @@ describe("Composer", () => {
     expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
   });
+
+  it("keeps the composer model trigger aria-label aligned with its visible shortened label", () => {
+    const claudeEngine = { id: "claude", name: "Claude", installed: true, capabilities: { managed: true } } as EngineStatus;
+    const claudeThread = { ...thread, id: "t-claude", engine: "claude", model: "claude-sonnet-4-6" };
+    const catalog = {
+      engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false, favorites: [], options: [], agents: [], output_styles: [],
+      models: [{ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] }],
+    };
+    useModelStore.setState({ byEngine: { claude: catalog }, loading: {}, errors: {} });
+    transport.threads[claudeThread.id] = claudeThread;
+    transport.models.claude = catalog;
+    render(<Composer thread={claudeThread} engine={claudeEngine} showContext />);
+    const trigger = screen.getByRole("button", { name: "Model: Sonnet 4.6" });
+    expect(trigger).toHaveTextContent("Sonnet 4.6");
+  });
 });
 
 describe("Composer while the Orbyn service is away", () => {

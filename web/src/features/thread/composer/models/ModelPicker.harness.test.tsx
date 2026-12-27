@@ -83,7 +83,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: /claude-sonnet-4-6/i });
+    const trigger = screen.getByRole("button", { name: "sonnet-4-6" });
     expect(trigger.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
 
     await user.click(trigger);
@@ -119,7 +119,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     const link = within(picker).getByRole("link", { name: "Set up API key" });
     expect(link).toHaveAttribute("href", "#/settings/harness");
@@ -140,7 +140,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     await user.click(within(picker).getByRole("button", { name: "Orbyn Harness" }));
     expect(within(picker).queryByRole("link", { name: "Set up API key" })).not.toBeInTheDocument();
@@ -184,7 +184,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
     });
     const user = userEvent.setup();
     render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "gpt-5.4" }} onPick={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     const harnessOpt = within(picker).getByRole("option", { name: /claude-sonnet-4-6/i });
     expect(harnessOpt.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");

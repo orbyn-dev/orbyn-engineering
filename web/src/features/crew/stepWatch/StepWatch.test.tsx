@@ -216,3 +216,22 @@ it("keeps revoked access in Activity without an Inbox alert or a live watch", as
   expect(screen.queryByText("Review fix with Crew")).toBeNull();
   expect(screen.queryByText("View check")).toBeNull();
 });
+
+it("moves focus into StepWatchSetup on open and restores focus to the trigger on cancel", async () => {
+  const user = userEvent.setup();
+  const { unmount } = render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const planSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(planSelect).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Watch this step" })).toHaveFocus();
+  unmount();
+
+  mock.reset("crew-step-watch-stale");
+  render(<StepWatchCard watch={fixture()} />);
+  await user.click(screen.getByRole("button", { name: "Rebind step" }));
+  const rebindSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(rebindSelect).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Rebind step" })).toHaveFocus();
+});

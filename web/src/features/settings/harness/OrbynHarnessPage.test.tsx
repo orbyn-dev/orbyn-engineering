@@ -145,7 +145,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
 
     const probe = vi.spyOn(harnessApi, "testHarnessProfile");
     // 3. Explicit Verify coding tools upgrades readiness to Ready · Coding tools enabled.
-    await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(within(card).getByRole("button", { name: "Verify coding tools for Anthropic" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
     expect(probe.mock.calls[0]?.[1]).toMatchObject({
@@ -175,11 +175,11 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "claude-opus-4-6" }));
     expect(within(card).getByText("Not tested")).toBeVisible();
     expect(within(card).queryByText(/3 models listed/)).toBeNull();
-    await user.click(within(card).getByRole("button", { name: "Verify text" }));
+    await user.click(within(card).getByRole("button", { name: "Verify text for Anthropic" }));
     expect(screen.getByText(/may charge/)).toHaveTextContent("claude-opus-4-6");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(within(card).getByText("Not tested")).toBeVisible();
-    await user.click(within(card).getByRole("button", { name: "Verify text" }));
+    await user.click(within(card).getByRole("button", { name: "Verify text for Anthropic" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     expect(await within(card).findByText("Text only")).toBeVisible();
     await user.click(testModel);
@@ -202,12 +202,12 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await waitFor(() => expect(defaultSelect).toHaveValue("anthropic:claude-opus-4-6"));
 
     // 5. Inline Edit directly inside this card (never jumping to top of list).
-    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    await user.click(within(card).getByRole("button", { name: "Edit Anthropic" }));
     const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
     expect(within(inlineForm).getByText("Saved in OS Keychain")).toBeVisible();
 
     // A probe advances the saved capability version and would invalidate the open editor's detected facts.
-    for (const name of ["Test connection", "Verify coding tools"]) {
+    for (const name of ["Test connection for Anthropic", "Verify coding tools for Anthropic"]) {
       expect(within(card).getByRole("button", { name })).toBeDisabled();
     }
 
@@ -239,23 +239,23 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(within(inlineForm).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(within(card).queryByRole("form", { name: "Edit Anthropic" })).toBeNull());
 
-    for (const name of ["Test connection", "Verify coding tools"]) {
+    for (const name of ["Test connection for Anthropic", "Verify coding tools for Anthropic"]) {
       expect(within(card).getByRole("button", { name })).toBeEnabled();
     }
 
     // 6. Revoke key -> card shows Revoked & Restricted, top readiness reverts to Not configured.
-    await user.click(within(card).getByRole("button", { name: "Revoke key" }));
+    await user.click(within(card).getByRole("button", { name: "Revoke key for Anthropic" }));
     await waitFor(() => expect(within(card).getByText("Revoked")).toBeVisible());
     expect(within(card).getByText("Restricted")).toBeVisible();
     expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
 
     // 7. Delete opens ConfirmDialog -> Cancel preserves card -> Confirm removes profile.
-    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    await user.click(within(card).getByRole("button", { name: "Delete Anthropic" }));
     const confirmDialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
     await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("article", { name: "API provider Anthropic" })).toBeVisible();
 
-    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    await user.click(within(card).getByRole("button", { name: "Delete Anthropic" }));
     const confirmAgain = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
     await user.click(within(confirmAgain).getByRole("button", { name: "Delete provider" }));
     await waitFor(() => expect(screen.queryByRole("article", { name: "API provider Anthropic" })).toBeNull());
@@ -274,13 +274,13 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     render(<StandaloneHarness />);
     const card = within(await screen.findByRole("article", { name: "API provider Legacy" }));
     expect(card.getByText(/Update the Orbyn service/)).toBeVisible();
-    for (const name of ["Test connection", "Verify text", "Verify coding tools"]) {
+    for (const name of ["Test connection for Legacy", "Verify text for Legacy", "Verify coding tools for Legacy"]) {
       const action = card.getByRole("button", { name });
       expect(action).toBeDisabled();
       await userEvent.click(action);
     }
     expect(probe).not.toHaveBeenCalled();
-    expect(card.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(card.getByRole("button", { name: "Edit Legacy" })).toBeEnabled();
   });
 
   it("supports Ollama / Local loopback preset with no API key and free Test connection", async () => {
@@ -299,10 +299,10 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(screen.getByRole("button", { name: "Save provider" }));
     const card = await screen.findByRole("article", { name: "API provider Ollama Local" });
     expect(within(card).getByText("Local · no key")).toBeVisible();
-    expect(within(card).queryByRole("button", { name: "Revoke key" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Revoke key for Ollama Local" })).toBeNull();
 
     // Free Test connection transitions Not tested -> Reachable without falsely enabling coding tools.
-    await user.click(within(card).getByRole("button", { name: "Test connection" }));
+    await user.click(within(card).getByRole("button", { name: "Test connection for Ollama Local" }));
     await waitFor(() => expect(within(card).getByText("Reachable", { exact: true })).toBeVisible());
     expect(screen.getByText("Text-only · Verify coding tools")).toBeVisible();
   });
@@ -333,7 +333,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(screen.getByRole("button", { name: "Save provider" }));
 
     const card = await screen.findByRole("article", { name: "API provider Anthropic" });
-    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    await user.click(within(card).getByRole("button", { name: "Edit Anthropic" }));
     const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
 
     await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
@@ -363,7 +363,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.type(screen.getByLabelText("API key"), "sk-ant-default");
     await user.click(screen.getByRole("button", { name: "Save provider" }));
     const anthropicCard = await screen.findByRole("article", { name: "API provider Anthropic" });
-    await user.click(within(anthropicCard).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(within(anthropicCard).getByRole("button", { name: "Verify coding tools for Anthropic" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
     await user.selectOptions(screen.getByRole("combobox", { name: "Default model for All projects" }), "anthropic:claude-sonnet-4-6");
@@ -373,12 +373,12 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(screen.getByRole("button", { name: /^Ollama \/ Local —/ }));
     await user.click(screen.getByRole("button", { name: "Save provider" }));
     const ollamaCard = await screen.findByRole("article", { name: "API provider Ollama Local" });
-    await user.click(within(ollamaCard).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(within(ollamaCard).getByRole("button", { name: "Verify coding tools for Ollama Local" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(within(ollamaCard).getByText("Tools verified")).toBeVisible());
 
     // Revoke Anthropic (still the selected effective default) -> status MUST NOT stay "Ready · Coding tools enabled".
-    await user.click(within(anthropicCard).getByRole("button", { name: "Revoke key" }));
+    await user.click(within(anthropicCard).getByRole("button", { name: "Revoke key for Anthropic" }));
     await waitFor(() => expect(screen.getByText("Select an active default model")).toBeVisible());
     expect(screen.queryByText("Ready · Coding tools enabled")).toBeNull();
   });
@@ -405,7 +405,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
       return baseFetch(input, init);
     });
 
-    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    await user.click(within(card).getByRole("button", { name: "Delete Anthropic" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));
 
@@ -452,7 +452,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     });
 
     // 2. Verify coding tools -> store reflects supports_tools: true immediately.
-    await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(within(card).getByRole("button", { name: "Verify coding tools for Anthropic" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => {
       const model = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models.find(
@@ -476,7 +476,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     });
 
     // 4. Replace key inline -> non-tautologically verifies reload, engines refresh, and readiness refresh all fire.
-    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    await user.click(within(card).getByRole("button", { name: "Edit Anthropic" }));
     const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
     await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
     await user.type(within(inlineForm).getByLabelText("API key"), "sk-ant-rotated-sync");
@@ -493,14 +493,14 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(within(inlineForm).getByRole("button", { name: "Cancel" }));
 
     // 5. Revoke key -> store immediately empties models and flips engine auth back to logged_out.
-    await user.click(within(card).getByRole("button", { name: "Revoke key" }));
+    await user.click(within(card).getByRole("button", { name: "Revoke key for Anthropic" }));
     await waitFor(() => {
       expect(useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models).toEqual([]);
       expect(useWorkspace.getState().engines.data?.find((e) => e.id === ORBYN_HARNESS_ENGINE_ID)?.auth).toBe("logged_out");
     });
 
     // 6. Re-save key via Edit -> Save changes -> store restores models and logged_in.
-    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    await user.click(within(card).getByRole("button", { name: "Edit Anthropic" }));
     const editForm = within(card).getByRole("form", { name: "Edit Anthropic" });
     await user.type(within(editForm).getByLabelText("API key"), "sk-ant-restored-sync");
     await user.click(within(editForm).getByRole("button", { name: "Save changes" }));
@@ -511,7 +511,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     });
 
     // 7. Delete profile -> store clears models and flips engine auth back to logged_out.
-    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    await user.click(within(card).getByRole("button", { name: "Delete Anthropic" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Anthropic?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));
     await waitFor(() => {
@@ -554,7 +554,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
 
     // Inline edit: Cancel, Close X, and Save changes return focus to the profile's Edit button.
     const card = screen.getByRole("article", { name: "API provider Ollama Local" });
-    const editBtn = within(card).getByRole("button", { name: "Edit" });
+    const editBtn = within(card).getByRole("button", { name: "Edit Ollama Local" });
     await user.click(editBtn);
     const editForm = await within(card).findByRole("form", { name: "Edit Ollama Local" });
     await user.click(within(editForm).getByRole("button", { name: "Cancel" }));

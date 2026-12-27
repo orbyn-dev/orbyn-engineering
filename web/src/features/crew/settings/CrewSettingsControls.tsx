@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Project } from "../../../api/types";
 import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
@@ -305,10 +305,40 @@ export function AddCustomRoleControl({
   const [open, setOpen] = useState(false);
   const [roleType, setRoleType] = useState<CustomBotRole>("build");
   const [face, setFace] = useState<NewRoleFaceDraft>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<"open" | "close" | null>(null);
+
+  useLayoutEffect(() => {
+    const mode = pendingFocusRef.current;
+    if (!mode) return;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (mode === "open" && open) {
+      if (active === null || active === document.body || active === triggerRef.current) {
+        const firstField = barRef.current?.querySelector<HTMLElement>(
+          'button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        );
+        firstField?.focus({ preventScroll: true });
+      }
+    } else if (mode === "close" && !open) {
+      if (active === null || active === document.body) {
+        triggerRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [open]);
 
   if (!open) {
     return (
-      <NativeButton variant="secondary" size="sm" onClick={() => setOpen(true)}>
+      <NativeButton
+        ref={triggerRef}
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          pendingFocusRef.current = "open";
+          setOpen(true);
+        }}
+      >
         + Add custom role
       </NativeButton>
     );
@@ -316,7 +346,7 @@ export function AddCustomRoleControl({
   const canonical = toCanonicalBotRole(roleType);
   const color = resolveBotColor(face?.face_color, canonical);
   return (
-    <div className="crew-add-role-bar" role="group" aria-label="Add custom role">
+    <div ref={barRef} className="crew-add-role-bar" role="group" aria-label="Add custom role">
       <BotFaceStyleButton
         role={canonical}
         value={face?.faceStyle ?? defaultFaceStyle}
@@ -345,6 +375,7 @@ export function AddCustomRoleControl({
         variant="primary"
         size="sm"
         onClick={() => {
+          pendingFocusRef.current = "close";
           onAdd(roleType, face);
           setFace(null);
           setOpen(false);
@@ -356,6 +387,7 @@ export function AddCustomRoleControl({
         variant="ghost"
         size="sm"
         onClick={() => {
+          pendingFocusRef.current = "close";
           setFace(null);
           setOpen(false);
         }}

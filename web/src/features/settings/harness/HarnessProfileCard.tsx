@@ -181,7 +181,7 @@ export function HarnessProfileCard({
       <div className="oh-profile-actions">
         <div className="oh-action-cluster">
           {isProbing ? (
-            <NativeButton size="sm" type="button" onClick={onStopProbe}>
+            <NativeButton size="sm" type="button" aria-label={`Stop probe for ${profile.name}`} onClick={onStopProbe}>
               Stop probe
             </NativeButton>
           ) : (
@@ -189,19 +189,27 @@ export function HarnessProfileCard({
               <NativeButton
                 size="sm"
                 type="button"
+                aria-label={`Test connection for ${profile.name}`}
                 disabled={disabled}
                 icon={<Zap size={13} aria-hidden />}
                 onClick={() => void onProbe(profile, model, "connection")}
               >
                 Test connection
               </NativeButton>
-              <NativeButton size="sm" type="button" disabled={disabled} onClick={() => setPending({ profile, model, kind: "text" })}>
+              <NativeButton
+                size="sm"
+                type="button"
+                aria-label={`Verify text for ${profile.name}`}
+                disabled={disabled}
+                onClick={() => setPending({ profile, model, kind: "text" })}
+              >
                 Verify text
               </NativeButton>
               <NativeButton
                 size="sm"
                 variant={usable && !tools ? "primary" : "secondary"}
                 type="button"
+                aria-label={`Verify coding tools for ${profile.name}`}
                 disabled={disabled || unsupported}
                 icon={<Wrench size={13} aria-hidden />}
                 onClick={() => setPending({ profile, model, kind: "tools" })}
@@ -218,6 +226,7 @@ export function HarnessProfileCard({
             size="sm"
             variant="ghost"
             type="button"
+            aria-label={isEditing ? `Close edit for ${profile.name}` : `Edit ${profile.name}`}
             disabled={offline || isBusy || isProbing}
             aria-expanded={isEditing}
             icon={<Pencil size={13} aria-hidden />}
@@ -230,6 +239,7 @@ export function HarnessProfileCard({
               size="sm"
               variant="ghost"
               type="button"
+              aria-label={`Revoke key for ${profile.name}`}
               disabled={offline || isBusy || isProbing}
               onClick={() => void onRevokeKey(profile)}
             >
@@ -240,6 +250,7 @@ export function HarnessProfileCard({
             size="sm"
             variant="danger"
             type="button"
+            aria-label={`Delete ${profile.name}`}
             disabled={offline || isBusy || isProbing}
             icon={<Trash2 size={13} aria-hidden />}
             onClick={() => onRequestDelete(profile)}
