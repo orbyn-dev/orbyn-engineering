@@ -70,6 +70,9 @@ pub struct TurnInput {
     pub run_id: String,
     pub thread_id: String,
     pub user_prompt: String,
+    /// In-memory only. Core must reauthorize attachments on every new turn.
+    #[serde(skip)]
+    pub images: Vec<TurnImage>,
     pub context: String,
     pub model: Option<String>,
     pub limits: TurnLimits,
@@ -110,4 +113,58 @@ pub enum HarnessEvent {
     },
     Leftover(Box<HarnessEvent>),
     Finished(TurnOutcome),
+}
+
+/// An authorized image, never a path or caller-supplied URL. Core owns full
+/// decoding and dimensions/size limits before creating these transport inputs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TurnImage {
+    pub(crate) media_type: &'static str,
+    pub(crate) bytes: std::sync::Arc<[u8]>,
+}
+
+impl TurnImage {
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, &'static str> {
+        let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            "image/jpeg"
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            "image/webp"
+        } else if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
+            "image/gif"
+        } else {
+            return Err("Unsupported image data");
+        };
+        Ok(Self {
+            media_type,
+            bytes: bytes.into(),
+        })
+    }
+
+    pub(crate) fn encoded(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(self.bytes.as_ref())
+    }
+
+    pub(crate) fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type, self.encoded())
+    }
+
+    pub fn media_type(&self) -> &'static str {
+        self.media_type
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
+impl std::fmt::Debug for TurnImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnImage")
+            .field("media_type", &self.media_type)
+            .field("bytes", &"[REDACTED]")
+            .finish()
+    }
 }

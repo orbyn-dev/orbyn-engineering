@@ -480,6 +480,7 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
             .unwrap();
             let (tx, mut rx) = mpsc::channel(16);
             let input = TurnInput {
+                images: Vec::new(),
                 run_id: format!("run-{id}"),
                 thread_id: "t1".into(),
                 user_prompt: "hi".into(),

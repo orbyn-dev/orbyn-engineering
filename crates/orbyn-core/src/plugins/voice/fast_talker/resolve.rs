@@ -198,6 +198,7 @@ impl FastTalkerModelClient for HarnessFastTalkerClient {
         cancel: CancellationToken,
     ) -> Result<(), String> {
         let input = TurnInput {
+            images: Vec::new(),
             run_id: req.turn_id.clone(),
             thread_id: self.thread_id.clone(),
             user_prompt: req.user_prompt.clone(),

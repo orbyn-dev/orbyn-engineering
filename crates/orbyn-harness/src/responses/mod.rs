@@ -184,7 +184,14 @@ pub fn build_responses_request(
     if !input.context.trim().is_empty() {
         push_msg(&mut items, "developer", &input.context);
     }
-    push_msg(&mut items, "user", &input.user_prompt);
+    let mut content = vec![json!({"type":"input_text","text":input.user_prompt})];
+    content.extend(
+        input
+            .images
+            .iter()
+            .map(|image| json!({"type":"input_image","image_url":image.data_url()})),
+    );
+    items.push(json!({"type":"message","role":"user","content":content}));
 
     for item in &opts.continuation {
         if !item.is_valid_for(&plan.normalized_route, &plan.requested_model) {

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use orbyn_contracts::{AgUiEvent, ComputerMode, RunState, VoiceConfig, VoiceRoutingMode};
@@ -324,6 +325,12 @@ impl LocalHybridRouter {
             if next.trim().is_empty() {
                 continue;
             }
+            // Runtime mute is independent of device capability. Keep draining
+            // captions without probing or starting the audio backend.
+            if self.cancel.tts_muted.load(Ordering::Acquire) {
+                let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+                continue;
+            }
             utterance += 1;
             tracing::debug!(turn = gen_id, utterance, "voice playback dequeued");
             if !self.tts.is_available() {
@@ -374,6 +381,11 @@ impl LocalHybridRouter {
     fn fail_playback(&self, gen_id: u64, tok: &CancellationToken, message: &'static str) {
         let _playback = self.cancel.playback_guard();
         if self.is_stale(gen_id, tok) {
+            return;
+        }
+        // Mute may have raced a capability check or native submission.
+        if self.cancel.tts_muted.load(Ordering::Acquire) {
+            let _ = self.events_tx.send(LiveTalkerEvent::Listening);
             return;
         }
         // Never retry or advance to the next sentence when delivery is uncertain.

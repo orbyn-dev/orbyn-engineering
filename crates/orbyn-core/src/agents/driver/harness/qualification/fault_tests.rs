@@ -308,6 +308,7 @@ async fn fault_offline_loss_fails_visibly_with_zero_false_successes() {
 
     let (tx, mut rx) = mpsc::channel(32);
     let input = TurnInput {
+        images: Vec::new(),
         run_id: "run-offline-1".into(),
         thread_id: "thread-offline-1".into(),
         user_prompt: "hello".into(),

@@ -108,10 +108,13 @@ fn typed_live_pill_action_and_sync_payloads_roundtrip() {
 #[test]
 fn live_pill_origin_callers_are_strictly_scoped() {
     use crate::desktop_origin::{
-        is_live_pill_caller, is_live_pill_only_caller, live_pill, startup,
+        application, is_live_pill_caller, is_live_pill_only_caller, startup,
     };
     let service = url::Url::parse("http://127.0.0.1:30001/?token=test").unwrap();
-    let pill_url = live_pill(&service);
+    let WebviewUrl::App(path) = live_pill_target_url() else {
+        panic!("expected a bundled live pill");
+    };
+    let pill_url = application(&service).join(path.to_str().unwrap()).unwrap();
     assert_eq!(pill_url.fragment(), Some("/live-pill"));
     assert!(is_live_pill_caller("main", &pill_url));
     assert!(is_live_pill_caller("live-pill", &pill_url));

@@ -1,6 +1,6 @@
 //! Windows non-activating topmost tool-window styling for `live-pill`.
 //!
-//! Pure extended-style bit helpers are compiled on all targets so unit tests verify the
+//! Pure extended-style bit helpers are tested on all targets to verify the
 //! `WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW` bit layout on macOS and Linux CI too.
 
 /// `WS_EX_TOPMOST` (0x0000_0008): keeps the pill above non-topmost windows.
@@ -23,6 +23,7 @@ pub fn apply_live_pill_ex_style(current: isize) -> isize {
 }
 
 /// Checks whether a Win32 extended-style bitmask has all required non-activating pill flags set.
+#[cfg(test)]
 pub fn has_live_pill_ex_style(style: isize) -> bool {
     let required = (EX_STYLE_NOACTIVATE | EX_STYLE_TOPMOST | EX_STYLE_TOOLWINDOW) as isize;
     (style & required) == required && (style & (EX_STYLE_APPWINDOW as isize)) == 0

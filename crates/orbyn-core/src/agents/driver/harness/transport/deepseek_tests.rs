@@ -57,6 +57,7 @@ fn creds(plan: &AdmittedProviderPlan) -> Arc<MemoryHarnessCredentialResolver> {
 
 fn fixture_input() -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-ds-qual-1".into(),
         thread_id: "thread-ds-qual-1".into(),
         user_prompt: "Read Cargo.toml and summarize the crate name.".into(),
