@@ -306,6 +306,15 @@ impl LocalHybridRouter {
         None
     }
 
+    // A muted sentence may have been dequeued before microphone loss or
+    // interruption. Serialize its last state update with turn cancellation.
+    pub(super) fn muted_listening(&self, gen_id: u64, tok: &CancellationToken) {
+        let _playback = self.cancel.playback_guard();
+        if !self.is_stale(gen_id, tok) {
+            let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+        }
+    }
+
     pub(super) async fn drain_tts(
         self,
         mut rx: mpsc::Receiver<String>,
@@ -328,7 +337,7 @@ impl LocalHybridRouter {
             // Runtime mute is independent of device capability. Keep draining
             // captions without probing or starting the audio backend.
             if self.cancel.tts_muted.load(Ordering::Acquire) {
-                let _ = self.events_tx.send(LiveTalkerEvent::Listening);
+                self.muted_listening(gen_id, &tok);
                 continue;
             }
             utterance += 1;
