@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { PullRequest, PullRequestDetail } from "../../../../api/types";
 import { Loading } from "../../../../product/ui/states";
 import { tabKeys } from "../../../../ui/tabKeys";
@@ -54,9 +54,34 @@ type TabBarProps = Pick<PullPageBodyProps, "tab" | "tabsId" | "pageOrder" | "cou
   & Partial<Pick<PullPageBodyProps, "setTab">>;
 
 export function PullPageTabs({ tab, setTab, tabsId, pageOrder, counts, additions, deletions }: TabBarProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const orderKey = pageOrder.join(",");
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const reveal = () => {
+      const active = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (active && typeof active.scrollIntoView === "function") {
+        active.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    reveal();
+    window.addEventListener("resize", reveal);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(reveal);
+      ro.observe(list);
+    }
+    return () => {
+      window.removeEventListener("resize", reveal);
+      ro?.disconnect();
+    };
+  }, [tab, orderKey]);
+
   return (
     <div className="pull-page-tabbar">
-      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={setTab && ((event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary")))}>
+      <div ref={listRef} className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={setTab && ((event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary")))}>
         {pageOrder.map((entry) => (
           <button
             key={entry}
