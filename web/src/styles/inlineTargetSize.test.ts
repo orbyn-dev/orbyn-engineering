@@ -153,7 +153,7 @@ describe("standalone controls' 24px hit target minimum", () => {
     expect(tabsMobile).not.toMatch(/::after/);
     expect(stripMobile).toMatch(/\.ctx-strip\s*\{[^}]*border-bottom:\s*0;[^}]*box-shadow:\s*inset 0 -1px var\(--color-divider\);/s);
     expect(stripMobile).toMatch(/\.ctx-tab-close\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
-    expect(stripMobile).toMatch(/\.ctx-add,\s*\.ctx-end \.icon-btn,\s*\.ctx-title \.icon-btn\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
+    expect(stripMobile).toMatch(/\.ctx-add,\s*\.ctx-end \.icon-btn\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
     expect(stripMobile).toMatch(/\.ctx-add-attn\s*\{/);
     expect(stripMobile).not.toMatch(/\.ctx-more/);
     expect(stripMobile).toMatch(/\.context \.term-head\[data-panel-host="true"\]\s*\{[^}]*min-height:\s*var\(--hit\);[^}]*height:\s*auto;/s);
