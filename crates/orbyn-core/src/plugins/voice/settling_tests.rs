@@ -358,6 +358,49 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
 }
 
 #[test]
+fn delayed_mute_stop_cannot_cancel_new_speech_after_immediate_unmute() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let dir = TempDir::new();
+    let fake = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(dir.path(), fake.clone());
+    runtime.block_on(async {
+        // Occupy the only worker so neither mute stop can run before the new speech.
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            let _ = gate.recv_timeout(Duration::from_secs(5));
+        });
+        ready.await.unwrap();
+        let tts = &service.inner.tts;
+        tts.speak("before", None).unwrap();
+        for _ in 0..2 {
+            service.set_tts_muted(true);
+            tts.speak("muted", None).unwrap();
+            service.set_tts_muted(false);
+        }
+        assert_eq!(fake.stop_count(), 0);
+        let generation = service.inner.tts_generation.load(Ordering::Acquire);
+        tts.speak("after", None).unwrap();
+        assert_eq!(fake.stop_count(), 1);
+        assert_eq!(fake.spoken_texts(), ["before", "after"]);
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+        assert_eq!(
+            service.inner.tts_generation.load(Ordering::Acquire),
+            generation
+        );
+        assert_eq!(fake.stop_count(), 1);
+        assert!(tts.is_speaking());
+    });
+}
+
+#[test]
 fn preview_voice_honors_mute_and_manual_stop_propagates() {
     let dir = TempDir::new();
     let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());

@@ -358,22 +358,11 @@ impl VoiceService {
     }
 
     pub fn stop_tts(&self) {
-        self.inner.tts_generation.fetch_add(1, Ordering::AcqRel);
-        let tts = Arc::clone(&self.inner.tts);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(move || {
-                let _ = tts.stop();
-            });
-        } else {
-            let _ = tts.stop();
-        }
+        self.inner.playback.schedule(None);
     }
 
     pub fn set_tts_muted(&self, muted: bool) {
-        self.inner.tts_muted.store(muted, Ordering::Release);
-        if muted {
-            self.stop_tts();
-        }
+        self.inner.playback.schedule(Some(muted));
     }
 
     pub fn is_tts_muted(&self) -> bool {

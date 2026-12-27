@@ -1,99 +1,15 @@
 //! Background session driver bridging blocking capture/ASR loops to async SSE broadcasts.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use orbyn_voice::tts::TtsEngine;
 use orbyn_voice::{VadState, VoiceEvent};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::{TranscriptRouteFn, VoiceServiceInner, VoiceStartRequest, VoiceStreamEvent};
 
-/// Wrapper around [`TtsEngine`] that honors runtime `tts_muted` across `VoiceService`,
-/// `LiveTalkerController`, and `LocalHybridBackend`, and bumps `tts_generation` on `stop()`.
-pub(super) struct MuteAwareTts {
-    inner: Arc<dyn TtsEngine>,
-    muted: Arc<AtomicBool>,
-    generation: Arc<AtomicU64>,
-}
-
-impl MuteAwareTts {
-    pub(super) fn new(
-        inner: Arc<dyn TtsEngine>,
-        muted: Arc<AtomicBool>,
-        generation: Arc<AtomicU64>,
-    ) -> Self {
-        Self {
-            inner,
-            muted,
-            generation,
-        }
-    }
-}
-
-impl TtsEngine for MuteAwareTts {
-    fn is_available(&self) -> bool {
-        self.inner.is_available()
-    }
-
-    fn speak(&self, text: &str, locale: Option<&str>) -> orbyn_voice::VoiceResult<()> {
-        if self.muted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        self.inner.speak(text, locale)
-    }
-
-    fn speak_with_options(
-        &self,
-        text: &str,
-        locale: Option<&str>,
-        rate: Option<f32>,
-        voice_name: Option<&str>,
-    ) -> orbyn_voice::VoiceResult<()> {
-        if self.muted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        self.inner
-            .speak_with_options(text, locale, rate, voice_name)
-    }
-
-    fn playback_started(&self) -> bool {
-        !self.muted.load(Ordering::Acquire) && self.inner.playback_started()
-    }
-
-    fn is_speaking(&self) -> bool {
-        self.inner.is_speaking()
-    }
-
-    fn pause(&self) -> orbyn_voice::VoiceResult<bool> {
-        self.inner.pause()
-    }
-
-    fn resume(&self) -> orbyn_voice::VoiceResult<bool> {
-        if self.muted.load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        self.inner.resume()
-    }
-
-    fn is_paused(&self) -> bool {
-        self.inner.is_paused()
-    }
-
-    fn supports_completion_callbacks(&self) -> bool {
-        self.inner.supports_completion_callbacks()
-    }
-
-    fn subscribe_completion(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.inner.subscribe_completion()
-    }
-
-    fn stop(&self) -> orbyn_voice::VoiceResult<()> {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        self.inner.stop()
-    }
-}
+mod playback;
+pub(super) use playback::MuteAwareTts;
 
 fn is_active_session(inner: &VoiceServiceInner, session_id: &str) -> bool {
     let state = inner
