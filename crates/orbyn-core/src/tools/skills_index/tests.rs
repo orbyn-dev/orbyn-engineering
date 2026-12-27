@@ -557,13 +557,24 @@ fn an_unreadable_device_area_is_reported_incomplete_without_failing_the_library_
     let dir = TempDir::new();
     let root = library_with(dir.path(), 1, 20);
     let broken = dir.path().join("broken-data");
-    std::fs::write(&broken, b"not a folder").unwrap();
     let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
     let local = LocalSkills::new(&broken, store);
-    let index = SkillIndexStore::new()
-        .snapshot(Some(&root), &local)
-        .unwrap();
+    let indexes = SkillIndexStore::new();
+    assert!(indexes.snapshot(Some(&root), &local).unwrap().complete);
+
+    std::fs::write(&broken, b"not a folder").unwrap();
+    let index = indexes.snapshot(Some(&root), &local).unwrap();
     assert!(!index.complete);
+    assert!(
+        !SkillIndexStore::new()
+            .snapshot(Some(&root), &local)
+            .unwrap()
+            .complete
+    );
     assert_eq!(index.entries.len(), 1);
     assert_eq!(index.entries[0].origin, SkillOrigin::Library);
+
+    std::fs::remove_file(&broken).unwrap();
+    std::fs::create_dir(&broken).unwrap();
+    assert!(indexes.snapshot(Some(&root), &local).unwrap().complete);
 }

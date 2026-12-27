@@ -149,10 +149,7 @@ impl Fingerprint {
         let local_dir_unchanged = if self.local_root_stamp.is_some() {
             stamp_matches(local.root(), self.local_root_stamp)
         } else {
-            self.local_readable
-                && std::fs::symlink_metadata(local.root())
-                    .err()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            self.local_readable && missing_area(local.root())
         };
         if !local_dir_unchanged {
             let (readable, names) = local_names(local);
@@ -201,6 +198,22 @@ fn valid_skill_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+// Windows can report NotFound for a child of a regular file. Only a missing
+// path below a directory counts as an empty device area, including on cache hits.
+fn missing_area(root: &Path) -> bool {
+    for path in root.ancestors() {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) => {
+                return path != root
+                    && (metadata.is_dir() || (metadata.is_symlink() && path.is_dir()));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 fn local_names(local: &LocalSkills) -> (bool, Vec<String>) {
     match std::fs::read_dir(local.root()) {
         Ok(entries) => {
@@ -212,7 +225,9 @@ fn local_names(local: &LocalSkills) -> (bool, Vec<String>) {
             names.sort();
             (true, names)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (true, Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (missing_area(local.root()), Vec::new())
+        }
         Err(_) => (false, Vec::new()),
     }
 }
