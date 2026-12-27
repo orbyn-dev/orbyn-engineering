@@ -3,38 +3,22 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineLimits, JsonValue, Run, Thread, UsageSessionPage, UsageSessionRow } from "../../../../api/types";
 import { ApiFailure } from "../../../../api/client";
-import { emptyLog } from "../../../../product/timeline/projection";
+import { applyEvents, emptyLog } from "../../../../product/timeline/projection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import type { StashedPrompt } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { openUsageSession } from "../../../usage";
 import { api } from "../../api";
 import {
-  CompactOffer,
-  ContextMeter,
-  FORCE_STOP_AFTER_MS,
-  InlineLimits,
-  StashDrawer,
-  StopNotice,
-  usageShare,
+  CompactOffer, ContextMeter, FORCE_STOP_AFTER_MS, InlineLimits, StashDrawer, StopNotice, usageShare,
 } from "./ComposerExtras";
 
 vi.mock("../../../usage", () => ({ openUsageSession: vi.fn() }));
 
 const thread: Thread = {
-  id: "t",
-  project_id: "p",
-  title: "Thread",
-  engine: "claude",
-  model: null,
-  cwd: "/repo",
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: null,
-  created_at: "",
-  updated_at: "",
-  scratch: false,
+  id: "t", project_id: "p", title: "Thread", engine: "claude",
+  model: null, cwd: "/repo", worktree: null, skill_profile: null,
+  active_run: null, last_run_state: null, created_at: "", updated_at: "", scratch: false,
 };
 
 const compactCommand = { name: "compact", description: "Compact the conversation", source: "orbyn" };
@@ -117,6 +101,9 @@ describe("usageShare", () => {
     expect(usageShare({ total_tokens: "5", context_window: 10 })).toBeNull();
     expect(usageShare({ total_tokens: 5, context_window: 0 })).toBeNull();
     expect(usageShare({ total_tokens: 5, context_window: -1 })).toBeNull();
+    const report = { total_tokens: 500, context_window: 2000, raw: { schema: "orbyn-harness-usage-v1" } };
+    expect(usageShare(report)).toBeNull();
+    expect(usageShare({ ...report, raw: { ...report.raw, context_used_tokens: 150 } })).toEqual({ used: 150, window: 2000 });
     expect(usageShare({ total_tokens: 500, context_window: 2000 })).toEqual({ used: 500, window: 2000 });
   });
 });
@@ -141,6 +128,19 @@ describe("ContextMeter", () => {
 
     act(() => setUsage({ total_tokens: 25000, context_window: 20000 }));
     expect(await screen.findByRole("button", { name: "Context 100% used, 25k of 20k tokens" })).toBeVisible();
+  });
+
+  it("clears the previous model meter on a live or replayed selection change", () => {
+    const events = [{ total_tokens: 150, context_window: 500 }, null].map((value, index) => ({
+      thread_id: "t", seq: index + 1, ts: "", run_id: null, event: { type: "CUSTOM" as const, name: "usage", value },
+    }));
+    const first = applyEvents("t", emptyLog, events.slice(0, 1));
+    setUsage(first.usage);
+    const { container } = render(<ContextMeter threadId="t" disabled={false} />);
+    expect(container).not.toBeEmptyDOMElement();
+    act(() => setUsage(applyEvents("t", first, events.slice(1)).usage));
+    expect(container).toBeEmptyDOMElement();
+    expect(applyEvents("t", emptyLog, events).usage).toBeNull();
   });
 
   it("toggles the popover, closes on Escape with focus return, closes on outside click and blur outside", async () => {

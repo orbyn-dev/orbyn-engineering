@@ -20,7 +20,9 @@ import { openUsageSession } from "../../../usage";
 
 export const usageShare = (usage: JsonValue | null | undefined): { used: number; window: number } | null => {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
-  const used = usage.total_tokens;
+  const raw = usage.raw;
+  const used = raw && typeof raw === "object" && !Array.isArray(raw) && raw.schema === "orbyn-harness-usage-v1"
+    ? raw.context_used_tokens : usage.total_tokens;
   const window = usage.context_window;
   return typeof used === "number" && typeof window === "number" && window > 0 ? { used, window } : null;
 };
