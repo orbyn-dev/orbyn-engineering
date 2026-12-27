@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { inDesktopApp } from "../../../api/shell";
-import { isMacClient } from "../../../lib/platform";
+import { isAltGraphInput, isMacClient } from "../../../lib/platform";
 import type { EditorTarget } from "../CodeEditor";
 import type { CodeSession, Document, Tool } from "../session/codeSession";
 
@@ -31,7 +31,7 @@ export interface WorkbenchShortcutDeps {
 /** Binds platform-aware IDE shortcuts once on window capture phase without tearing down on re-renders. */
 export function useWorkbenchShortcuts(deps: WorkbenchShortcutDeps): void {
   const handleShortcut = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || isAltGraphInput(event) ||
       document.querySelector('dialog[open], [aria-modal="true"], [hidden] .code-workspace')) return;
     const {
       session, docs, current, currentEditable, diffActive, blocked, narrow, toolVisible,

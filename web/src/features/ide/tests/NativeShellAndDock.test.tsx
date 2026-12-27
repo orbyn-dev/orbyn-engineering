@@ -7,7 +7,7 @@ import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
+import { fireAltGr, installMockFetch } from "../../../test-support";
 import { TitleBar } from "../../../app/TitleBar";
 import { Shell } from "../../../app/shell/Shell";
 import { useIdeMode } from "../ideModeStore";
@@ -403,6 +403,8 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     fireEvent.click(threadToggle);
     expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("hidden");
+    expect(fireAltGr("{", "KeyB").defaultPrevented).toBe(false);
+    expect(threadToggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(window, { key: "b", ctrlKey: true, altKey: true });
     expect(threadToggle).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector(".ide-thread-pane")).not.toHaveAttribute("hidden");

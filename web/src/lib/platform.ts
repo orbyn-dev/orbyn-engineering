@@ -6,3 +6,7 @@ export const isMacPlatform = (platform: string): boolean => /mac/i.test(platform
 
 /** True when the client's platform is macOS. */
 export const isMacClient = (): boolean => isMacPlatform(clientPlatform());
+
+/** Windows can report AltGr text input as Ctrl+Alt. Leave macOS Option chords alone. */
+export const isAltGraphInput = (event: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "getModifierState">): boolean =>
+  event.ctrlKey && event.altKey && event.getModifierState("AltGraph");
