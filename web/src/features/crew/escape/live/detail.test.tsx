@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { holdFetch } from "../../../../wire.test-support";
 import { LiveEscapes } from "./LiveEscapes";
 import { bodyOf, detail, post, posts, row, setupEscapeTest, type Call, type EscapeAnswers } from "./support";
 
@@ -171,6 +172,44 @@ describe("one escape's own page", () => {
     expect(title).not.toBeNull();
     expect(title).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Propose a check" })).toBeNull();
+  });
+
+  it("returns keyboard focus to the refreshed detail when a stale decision removes its trigger", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible" }) }) };
+    answers.decide = { status: 409, body: { code: "stale", message: "This escape changed." } };
+    const user = userEvent.setup();
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    confirm.focus();
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "dismissed" }) }) };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("No: a dismissed escape is not an escape")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("This escape changed.");
+    expect(document.querySelector(".cx-esc-detail .cx-t10hd > b")).toHaveFocus();
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it.each([false, true])("recovers a refused action without stealing focus (moved away: %s)", async (moved) => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible" }) }) };
+    answers.decide = { status: 409, body: { code: "stale", message: "Review the escape." } };
+    const user = userEvent.setup();
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    const back = screen.getByRole("button", { name: "Escape log" });
+    const held = holdFetch("POST", "/api/crew/escapes/esc-1/dismiss");
+    try {
+      dismiss.focus();
+      await user.keyboard("{Enter}");
+      expect(dismiss).toBeDisabled();
+      // Browsers drop focus on disabled buttons, unlike the test DOM.
+      dismiss.blur();
+      if (moved) back.focus();
+    } finally {
+      held.release();
+    }
+    expect(await screen.findByRole("alert")).toHaveTextContent("Review the escape.");
+    await waitFor(() => expect(moved ? back : dismiss).toHaveFocus());
+    expect(posts(calls)).toHaveLength(1);
   });
 
   it("UX-479: does not steal focus when focus moves to another control during reload", async () => {
