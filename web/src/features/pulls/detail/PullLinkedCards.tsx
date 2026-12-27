@@ -161,7 +161,7 @@ export function LinkedThreadsCard({
     if (active && active !== document.body && active !== document.documentElement) return;
     const fallbackRow = pending.fallbackId ? rowRefs.current.get(pending.fallbackId) : undefined;
     const target =
-      fallbackRow?.querySelector<HTMLElement>('button[aria-label="Archive thread"]:not(:disabled)') ??
+      fallbackRow?.querySelector<HTMLElement>('button[aria-label^="Archive thread"]:not(:disabled)') ??
       fallbackRow?.querySelector<HTMLElement>('[role="link"], button:not(:disabled)') ??
       headingRef.current;
     target?.focus({ preventScroll: true });
@@ -238,7 +238,7 @@ export function LinkedThreadsCard({
                   {thread.worktree?.branch ? <> {"·"} <span className="pull-mono">{thread.worktree.branch}</span></> : null}
                 </span>
               </div>
-              <IconButton label="Archive thread" title="Archive thread" disabled={busy} onClick={() => void archive(thread, index)}>
+              <IconButton label={`Archive thread: ${thread.title}`} title="Archive thread" disabled={busy} onClick={() => void archive(thread, index)}>
                 <Archive size={13} aria-hidden />
               </IconButton>
             </div>

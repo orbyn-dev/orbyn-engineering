@@ -125,11 +125,11 @@ describe("PullListRail", () => {
     vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([t1, t2]);
     vi.spyOn(threadApi, "patchThread").mockResolvedValue({ ...t1, lifecycle: { archived_at: "2026-01-02T00:00:00Z" } } as Thread);
     render(<LinkedThreadsCard projectId="p1" number={4} />);
-    const archiveButtons = await screen.findAllByRole("button", { name: "Archive thread" });
+    const archiveButtons = await screen.findAllByRole("button", { name: /^Archive thread:/ });
     archiveButtons[0]!.focus();
     fireEvent.click(archiveButtons[0]!);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Archive thread" })).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "Archive thread" })).toHaveFocus();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Archive thread:/ })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Archive thread: Two" })).toHaveFocus();
     vi.restoreAllMocks();
   });
 

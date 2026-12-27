@@ -167,18 +167,24 @@ export function Checks({ projectId, number, pull, shared }: {
                 </a>
               ) : null}
               {run !== null ? (
-                <Button small onClick={() => approve(run)}>
+                <Button small aria-label={`Approve workflow: ${check.name}`} onClick={() => approve(run)}>
                   Approve workflow
                 </Button>
               ) : null}
               {canViewLog(check) ? (
-                <Button small aria-expanded={isLogOpen} onClick={() => toggleLog(check, key)}>
+                <Button
+                  small
+                  aria-expanded={isLogOpen}
+                  aria-label={`${isLogOpen ? "Hide log" : "View log"}: ${check.name}`}
+                  onClick={() => toggleLog(check, key)}
+                >
                   {isLogOpen ? "Hide log" : "View log"}
                 </Button>
               ) : null}
               {canRerun ? (
                 <Button
                   small
+                  aria-label={`Re-run ${check.name}`}
                   disabled={withoutForgeToken || rerunning === check.name}
                   title={withoutForgeToken ? "Sign in to the forge to re-run checks" : undefined}
                   onClick={() => setConfirmRerun(check)}
@@ -187,7 +193,12 @@ export function Checks({ projectId, number, pull, shared }: {
                 </Button>
               ) : null}
               {check.state === "fail" ? (
-                <Button small disabled={fixing === check.name} onClick={() => void fix(check)}>
+                <Button
+                  small
+                  aria-label={`Fix in a thread: ${check.name}`}
+                  disabled={fixing === check.name}
+                  onClick={() => void fix(check)}
+                >
                   Fix in a thread
                 </Button>
               ) : null}

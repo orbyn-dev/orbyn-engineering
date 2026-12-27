@@ -154,7 +154,7 @@ describe("the thread row marks and sections", () => {
     const until = new Date(Date.now() + 3 * 3_600_000).toISOString();
     const { container, actions } = row(baseThread({ lifecycle: lifecycle({ snoozed_until: until }) }), { section: "snoozed" });
     expect(container.querySelector(`time[datetime="${until}"]`)).not.toBeNull();
-    const wake = screen.getByRole("button", { name: "Wake chat now" });
+    const wake = screen.getByRole("button", { name: "Wake chat now: Fix login" });
     fireEvent.pointerDown(wake);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(wake);
@@ -163,16 +163,16 @@ describe("the thread row marks and sections", () => {
 
   it("offers Un-settle in the settled section", () => {
     const { actions } = row(baseThread(), { section: "settled" });
-    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat: Fix login" }));
     expect(actions.onUnsettle).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Settle chat:/ })).toBeNull();
   });
 
   it("offers Snooze and Settle on an active row", () => {
     const { actions } = row(baseThread());
-    fireEvent.click(screen.getByRole("button", { name: "Snooze chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat: Fix login" }));
     expect(actions.onSnooze).toHaveBeenCalledOnce();
-    const settle = screen.getByRole("button", { name: "Settle chat" });
+    const settle = screen.getByRole("button", { name: "Settle chat: Fix login" });
     fireEvent.pointerDown(settle);
     expect(actions.onActionPress).toHaveBeenCalledOnce();
     fireEvent.click(settle);
@@ -183,9 +183,9 @@ describe("the thread row marks and sections", () => {
     const { actions } = row(
       baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Woke, dismiss for Fix login" }));
     expect(actions.onDismissWoke).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat: Fix login" }));
     expect(actions.onUnpin).toHaveBeenCalledOnce();
     expect(actions.onClick).not.toHaveBeenCalled();
   });
@@ -194,21 +194,21 @@ describe("the thread row marks and sections", () => {
     const active = row(
       baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Snooze chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Settle chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
-    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat: Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settle chat: Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Woke, dismiss for Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat: Fix login" }));
     expect(active.actions.onClick).not.toHaveBeenCalled();
     active.unmount();
 
     const snoozed = row(baseThread({ lifecycle: lifecycle({ snoozed_until: new Date(Date.now() + 3_600_000).toISOString() }) }), { section: "snoozed" });
-    fireEvent.click(screen.getByRole("button", { name: "Wake chat now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wake chat now: Fix login" }));
     expect(snoozed.actions.onWake).toHaveBeenCalledOnce();
     expect(snoozed.actions.onClick).not.toHaveBeenCalled();
     snoozed.unmount();
 
     const settled = row(baseThread(), { section: "settled" });
-    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat: Fix login" }));
     expect(settled.actions.onUnsettle).toHaveBeenCalledOnce();
     expect(settled.actions.onClick).not.toHaveBeenCalled();
   });
@@ -222,7 +222,7 @@ describe("the thread row marks and sections", () => {
   ])("replaces the strip with a %s badge while dragging", (verb, label) => {
     row(baseThread(), { verb });
     expect(screen.getByRole("status")).toHaveTextContent(label);
-    expect(screen.queryByRole("button", { name: "Settle chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Settle chat:/ })).toBeNull();
   });
 
   it("marks the current thread, the jump hint, multiline and multi-selection", () => {
