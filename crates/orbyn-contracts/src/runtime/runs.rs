@@ -176,7 +176,22 @@ pub struct ThreadEvent {
 }
 
 wire! {
+/// Destination reviewed before sending a Harness image. No endpoint or credential.
+#[serde(deny_unknown_fields)]
+pub struct ExpectedHarness {
+    pub profile_id: String,
+    pub model_id: String,
+    #[ts(type = "number")]
+    pub revision: u64,
+    pub probe_generation: String,
+}
+}
+
+wire! {
 pub struct StartRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_harness: Option<crate::ExpectedHarness>,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]

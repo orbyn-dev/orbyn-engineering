@@ -201,6 +201,9 @@ pub struct QueuedMessage {
 
 wire! {
 pub struct EnqueueMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_harness: Option<crate::ExpectedHarness>,
     pub prompt: String,
     #[serde(default)]
     pub attachment_ids: Vec<String>,
