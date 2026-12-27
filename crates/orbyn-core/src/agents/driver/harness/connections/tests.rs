@@ -520,3 +520,61 @@ fn model_settings_reject_mismatched_or_inflated_declarations_before_save() {
         assert!(mgr.get_profile("profile").is_err());
     }
 }
+
+#[tokio::test]
+async fn secondary_tool_probe_never_upgrades_primary_or_survives_removal() {
+    let server=MockProbeServer::start(|method,_|match method {
+        "GET"=>("200 OK",json!({"data":[{"id":"B"}]}).to_string()),
+        "POST"=>("200 OK",json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"1","type":"function","function":{"name":"ping","arguments":"{}"}}]}}]}).to_string()),
+        _=>("404 Not Found","{}".into()),
+    }).await;
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let mut spec = local_spec("team", "Team", &server.base_url());
+    spec.allowed_models = Some(vec!["B".into()]);
+    mgr.upsert_profile(spec.clone()).unwrap();
+    let probe = |id| {
+        mgr.test_model_connection(
+            "team",
+            Some(id),
+            ProbePolicy::metered_tools(),
+            CancellationToken::new(),
+        )
+    };
+    assert!(probe("b").await.is_err());
+    let result = probe("B").await.unwrap();
+    assert_eq!(result.model_id, "B");
+    assert!(result.capabilities.tools_verified(result.verification));
+    assert!(!result.profile.tools_permitted);
+    assert_eq!(result.profile.verification, VerificationState::Configured);
+    let persisted = mgr.get_profile("team").unwrap();
+    assert!(persisted.model_evidence["B"].tested_at_ms > 0);
+    let (state, caps) = persisted.model_proof("B");
+    assert!(caps.tools_verified(state));
+    mgr.set_scope_selection(
+        EffectiveScope::Global,
+        Some("team".into()),
+        Some("B".into()),
+    )
+    .unwrap();
+    assert!(
+        mgr.resolve_effective_selection(&EffectiveScope::Global)
+            .unwrap()
+            .unwrap()
+            .tools_permitted
+    );
+    let free = ProbePolicy::default();
+    let cancel = CancellationToken::new();
+    let down = mgr
+        .test_model_connection("team", Some("B"), free, cancel)
+        .await
+        .unwrap();
+    assert!(!down.capabilities.tools_verified(down.verification));
+    let again = probe("B").await.unwrap();
+    assert_eq!(again.capabilities.observed_tools, Some(true));
+    spec.allowed_models = Some(vec![]);
+    let removed = mgr.upsert_profile(spec).unwrap();
+    assert!(removed.model_evidence.is_empty());
+    let (state, caps) = removed.model_proof("B");
+    assert!(!caps.tools_verified(state));
+}

@@ -13,6 +13,10 @@ pub(super) struct ModelResolution {
     preferred: Option<String>,
     pub context: Option<u64>,
     pub tools: bool,
+    proof: Option<(
+        orbyn_harness::VerificationState,
+        orbyn_harness::CapabilitySnapshot,
+    )>,
     pub name: Option<String>,
     pub text: bool,
 }
@@ -59,6 +63,10 @@ impl ModelResolution {
     }
 
     pub fn constrain(&self, mut profile: ProviderProfile) -> ProviderProfile {
+        if let Some((verification, capabilities)) = &self.proof {
+            profile.verification = *verification;
+            profile.capabilities = capabilities.clone();
+        }
         profile.capabilities.max_context_tokens = self.context;
         if !self.tools {
             profile.capabilities.observed_tools = None;
@@ -68,6 +76,7 @@ impl ModelResolution {
 }
 
 pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolution {
+    let proof = profile.model_proof(id);
     let settings = profile.model_settings.get(id);
     let facts = [
         settings.and_then(|s| s.overrides.as_ref()),
@@ -112,10 +121,8 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
             .filter_map(|d| d.context_window)
             .chain(profile.capabilities.max_context_tokens)
             .min(),
-        tools: profile.model_id == id
-            && profile.tools_permitted
-            && profile.capabilities.tools_verified(profile.verification)
-            && details().all(|d| d.supports_tools != Some(false)),
+        tools: proof.1.tools_verified(proof.0),
+        proof: Some(proof),
         text: details().all(|d| {
             [&d.input_modalities, &d.output_modalities]
                 .into_iter()
@@ -135,6 +142,7 @@ fn sparse_endpoint_recovers_inherited_effort_only() {
         preferred: Some("medium".into()),
         context: None,
         tools: false,
+        proof: None,
         name: None,
         text: true,
     };

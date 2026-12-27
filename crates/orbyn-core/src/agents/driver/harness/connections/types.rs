@@ -150,6 +150,10 @@ pub struct ManagedProviderProfile {
     pub allowed_models: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_settings: BTreeMap<String, super::HarnessModelSettings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_evidence: BTreeMap<String, super::ModelEvidence>,
+    #[serde(default)]
+    pub(super) probe_generation: String,
     pub extra_headers: BTreeMap<String, String>,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,
@@ -290,6 +294,7 @@ pub struct EffectiveModelSelection {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileConnectionTestResult {
+    pub model_id: String,
     pub profile: ManagedProviderProfile,
     pub status: String,
     pub error: Option<String>,
