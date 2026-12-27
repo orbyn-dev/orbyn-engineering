@@ -1,6 +1,7 @@
 //! Optional Tier 2 local Pipecat Smart Turn v3 ONNX turn detector with zero-compile-time
 //! dynamic `dlopen` of `libonnxruntime` and seamless fallback to Tier 1 `HeuristicTurnDetector`.
 
+#[cfg(any(unix, test))]
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,6 +35,7 @@ pub(crate) fn rt_err(detail: impl Into<String>) -> VoiceError {
     }
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn normalize_completion_score(raw: f32) -> VoiceResult<f32> {
     if !raw.is_finite() {
         return Err(rt_err("Smart Turn ONNX model returned a non-finite score"));
@@ -47,6 +49,7 @@ pub(crate) fn normalize_completion_score(raw: f32) -> VoiceResult<f32> {
 
 /// Trusted `libonnxruntime` search paths mirroring `sherpa::candidate_library_paths`.
 /// Never searches writable user model directories.
+#[cfg(any(unix, test))]
 pub(crate) fn candidate_onnxruntime_paths(res_dir: Option<&Path>) -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     const NAMES: &[&str] = &["libonnxruntime.dylib", "libonnxruntime.1.dylib"];
