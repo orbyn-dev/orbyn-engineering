@@ -454,7 +454,6 @@
   order: 4;
 }
 .context .browser-panel[data-panel-host="true"] .browser-bar {
-  flex-wrap: nowrap;
   gap: 4px;
   padding: 5px 8px 6px;
 }
