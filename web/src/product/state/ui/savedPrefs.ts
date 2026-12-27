@@ -229,8 +229,14 @@ const LEGACY_SNAPSHOT_DEFAULT: Prefs["snapshotShortcut"] = {
  * shortcut split. Migrates uncustomized legacy defaults while preserving custom chords and avoiding collisions.
  */
 function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
+  // Profiles predating Quick Launcher can already use its new default for Point & Chat.
+  // The original split could mark those profiles complete without saving a launcher chord.
+  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
+  const missingLauncher = !("quickLauncherShortcut" in saved) && snapUsesNewQl;
+  let migrated: boolean;
   try {
-    if (localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1") return saved;
+    migrated = localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1";
+    if (migrated && !missingLauncher) return saved;
   } catch {
     return saved;
   }
@@ -238,8 +244,10 @@ function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
   let changed = false;
   const qlWasLegacy = chordsEqual(saved.quickLauncherShortcut, LEGACY_QUICK_LAUNCHER_DEFAULT);
   const snapWasLegacy = chordsEqual(saved.snapshotShortcut, LEGACY_SNAPSHOT_DEFAULT);
-  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
-  if (qlWasLegacy && !snapUsesNewQl) {
+  if (missingLauncher) {
+    next.quickLauncherShortcut = { ...LEGACY_QUICK_LAUNCHER_DEFAULT };
+    changed = true;
+  } else if (qlWasLegacy && !snapUsesNewQl) {
     next.quickLauncherShortcut = { ...defaults.quickLauncherShortcut };
     changed = true;
   }
@@ -251,7 +259,7 @@ function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
   }
   try {
     if (changed) localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-    localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
+    if (!migrated) localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
   } catch {
     return saved;
   }
