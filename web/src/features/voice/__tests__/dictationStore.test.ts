@@ -190,6 +190,33 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
+  it.each(["prompt", "granted"])("ends silent capture when microphone permission moves from %s to denied", async state => {
+    const permission = Object.assign(new EventTarget(), { state });
+    const remove = vi.spyOn(permission, "removeEventListener");
+    const query = vi.fn().mockResolvedValue(permission);
+    vi.stubGlobal("navigator", { permissions: { query } });
+    const recs = installFakeSpeechRec();
+    const store = useDictationStore.getState();
+    store.startDictation("one");
+    await Promise.resolve();
+    recs[0]!.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
+    permission.state = "denied";
+    permission.dispatchEvent(new Event("change"));
+    expect(recs[0]!.abort).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledWith("change", expect.any(Function));
+    expect(useDictationStore.getState()).toMatchObject({
+      active: false, threadId: "one", interimText: "Draft", error: expect.stringMatching(/permission denied/i),
+    });
+
+    permission.state = "granted";
+    store.startDictation("two");
+    await Promise.resolve();
+    expect(useDictationStore.getState()).toMatchObject({ active: true, threadId: "two", interimText: "", error: null });
+    recs[1]!.onend?.();
+    expect(remove).toHaveBeenCalledTimes(2);
+    store.cancelDictation();
+  });
+
   it.each(["cancel", "restart"])("ignores an old permission denial after browser %s", async action => {
     vi.useFakeTimers();
     let deny!: () => void;
