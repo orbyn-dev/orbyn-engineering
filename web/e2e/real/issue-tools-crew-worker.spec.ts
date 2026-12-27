@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Thread } from "../../src/generated/Thread";
 import { readForgeState } from "./forge-state";
 import { settled, startProject, type Service } from "./service";
 
@@ -129,6 +130,15 @@ test("a Crew worker's create, comment and set_state calls are refused and nothin
   await expect
     .poll(
       async () => {
+        // This new worker has a one-turn budget. A failed or cancelled run
+        // cannot produce the replies, but a completed turn may still be settling.
+        const { active_run, last_run_state } = await service.api<Thread>(
+          "GET",
+          `/api/threads/${worker}`,
+        );
+        if (!active_run && (last_run_state === "failed" || last_run_state === "cancelled")) {
+          throw new Error(`Issue tool worker ended without replies: ${last_run_state}`);
+        }
         const messages = await service.api<{ role: string; text: string }[]>(
           "GET",
           `/api/threads/${worker}/messages`,
