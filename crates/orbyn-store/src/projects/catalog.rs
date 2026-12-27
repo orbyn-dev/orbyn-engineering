@@ -425,12 +425,33 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.set_settings_atomic(&[(key, value)])
+    }
+
+    /// Read the registry and its companion from one SQLite snapshot.
+    pub fn setting_pair(
+        &self,
+        key: &str,
+        companion: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        Ok(self.reader().query_row(
+            "SELECT (SELECT value FROM settings WHERE key = ?1),
+                    (SELECT value FROM settings WHERE key = ?2)",
+            params![key, companion],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
+
+    /// A failure writing any member rolls back the entire group.
+    pub fn set_settings_atomic(&self, entries: &[(&str, &str)]) -> Result<()> {
         self.commit(|tx, _| {
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )?;
+            for &(key, value) in entries {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
             Ok(())
         })
     }
@@ -459,4 +480,27 @@ impl Store {
             Ok(true)
         })
     }
+}
+
+#[test]
+fn failed_companion_write_rolls_back_first_setting() {
+    let fixture = crate::tests::fixture();
+    let store = &fixture.store;
+    store.set_setting("profiles", "before").unwrap();
+    store
+        .writer()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_companion BEFORE INSERT ON settings
+         WHEN NEW.key = 'companion' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+        )
+        .unwrap();
+    assert!(
+        store
+            .set_settings_atomic(&[("profiles", "after"), ("companion", "new")])
+            .is_err()
+    );
+    assert_eq!(
+        store.setting_pair("profiles", "companion").unwrap(),
+        (Some("before".into()), None)
+    );
 }

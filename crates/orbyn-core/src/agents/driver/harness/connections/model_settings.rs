@@ -84,7 +84,7 @@ fn compatible(a: &HarnessModelDetails, b: &HarnessModelDetails) -> bool {
 }
 
 impl HarnessModelSettings {
-    fn valid(&self, id: &str) -> bool {
+    pub(super) fn valid(&self, id: &str) -> bool {
         let facts = [self.detected.as_ref(), self.overrides.as_ref()];
         id.len() <= 512
             && facts.into_iter().flatten().all(|d| valid_details(id, d))
