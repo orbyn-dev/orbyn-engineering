@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
@@ -306,5 +306,26 @@ describe("the proposed skill's review page", () => {
     // The write still counts: its mark is kept for the Lessons page, but the finished request does not navigate.
     await waitFor(() => expect(takeSkillAdded()).toEqual({ name: "redirect-checks", lessons: 3 }));
     expect(window.location.hash).toBe("#/settings/crew/lessons/proposal?repo=p-app&id=prop-other");
+  });
+
+  it("scrolls and focuses the approval failure alert on refusal so phone errors are not left offscreen", async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      answers.write = () => ({
+        status: 500,
+        body: { code: "unwritable", message: "skills-local refused the write (permission denied)." },
+      });
+      const user = userEvent.setup();
+      open();
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Approve" }));
+      const alert = await screen.findByRole("alert");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      expect(document.activeElement).toBe(alert);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

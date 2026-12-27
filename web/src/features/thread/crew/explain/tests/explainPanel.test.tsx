@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
 import type { SessionContext } from "../../../../../generated/SessionContext";
 import type { SessionQuestion } from "../../../../../generated/SessionQuestion";
@@ -479,6 +479,27 @@ describe("ExplainPanel", () => {
       if (c.expected) expect(toggle, c.label).toHaveTextContent(c.expected);
       else expect(toggle.textContent, c.label).not.toMatch(/checkpoint/);
       view.unmount();
+    }
+  });
+
+  it("scrolls the explain panel into view when opened or switched to Timeline without moving tab focus", async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const user = userEvent.setup();
+      setup();
+      await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      scrollIntoView.mockClear();
+
+      const timelineTab = screen.getByRole("tab", { name: "Timeline" });
+      await user.click(timelineTab);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      expect(timelineTab).toHaveFocus();
+      expect(screen.getByRole("tabpanel", { name: "Timeline" })).toBeInTheDocument();
+    } finally {
+      Element.prototype.scrollIntoView = original;
     }
   });
 });
