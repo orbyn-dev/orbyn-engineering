@@ -113,6 +113,12 @@ it("blocks increases over detected limits and resets only the selected model", a
   const { user, save } = setup();
   await user.click(screen.getByRole("button", { name: "Fetch models" }));
   await user.click(screen.getByText("Model details"));
+  await user.click(screen.getByText("Advanced"));
+  await user.type(screen.getByLabelText("Max context window (tokens)"), "4096");
+  expect(screen.getByText("Profile limits context to 4096 tokens.")).toBeVisible();
+  await user.type(screen.getByLabelText("Context window"), "2048");
+  expect(screen.queryByText(/Profile limits context/)).toBeNull();
+  await user.clear(screen.getByLabelText("Context window"));
   await user.type(screen.getByLabelText("Context window"), "9000");
   const submit = screen.getByRole("button", { name: "Save provider" });
   await user.click(submit);

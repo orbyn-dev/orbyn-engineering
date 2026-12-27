@@ -192,6 +192,9 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
       <NativeSelect id={prefix + valueKey(label)} ariaLabel={label} value={value} disabled={disabled} options={options} onChange={change} />
     </div>
   );
+  const profileLimit = Number(context);
+  const modelLimit = Number(draft.context_window || known?.context_window);
+  const capped = Number.isSafeInteger(profileLimit) && profileLimit > 0 && profileLimit < modelLimit;
   const valueKey = (label: string) => label.replaceAll(" ", "");
   const option = (value: string) => ({ value, label: value });
   return (
@@ -210,6 +213,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
             ? [{ label: `${draft.preferred_effort} (unavailable)`, value: draft.preferred_effort, disabled: true }] : []),
         ], (preferred_effort) => update({ preferred_effort }))}
         {field("context_window", "Context window", known?.context_window?.toString() ?? (context || "Profile default"))}
+        {capped && <p className="oh-field-hint oh-field-full">Profile limits context to {profileLimit} tokens.</p>}
         {field("max_input_tokens", "Max input", known?.max_input_tokens?.toString() ?? "Provider default")}
         {field("max_output_tokens", "Max response", known?.max_output_tokens?.toString() ?? "Provider default")}
         {select("Tool support", draft.supports_tools ?? "", [
