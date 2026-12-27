@@ -15,7 +15,7 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { Loading } from "../../../product/ui/states";
+import { ErrorState, Loading } from "../../../product/ui/states";
 import { BaseDirectoryDialog } from "./BaseDirectoryDialog";
 import { ProjectIconSetting } from "./ProjectIconSetting";
 import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
@@ -281,7 +281,6 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
   if (scope?.catalog) lastCatalog.current = scope.catalog;
   const catalog = scope?.catalog ?? lastCatalog.current;
   if (!scope) return null;
-  // ScopeSentence owns this shared read error and its Retry action.
   if (!catalog) return scope.error ? null : <Loading label="Loading projects" />;
   const selection = catalog.selection;
   let group: ProjectScopeGroup | undefined;
@@ -370,6 +369,9 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
 export function ProjectsSection({ hideModelDefaults = false }: { hideModelDefaults?: boolean } = {}) {
   const scope = useSettingsScope();
   return <>
+    {scope?.error ? (
+      <ErrorState compact title="Projects unavailable" failure={scope.error} onRetry={scope.reload} />
+    ) : null}
     <ProjectSelection key={JSON.stringify(scope?.query ?? {})} hideModelDefaults={hideModelDefaults} />
   </>;
 }
