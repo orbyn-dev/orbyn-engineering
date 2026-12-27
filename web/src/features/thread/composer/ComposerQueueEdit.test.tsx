@@ -53,14 +53,47 @@ it("edits a waiting prompt separately from the composer, including by keyboard a
   expect(draft).toHaveValue("Independent draft");
 });
 
+const steerEngine = {
+  id: "claude", name: "Claude", installed: true, detail: null,
+  capabilities: { steer: true, resume: true, approval_modes: [] },
+} as unknown as EngineStatus;
+
+it("keeps attached prompts queued and never steers a later message by shortcut", async () => {
+  const first = { id: "q1", thread_id: "t1", prompt: "Read files", attachment_ids: ["file-a", "file-b"], held: false, created_at: "" };
+  const transport = installComposerTransport({
+    threads: { t1: thread }, run,
+    queue: [first, { ...first, id: "q2", prompt: "Later", attachment_ids: [] }],
+  });
+  const view = render(<Composer thread={thread} engine={steerEngine} showContext />);
+  expect(await screen.findByRole("button", { name: "Add to the running turn: Later" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Add to the running turn: Read files" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send now: Read files" })).toBeEnabled();
+  await act(async () => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
+  expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(0);
+  expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(0);
+  expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(0);
+
+  // Once the attached row leaves the queue, the same command works for the next text prompt.
+  view.unmount();
+  transport.queue.shift();
+  render(<Composer thread={thread} engine={steerEngine} showContext />);
+  await screen.findByRole("button", { name: "Add to the running turn: Later" });
+  const pendingSteer = transport.defer("POST", "/api/threads/t1/steer");
+  act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
+  await waitFor(() => expect(transport.requestsFor("POST", "/api/threads/t1/steer")).toHaveLength(1));
+  expect(transport.lastRequest("POST", "/api/threads/t1/steer")?.body).toMatchObject({ prompt: "Later" });
+  expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(0);
+
+  await act(async () => { pendingSteer.resolveJson({ message_id: "m1", state: "delivered" }); });
+  await waitFor(() => expect(transport.requestsFor("DELETE", "/api/queue/q2")).toHaveLength(1));
+  expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(0);
+  expect(transport.lastRequest("DELETE", "/api/queue/q2")?.search).toBe("?expected_prompt_sha256=73b6e48a1b552d112502d37a7b7870436efc5ea1de0bca58ccf12d6ae15d3a0c");
+});
+
 it.each([
   { state: "delivered", removeId: "q1", queued_message_id: undefined },
   { state: "queued", removeId: "fallback", queued_message_id: "fallback" },
 ])("guards delayed $state shortcut cleanup and blocks concurrent edits", async ({ state, removeId, queued_message_id }) => {
-  const steerEngine = {
-    id: "claude", name: "Claude", installed: true, detail: null,
-    capabilities: { steer: true, resume: true, approval_modes: [] },
-  } as unknown as EngineStatus;
   const item = { id: "q1", thread_id: "t1", prompt: "Original prompt", attachment_ids: [], held: false, created_at: "" };
   const transport = installComposerTransport({ threads: { t1: thread }, run, queue: [item] });
   render(<Composer thread={thread} engine={steerEngine} showContext />);
@@ -92,10 +125,6 @@ it.each([
 
 it("reorders queued prompts, blocks steer shortcut while reordering, and recovers from 409 without losing draft or run", async () => {
   const user = userEvent.setup();
-  const steerEngine = {
-    id: "claude", name: "Claude", installed: true, detail: null,
-    capabilities: { steer: true, resume: true, approval_modes: [] },
-  } as unknown as EngineStatus;
   const q1 = { id: "q1", thread_id: "t1", prompt: "First follow-up", attachment_ids: [], held: false, created_at: "" };
   const q2 = { id: "q2", thread_id: "t1", prompt: "Second follow-up", attachment_ids: ["a1"], held: false, created_at: "" };
   const q3 = { id: "q3", thread_id: "t1", prompt: "Third follow-up", attachment_ids: [], held: false, created_at: "" };
