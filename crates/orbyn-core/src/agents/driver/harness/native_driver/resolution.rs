@@ -157,6 +157,39 @@ pub(in crate::agents::driver::harness) fn validate_preference(
         .is_none_or(|e| resolved.effort(Some(e)).is_ok())
 }
 
+/// The choices pinned alongside a provider plan. Nested turns must not
+/// reconstruct these from connection-wide defaults.
+#[derive(Clone, Default)]
+pub(crate) struct TurnPolicy {
+    pub(super) effort: Option<String>,
+    pub(super) budget: super::super::request_budget::RequestBudget,
+}
+
+pub(crate) fn managed_turn(
+    profile: &ManagedProviderProfile,
+    id: &str,
+    effort: Option<&str>,
+) -> Result<(ProviderProfile, TurnPolicy)> {
+    if !profile.is_usable() || !profile.allows_model(id) {
+        return Err(CoreError::Invalid(
+            "Choose an enabled Harness model.".into(),
+        ));
+    }
+    let resolved = resolve(profile, id);
+    let policy = TurnPolicy {
+        effort: resolved.effort(effort)?,
+        budget: super::super::request_budget::RequestBudget::for_model(
+            profile,
+            id,
+            resolved.context,
+        ),
+    };
+    Ok((
+        resolved.constrain(super::routing::managed_to_provider_profile(profile)),
+        policy,
+    ))
+}
+
 #[test]
 fn compatible_gateway_paths_do_not_select_deepseek() {
     for (protocol, path) in [
@@ -195,4 +228,77 @@ fn sparse_endpoint_recovers_inherited_effort_only() {
     model.levels.push("medium".into());
     assert_eq!(model.effort(None).unwrap().as_deref(), Some("medium"));
     assert_eq!(model.effort(Some("default")).unwrap(), None);
+}
+
+#[test]
+fn managed_turn_pins_exact_effort_limits_and_text_permission() {
+    use crate::agents::driver::harness::connections::{
+        HarnessConnectionsManager, HarnessModelSettings,
+    };
+    use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
+    use crate::testing::TempDir;
+    use std::sync::Arc;
+    let dir = TempDir::new();
+    let store =
+        Arc::new(crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "test").unwrap());
+    let mgr =
+        HarnessConnectionsManager::new(store, Arc::new(MemoryHarnessCredentialResolver::new()));
+    let mut spec = super::tests::local_profile_spec("managed", "http://127.0.0.1:18082", "primary");
+    spec.allowed_models = Some(vec!["secondary".into(), "audio".into()]);
+    let mut models = std::collections::BTreeMap::new();
+    models.insert(
+        "secondary".into(),
+        HarnessModelSettings {
+            preferred_effort: Some("high".into()),
+            overrides: Some(orbyn_harness::HarnessModelDetails {
+                id: "secondary".into(),
+                effort_levels: Some(vec!["high".into(), "low".into()]),
+                max_output_tokens: Some(256),
+                context_window: Some(8192),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    models.insert(
+        "audio".into(),
+        HarnessModelSettings {
+            overrides: Some(orbyn_harness::HarnessModelDetails {
+                id: "audio".into(),
+                input_modalities: Some(vec!["audio".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    spec.model_settings = Some(models);
+    let profile = mgr.upsert_profile(spec).unwrap();
+    let (selected, policy) = managed_turn(&profile, "secondary", None).unwrap();
+    assert_eq!(policy.effort.as_deref(), Some("high"));
+    assert_eq!(selected.capabilities.max_context_tokens, Some(8192));
+    assert!(!selected.capabilities.tools_verified(selected.verification));
+    let mut body = serde_json::json!({"messages":[]});
+    policy
+        .budget
+        .apply(&mut body, "max_completion_tokens", &[])
+        .unwrap();
+    assert_eq!(body["max_completion_tokens"], 256);
+    assert_eq!(
+        managed_turn(&profile, "secondary", Some("low"))
+            .unwrap()
+            .1
+            .effort
+            .as_deref(),
+        Some("low")
+    );
+    assert!(managed_turn(&profile, "secondary", Some("medium")).is_err());
+    assert!(managed_turn(&profile, "audio", None).is_err());
+    assert!(managed_turn(&profile, "removed", None).is_err());
+    assert!(
+        managed_turn(&profile, "primary", None)
+            .unwrap()
+            .1
+            .effort
+            .is_none()
+    );
 }

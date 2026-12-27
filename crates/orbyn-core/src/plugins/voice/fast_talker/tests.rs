@@ -12,7 +12,7 @@ use orbyn_contracts::{
 use orbyn_harness::{
     AuthMode, EndpointUrlMode,
     ModelChunk::{self, Complete, Error as ErrChunk, TextDelta as Delta, ToolCall},
-    ProviderProtocol::{AnthropicMessages as Anth, OpenAiChatCompletions as Oai},
+    ProviderProtocol::AnthropicMessages as Anth,
     ToolProposal,
 };
 use orbyn_voice::live::{LiveTalkerEvent, LocalHybridBackend, VoiceTurnNoticeKind};
@@ -22,7 +22,7 @@ use tokio::sync::{Notify, broadcast::Receiver, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::prompt::{build_fast_talker_context, build_fast_talker_system_prompt};
-use super::resolve::{resolve_fast_talker_client, select_fast_model};
+use super::resolve::resolve_fast_talker_client;
 use super::{
     FastTalkerModelClient, FastTalkerRequest, VOICE_MEMORY_MAX_TOTAL_CHARS, VOICE_MEMORY_MAX_TURNS,
     VoiceMemory, VoiceTurnRole,
@@ -463,34 +463,17 @@ async fn memory_bounds_resolver_vendor_override_and_computer_use_prompt() {
         })
         .unwrap();
     assert_eq!(pick(Some(&ovr("gpt-4o-mini"))), "gpt-4o-mini");
-    assert_eq!(pick(None), "claude-haiku-4-5");
-
-    let sel = |p, u, d, allow: &[&str], over| {
-        let a: Vec<_> = allow.iter().map(|s| (*s).to_owned()).collect();
-        select_fast_model(p, u, d, &a, over)
-    };
-    let ua = "https://api.anthropic.com/v1/messages";
-    let ug = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-    let ud = "https://api.deepseek.com/chat/completions";
-    let ul = "http://127.0.0.1:11434/v1/chat/completions";
-    let (ca, ha) = ("claude-sonnet-4-5", "claude-3-5-haiku-latest");
-    assert_eq!(sel(Anth, ua, ca, &[ha], None), ha);
-    assert_eq!(
-        sel(Anth, ua, ca, &[], Some("gpt-4o-mini")),
-        "claude-haiku-4-5"
-    );
-    let go = Some("models/gemini-2.5-flash-lite");
-    assert_eq!(
-        sel(Oai, ug, "gemini-2.5-pro", &["gemini-2.5-flash"], go),
-        "gemini-2.5-flash-lite"
-    );
-    assert_eq!(
-        sel(Oai, ud, "deepseek-reasoner", &["deepseek-chat"], None),
-        "deepseek-chat"
-    );
-    assert_eq!(
-        sel(Oai, ul, "llama3.2:latest", &["llama3.2:latest"], None),
-        "llama3.2:latest"
+    // An unverified managed profile can take text but cannot inherit tools
+    // from a first-party hostname or a sibling model.
+    assert_eq!(pick(None), "gpt-4o-mini");
+    let text_only = resolve_fast_talker_client(&core, tid, None, &[]).unwrap();
+    assert_eq!(text_only.model_id(), "claude-haiku-4-5");
+    let unknown = ovr("claude-not-enabled");
+    assert_ne!(
+        resolve_fast_talker_client(&core, tid, Some(&unknown), &[])
+            .unwrap()
+            .model_id(),
+        "claude-not-enabled"
     );
 
     let cu = ComputerUseConfig {

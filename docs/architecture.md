@@ -80,6 +80,12 @@ combined base64, 8192 pixels per side and 16 megapixels each. It never injects
 these paths into generated context or silently resends earlier turns’ images.
 Missing, unsupported and invalid files stop the turn before provider dispatch.
 
+Managed voice and smart dictation resolve an enabled text model with the
+same effort and token limits as chat. A Chief turn honors the thread's
+explicit effort. A managed Fast Companion needs tool verification on the
+selected model even on first-party hosts. Native Crew child transports
+inherit the parent's admitted effort and limits when restricting their tools.
+
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
