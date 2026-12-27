@@ -9,6 +9,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
   beforeEach(() => { useDictationStore.getState().reset(); useVoiceStore.getState().reset(); vi.restoreAllMocks(); });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     useDictationStore.getState().reset();
     useVoiceStore.getState().reset();
     delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
@@ -171,6 +172,61 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     } finally {
       useLiveVoiceCallStore.getState().reset();
     }
+  });
+
+  it("ends silent browser capture on explicit denial without opening another stream", async () => {
+    const query = vi.fn().mockResolvedValue({ state: "denied" });
+    const getUserMedia = vi.fn();
+    vi.stubGlobal("navigator", { permissions: { query }, mediaDevices: { getUserMedia } });
+    const recs = installFakeSpeechRec();
+    useDictationStore.getState().startDictation("one");
+    expect(recs[0]!.start).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledExactlyOnceWith({ name: "microphone" });
+    await Promise.resolve();
+    expect(recs[0]!.abort).toHaveBeenCalledOnce();
+    expect(useDictationStore.getState()).toMatchObject({
+      active: false, mode: "idle", threadId: "one", error: expect.stringMatching(/microphone permission denied/i),
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancel", "restart"])("ignores an old permission denial after browser %s", async action => {
+    vi.useFakeTimers();
+    let deny!: () => void;
+    const query = vi.fn().mockImplementationOnce(() => new Promise(resolve => {
+      deny = () => resolve({ state: "denied" });
+    })).mockResolvedValue({ state: "granted" });
+    vi.stubGlobal("navigator", { permissions: { query } });
+    const recs = installFakeSpeechRec();
+    const store = useDictationStore.getState();
+    store.startDictation("one");
+    if (action === "cancel") {
+      store.cancelDictation();
+      store.startDictation("two");
+    } else {
+      recs[0]!.onend?.();
+      vi.advanceTimersByTime(150);
+    }
+    expect(query).toHaveBeenCalledTimes(2);
+    deny();
+    await Promise.resolve();
+    expect(recs[1]!.abort).not.toHaveBeenCalled();
+    expect(useDictationStore.getState()).toMatchObject({ active: true, error: null });
+  });
+
+  it.each(["missing", "throws", "rejects", "prompt", "granted"])("uses browser callbacks when permission query is %s", async state => {
+    const query = () => {
+      if (state === "throws") throw new Error("Unsupported permission");
+      if (state === "rejects") return Promise.reject(new Error("Unsupported permission"));
+      return Promise.resolve({ state });
+    };
+    vi.stubGlobal("navigator", state === "missing" ? {} : { permissions: { query } });
+    const recs = installFakeSpeechRec();
+    useDictationStore.getState().startDictation("one");
+    expect(recs[0]!.start).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    recs[0]!.onresult?.({ results: [{ 0: { transcript: "Draft" } }] });
+    expect(useDictationStore.getState()).toMatchObject({ active: true, error: null, interimText: "Draft" });
   });
 
   it("reports a missing browser recognizer without claiming capture", () => {
