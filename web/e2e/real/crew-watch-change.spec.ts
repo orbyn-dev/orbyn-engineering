@@ -27,7 +27,7 @@ let service: Service;
 let projectId: string;
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60 }));
+  ({ service, projectId } = await startProject({ crewPreview: true, env: { ORBYN_HARNESS_BETA: "0" }, backgroundWatchIntervalSecs: 60 }));
 });
 
 test.afterAll(async () => {

@@ -15,7 +15,7 @@ import { startProject, type Service } from "./service";
  * `GET /api/crew/background/{id}/watch/changes`, and surfaced in Crew Inbox and Crew Activity where applicable.
  *
  * Reachable on a real service, and how each is produced:
- * - `no_engine`: the default service has no engine installed, so the start says so.
+ * - `no_engine`: the bare service disables Harness and has no external engines.
  * - `disk_low`: the service has a stand-in engine (a start asks for a ready one first) and a floor set 100 GB above the free
  *   space of the volume under the fixture's temp folder; the guard refuses after the engine check.
  * - `not_allowed`: the watch's own command waits for the spec, which turns the watch off through the real route while
@@ -69,7 +69,7 @@ let stagedProject: string;
 let unborn: { dir: string } | undefined;
 
 test.beforeAll(async () => {
-  ({ service: bare, projectId: bareProject } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
+  ({ service: bare, projectId: bareProject } = await startProject({ crewPreview: true, env: { ORBYN_HARNESS_BETA: "0" }, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
   ({ service: staged, projectId: stagedProject } = await startProject({ crewPreview: true, fakeEngines: true, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
 });
 
