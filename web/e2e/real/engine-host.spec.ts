@@ -37,6 +37,17 @@ const hostOf = async (service: Service, family = "cursor"): Promise<Host | undef
 const postTo = (page: Page, path: string) =>
   page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === path);
 
+// The provider list no longer duplicates the host table. System shows both
+// the connection status and the process actions, including failed starts.
+async function openHost(page: Page, service: Service) {
+  await page.goto(`${service.page}#/settings/maintenance`);
+  await page.getByRole("button", { name: "Service & diagnostics", exact: true }).click();
+  await page.getByText("Provider & host details", { exact: true }).click();
+  const status = page.getByRole("table", { name: "Engine hosts" }).getByRole("row").filter({ hasText: "Cursor" });
+  const row = page.getByRole("list", { name: "Processes" }).getByRole("listitem").filter({ hasText: "Cursor engine host" });
+  return { status, row };
+}
+
 test("stops and restarts a running engine host against the live service", async ({ page }) => {
   needHost();
   test.setTimeout(90_000);
@@ -48,20 +59,9 @@ test("stops and restarts a running engine host against the live service", async 
     // The host names its own version; a release bump must not need a test edit.
     expect(started.host_version).toMatch(/^\d+\.\d+\.\d+/);
 
-    await page.goto(`${service.page}#/settings/providers`);
-    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-    const providers = page.getByRole("table", { name: "Engine host" });
-    await expect(providers).toBeVisible();
-    const claude = providers.getByRole("row").filter({ hasText: "Cursor" });
-    await expect(claude.getByText("Running", { exact: true })).toBeVisible();
-    await expect(claude).toContainText("One host for every Cursor thread");
-    await expect(claude.getByRole("button", { name: "Try again" })).toHaveCount(0);
-
-    // System & About › Service & diagnostics draws the live host, with its two person actions.
-    await page.goto(`${service.page}#/settings/maintenance`);
-    await page.getByRole("button", { name: "Service & diagnostics", exact: true }).click();
-    const processes = page.getByRole("list", { name: "Processes" });
-    const row = processes.getByRole("listitem").filter({ hasText: "Cursor engine host" });
+    const { status, row } = await openHost(page, service);
+    await expect(status.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(status).toContainText("One host for every Cursor thread");
     await expect(row).toBeVisible({ timeout: 20_000 });
     await expect(row).toContainText("shared by every Cursor thread");
 
@@ -86,11 +86,10 @@ test("stops and restarts a running engine host against the live service", async 
     await expect.poll(async () => (await hostOf(service))?.state).toBe("stopped");
     await expect(row).toHaveCount(0);
 
-    // The Providers group reads the same status: the host is stopped, and not a process.
-    await page.goto(`${service.page}#/settings/providers`);
-    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-    const stoppedRow = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Cursor" });
-    await expect(stoppedRow.getByText("Stopped", { exact: true })).toBeVisible();
+    const stoppedHost = await openHost(page, service);
+    await expect(stoppedHost.status.getByText("Disconnected", { exact: true })).toBeVisible();
+    await expect(stoppedHost.status).toContainText("Stopped");
+    await expect(stoppedHost.row).toHaveCount(0);
   } finally {
     await service.stop();
   }
@@ -110,23 +109,24 @@ test("tries a host again after it gave up, and a fixed fault starts it", async (
       await expect.poll(async () => (await hostOf(service))?.state, { timeout: 120_000, intervals: [1000] }).toBe("cant_start");
       expect((await hostOf(service))?.last_crash?.error_kind).toBe("start_failed");
 
-      // The fault is fixed, and the person's Try again starts it: the restart route, from the row.
+      // Restore the local binary and retry from the failed process row.
       copyFileSync(HOST, program);
-      await page.goto(`${service.page}#/settings/providers`);
-      await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
-      const claude = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Cursor" });
-      await expect(claude.getByText("Can’t start", { exact: true })).toBeVisible();
-      await expect(claude).toContainText("The engine host is unavailable after repeated failures");
+      const { status, row } = await openHost(page, service);
+      await expect(status.getByText("Unavailable", { exact: true })).toBeVisible();
+      await expect(status).toContainText("The engine host is unavailable after repeated failures");
+      await expect(row).toContainText("Can’t start");
+      const stop = row.getByRole("button", { name: "Stop Cursor engine host" });
+      await expect(stop).toHaveCount(0);
       const retried = postTo(page, "/api/engine-host/cursor/restart");
-      await claude.getByRole("button", { name: "Try again" }).click();
+      await row.getByRole("button", { name: "Restart Cursor engine host" }).click();
       const answer = await retried;
       expect(answer.status()).toBe(200);
       const restarted = (await answer.json()) as Host;
       expect(restarted).toMatchObject({ family: "cursor", state: "running" });
       expect(restarted.host_version).toMatch(/^\d+\.\d+\.\d+/);
       await expect.poll(async () => (await hostOf(service))?.state).toBe("running");
-      await expect(claude.getByText("Running", { exact: true })).toBeVisible();
-      await expect(claude.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await expect(row).toContainText("Running");
+      await expect(stop).toBeVisible();
     } finally {
       // The service stops the host it started before the copied program can be removed on Windows.
       await service.stop();
