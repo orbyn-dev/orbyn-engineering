@@ -147,7 +147,32 @@ impl ManagedProviderProfile {
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ProbeBinding {
+    pub revision: u64,
+    pub probe_generation: String,
+    pub capability_version: u32,
+}
+impl ProbeBinding {
+    pub(super) fn matches(&self, p: &ManagedProviderProfile) -> bool {
+        self.revision == p.revision
+            && self.probe_generation == p.probe_generation
+            && self.capability_version == p.capabilities.version
+    }
+}
+
 impl HarnessConnectionsManager {
+    pub async fn test_model_connection(
+        &self,
+        profile_id: &str,
+        model_id: Option<&str>,
+        policy: ProbePolicy,
+        cancel: CancellationToken,
+    ) -> Result<ProfileConnectionTestResult, HarnessConnectionError> {
+        self.test_bound_model_connection(profile_id, model_id, None, policy, cancel)
+            .await
+    }
+
     pub async fn test_profile_connection(
         &self,
         profile_id: &str,

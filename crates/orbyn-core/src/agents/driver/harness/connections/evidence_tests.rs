@@ -148,3 +148,41 @@ fn tool_retest_failure_or_explicit_negative_retires_primary_proof() {
         assert!(!caps.tools_verified(state));
     }
 }
+
+#[tokio::test]
+async fn stale_probe_confirmation_is_refused_before_provider_contact() {
+    let dir = TempDir::new();
+    let mgr = open_mgr(&dir);
+    let p = mgr
+        .upsert_profile(local_spec("team", "Team", "http://127.0.0.1:8090/v1"))
+        .unwrap();
+    for i in 0..3 {
+        let mut binding = ProbeBinding {
+            revision: p.revision,
+            probe_generation: p.probe_generation.clone(),
+            capability_version: p.capabilities.version,
+        };
+        match i {
+            0 => binding.revision += 1,
+            1 => binding.probe_generation.push('x'),
+            _ => binding.capability_version += 1,
+        }
+        let result = mgr
+            .test_bound_model_connection(
+                "team",
+                None,
+                Some(binding),
+                ProbePolicy::metered_tools(),
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(HarnessConnectionError::InvalidScope(_))
+        ));
+    }
+    assert_eq!(
+        mgr.get_profile("team").unwrap().capabilities.version,
+        p.capabilities.version
+    );
+}
