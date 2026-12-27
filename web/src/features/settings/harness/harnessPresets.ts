@@ -1,3 +1,4 @@
+import { harnessModelProof } from "../../../product/engines/harnessModel";
 import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import type {
   AuthMode,
@@ -248,4 +249,9 @@ export function formatHarnessError(error: unknown): string {
     return error.message || `Request failed (${error.status}).`;
   }
   return error instanceof Error && error.message ? error.message : "Something went wrong while updating Orbyn Harness.";
+}
+
+export function modelProof(profile: ManagedProviderProfile, model: string) {
+  const proof = harnessModelProof(profile, model);
+  return { ...proof, verification: VERIFICATION_STATUS[proof.verification] };
 }

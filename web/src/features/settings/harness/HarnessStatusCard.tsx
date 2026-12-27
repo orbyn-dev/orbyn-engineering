@@ -2,7 +2,7 @@ import { useId } from "react";
 import { RotateCcw, Wrench, Bot } from "lucide-react";
 import type { EffectiveModelSelection, ManagedProviderProfile } from "../../../api/endpoints/harness";
 import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
-import { getProfileModels, isProfileUsable } from "./harnessPresets";
+import { getProfileModels, isProfileUsable, modelProof } from "./harnessPresets";
 
 export interface HarnessStatusCardProps {
   profiles: readonly ManagedProviderProfile[];
@@ -52,8 +52,8 @@ function summarizeReadiness(
     };
   }
 
-  const verifiedProfile = activeProfile ?? usable.find((p) => p.tools_permitted);
-  const toolsReady = Boolean(verifiedProfile?.tools_permitted);
+  const target = activeProfile ?? usable[0]!;
+  const toolsReady = modelProof(target, effective?.model_id ?? target.model_id).tools && (effective?.tools_permitted ?? true);
 
   if (toolsReady) {
     return {
