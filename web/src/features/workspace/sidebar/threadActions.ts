@@ -41,14 +41,18 @@ function moveOff(ids: ReadonlySet<string>) {
   navigate(next ? { name: "thread", id: next.id } : { name: "new", projectId: null });
 }
 
-/** What restores a thread after settling, which also ends its pin and snooze. */
-function restoreSettled(thread: Thread): UpdateThread {
-  const lifecycle = thread.lifecycle;
-  return {
-    settled: false,
-    ...(lifecycle?.pinned_at ? { pinned: true } : {}),
-    ...(lifecycle?.snoozed_until ? { snoozed_until: lifecycle.snoozed_until } : {}),
-  };
+function restorePin(thread: Thread): UpdateThread {
+  return thread.lifecycle?.pinned_at ? { pinned: true } : {};
+}
+
+// Recheck at Undo time. The service rejects the entire patch for an expired deadline.
+function restoreSnooze(thread: Thread, fallback: UpdateThread): UpdateThread {
+  const until = thread.lifecycle?.snoozed_until;
+  return until && Date.parse(until) > Date.now() ? { snoozed_until: until } : fallback;
+}
+
+function undoPatch(thread: Thread, body: UpdateThread) {
+  return patch(thread, body).catch((failure: unknown) => toastFailure("undo", failure));
 }
 
 async function each(
@@ -57,19 +61,18 @@ async function each(
   body: (thread: Thread) => UpdateThread,
   after?: (thread: Thread) => void,
 ): Promise<boolean> {
-  let ok = true;
-  await Promise.all(
-    threads.map((thread) =>
-      patch(thread, body(thread)).then(
-        () => after?.(thread),
-        (failure: unknown) => {
-          ok = false;
-          toastFailure(what, failure);
-        },
-      ),
-    ),
-  );
-  return ok;
+  const results = await Promise.all(threads.map(async (thread) => {
+    try {
+      await patch(thread, body(thread));
+      return thread;
+    } catch (failure) {
+      toastFailure(what, failure);
+      return null;
+    }
+  }));
+  // Offer Undo only once the complete set of successful writes is known.
+  for (const thread of results) if (thread) after?.(thread);
+  return !results.includes(null);
 }
 
 interface AskedThread {
@@ -130,7 +133,11 @@ export async function settleThreads(threads: readonly Thread[]) {
         toastClosed("settle", outcome);
         return;
       }
-      pushUndo("Settled", () => patch(thread, restoreSettled(thread)).catch((f: unknown) => toastFailure("undo", f)));
+      pushUndo("Settled", () => undoPatch(thread, {
+        settled: false,
+        ...restorePin(thread),
+        ...restoreSnooze(thread, {}),
+      }));
     },
   );
 }
@@ -142,7 +149,12 @@ export function snoozeThreads(threads: readonly Thread[], until: Date) {
   moveOff(new Set(threads.map((thread) => thread.id)));
   const snoozed_until = until.toISOString();
   return each(threads, "snooze the thread", () => ({ snoozed_until }), (thread) =>
-    pushUndo("Snoozed", () => patch(thread, { wake: true }).catch((f: unknown) => toastFailure("undo", f))),
+    pushUndo("Snoozed", () => undoPatch(thread, restoreSnooze(thread, { wake: true })), {
+      threadId: thread.id,
+      before: thread.lifecycle?.snoozed_until,
+      until: snoozed_until,
+      isCurrent: () => useWorkspace.getState().threads[thread.id]?.lifecycle?.snoozed_until === snoozed_until,
+    }),
   );
 }
 
@@ -161,7 +173,7 @@ export const unpinThreads = async (threads: readonly Thread[]): Promise<boolean>
   useUi.getState().confirmUnpin && declined("Unpin this thread?")
     ? false
     : each(threads, "unpin the thread", () => ({ pinned: false }), (thread) =>
-    pushUndo("Unpinned", () => patch(thread, { pinned: true }).catch((f: unknown) => toastFailure("undo", f))),
+    pushUndo("Unpinned", () => undoPatch(thread, { pinned: true })),
   );
 
 export async function archiveThreads(threads: readonly Thread[]) {
@@ -188,7 +200,7 @@ export async function archiveThreads(threads: readonly Thread[]) {
         toastClosed("archive", outcome);
         return;
       }
-      pushUndo("Archived", () => patch(thread, { archived: false }).catch((f: unknown) => toastFailure("undo", f)));
+      pushUndo("Archived", () => undoPatch(thread, { archived: false, ...restorePin(thread) }));
     },
   );
 }

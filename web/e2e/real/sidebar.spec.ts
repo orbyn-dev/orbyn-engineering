@@ -328,3 +328,41 @@ test("every settings section loads from the real service", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Archived chats" })).toBeVisible();
   expect(failures).toEqual([]);
 });
+
+test("undo archive restores a pinned chat", async ({ page }) => {
+  const id = ids.Bravo ?? "";
+  const bravo = row(page, "Bravo");
+  await bravo.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pin chat" }).click();
+  await expect(bravo).toHaveAttribute("data-section", "pinned");
+  await bravo.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive chat" }).click();
+  await expect(bravo).toHaveCount(0);
+  await page.getByRole("button", { name: /to undo/ }).click();
+  await expect.poll(async () => (await thread(id)).lifecycle.pinned_at).not.toBeNull();
+  await expect(bravo).toHaveAttribute("data-section", "pinned");
+});
+
+test("undo snooze restores each deadline in a mixed selection", async ({ page }) => {
+  const until = "2099-01-01T00:00:00Z";
+  const id = ids.Alpha ?? "";
+  const other = ids.Charlie ?? "";
+  await service.api("PATCH", `/api/threads/${id}`, { snoozed_until: until });
+  const alpha = row(page, "Alpha");
+  await expect(alpha).toHaveAttribute("data-section", "snoozed");
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await alpha.click({ modifiers: [mod] });
+  await row(page, "Charlie").click({ modifiers: [mod] });
+  await alpha.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Snooze (2)" }).click();
+  await page.getByRole("menuitem", { name: "Custom…" }).click();
+  await page.getByRole("dialog", { name: "Custom snooze" }).getByRole("button", { name: "Snooze" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Snoozed 2" })).toBeVisible();
+  const replacement = (await thread(id)).lifecycle.snoozed_until;
+  expect(replacement).not.toBeNull();
+  expect(replacement).not.toBe(until);
+  expect((await thread(other)).lifecycle.snoozed_until).toBe(replacement);
+  await page.getByRole("button", { name: /to undo/ }).click();
+  await expect.poll(async () => (await thread(id)).lifecycle.snoozed_until).toBe(until);
+  await expect.poll(async () => (await thread(other)).lifecycle.snoozed_until).toBeNull();
+});
