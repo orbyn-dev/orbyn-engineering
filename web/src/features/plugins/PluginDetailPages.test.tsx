@@ -191,7 +191,8 @@ describe("Plugin detail pages", () => {
       ).toBe("deny"),
     );
 
-    await user.click(screen.getByRole("button", { name: "Revoke Safari" }));
+    const consentSection = screen.getByRole("region", { name: "Per-app consent" });
+    await user.click(within(consentSection).getByRole("button", { name: "Revoke Safari" }));
     await waitFor(() =>
       expect(
         usePluginsStore.getState().grants.find((g) => g.app_id === "com.apple.Safari"),
@@ -281,9 +282,10 @@ describe("Plugin detail pages", () => {
     expect(within(historySection).getByText("Figma · Export button")).toBeVisible();
     expect(within(historySection).queryByText("Notes · Draft")).toBeNull();
 
-    // Clear filter restores all rows and reloads history.
+    // Clear filter restores all rows, reloads history, and moves focus to the filter input.
     await user.click(within(historySection).getByRole("button", { name: "Clear" }));
     expect(within(historySection).getByText("Notes · Draft")).toBeVisible();
+    expect(within(historySection).getByLabelText("Filter by thread ID")).toHaveFocus();
 
     // Thread filter calls loadComputerDetails({ thread_id, limit: 100 }).
     await user.type(within(historySection).getByLabelText("Filter by thread ID"), "t-approval");
@@ -292,13 +294,14 @@ describe("Plugin detail pages", () => {
       expect(historySpy).toHaveBeenCalledWith({ thread_id: "t-approval", limit: 100 }),
     );
 
-    // One-click Revoke right from the Figma history row.
-    const figmaRevokeBtn = within(historySection).getByRole("button", { name: "Revoke" });
+    // One-click Revoke right from the Figma history row moves focus to the section heading when no revocable rows remain.
+    const figmaRevokeBtn = within(historySection).getByRole("button", { name: "Revoke Figma" });
     await user.click(figmaRevokeBtn);
     await waitFor(() => expect(deleteGrantSpy).toHaveBeenCalledWith("figma"));
     await waitFor(() =>
-      expect(within(historySection).queryByRole("button", { name: "Revoke" })).toBeNull(),
+      expect(within(historySection).queryByRole("button", { name: "Revoke Figma" })).toBeNull(),
     );
+    expect(within(historySection).getByRole("heading", { name: "Computer History (computer.act)" })).toHaveFocus();
   });
 
   it("renders browser-safe fallback notice on Computer Use when desktop shell is absent", async () => {

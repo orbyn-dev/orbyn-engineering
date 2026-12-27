@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { clearConnectRequest } from "./changes";
@@ -20,6 +20,9 @@ type Mode = "home" | "sign-in" | "sign-up";
 export function AccountSection() {
   const account = useAccount();
   const [mode, setMode] = useState<Mode>("home");
+  const returnHomeFocusRef = useRef(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const signedOutHeadingRef = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const view = account.data;
   // The code card stays until it is finished or given up: its own "closed" state outlives the service's pending sign-in.
@@ -29,6 +32,13 @@ export function AccountSection() {
   // An ask to connect settings is only for a signed-in page: once the account is read without a session, it is dropped.
   const signedOut = view !== null && view !== undefined && !view.session;
   useEffect(() => { if (signedOut) clearConnectRequest(); }, [signedOut]);
+  useEffect(() => {
+    if (!returnHomeFocusRef.current || !signedOut || mode !== "home" || asking || codeStep || view?.approval) return;
+    returnHomeFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !(pageRef.current?.contains(active) ?? false)) return;
+    signedOutHeadingRef.current?.focus();
+  }, [asking, codeStep, mode, signedOut, view?.approval]);
   const waiting = account.status === "loading";
   const skeleton = useWaited(waiting);
   // The last status is kept while a re-read fails: shown dimmed, with the sync row saying it could not check.
@@ -76,13 +86,13 @@ export function AccountSection() {
   } else if (mode === "sign-up") {
     body = <SignUpCard inviteRequired={view.invite_required} connectNext={view.connect === "needed"} onSignIn={() => setMode("sign-in")} onFinished={() => { setMode("home"); reload(); }} />;
   } else {
-    body = <SignedOutHome notice={notice} inviteRequired={view.invite_required} onSignIn={() => { setNotice(null); setMode("sign-in"); }} onCreate={() => { setNotice(null); setMode("sign-up"); }} />;
+    body = <SignedOutHome notice={notice} inviteRequired={view.invite_required} headingRef={signedOutHeadingRef} onSignIn={() => { setNotice(null); setMode("sign-in"); }} onCreate={() => { setNotice(null); setMode("sign-up"); }} />;
   }
   // The service ended this computer's session and the person did not; it says so until it is dismissed once.
   const ended = view?.ended_notice === true && !view.session;
   const dismissEnded = () => void accountApi.endedSeen().then(reload, reload);
   return (
-    <div className="account-page" aria-busy={waiting || undefined}>
+    <div ref={pageRef} className="account-page" aria-busy={waiting || undefined}>
       {ended ? (
         <Dialog
           title="You were signed out"
@@ -99,7 +109,7 @@ export function AccountSection() {
         </Dialog>
       ) : null}
       {view && !view.session && (mode === "sign-in" || mode === "sign-up") && !asking && !codeStep && !view.approval ? (
-        <BackLink onClick={() => setMode("home")} />
+        <BackLink onClick={() => { returnHomeFocusRef.current = true; setMode("home"); }} />
       ) : null}
       {body}
     </div>

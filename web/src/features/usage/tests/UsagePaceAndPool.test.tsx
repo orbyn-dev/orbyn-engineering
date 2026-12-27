@@ -210,10 +210,8 @@ describe("6-provider unified LimitsView and LimitsAsking", () => {
     const reportedRegion = screen.getByRole("region", { name: "Reported by each engine" });
     expect(within(reportedRegion).getByText("Antigravity")).toBeVisible();
     expect(within(reportedRegion).getByText("Muse")).toBeVisible();
-    const retryButtons = within(reportedRegion).getAllByRole("button", { name: "Try again" });
-    expect(retryButtons).toHaveLength(2);
-    fireEvent.click(retryButtons[0]!);
-    fireEvent.click(retryButtons[1]!);
+    fireEvent.click(within(reportedRegion).getByRole("button", { name: "Try again for Antigravity" }));
+    fireEvent.click(within(reportedRegion).getByRole("button", { name: "Try again for Muse" }));
     expect(onRetry).toHaveBeenCalledWith("antigravity");
     expect(onRetry).toHaveBeenCalledWith("muse");
   });
@@ -230,10 +228,8 @@ describe("6-provider unified LimitsView and LimitsAsking", () => {
     const reported = screen.getByRole("region", { name: "Reported by each engine" });
     expect(within(reported).getByText("Claude")).toBeVisible();
     expect(within(reported).getByText("Cursor")).toBeVisible();
-    const retries = within(reported).getAllByRole("button", { name: "Try again" });
-    expect(retries).toHaveLength(2);
-    fireEvent.click(retries[0]!);
-    fireEvent.click(retries[1]!);
+    fireEvent.click(within(reported).getByRole("button", { name: "Try again for Claude" }));
+    fireEvent.click(within(reported).getByRole("button", { name: "Try again for Cursor" }));
     expect(onRetry).toHaveBeenCalledWith("claude");
     expect(onRetry).toHaveBeenCalledWith("cursor");
   });

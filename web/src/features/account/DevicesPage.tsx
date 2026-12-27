@@ -52,7 +52,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
         </div>
       ) : null}
       {removed ? <p className="ac-done" role="status" tabIndex={-1} ref={notice}><b>{removed} was removed.</b> It was signed out and stopped syncing.</p> : null}
-      <ApprovalRequests />
+      <ApprovalRequests fallbackFocusRef={title} />
       <h3 className="ac-devices-label">Signed in{view.session ? ` · ${view.session.email}` : ""}</h3>
       {list ? (
         <div className="ac-last" data-stale={failed || undefined}>
