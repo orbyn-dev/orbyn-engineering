@@ -541,8 +541,8 @@
 }
 
 @media (max-width: 599px) {
-  .composer {
-    padding: 0 8px 4px;
+  form.composer {
+    padding: 0 8px max(4px, env(safe-area-inset-bottom, 0px));
   }
   .hero {
     padding: 0 16px 16px;
