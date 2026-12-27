@@ -157,6 +157,7 @@ export function FeatureHealthCard({
                       <button
                         type="button"
                         className="cng-btn"
+                        aria-label={`${feature.watcherEnabled ? "Pause watcher" : "Resume watcher"}: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onToggleWatcher(feature, !feature.watcherEnabled)}
                       >
@@ -167,6 +168,7 @@ export function FeatureHealthCard({
                       <button
                         type="button"
                         className={feature.healthState === "invalidated" ? "cng-btn cng-btn-primary" : "cng-btn"}
+                        aria-label={`Propose bounded repair: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onProposeRepair(feature)}
                       >
@@ -177,6 +179,7 @@ export function FeatureHealthCard({
                       <button
                         type="button"
                         className="cng-btn cng-btn-quiet"
+                        aria-label={`View bound decision: ${feature.title}`}
                         disabled={disabled}
                         onClick={() => onViewDecision(feature)}
                       >

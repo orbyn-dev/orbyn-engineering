@@ -227,20 +227,20 @@ describe("SessionPanel", () => {
     expect(rows).toHaveLength(3);
     // A non-stoppable running job offers no Stop.
     const docsRow = rows.find((row) => row.textContent?.includes("docs link check"))!;
-    expect(within(docsRow).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(docsRow).queryByRole("button", { name: /^Stop / })).toBeNull();
     // Stop the stoppable thread-level job.
     const vitestRow = rows.find((row) => row.textContent?.includes("vitest run settings"))!;
-    await user.click(within(vitestRow).getByRole("button", { name: "Stop" }));
+    await user.click(within(vitestRow).getByRole("button", { name: "Stop vitest run settings" }));
     await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.url === "/api/threads/lead/background-tasks/j2/stop")).toBe(true));
     // Expanding shows captured output without opening a new stream.
-    await user.click(within(vitestRow).getByRole("button", { name: "Show output" }));
+    await user.click(within(vitestRow).getByRole("button", { name: "Show output: vitest run settings" }));
     expect(await within(vitestRow).findByLabelText("Output of vitest run settings")).toHaveTextContent("Test Files 2 passed (2)");
     expect(within(vitestRow).getByText(/Missing lines are not reconstructed/)).toBeInTheDocument();
     // A failed job stays visible collapsed once the section is expanded, and has no Stop.
     await user.click(within(jobsSection).getByRole("button", { name: /Show 9 more/ }));
     const failedRow = within(jobsSection).getAllByRole("listitem").find((row) => row.textContent?.includes("failed 1"))!;
     expect(failedRow.textContent).toContain("Failed");
-    expect(within(failedRow).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(failedRow).queryByRole("button", { name: /^Stop / })).toBeNull();
   });
 
   it("renders coalesced monitoring notices and the truthful recovery surface", async () => {
@@ -486,8 +486,8 @@ describe("SessionPanel", () => {
     const jobs = screen.getByRole("region", { name: "Background jobs" });
     const failedRow = within(jobs).getByRole("listitem");
     expect(failedRow).toHaveTextContent("Failed · exit 1 · 1 min · type error in settings.ts");
-    expect(within(failedRow).getByRole("button", { name: "Show output" })).toBeInTheDocument();
-    await user.click(within(failedRow).getByRole("button", { name: "Show output" }));
+    expect(within(failedRow).getByRole("button", { name: /^Show output:/ })).toBeInTheDocument();
+    await user.click(within(failedRow).getByRole("button", { name: /^Show output:/ }));
     expect(within(failedRow).getByText(/Output unavailable · the service recorded no output preview or log reference/)).toBeInTheDocument();
     expect(within(failedRow).getByText(/Exit code 1/)).toBeInTheDocument();
   });

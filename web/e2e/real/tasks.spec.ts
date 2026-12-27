@@ -165,7 +165,7 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   const automations = () => details.getByRole("list", { name: "Automations" });
   await details.getByRole("button", { name: "Automations" }).click();
   const nightly = () => details.getByRole("group", { name: "Nightly review" });
-  const toggle = () => nightly().getByRole("button", { name: /^(Pause|Resume)$/ });
+  const toggle = () => nightly().getByRole("button", { name: /^(Pause|Resume) Nightly review$/ });
   await expect(automations()).toContainText("Nightly review");
   await expect(automations().getByRole("group")).toHaveCount(1);
   await expect(automations()).not.toContainText("On pushes");
@@ -181,12 +181,12 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   await expect.poll(async () => (await stored())?.enabled).toBe(false);
   await expect(details.getByRole("alert")).toContainText(/Paused Nightly review.*refresh/);
   await expect(toggle()).toBeEnabled();
-  await expect(toggle()).toHaveAccessibleName("Resume");
+  await expect(toggle()).toHaveAccessibleName("Resume Nightly review");
   await expect(automations()).toContainText("Paused");
   await page.unroute("**/api/tasks");
   await toggle().click();
   await expect.poll(async () => (await stored())?.enabled).toBe(true);
-  await expect(toggle()).toHaveAccessibleName("Pause");
+  await expect(toggle()).toHaveAccessibleName("Pause Nightly review");
   await expect(details.getByRole("alert")).toHaveCount(0);
 
   await nightly().getByRole("button", { name: "Run now" }).click();

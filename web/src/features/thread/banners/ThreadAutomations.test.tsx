@@ -24,7 +24,7 @@ async function openRow(user: ReturnType<typeof userEvent.setup>) {
   if (row.getAttribute("aria-expanded") === "false") await user.click(row);
 }
 /** The pause or resume button of one task. */
-const toggleOf = (name = "Daily review") => within(screen.getByRole("group", { name })).getByRole("button", { name: /^(Pause|Resume)$/ });
+const toggleOf = (name = "Daily review") => within(screen.getByRole("group", { name })).getByRole("button", { name: new RegExp(`^(Pause|Resume) ${name}$`) });
 
 function deferred() {
   let release!: () => void;
@@ -69,12 +69,12 @@ it.each([false, true])("preserves saved enabled=%s when the refresh fails and re
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   const control = toggleOf();
-  expect(control).toHaveAccessibleName(enabled ? "Resume" : "Pause");
+  expect(control).toHaveAccessibleName(enabled ? "Resume Daily review" : "Pause Daily review");
   failNextTaskRead();
   await user.click(control);
   await screen.findByRole("alert");
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveAccessibleName(enabled ? "Pause" : "Resume");
+  expect(control).toHaveAccessibleName(enabled ? "Pause Daily review" : "Resume Daily review");
   if (!enabled) expect(screen.getByText(/Every .*Paused/)).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent(/(?:saved|paused|resumed).*refresh/i);
   expect(mock.handle("GET", "/api/tasks").body).toEqual(expect.arrayContaining([
@@ -93,7 +93,7 @@ it.each([false, true])("preserves saved enabled=%s when the refresh fails and re
     navigate({ name: "thread", id: "t-approval" });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
-  await waitFor(() => expect(control).toHaveAccessibleName(enabled ? "Resume" : "Pause"));
+  await waitFor(() => expect(control).toHaveAccessibleName(enabled ? "Resume Daily review" : "Pause Daily review"));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
@@ -129,7 +129,7 @@ it("merges the saved row without discarding another row refreshed during the sav
   await screen.findByRole("alert");
   await waitFor(() => expect(toggleOf()).toBeEnabled());
   expect(screen.getByText("Updated hook")).toBeVisible();
-  expect(toggleOf()).toHaveAccessibleName("Resume");
+  expect(toggleOf()).toHaveAccessibleName("Resume Daily review");
 });
 
 it("rolls back a failed save and permits a later successful toggle", async () => {
@@ -141,11 +141,11 @@ it("rolls back a failed save and permits a later successful toggle", async () =>
   mock.fail("/api/tasks/task-review/enabled", 1, 500, "internal", "Save rejected.");
   await user.click(control);
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveAccessibleName("Pause");
+  expect(control).toHaveAccessibleName("Pause Daily review");
   expect(useUi.getState().toasts.some((toast) => toast.text.includes("Couldn't pause Daily review"))).toBe(true);
   await user.click(control);
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveAccessibleName("Resume");
+  expect(control).toHaveAccessibleName("Resume Daily review");
 });
 
 it("resumes from the saved pause value after a failed refresh", async () => {
@@ -160,7 +160,7 @@ it("resumes from the saved pause value after a failed refresh", async () => {
   await waitFor(() => expect(control).toBeEnabled());
   await user.click(control);
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveAccessibleName("Pause");
+  expect(control).toHaveAccessibleName("Pause Daily review");
   expect(fetch).toHaveBeenLastCalledWith("/api/tasks", expect.objectContaining({ method: "GET" }));
   expect(fetch).toHaveBeenCalledWith("/api/tasks/task-review/enabled", expect.objectContaining({
     method: "POST", body: JSON.stringify({ enabled: true }),
@@ -192,8 +192,8 @@ it("offers Run now for scheduled work but not for a webhook", async () => {
   const user = userEvent.setup();
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
-  expect(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now" })).toBeVisible();
-  expect(within(screen.getByRole("group", { name: "Incoming hook" })).queryByRole("button", { name: "Run now" })).toBeNull();
+  expect(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now: Daily review" })).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Incoming hook" })).queryByRole("button", { name: /^Run now/ })).toBeNull();
 });
 
 it("keeps the pause state until the reloaded row carries it", async () => {
@@ -215,13 +215,13 @@ it("keeps the pause state until the reloaded row carries it", async () => {
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   const control = toggleOf();
-  expect(control).toHaveAccessibleName("Pause");
+  expect(control).toHaveAccessibleName("Pause Daily review");
   await user.click(control);
   await waitFor(() => expect(gets).toBe(2));
-  expect(control).toHaveAccessibleName("Resume");
+  expect(control).toHaveAccessibleName("Resume Daily review");
   release();
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveAccessibleName("Resume");
+  expect(control).toHaveAccessibleName("Resume Daily review");
 });
 
 it("runs a task now", async () => {
@@ -229,7 +229,7 @@ it("runs a task now", async () => {
   installMockFetch();
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
-  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now" }));
+  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now: Daily review" }));
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("/api/tasks/task-review/run"),
@@ -253,7 +253,7 @@ it("refreshes the row after a failed run", async () => {
   mock.fail("/api/tasks/task-review/run", 1, 500, "internal", "The engine did not start.");
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
-  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now" }));
+  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Run now: Daily review" }));
   await waitFor(() => expect(gets).toBe(2));
 });
 
@@ -262,7 +262,7 @@ it("links Edit to the task", async () => {
   installMockFetch();
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
-  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Edit" }));
+  await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Edit Daily review" }));
   expect(window.location.hash).toBe("#/tasks?task=task-review&edit=1");
 });
 
@@ -291,7 +291,7 @@ it("shows Resume with a different mark than Run now", async () => {
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   await user.click(toggleOf());
-  await waitFor(() => expect(toggleOf()).toHaveAccessibleName("Resume"));
+  await waitFor(() => expect(toggleOf()).toHaveAccessibleName("Resume Daily review"));
   const group = within(screen.getByRole("group", { name: "Daily review" }));
-  expect(group.getByRole("button", { name: "Resume" }).innerHTML).not.toBe(group.getByRole("button", { name: "Run now" }).innerHTML);
+  expect(group.getByRole("button", { name: "Resume Daily review" }).innerHTML).not.toBe(group.getByRole("button", { name: "Run now: Daily review" }).innerHTML);
 });

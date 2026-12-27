@@ -148,7 +148,7 @@ export function ExplainSearch({ items, botName, entries }: ExplainSearchProps) {
                     <small>{result.snippet}</small>
                   </div>
                   {result.messageId && entryForMessage(entries, result.messageId) ? (
-                    <button type="button" className="crew-explain-link" onClick={() => jumpTo(result.messageId ?? "")}>Jump</button>
+                    <button type="button" className="crew-explain-link" aria-label={`Jump to ${result.where}`} onClick={() => jumpTo(result.messageId ?? "")}>Jump</button>
                   ) : null}
                 </li>
               ))}
