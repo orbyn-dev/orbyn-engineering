@@ -214,7 +214,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                       <span className="ce-pill is-ok">Valid</span>
                     </div>
                     {frame ? (
-                      <div role="img" aria-label={describeVisible(frame, labels)}>
+                      <div className="ce-stage" role="img" aria-label={describeVisible(frame, labels)}>
                         <VisibleFrameView frame={frame} labels={labels} surface={surface} />
                       </div>
                     ) : (

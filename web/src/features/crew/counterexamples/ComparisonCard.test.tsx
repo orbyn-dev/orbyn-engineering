@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +10,8 @@ import type { CounterexampleComparisonView } from "../../../generated/Counterexa
 import type { CounterexampleSample } from "../../../generated/CounterexampleSample";
 import type { CounterexampleComparisonItem } from "../../../product/timeline/types";
 import { counterexamplesApi } from "./api";
-import { ComparisonCard } from "./ComparisonCard";
-import { fixtureName } from "./comparisonText";
+import { ComparisonCard, VisibleFrameView } from "./ComparisonCard";
+import { fixtureName, labelsFor, surfaceFor } from "./comparisonText";
 
 vi.mock("./api", () => ({ counterexamplesApi: vi.fn() }));
 
@@ -472,6 +474,56 @@ describe("fixture-aware card copy", () => {
     await within(card).findByRole("region", { name: "Paired replay" });
     expect(card.textContent).toContain("Synthetic issue body #41");
     expect(card.textContent).not.toContain("Synthetic review body");
+  });
+});
+
+describe("pane-scoped frame container layout", () => {
+  it("wraps each paired pane frame in its own stage container and supports standalone VisibleFrameView", async () => {
+    await open();
+    const card = screen.getByRole("article", { name: /Counterexample comparison/ });
+    const replay = await within(card).findByRole("region", { name: "Paired replay" });
+    const panes = replay.querySelectorAll(".ce-pane");
+    expect(panes).toHaveLength(2);
+    for (const pane of panes) {
+      const stage = pane.querySelector(".ce-stage");
+      expect(stage).not.toBeNull();
+      const frame = stage?.querySelector(".ce-frame.ce-pair-frame");
+      expect(frame).not.toBeNull();
+      expect(frame?.querySelector(".ce-frame-row")).not.toBeNull();
+      expect(frame?.querySelector(".ce-frame-detail")).not.toBeNull();
+    }
+
+    const { container } = render(
+      <div className="ce-stage">
+        <VisibleFrameView
+          frame={blankFrame}
+          labels={labelsFor(baseComparison.items)}
+          surface={surfaceFor(baseComparison.fixture)}
+          className="ce-frame"
+        />
+      </div>,
+    );
+    expect(container.querySelector(".ce-stage > .ce-frame > .ce-frame-row")).not.toBeNull();
+    expect(container.querySelector(".ce-stage > .ce-frame > .ce-frame-detail")).not.toBeNull();
+  });
+
+  it("queries .ce-frame against its own pane/stage container instead of the outer 460px card container", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/counterexamples/counterexamples.css"), "utf8");
+    expect(css).toMatch(/\.ce-stage\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ce-frame;/);
+    expect(css).toMatch(/\.ce-pane\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ce-frame;/);
+
+    const frameContainerBlock = css.match(/@container\s+ce-frame\s*\(max-width:\s*\d+px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/)?.[0] ?? "";
+    expect(frameContainerBlock).toContain(".ce-frame");
+    expect(frameContainerBlock).toContain(".ce-frame-row");
+
+    const outerCardBlocks = [...css.matchAll(/@container\s*\(max-width:\s*460px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/g)]
+      .map((match) => match[0])
+      .join("\n");
+    expect(outerCardBlocks).toContain(".ce-panes");
+    expect(outerCardBlocks).not.toContain(".ce-frame");
+
+    expect(css).toMatch(/\.ce-pane-head\s*\{[^}]*align-items:\s*flex-start;/);
+    expect(css).toMatch(/\.ce-choice\s+\.btn\s*\{[^}]*margin-top:\s*auto;/);
   });
 });
 

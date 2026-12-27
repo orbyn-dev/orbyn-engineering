@@ -286,6 +286,8 @@ describe("InlineFindingCard", () => {
     expect(within(card).queryByText(/Independent check/)).toBeNull();
     await user.click(within(card).getByRole("button", { name: /Play 3 s replay/ }));
     expect(within(card).getByRole("img", { name: /Mismatch: the header says #42/ })).toBeVisible();
+    expect(card.querySelector(".ce-stage > .ce-frame > .ce-frame-row")).not.toBeNull();
+    expect(card.querySelector(".ce-stage > .ce-frame > .ce-frame-detail")).not.toBeNull();
     await user.click(within(card).getByRole("button", { name: /Open test/ }));
     expect(within(card).getByRole("region", { name: "Test and evidence" })).toHaveTextContent("Open Issues → Select #42");
     expect(card.textContent).toContain("Synthetic issue body #41");
