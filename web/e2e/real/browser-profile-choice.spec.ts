@@ -59,7 +59,7 @@ test("a named profile is chosen for a tab, held while it is open and released wh
   await openPanelTab(page, "Browser");
 
   // 1: no profile, so no Profile choice.
-  await expect(page.getByText("No preview yet")).toBeVisible();
+  await expect(browser(page).getByRole("heading", { name: "No preview open", exact: true })).toBeVisible();
   await expect(profileSelect(page)).toHaveCount(0);
 
   // 2: a profile made through the service appears in a fresh tab beside none.
