@@ -268,12 +268,48 @@
   color: var(--color-text);
   font-weight: 600;
 }
-/* A narrow drawer keeps Copy output, Run again and More; Collapse moves into More. The command is cut, never wrapped. */
+/* A narrow drawer keeps Copy output, Run again, Filter, Find and More; Collapse and New tab move into More. */
 @container cb (width < 480px) {
-  .cb-fold {
+  .cb-fold,
+  .cb-new-tab {
     display: none;
   }
   .cb-acts {
+    opacity: 1;
+  }
+}
+/* Phone viewports and very narrow drawers wrap block actions onto a second row so short commands like git status stay readable. */
+@container cb (width < 360px) {
+  .cb-head {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 30px;
+    padding: 4px 6px 4px 10px;
+    row-gap: 4px;
+  }
+  .cb-cmd {
+    flex: 1 1 120px;
+  }
+  .cb-acts {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    opacity: 1;
+  }
+}
+@media (max-width: 520px) {
+  .cb-head {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 30px;
+    padding: 4px 6px 4px 10px;
+    row-gap: 4px;
+  }
+  .cb-cmd {
+    flex: 1 1 120px;
+  }
+  .cb-acts {
+    flex: 1 0 100%;
+    justify-content: flex-end;
     opacity: 1;
   }
 }

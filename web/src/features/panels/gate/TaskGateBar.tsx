@@ -36,7 +36,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
         <div className="gate-bar-row">
           <strong role="status">{checkLabels[gate.evidence.status]}</strong>
           <span className="gate-bar-detail">Automated checks only</span>
-          <div className="gate-bar-actions"><Button small tone="quiet" onClick={openPanel}>Open gate</Button></div>
+          <div className="gate-bar-actions"><Button small tone="quiet" onClick={openPanel}>Gate history</Button></div>
         </div>
       </section>
     );
@@ -64,7 +64,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
-              Open gate
+              Gate history
             </Button>
           </div>
         </div>
@@ -94,7 +94,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
-              Open gate
+              Gate history
             </Button>
           </div>
         </div>
@@ -126,7 +126,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
-              Open gate
+              Gate history
             </Button>
           </div>
         </div>
@@ -184,7 +184,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
             History
           </Button>
           <Button small tone="quiet" onClick={openPanel}>
-            Open gate
+            Gate history
           </Button>
         </div>
       </div>

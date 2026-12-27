@@ -103,7 +103,13 @@ export function MemoryView({
   );
   const savedEntries = entries.filter((entry) => entry.status !== "pending");
   const totalCount = data?.total_count ?? 0;
-  const countLabel = totalCount === 1 ? "1 memory" : `${totalCount} memories`;
+  const isFiltered = scope !== "all" || search.trim() !== "";
+  const countLabel =
+    totalCount > 0 && (isFiltered || entries.length !== totalCount)
+      ? `${entries.length} shown · ${totalCount} total`
+      : totalCount === 1
+        ? "1 memory"
+        : `${totalCount} memories`;
   const emptyList = Boolean(data && entries.length === 0 && totalCount === 0);
 
   const runPendingAction = async (entry: MemoryEntry, action: (item: MemoryEntry) => Promise<void>) => {

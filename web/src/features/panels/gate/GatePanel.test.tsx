@@ -238,7 +238,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     expect(bar).toHaveTextContent("exit code 1");
     await user.click(within(bar).getByRole("button", { name: "View log" }));
     expect(within(bar).getByLabelText("Selected check log")).toHaveTextContent("FAIL auth/redirect.test.ts");
-    await user.click(within(bar).getByRole("button", { name: "Open gate" }));
+    await user.click(within(bar).getByRole("button", { name: "Gate history" }));
     expect(window.location.hash).toBe("#/pulls?tab=gate");
   });
 
@@ -456,6 +456,28 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
       endLine: 98,
       basis: "repository",
     });
+  });
+
+  it("UX-483: labels the gate history button Gate history across all TaskGateBar states and never Open gate", async () => {
+    const user = userEvent.setup();
+    const states: ThreadGateState[] = [
+      { kind: "evidence", runId: "r-ev", evidence: { status: "passed", reviewed_commit: "a".repeat(40), current_commit: "a".repeat(40), task_id: "t1" } },
+      runningGate,
+      passedGate,
+      selectedGate,
+      errorGate,
+    ];
+    for (const state of states) {
+      window.location.hash = "#/threads/t1";
+      setGateApi({ read: async () => state });
+      const view = render(<TaskGateBar threadId={thread.id} />);
+      const bar = await screen.findByRole("region", { name: "Task gate" });
+      expect(within(bar).queryByRole("button", { name: "Open gate" })).toBeNull();
+      const historyBtn = within(bar).getByRole("button", { name: "Gate history" });
+      await user.click(historyBtn);
+      expect(window.location.hash).toBe("#/pulls?tab=gate");
+      view.unmount();
+    }
   });
 
   it("keeps gate.css strictly on design tokens without literal colors or the faint step token", () => {

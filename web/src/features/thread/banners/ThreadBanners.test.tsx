@@ -548,3 +548,24 @@ it("restores focus to composer when ThreadErrorBanner dismisses", async () => {
   await user.click(dismissBtn);
   expect(screen.getByLabelText("Composer")).toHaveFocus();
 });
+
+it("UX-473: groups Resend and Dismiss inside .thread-error-actions beside the error message", () => {
+  const failedThread: Thread = { ...thread, id: "t-noreply", lifecycle: undefined, active_run: null, last_run_state: "failed" };
+  useWorkspace.setState({ threads: { "t-noreply": failedThread } });
+  useThreadLogs.setState({
+    logs: {
+      "t-noreply": {
+        ...emptyLog,
+        items: [
+          { kind: "message", key: "m1", seq: 1, role: "user", text: "Hello", ts: "", runId: "r1", done: true },
+          { kind: "notice", key: "err-nr", seq: 2, tone: "error", text: "No reply: the engine finished without answering. Send your message again.", code: null, ts: "", runId: "r1" },
+        ],
+      },
+    },
+  });
+  const { container } = render(<ThreadErrorBanner thread={failedThread} />);
+  const actions = container.querySelector(".thread-error-actions");
+  expect(actions).not.toBeNull();
+  expect(within(actions as HTMLElement).getByRole("button", { name: "Resend" })).toBeVisible();
+  expect(within(actions as HTMLElement).getByRole("button", { name: "Dismiss error" })).toBeVisible();
+});

@@ -40,10 +40,25 @@ export const itemTitle = (entry: AttentionEntry): string =>
     ? `${engineName(entry.engine)} asked for a password in the terminal “${entry.terminalTitle}”.`
     : `${engineName(entry.engine)} in the terminal “${entry.terminalTitle}” is waiting for an answer.`;
 
+/** Human-readable elapsed wait: seconds under 1 min, then minutes, hours, or days. */
+export function formatWaitDuration(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe < 60) return `${safe} s`;
+  if (safe < 3600) return `${Math.floor(safe / 60)}m`;
+  if (safe < 86_400) {
+    const hours = Math.floor(safe / 3600);
+    const minutes = Math.floor((safe % 3600) / 60);
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  const days = Math.floor(safe / 86_400);
+  const hours = Math.floor((safe % 86_400) / 3600);
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}
+
 export function whyLine(entry: AttentionEntry, now: number): string {
   if (entry.kind === "secret") return SECRET_WHY;
   const seconds = Math.max(0, Math.round((now - entry.since) / 1000));
-  return `It stopped printing ${seconds} s ago, and its last line reads like a question.`;
+  return `It stopped printing ${formatWaitDuration(seconds)} ago, and its last line reads like a question.`;
 }
 
 /** What a secret prompt says outside the terminal: the engine and nothing else, never the prompt, its label or the terminal's title. */

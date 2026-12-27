@@ -109,7 +109,7 @@ export function SubagentBar({ thread }: { thread: Thread }) {
       {thread.effort ? <span>{thread.effort}</span> : null}
       <span>{state ? runStateLabels[state] : "Idle"}</span>
       <span className="composer-spacer" />
-      <span>Runs on its own</span>
+      <span className="subagent-bar-note">Runs on its own</span>
       {parent ? (
         <Button small tone="quiet" icon={<ArrowUpLeft size={14} aria-hidden />} onClick={() => navigate({ name: "thread", id: parent })}>
           Open parent

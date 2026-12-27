@@ -279,7 +279,7 @@ export const FRAMES = { ...crewSelectionFrames,
     ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
   ]),
   "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
-    steps: [click("button", "Open gate", { exact: true })] },
+    steps: [click("button", "Gate history", { exact: true })] },
   "eng2-activity": invoiceActivity(),
   "eng2-activity-outcome": {
     ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
