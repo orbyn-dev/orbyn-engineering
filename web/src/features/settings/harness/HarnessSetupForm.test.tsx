@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "../../../api/endpoints/harness";
@@ -16,9 +16,9 @@ const result = {
   error: null,
 };
 
-function setup() {
+function setup(preset = "ollama") {
   const save = vi.fn(async (_spec: api.UpsertProfileSpec) => {});
-  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === "ollama")} existingProfileIds={[]}
+  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
     saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
   return { save, user: userEvent.setup() };
 }
@@ -71,4 +71,153 @@ it("refreshes detected limits without erasing the user's preferences or carrying
   hook.rerender({ ...route, endpoint_url: "https://new.example.com" });
   expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
   expect(hook.result.current.checklist.discoveredModels).toEqual([]);
+  hook.rerender({ ...route, extra_headers: {} });
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toEqual(facts);
+});
+
+it("edits sparse model facts and saves preferred effort without granting tools", async () => {
+  const { user, save } = setup();
+  await user.click(screen.getByText("Model details"));
+  await user.type(screen.getByLabelText("Display name"), "Local");
+  for (const group of ["Input types", "Output types"]) {
+    const text = within(screen.getByRole("group", { name: group })).getByLabelText("Text");
+    expect(text).toBeChecked();
+    expect(text).toBeDisabled();
+  }
+  for (const [group, values] of [["Input types", ["image"]], ["Effort levels", ["low", "high"]]] as const) {
+    const choices = within(screen.getByRole("group", { name: group }));
+    for (const value of values) await user.click(choices.getByRole("checkbox", { name: new RegExp("^" + value + "$", "i") }));
+  }
+  await user.click(screen.getByLabelText("Preferred effort"));
+  await user.click(await screen.findByRole("option", { name: "High" }));
+  await user.type(screen.getByLabelText("Context window"), "32000");
+  await user.type(screen.getByLabelText("Max response"), "4096");
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  const id = "qwen2.5-coder:14b";
+  expect(save.mock.calls[0]?.[0].model_settings).toEqual({
+    [id]: {
+      overrides: {
+        id, name: "Local", input_modalities: ["text", "image"],
+        context_window: 32000, max_output_tokens: 4096, effort_levels: ["low", "high"],
+      },
+      preferred_effort: "high",
+    },
+  });
+});
+
+it("blocks increases over detected limits and resets only the selected model", async () => {
+  const id = "qwen2.5-coder:14b";
+  const detected = { id, context_window: 8192, input_modalities: ["text"] };
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({ ...result, discovered_models: [id], model_details: [detected] });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  await user.type(screen.getByLabelText("Context window"), "9000");
+  const submit = screen.getByRole("button", { name: "Save provider" });
+  await user.click(submit);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("8192");
+  await user.clear(screen.getByLabelText("Context window"));
+  expect(within(screen.getByRole("group", { name: "Input types" })).queryByLabelText("Image")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Reset to detected" }));
+  await user.click(submit);
+  expect(save.mock.calls[0]?.[0].model_settings).toEqual({ [id]: { detected } });
+});
+
+it("opens details for the last keyboard addition without switching the default", async () => {
+  const { user, save } = setup();
+  await user.type(screen.getByLabelText("Additional model ID"), "vendor/model:8b{Enter}");
+  await user.click(screen.getByText("Model details"));
+  expect(screen.getByLabelText("Model to edit")).toHaveTextContent("vendor/model:8b");
+  await user.type(screen.getByLabelText("Display name"), "Vendor");
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save.mock.calls[0]?.[0]).toMatchObject({
+    model_id: "qwen2.5-coder:14b",
+    model_settings: { "vendor/model:8b": { overrides: { name: "Vendor" } } },
+  });
+});
+
+it("limits direct DeepSeek preferences to supported choices and clears a deselected level", async () => {
+  const id = "deepseek-chat";
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: ["low", "turbo", "max"] }],
+  });
+  const { user } = setup("deepseek");
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  const preferred = screen.getByLabelText("Preferred effort");
+  await user.click(preferred);
+  expect(screen.queryByRole("option", { name: /turbo/i })).toBeNull();
+  expect(screen.getByRole("option", { name: "Off" })).toBeVisible();
+  await user.click(screen.getByRole("option", { name: "Max" }));
+  await user.click(screen.getByLabelText("Max"));
+  expect(preferred).toHaveTextContent("Provider default");
+});
+
+it("discards discovered facts after replacing a key or invalidating the saved credential", async () => {
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue(result);
+  const route: api.DiscoverHarnessModelsPayload = {
+    endpoint_url: "https://example.com", auth_mode: "bearer_key", protocol: "open_ai_chat_completions",
+    url_mode: "base_url", explicit_local_trust: false,
+  };
+  const enabled = [facts.id];
+  const saved = { [facts.id]: { detected: facts } };
+  const hook = renderHook(({ endpoint, revision }) => useHarnessDiscovery(endpoint, facts.id, enabled, saved, revision),
+    { initialProps: { endpoint: route, revision: "1" } });
+  hook.rerender({ endpoint: { ...route, api_key: "test" }, revision: "1" });
+  await act(() => hook.result.current.checklist.onFetchModels());
+  expect(hook.result.current.checklist.discoveredModels).toEqual(result.discovered_models);
+  act(() => hook.result.current.invalidateCredential());
+  hook.rerender({ endpoint: route, revision: "1" });
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
+  await act(() => hook.result.current.checklist.onFetchModels());
+  hook.rerender({ endpoint: route, revision: "2" });
+  expect(hook.result.current.checklist.discoveredModels).toEqual([]);
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
+});
+
+it("refuses a default without text output", async () => {
+  const id = "qwen2.5-coder:14b";
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, output_modalities: ["image"] }],
+  });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("accepts and returns text");
+});
+
+it("shows only transport options while retaining provider metadata", async () => {
+  const id = "qwen2.5-coder:14b";
+  const detected = { id, input_modalities: ["text", "image", "file", "audio", "video", "custom"], output_modalities: ["text", "image"] };
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({ ...result, discovered_models: [id], model_details: [detected] });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByText("Model details"));
+  const group = (name: string) => within(screen.getByRole("group", { name }));
+  expect(group("Input types").getAllByRole("checkbox")).toHaveLength(2);
+  expect(group("Input types").getByLabelText("Image")).toBeChecked();
+  expect(group("Output types").getAllByRole("checkbox")).toHaveLength(1);
+  expect(group("Output types").getByText(/Unavailable in Orbyn · image/)).toBeVisible();
+  await user.click(group("Input types").getByLabelText("Image"));
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save.mock.calls[0]?.[0].model_settings?.[id]).toMatchObject({
+    detected, overrides: { input_modalities: ["text"] },
+  });
+});
+
+it("enables image input only for direct Flash IDs unless a gateway declares it", async () => {
+  const { user } = setup("deepseek");
+  await user.click(screen.getByText("Model details"));
+  const input = within(screen.getByRole("group", { name: "Input types" }));
+  for (const id of ["deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"]) {
+    await user.type(screen.getByLabelText("Additional model ID"), id + "{Enter}");
+    if (id === "deepseek-v4-pro") expect(input.queryByLabelText("Image")).toBeNull();
+    else expect(input.getByLabelText("Image")).toBeChecked();
+  }
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://api.deepseek.com.example.org");
+  expect(input.getByLabelText("Image")).not.toBeChecked();
 });

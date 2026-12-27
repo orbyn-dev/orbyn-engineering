@@ -58,6 +58,7 @@ export interface UpsertProfileSpec {
   api_key?: string;
   model_id: string;
   model_settings?: Record<string, HarnessModelSettings>;
+  clear_context_limit?: boolean;
   allowed_models?: string[];
   explicit_local_trust: boolean;
   extra_headers?: Record<string, string>;
