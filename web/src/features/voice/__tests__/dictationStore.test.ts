@@ -90,7 +90,7 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
     useDictationStore.getState().stopDictation(insert);
     await vi.waitFor(() => expect(insert).toHaveBeenCalledExactlyOnceWith("go home"));
     expect(start).toHaveBeenCalledWith({ manual_stop: true });
-    expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "draft" });
     expect(send).not.toHaveBeenCalled();
   });
 
