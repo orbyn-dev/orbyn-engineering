@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react
 import type { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { botStateForLiveCall, formatVoiceSpeed, useLiveVoiceCallStore, type LiveCallStatus } from "../state/liveVoiceCallStore";
 import { runHandlers } from "../../../product/shell/shortcuts";
-import { useDictationStore } from "../state/dictationStore";
+import { switchLiveCallToDictation } from "../state/dictationStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { ChiefChatChooser } from "./ChiefChatChooser";
 import { VoicePickerPopover } from "./VoicePickerPopover";
@@ -345,10 +345,7 @@ function LiveVoiceCallOverlayBody({
         </div>
 
         {status === "error" && chiefChat && threadId && (
-          <button type="button" className="lvo-btn" onClick={() => {
-            void stopCall();
-            useDictationStore.getState().startDictation(threadId);
-          }}>Use dictation</button>
+          <button type="button" className="lvo-btn" onClick={() => void switchLiveCallToDictation(threadId)}>Use dictation</button>
         )}
         {status === "error" ? (
           <button
