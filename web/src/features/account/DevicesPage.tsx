@@ -81,7 +81,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
           }
         >
           <p><b>{appLabel(asking)}</b> · {asking.platform}</p>
-          <p>It will be signed out of your account and stop syncing. Threads, code and settings already on it stay on that computer.</p>
+          <p>It will be signed out of your account and stop syncing. Threads, code and settings already on it stay on {asking.name.trim() || "that device"}.</p>
         </Dialog>
       ) : null}
       {confirming ? (
