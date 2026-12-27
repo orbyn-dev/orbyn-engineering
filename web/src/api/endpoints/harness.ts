@@ -36,6 +36,9 @@ export interface HarnessModelDetails {
   supports_streaming?: boolean;
   supports_structured_output?: boolean;
   supports_thinking?: boolean;
+  supports_adaptive_thinking?: boolean;
+  supports_disabled_thinking?: boolean;
+  supports_manual_thinking?: boolean;
   messages_system_prompt_update?: string;
   messages_tool_update?: string;
 }

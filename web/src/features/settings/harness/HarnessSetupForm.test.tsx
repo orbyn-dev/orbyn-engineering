@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "../../../api/endpoints/harness";
+import { applyModelEdits } from "./HarnessModelDetails";
 import { HarnessSetupForm } from "./HarnessSetupForm";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HARNESS_PRESETS } from "./harnessPresets";
@@ -112,6 +113,12 @@ it("blocks increases over detected limits and resets only the selected model", a
   const { user, save } = setup();
   await user.click(screen.getByRole("button", { name: "Fetch models" }));
   await user.click(screen.getByText("Model details"));
+  await user.click(screen.getByText("Advanced"));
+  await user.type(screen.getByLabelText("Max context window (tokens)"), "4096");
+  expect(screen.getByText("Profile limits context to 4096 tokens.")).toBeVisible();
+  await user.type(screen.getByLabelText("Context window"), "2048");
+  expect(screen.queryByText(/Profile limits context/)).toBeNull();
+  await user.clear(screen.getByLabelText("Context window"));
   await user.type(screen.getByLabelText("Context window"), "9000");
   const submit = screen.getByRole("button", { name: "Save provider" });
   await user.click(submit);
@@ -138,7 +145,7 @@ it("opens details for the last keyboard addition without switching the default",
 });
 
 it("limits direct DeepSeek preferences to supported choices and clears a deselected level", async () => {
-  const id = "deepseek-chat";
+  const id = "deepseek-flash";
   vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
     ...result, discovered_models: [id], model_details: [{ id, effort_levels: ["low", "turbo", "max"] }],
   });
@@ -188,6 +195,36 @@ it("refuses a default without text output", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("accepts and returns text");
 });
 
+it("offers Anthropic thinking modes only for supported routes, IDs and facts", async () => {
+  const { user } = setup("anthropic");
+  await user.click(screen.getByText("Model details"));
+  const preferred = screen.getByLabelText("Preferred effort");
+  const options = async () => {
+    await user.click(preferred);
+    const labels = within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent);
+    await user.keyboard("{Escape}");
+    return labels;
+  };
+  expect(await options()).toEqual(["Provider default", "Off", "On", "Low", "Medium", "High", "Max"]);
+  const id = "claude-opus-4-7";
+  await user.type(screen.getByLabelText("Additional model ID"), id + "{Enter}");
+  expect(await options()).toContain("Extra high");
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: ["low", "turbo"], supports_adaptive_thinking: false }],
+  });
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  expect(await options()).toEqual(["Provider default", "Off", "Low"]);
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://api.anthropic.com.example.org");
+  expect(await options()).toEqual(["Provider default"]);
+  vi.mocked(api.discoverHarnessModels).mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: [], supports_manual_thinking: true }],
+  });
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  expect(await options()).toEqual(["Provider default", "On"]);
+});
+
 it("shows only transport options while retaining provider metadata", async () => {
   const id = "qwen2.5-coder:14b";
   const detected = { id, input_modalities: ["text", "image", "file", "audio", "video", "custom"], output_modalities: ["text", "image"] };
@@ -211,7 +248,8 @@ it("enables image input only for direct Flash IDs unless a gateway declares it",
   const { user } = setup("deepseek");
   await user.click(screen.getByText("Model details"));
   const input = within(screen.getByRole("group", { name: "Input types" }));
-  for (const id of ["deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"]) {
+  expect(input.getByLabelText("Image")).toBeChecked();
+  for (const id of ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"]) {
     await user.type(screen.getByLabelText("Additional model ID"), id + "{Enter}");
     if (id === "deepseek-v4-pro") expect(input.queryByLabelText("Image")).toBeNull();
     else expect(input.getByLabelText("Image")).toBeChecked();
@@ -220,4 +258,35 @@ it("enables image input only for direct Flash IDs unless a gateway declares it",
   await user.clear(endpoint);
   await user.type(endpoint, "https://api.deepseek.com.example.org");
   expect(input.getByLabelText("Image")).not.toBeChecked();
+});
+
+it("sends an explicit reset for one manual model and preserves the sibling's reply limit", () => {
+  const route: api.DiscoverHarnessModelsPayload = {
+    endpoint_url: "https://example.com", auth_mode: "bearer_key", protocol: "open_ai_chat_completions",
+    url_mode: "base_url", explicit_local_trust: false,
+  };
+  const a = { overrides: { id: "a", max_output_tokens: 512 } };
+  const b = { overrides: { id: "b", max_output_tokens: 128 } };
+  const result = applyModelEdits(["a", "b"], { a, b }, new Map([["b", {}]]), route);
+  expect(result).toEqual({ a, b: {} });
+});
+
+it("uses Responses effort IDs only on the official DeepSeek endpoint", async () => {
+  const { user, save } = setup("deepseek");
+  await user.type(screen.getByLabelText("API key"), "test-key");
+  await user.click(screen.getByText("Advanced"));
+  await user.click(screen.getByLabelText("Protocol"));
+  await user.click(screen.getByRole("option", { name: "OpenAI Responses" }));
+  await user.click(screen.getByText("Model details"));
+  expect(screen.getByLabelText("Model to edit")).toHaveTextContent("deepseek-flash");
+  expect(screen.getByLabelText("Image")).toBeChecked();
+  await user.click(screen.getByLabelText("Preferred effort"));
+  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((opt) => opt.textContent))
+    .toEqual(["Provider default", "Off", "Low", "High", "Max"]);
+  await user.click(screen.getByRole("option", { name: "Off" }));
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save.mock.calls[0]?.[0]).toMatchObject({
+    endpoint_url: "https://api.deepseek.com", protocol: "open_ai_responses",
+    model_settings: { "deepseek-flash": { preferred_effort: "none" } },
+  });
 });
