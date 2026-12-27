@@ -138,6 +138,11 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
     await toggle.press("Enter");
     await expect(panel(page)).toHaveAttribute("data-mode", mode);
     const plus = panel(page).getByRole("button", { name: "Open a tab" });
+    if (mode === "sheet") {
+      await expect(panel(page).getByRole("heading", { level: 1 })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(plus).toBeFocused();
+    }
     await plus.press("Enter");
     await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
     await page.keyboard.press("Escape");
