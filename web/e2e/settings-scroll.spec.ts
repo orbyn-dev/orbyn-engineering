@@ -1,33 +1,37 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [1024, 375]) {
-  test(`loading browser profiles stays inside the settings scroller at ${width}px`, async ({ page }) => {
+  test(`loading browser profiles stays inside the plugin scroller at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 768 });
-    await page.goto("/__mock/scenario/default");
-    await page.goto("/#/settings/keybindings");
+    await page.goto("/__mock/scenario/default?to=/%23/settings/general", { waitUntil: "domcontentloaded" });
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    // A narrow window opens the Settings navigation drawer; the wide panel keeps it docked.
-    const phone = width <= 640;
-    if (phone) {
-      await expect(nav).toBeHidden();
-      await page.getByRole("button", { name: "Open Settings navigation" }).click();
-      await expect(nav).toBeVisible();
-    }
-    const browser = nav.getByRole("link", { name: "Browser", exact: true });
-    await expect(nav.getByRole("link", { name: "Keybindings" })).toHaveAttribute("aria-current", "page");
+    if (width === 375) await expect(nav).toHaveClass(/settings-nav-strip/);
+    const keys = nav.getByRole("link", { name: "Keybindings", exact: true });
+    await keys.click();
+    await expect(keys).toHaveAttribute("aria-current", "page");
+    await expect(nav).toBeVisible();
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
+    let intercepted = false;
     await page.route("**/api/browser-profiles**", async (route) => {
+      intercepted = true;
       await held;
       await route.continue();
     });
     try {
-      await browser.click();
-      if (phone) await expect(nav).toBeHidden();
-      await expect(page.locator(".settings-scroll .loading .sr-only").filter({ hasText: "Loading browser profiles" }).first()).toBeAttached();
-      await expect(page.locator(".settings-scroll")).toBeVisible();
+      // Browser profiles moved to Plugins. Follow the original Settings deep link.
+      await page.goto("/#/settings/browser");
+      await expect(nav).toBeHidden();
+      await expect(page).toHaveURL(/#\/plugins\/browser$/);
+      await expect.poll(() => intercepted).toBe(true);
+      await expect(page.locator(".plugins-scroll .loading .sr-only").filter({ hasText: "Loading browser profiles" }).first()).toBeAttached();
+      await expect(page.locator(".plugins-scroll")).toBeVisible();
       const main = page.locator("#main");
       await expect.poll(() => main.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+      const profiles = page.getByRole("region", { name: "Browser profiles" });
+      await profiles.scrollIntoViewIfNeeded();
+      await expect(profiles).toBeInViewport();
+      await expect(main).toHaveJSProperty("scrollTop", 0);
     } finally {
       release();
     }
