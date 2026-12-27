@@ -130,8 +130,8 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
                 <span role="columnheader">Branch</span>
                 <span role="columnheader">When</span>
                 <span role="columnheader">Outcome</span>
-                <span role="columnheader" className="sr-only">
-                  Log
+                <span role="columnheader" className="gate-hist-cell gate-hist-actions">
+                  <span className="sr-only">Log</span>
                 </span>
               </div>
               {history.entries.map((entry) => {
