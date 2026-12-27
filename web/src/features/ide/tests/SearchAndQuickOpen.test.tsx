@@ -263,12 +263,13 @@ describe("Quick Open (FilePicker): immediate workspace files, fuzzy scoring, and
 
     // Workspace files appear immediately even when no tabs are open yet!
     expect(await screen.findByRole("option", { name: "README.md" })).toBeVisible();
-    expect(await screen.findByRole("option", { name: "src/Workbench.tsx" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "Workbench.tsx src" })).toBeVisible();
 
     // Fuzzy query with :line:col suffix highlights matched characters and passes jump coordinates
     const input = screen.getByRole("combobox", { name: "Quick open" });
     fireEvent.change(input, { target: { value: "wb:15:4" } });
-    const option = await screen.findByRole("option", { name: /src\/Workbench\.tsx/ });
+    const option = await screen.findByRole("option", { name: "Workbench.tsx src :15:4" });
+    expect(option).not.toHaveAttribute("aria-label");
     expect(container.querySelector("mark.code-fuzzy-hl")).not.toBeNull();
 
     fireEvent.click(option);
@@ -316,7 +317,8 @@ describe("Quick Open (FilePicker): immediate workspace files, fuzzy scoring, and
     expect(within(dialog).getByText("Open")).toBeVisible();
     expect(within(dialog).getByText("Close")).toBeVisible();
 
-    const opt = await screen.findByRole("option", { name: "src/Workbench.tsx" });
+    const opt = await screen.findByRole("option", { name: "Workbench.tsx src" });
+    expect(opt).not.toHaveAttribute("aria-label");
     expect(opt.querySelector(".code-picker-name")?.textContent).toBe("Workbench.tsx");
     expect(opt.querySelector(".code-picker-dir")?.textContent).toBe("src");
     expect(container.querySelector(".code-picker-list")).not.toBeNull();

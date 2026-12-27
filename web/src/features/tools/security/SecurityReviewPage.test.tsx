@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockApi } from "../../../../mock/api";
@@ -484,5 +484,55 @@ describe("SecurityReviewPage", () => {
     const createdB = api.handle("POST", "/api/projects/p-app/security-reviews", { ...createPayload, idempotency_key: "k-2" });
     expect(createdB.status).toBe(201);
     expect((createdB.body as { id: string }).id).not.toBe(idA);
+  });
+
+  it("R13: moves focus to Cancel in delete alertdialog, restores focus to Delete report on Cancel and Escape, and does not steal external focus", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([
+      {
+        id: "rep-focus",
+        project_id: "proj-alpha",
+        reviewed_head_sha: "abc1234567890def",
+        status: "completed",
+        created_at: "2026-12-14T02:00:00Z",
+        finding_count: 0,
+        stale: false,
+      },
+    ]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockResolvedValue(makeReport({ id: "rep-focus" }));
+
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+    await user.click(await screen.findByRole("button", { name: /abc1234567/i }));
+    const deleteTrigger = await screen.findByRole("button", { name: "Delete report" });
+
+    // Opening delete confirmation focuses Cancel inside alertdialog
+    await user.click(deleteTrigger);
+    const alertDialog = screen.getByRole("alertdialog", { name: "Confirm report deletion" });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(alertDialog).toContainElement(cancelBtn);
+    await waitFor(() => expect(cancelBtn).toHaveFocus());
+
+    // Clicking Cancel closes alertdialog and restores focus to Delete report
+    await user.click(cancelBtn);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete report" })).toHaveFocus());
+
+    // Pressing Escape inside alertdialog dismisses it and restores focus to Delete report
+    await user.click(screen.getByRole("button", { name: "Delete report" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete report" })).toHaveFocus());
+
+    // Dismissing while focus is outside the alertdialog does not steal external focus
+    await user.click(screen.getByRole("button", { name: "Delete report" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    const newReviewBtn = screen.getByRole("button", { name: "New review" });
+    newReviewBtn.focus();
+    expect(newReviewBtn).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(newReviewBtn).toHaveFocus();
   });
 });

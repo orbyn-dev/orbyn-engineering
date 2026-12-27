@@ -42,8 +42,47 @@ it("opens a failure's details on its row", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue(engineTools("claude"));
   render(<ToolsTab threadId="t" engine="claude" />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Details for postgres-dev" }));
   expect(screen.getByText("Command not found: pg-mcp")).toBeInTheDocument();
+});
+
+it("omits the Details toggle when a failed tool has only a reason and labels repeated controls with tool names", async () => {
+  const user = userEvent.setup();
+  const base = engineTools("claude");
+  vi.spyOn(api, "threadTools").mockResolvedValue({
+    ...base,
+    groups: [
+      {
+        id: "mcp",
+        count: 2,
+        items: [
+          { name: "reason-only", state: "failed", reason: "Auth token expired." },
+          { name: "with-detail", state: "failed", reason: "Couldn’t start.", detail: "ENOENT: missing binary" },
+        ],
+      },
+      {
+        id: "connectors",
+        count: 1,
+        items: [
+          { name: "Linear", state: "needs_sign_in", sign_in_url: "https://example.com/linear" },
+        ],
+      },
+    ],
+  });
+  render(<ToolsTab threadId="t" engine="claude" />);
+  expect(await screen.findByText("Auth token expired.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Details for reason-only" })).toBeNull();
+
+  const detailBtn = screen.getByRole("button", { name: "Details for with-detail" });
+  expect(detailBtn).toHaveTextContent("Details");
+  expect(detailBtn).toHaveAttribute("aria-expanded", "false");
+  await user.click(detailBtn);
+  expect(detailBtn).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("ENOENT: missing binary")).toBeInTheDocument();
+
+  const signInLink = screen.getByRole("link", { name: "Sign in to Linear" });
+  expect(signInLink).toHaveTextContent("Sign in");
+  expect(signInLink).toHaveAttribute("href", "https://example.com/linear");
 });
 
 it("leaves out Codex's built-in group and says so in one quiet line", async () => {

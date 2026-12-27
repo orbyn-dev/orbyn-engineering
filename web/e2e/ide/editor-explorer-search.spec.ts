@@ -18,12 +18,15 @@ async function openFirstMatch(page: Page, query: string, path: string) {
   const input = picker.getByRole("combobox", { name: "Quick open" });
   await input.fill(query);
   const first = picker.getByRole("option").first();
-  await expect(first).toHaveAccessibleName(path);
-  await expect(first).toHaveAttribute("aria-selected", "true");
-  // Nested files show the basename first, followed by the directory.
   const slash = path.lastIndexOf("/");
-  await expect(first.locator(".code-picker-name")).toHaveText(path.slice(slash + 1));
-  await expect(first.locator(".code-picker-dir")).toHaveText(path.slice(0, slash));
+  const expectedName = slash > 0 ? `${path.slice(slash + 1)} ${path.slice(0, slash)}` : path;
+  await expect(first).toHaveAccessibleName(expectedName);
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  if (slash > 0) {
+    // Nested files show the basename first, followed by the directory.
+    await expect(first.locator(".code-picker-name")).toHaveText(path.slice(slash + 1));
+    await expect(first.locator(".code-picker-dir")).toHaveText(path.slice(0, slash));
+  }
   await input.press("Enter");
   await expect(picker).toHaveCount(0);
 }
