@@ -82,20 +82,15 @@ function resetEndedCall(
   set: (partial: Partial<LiveVoiceCallState>) => void,
   extra?: Partial<LiveVoiceCallState>,
 ): void {
+  const cur = useLiveVoiceCallStore.getState();
+  if (cur.chiefChat && cur.sessionId && !cur.threadId) return;
+  callSeq += 1; liveStatusSeq += 1; muteSeq += 1;
+  if (cur.chiefChat) { detachedChief = true; handoffPlayback.dispatchEvent(new Event("interrupt")); }
   teardownLiveStream();
   if (desktopCaptureActive) void stopDesktopCaptureSafe();
   useLiveVoiceUiStore.getState().clearSession();
   clearLegacyVoiceArtifacts();
-  set({ announcing: false, partialSpeech: false, handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
-}
-
-function detachChief(set: (partial: Partial<LiveVoiceCallState>) => void) {
-  callSeq += 1;
-  liveStatusSeq += 1;
-  muteSeq += 1;
-  detachedChief = true;
-  handoffPlayback.dispatchEvent(new Event("interrupt"));
-  resetEndedCall(set, { chiefChat: false, changingModel: false, chiefModel: null, resumeChief: true });
+  set({ chiefChat: false, changingModel: false, chiefModel: null, chiefTools: false, missingChief: false, resumeChief: cur.chiefChat, announcing: false, partialSpeech: false, handoff: null, active: false, status: "idle", sessionId: null, threadId: null, micMuted: false, startedAt: null, userCaption: "", assistantCaption: "", turnNotice: null, pickerOpen: false, previewingVoiceId: null, ...extra });
 }
 
 async function releaseLateStart(chief: boolean, res: LiveTalkerStatus) {
@@ -117,11 +112,12 @@ function applyLiveStreamEvent(
     const cur = get();
     if (cur.chiefChat && live.active && (live.session_id !== cur.sessionId ||
       live.thread_id !== cur.threadId || live.provider !== "local_hybrid")) {
-      detachChief(set);
+      resetEndedCall(set);
       return;
     }
-    if (!live.active && !live.error && cur.active && cur.status !== "connecting" && cur.status !== "error") {
-      resetEndedCall(set, { provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: null });
+    if (!live.active && cur.active && cur.status !== "connecting") {
+      resetEndedCall(set, { provider: live.provider, keyConfigured: live.key_configured, liveStatusLoaded: true, liveStatusError: live.error ?? null,
+        ...(live.error || cur.status === "error" ? { active: true, status: "error", error: live.error ?? cur.error } : {}) });
       return;
     }
     set((s) => ({
@@ -168,8 +164,7 @@ function applyLiveStreamEvent(
   } else if (event.type === "error") {
     set((s) => (s.active ? { status: "error", handoff: null, error: event.message.trim() || "Live voice session error.", turnNotice: null } : s));
   } else if (event.type === "closed") {
-    if (get().status === "error") { teardownLiveStream(); void stopDesktopCaptureSafe(); set({ sessionId: null }); }
-    else resetEndedCall(set);
+    resetEndedCall(set, get().status === "error" ? { active: true, status: "error" } : undefined);
   }
 }
 
@@ -191,7 +186,7 @@ function attachLiveStream(
     const { sessionId, threadId } = get();
     set({ handoff: null, turnNotice: null });
     recoverChief(sessionId, threadId, attempt, controller.signal, current,
-      () => detachChief(set), () => void get().pauseChief(), muted => {
+      () => resetEndedCall(set), () => void get().pauseChief(), muted => {
         set({ micMuted: muted });
         attachLiveStream(seq, set, get, attempt + 1);
       });
@@ -253,7 +248,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
       if (live.active && (live.provider === "local_hybrid" || current.chiefChat || expectsChiefChat()) &&
         (!current.active || !current.sessionId || current.sessionId !== live.session_id ||
           current.threadId !== live.thread_id || current.provider !== live.provider)) {
-        if (current.active && current.chiefChat) detachChief(set);
+        if (current.active && current.chiefChat) resetEndedCall(set);
         else if (!detachedChief && expectsChiefChat() && live.session_id) {
           detachedChief = true;
           if (!await stopChiefSession(live.session_id) && seq === liveStatusSeq) set(unconfirmedStop(live.session_id));
@@ -261,6 +256,11 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         return null;
       }
       if (expectedProvider && live.provider !== expectedProvider) return null;
+      if (!live.active && current.active && current.sessionId) {
+        resetEndedCall(set);
+        set({ liveStatusLoaded: true, liveStatusError: live.error ?? null });
+        return live;
+      }
       set((s) => {
         if (!live.active && !expectedProvider && s.providerExplicit && live.provider !== s.provider) return s;
         return {
@@ -341,7 +341,7 @@ export const useLiveVoiceCallStore = create<LiveVoiceCallState>((set, get) => ({
         return false;
       }
       if (chiefChat && res.active && (!res.session_id || res.provider !== "local_hybrid" || res.thread_id !== threadId)) {
-        detachChief(set);
+        resetEndedCall(set);
         return false;
       }
       if (!res.active || res.error) {

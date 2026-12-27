@@ -448,6 +448,7 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     );
     assert_eq!(
         core.ingest_live_audio(LiveTalkerAudioRequest {
+            session_id: None,
             pcm16_base64: B64.encode([1u8, 2, 3, 4]),
             sample_rate_hz: 16_000
         })
@@ -464,6 +465,7 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     assert!(!core.live_talker_status().unwrap().muted);
     assert!(
         core.ingest_live_audio(LiveTalkerAudioRequest {
+            session_id: None,
             pcm16_base64: B64.encode([5u8, 6, 7, 8]),
             sample_rate_hz: 24_000
         })
@@ -545,4 +547,39 @@ async fn live_talker_events_mute_interrupt_external_io_and_local_hybrid_ingress(
     .expect("LocalHybrid partial + StoppedByVoice");
     assert!(fake_tts.stop_count() > stop_before);
     let _ = core.stop_live_talker().await;
+}
+
+#[tokio::test]
+async fn late_cloud_pcm_cannot_cross_into_a_replacement_call() {
+    let (_dir, core, _tts) = io_test_core();
+    let start = || async {
+        let (backend, handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+        let status = core
+            .start_live_talker_with_io(
+                LiveTalkerStartRequest::default(),
+                Box::new(backend),
+                None,
+                Arc::new(MemoryAudioOutputSink::new()),
+            )
+            .await
+            .unwrap();
+        (status.session_id.unwrap(), handle)
+    };
+    let (old, _) = start().await;
+    let (current, handle) = start().await;
+    let mut frame: LiveTalkerAudioRequest =
+        serde_json::from_str(r#"{"pcm16_base64":"AQIDBA==","sample_rate_hz":16000}"#).unwrap();
+    assert_eq!(frame.session_id, None);
+    assert!(
+        core.ingest_live_audio(frame.clone())
+            .await
+            .unwrap()
+            .accepted
+    );
+    frame.session_id = Some(old);
+    assert!(core.ingest_live_audio(frame.clone()).await.is_err());
+    assert_eq!(handle.audio_chunks().len(), 1);
+    frame.session_id = Some(current);
+    assert!(core.ingest_live_audio(frame).await.unwrap().accepted);
+    assert_eq!(handle.audio_chunks().len(), 2);
 }
