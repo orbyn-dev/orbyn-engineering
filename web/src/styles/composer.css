@@ -1,10 +1,6 @@
 /* Composer */
-.composer-lane {
-  flex: none;
-}
-.composer-group {
-  width: 100%;
-}
+.composer-lane { flex: none; }
+.composer-group { width: 100%; }
 .composer-stack {
   position: relative;
 }
@@ -97,6 +93,10 @@
   flex: none;
   --chat-inset: clamp(16px, 4cqi, 36px);
   padding: 0 calc(var(--details-reserve, 0px) + var(--chat-inset)) max(16px, env(safe-area-inset-bottom)) var(--chat-inset);
+}
+/* Keep both rules together so opening another panel first cannot change phone gutters. */
+@media (max-width: 599px) {
+  .composer { padding: 0 8px max(4px, env(safe-area-inset-bottom)); }
 }
 .composer-context {
   display: flex;
