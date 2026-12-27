@@ -68,9 +68,10 @@ export async function resolveSecondaryWorktreePath(
 }
 
 /** Opens a path of the thread's checkout, or of the named repository it holds, in the person's external editor. */
-export async function openInEditor(threadId: string, path: string, line?: number | null, repoId?: string) {
+export async function openInEditor(threadId: string, path: string, line?: number | null, repoId?: string, signal?: AbortSignal) {
   try {
-    const editor = primaryEditor(await api.editors(), useUi.getState().preferredEditor);
+    const editor = primaryEditor(await api.editors(signal), useUi.getState().preferredEditor);
+    if (signal?.aborted) return;
     if (!editor) {
       useUi.getState().pushToast("No external editor is installed.");
       return;
@@ -82,11 +83,13 @@ export async function openInEditor(threadId: string, path: string, line?: number
       ...(repoId === undefined ? {} : { repo_id: repoId }),
     });
   } catch (failure) {
+    if (signal?.aborted) return;
     useUi.getState().pushToast(`Couldn't open it. ${toFailure(failure).message}`);
   }
 }
 
 export interface OpenThreadCodeOptions {
+  signal?: AbortSignal;
   line?: number | null;
   endLine?: number | null;
   column?: number | null;
@@ -128,7 +131,8 @@ export async function openThreadFileInCode(
       path: relative,
       basis: options.basis ?? "thread",
       ...(options.repoId ? { repo_id: options.repoId } : {}),
-    });
+    }, options.signal);
+    if (options.signal?.aborted) return;
     const checkoutPath = resolved.checkout_path;
     if (
       resolved.cwd !== effectiveCwd ||
@@ -154,6 +158,7 @@ export async function openThreadFileInCode(
       const resolvedWorktree = await resolveSecondaryWorktreePath(threadId, resolved.cwd, effectiveRepoId);
       if (resolvedWorktree) worktreePath = resolvedWorktree;
     }
+    if (options.signal?.aborted) return;
     const worktreeId =
       options.worktreeId ?? matchingThreadWorktreeId(thread.project_id, threadId, worktreePath, effectiveRepoId);
     await openCodeLocation({
@@ -168,6 +173,7 @@ export async function openThreadFileInCode(
       ...(effectiveRepoId ? { repoId: effectiveRepoId } : {}),
     });
   } catch (failure) {
+    if (options.signal?.aborted) return;
     useUi.getState().pushToast(`Couldn't open it. ${toFailure(failure).message}`);
   }
 }
