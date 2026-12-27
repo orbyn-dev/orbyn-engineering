@@ -425,4 +425,13 @@ describe("LivePillView", () => {
     expect(screen.getByText("Submit form")).toBeInTheDocument();
     errorSpy.mockRestore();
   });
+
+  it("releases keyboard focus on Escape without dismissing the pill", () => {
+    const { invoke } = installMockTauriBridge();
+    render(<LivePillView initialState={{ mode: "ready" }} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: { kind: "release_focus" },
+    });
+  });
 });
