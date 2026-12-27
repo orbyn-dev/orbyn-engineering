@@ -180,7 +180,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     render(<ProvidersSection />);
     await openProvider(user, "OpenCode");
     await openTab(user, "Connections");
-    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Change endpoint: OpenCode · Work" }));
     const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url = within(editor).getByRole("textbox", { name: "Server URL" });
     await user.clear(url);
@@ -203,7 +203,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     await user.click(within(screen.getByRole("dialog", { name: "Send OPENAI_API_KEY to a new endpoint?" })).getByRole("button", { name: /Cancel · keep api\.example\.com/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mutations()).toEqual([]);
-    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Change endpoint: OpenCode · Work" }));
     const reopened = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     expect(within(reopened).getByRole("textbox", { name: "Server URL" })).toHaveValue("https://api.example.com/v1");
     expect(readProviderDraft("instance-draft:opencode_work")).toBeUndefined();
@@ -237,7 +237,7 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     render(<ProvidersSection />);
     await openProvider(user, "OpenCode");
     await openTab(user, "Connections");
-    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Work" }));
+    await user.click(await screen.findByRole("button", { name: "Change endpoint: OpenCode · Work" }));
     const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url = within(editor).getByRole("textbox", { name: "Server URL" });
     await user.clear(url);

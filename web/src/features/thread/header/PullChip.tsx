@@ -383,7 +383,7 @@ export function PullChip({ thread }: { thread: Thread }) {
       <button
         type="button"
         className="pr-chip"
-        aria-label="Pull requests"
+        aria-label={`${label}, Pull requests`}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         data-pressed={open !== null || undefined}

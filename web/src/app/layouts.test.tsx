@@ -413,7 +413,7 @@ describe("the phone's panel button", () => {
     const topbar = toggle.closest(".topbar") as HTMLElement;
     expect(within(topbar).queryByRole("link", { name: "Back to threads" })).toBeNull();
     expect(topbar.querySelector(".topbar-branch-group")).toBeNull();
-    expect(within(topbar).queryByRole("button", { name: "Pull requests" })).toBeNull();
+    expect(within(topbar).queryByRole("button", { name: /Pull requests$/ })).toBeNull();
 
     await user.click(within(topbar).getByRole("button", { name: "Thread menu" }));
     const menu = await screen.findByRole("menu", { name: "Thread menu" });

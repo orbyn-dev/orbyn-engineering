@@ -227,7 +227,7 @@ const readingLayout = (width) => ({
 // Pass 613. These are real routes, ordinary Watch stays separate from the observation controls.
 const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
   route, scenario: `crew-step-watch-${state}`,
-  steps: [...(route.startsWith("#/threads/") ? [click("button", "Pull requests", { exact: true })] : []), ...steps],
+  steps: [...(route.startsWith("#/threads/") ? [click("button", "#184, Pull requests", { exact: true })] : []), ...steps],
 });
 const watchInbox = "#/crew/inbox";
 const watchActivity = "#/crew/activity?project=p-app";
