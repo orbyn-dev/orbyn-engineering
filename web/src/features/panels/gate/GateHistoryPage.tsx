@@ -8,6 +8,7 @@ import { navigate } from "../../../product/state/route";
 import { copyText } from "../../../product/ui/copyText";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
+import { tabKeys } from "../../../ui/tabKeys";
 import { useGateHistory } from "./gateClient";
 import type { GateHistoryOutcome } from "./gateTypes";
 import "./gate.css";
@@ -50,11 +51,17 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
           {history?.periodLabel ? <span className="gate-hist-period">{history.periodLabel}</span> : null}
         </div>
         {embeddedInReviews ? (
-          <div className="gate-hist-tabs" role="tablist" aria-label="Reviews sections">
+          <div
+            className="gate-hist-tabs"
+            role="tablist"
+            aria-label="Reviews sections"
+            onKeyDown={(event) => tabKeys(event, (index) => { if (index === 0) navigate({ name: "pulls" }); })}
+          >
             <button
               type="button"
               role="tab"
               aria-selected={false}
+              tabIndex={-1}
               className="btn btn-quiet btn-small"
               onClick={() => navigate({ name: "pulls" })}
             >
@@ -64,6 +71,7 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
               type="button"
               role="tab"
               aria-selected={true}
+              tabIndex={0}
               className="btn btn-secondary btn-small"
             >
               Review gate
@@ -160,7 +168,13 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
                     </div>
                     <div className="gate-hist-cell gate-hist-actions" role="cell">
                       {hasLog ? (
-                        <Button small tone="quiet" aria-expanded={logOpen} onClick={() => toggleLog(entry.id)}>
+                        <Button
+                          small
+                          tone="quiet"
+                          aria-expanded={logOpen}
+                          aria-label={`${logOpen ? "Hide log" : "View log"}: ${entry.title}`}
+                          onClick={() => toggleLog(entry.id)}
+                        >
                           {logOpen ? "Hide log" : "View log"}
                         </Button>
                       ) : null}

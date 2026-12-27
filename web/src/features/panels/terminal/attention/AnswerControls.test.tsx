@@ -241,3 +241,39 @@ describe("a refused answer", () => {
     expect(screen.getByRole("button", { name: "Yes" })).toBeInTheDocument();
   });
 });
+
+describe("SA-PAN-12: inline answer form focus restoration", () => {
+  const question = () => waiting({ id: "q-focus", kind: "question", excerpt: ["Which command?"] });
+
+  it("returns focus to Answer here on Cancel and Escape without stealing external focus", async () => {
+    const user = userEvent.setup();
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      const parentEsc = vi.fn();
+      window.addEventListener("keydown", parentEsc);
+      show(question());
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByRole("button", { name: "Answer here" })).toHaveFocus();
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      const input = screen.getByRole("textbox");
+      expect(input).toHaveFocus();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Answer here" })).toHaveFocus();
+      expect(parentEsc).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      outside.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(outside).toHaveFocus();
+      window.removeEventListener("keydown", parentEsc);
+    } finally {
+      outside.remove();
+    }
+  });
+});

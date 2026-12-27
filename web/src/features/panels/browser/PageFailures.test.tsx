@@ -104,7 +104,7 @@ it("a file the service refuses toasts Couldn't give the page that file. and the 
 it("a download that cannot be saved toasts Couldn't save the download. and the reason", async () => {
   vi.stubGlobal("fetch", async () => refusal("The download is gone.", 404));
   render(<><PageBridge threadId="t" tab={{ ...tab, downloads: [{ id: "a", name: "report.csv", bytes: 2048, state: "done" }] }} onChanged={() => undefined} /><Toasts /></>);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Save" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: "Save report.csv" }));
   expect(await screen.findByText("Couldn't save the download. The download is gone.")).toBeVisible();
   await waitFor(() => expect(screen.getByRole("list", { name: "Downloads" })).toBeVisible());
 });
