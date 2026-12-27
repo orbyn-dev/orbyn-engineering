@@ -9,6 +9,8 @@ const CHUNK = 100;
 const CONCURRENT = 3;
 /** When the limit gives no reset time, it is checked again after this long. */
 const FALLBACK_MS = 60_000;
+/** Minimum backoff before an automatic recheck when a reset timestamp is already past or imminent. */
+const MIN_RECHECK_MS = 2_000;
 
 export type DetailsStatus = "idle" | "loading" | "ready" | "failed";
 
@@ -45,6 +47,8 @@ export function usePullDetails(entries: readonly PullRowEntry[]): PullDetailsSta
   const [stillLimited, setStillLimited] = useState(false);
   const [nextCheckAt, setNextCheckAt] = useState<number | null>(null);
   const fresh = useRef(false);
+  const limitedRef = useRef(false);
+  const stillLimitedRef = useRef(false);
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const rows = useRef(entries);
@@ -56,13 +60,19 @@ export function usePullDetails(entries: readonly PullRowEntry[]): PullDetailsSta
     controller.current?.abort();
     const id = ++generation.current;
     if (list.length === 0) {
+      limitedRef.current = false;
+      stillLimitedRef.current = false;
+      setPaused([]);
+      setResumeAt(null);
+      setStillLimited(false);
+      setNextCheckAt(null);
       setStatus("idle");
       return;
     }
     const abort = new AbortController();
     controller.current = abort;
     setStatus("loading");
-    if (!holdPause) {
+    if (!holdPause && !limitedRef.current) {
       setPaused([]);
       setResumeAt(null);
       setStillLimited(false);
@@ -115,13 +125,19 @@ export function usePullDetails(entries: readonly PullRowEntry[]): PullDetailsSta
     void Promise.all(Array.from({ length: Math.min(CONCURRENT, chunks.length) }, worker)).then(() => {
       if (id !== generation.current) return;
       const limited = pausedFields.size > 0;
+      limitedRef.current = limited;
       setPaused([...pausedFields]);
       if (limited) {
-        // A check that finds the limit still on says so, and the time it gives is the next check.
-        setStillLimited(holdPause);
-        if (!holdPause) setResumeAt(resume);
-        setNextCheckAt(resume ? new Date(resume).getTime() : Date.now() + FALLBACK_MS);
+        // Once a timed recheck finds the limit still on, preserve `stillLimited` across subsequent reads until it clears.
+        const still = holdPause || stillLimitedRef.current;
+        stillLimitedRef.current = still;
+        setStillLimited(still);
+        if (!holdPause && !still) setResumeAt(resume);
+        const now = Date.now();
+        const parsed = resume ? new Date(resume).getTime() : Number.NaN;
+        setNextCheckAt(Number.isFinite(parsed) ? Math.max(parsed, now + MIN_RECHECK_MS) : now + FALLBACK_MS);
       } else {
+        stillLimitedRef.current = false;
         setResumeAt(null);
         setStillLimited(false);
         setNextCheckAt(null);

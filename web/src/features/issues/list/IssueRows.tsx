@@ -71,12 +71,14 @@ function IssueWork({ issue, ids }: { issue: IssueSummary; ids: string[] | undefi
       pushToast("Couldn’t copy the issue link.");
     }
   };
+  const tracker = TRACKER_NAMES[issue.tracker];
+  const context = issue.scope ? `${issue.display_key} (${tracker}, ${issue.scope})` : `${issue.display_key} (${tracker})`;
   return (
     <span className="iss-work" onClick={(event) => event.stopPropagation()}>
       {ids?.length ? <LinkedThreadsChip action issue={{ linked_threads: ids }} /> : (
-        <button className="iss-clear" type="button" onClick={() => setStarting(true)}>Start a thread</button>
+        <button className="iss-clear" type="button" aria-label={`Start a thread for ${context}`} onClick={() => setStarting(true)}>Start a thread</button>
       )}
-      {href ? <button className="iss-clear" type="button" onClick={() => void copy()}>Copy link</button> : null}
+      {href ? <button className="iss-clear" type="button" aria-label={`Copy link for ${context}`} onClick={() => void copy()}>Copy link</button> : null}
       {starting ? <QuickStart issue={issue} close={() => setStarting(false)} /> : null}
     </span>
   );

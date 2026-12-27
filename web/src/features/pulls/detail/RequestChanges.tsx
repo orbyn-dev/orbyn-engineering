@@ -2,7 +2,7 @@ import type { ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
 import { canRequestChanges, matchedReviewHead, PullHost, reviewHead } from "./pullHost";
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { pullsIn } from "../api";
 import { usePullRepo } from "./pullRepo";
 import { toFailure } from "../../../lib/useAsync";
@@ -58,7 +58,20 @@ export function RequestChangesCard({
   const [error, setError] = useState<string | null>(null);
   const [incomplete, setIncomplete] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const ownNoticeId = useId();
+  const ownNoticeRef = useRef<HTMLParagraphElement>(null);
+  const [opener] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
   const locked = busy || reviewPending;
+
+  useEffect(() => {
+    if (!own) return;
+    const notice = ownNoticeRef.current;
+    if (!notice) return;
+    notice.scrollIntoView?.({ block: "nearest" });
+    notice.focus();
+  }, [own]);
   const send = async () => {
     if (!review.head || !allowed || stale || incomplete || locked || own || !ownKnown || !note.trim()) return;
     setBusy(true);
@@ -87,7 +100,11 @@ export function RequestChangesCard({
       onReviewPendingChange?.(false);
     }
   };
-  const leave = () => (note.trim() ? setDiscarding(true) : onCancel());
+  const close = () => {
+    onCancel();
+    if (opener?.isConnected) opener.focus();
+  };
+  const leave = () => (note.trim() ? setDiscarding(true) : close());
   return (
     <section
       className="pull-card pull-review"
@@ -101,22 +118,24 @@ export function RequestChangesCard({
       }}
     >
       <b>Request changes</b>
+      {own ? (
+        <p ref={ownNoticeRef} id={ownNoticeId} tabIndex={-1} role="status" className="pull-review-note" data-tone="t2">
+          <Lock size={14} aria-hidden />
+          You can{"’"}t review your own pull request.
+        </p>
+      ) : null}
       <textarea
         aria-label="What needs to change?"
+        aria-describedby={own ? ownNoticeId : undefined}
         placeholder="What needs to change?"
         required
         rows={4}
         value={note}
         disabled={locked || own || !ownKnown}
         onChange={(event) => onNote(event.target.value)}
-        autoFocus
+        autoFocus={!own}
       />
-      {own ? (
-        <p className="pull-review-note" data-tone="t2">
-          <Lock size={14} aria-hidden />
-          You can{"’"}t review your own pull request.
-        </p>
-      ) : incomplete ? (
+      {own ? null : incomplete ? (
         <ProviderNotice message="Check the discussion on the host before starting a new review." />
       ) : stale ? (
         <p role="alert">A new commit arrived. Review the changes before starting a new review.</p>
@@ -144,7 +163,7 @@ export function RequestChangesCard({
         </Button>
       </div>
       {discarding ? (
-        <ConfirmDialog title="Discard your note?" confirmLabel="Discard" tone="danger" cancelFocus onClose={() => setDiscarding(false)} onConfirm={async () => onCancel()}>
+        <ConfirmDialog title="Discard your note?" confirmLabel="Discard" tone="danger" cancelFocus onClose={() => setDiscarding(false)} onConfirm={async () => close()}>
           <p>What you wrote is not sent.</p>
         </ConfirmDialog>
       ) : null}
