@@ -10,6 +10,7 @@ mod crew;
 mod crew_tests;
 mod crew_worker;
 mod crew_worker_host;
+mod resolution;
 mod routing;
 pub(crate) use routing::{RoutedTransport, managed_to_provider_profile, resolve_chat_profile};
 

@@ -289,7 +289,9 @@ pub(crate) fn resolve_admitted_route(
             prior_binding.as_ref(),
         )?
     {
-        let profile = managed_to_provider_profile(&managed);
+        let resolved = super::resolution::resolve(&managed, &model);
+        let effort = resolved.effort(spec.effort.as_deref())?;
+        let profile = resolved.constrain(managed_to_provider_profile(&managed));
         return admit_profile(
             &profile,
             &model,
@@ -299,7 +301,7 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            spec.effort.as_deref(),
+            effort.as_deref(),
         );
     }
 
@@ -440,7 +442,13 @@ pub(crate) fn resolve_chat_profile(
             inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
         }
     };
-    Some((managed_to_provider_profile(&managed), selected))
+    let resolved = super::resolution::resolve(&managed, &selected);
+    resolved.text.then(|| {
+        (
+            resolved.constrain(managed_to_provider_profile(&managed)),
+            selected,
+        )
+    })
 }
 
 fn resolve_managed_selection(

@@ -62,26 +62,20 @@ pub(crate) fn catalog_from_connections(
                 }
                 let full_id = format!("{}:{}", p.profile_id, mid);
                 let is_default = global_default_id.as_deref() == Some(full_id.as_str());
+                let model = super::resolution::resolve(p, mid);
+                if !model.text {
+                    continue;
+                }
                 models.push(ModelInfo {
                     id: full_id,
-                    label: format!("{} · {}", p.name, mid),
+                    label: format!("{} · {}", p.name, model.name.as_deref().unwrap_or(mid)),
                     description: Some(p.name.clone()),
                     is_default,
                     custom: false,
-                    options: vec![if super::routing::is_deepseek_route(
-                        p.protocol,
-                        &p.normalized_route,
-                    ) {
-                        crate::agents::driver::effort_option(
-                            ["default", "off", "on", "low", "high", "max"],
-                            Some("default"),
-                        )
-                    } else {
-                        crate::agents::driver::effort_option(["low", "medium", "high"], None)
-                    }],
+                    options: model.options(),
                     input_modalities: vec!["text".into()],
-                    context_window: p.capabilities.max_context_tokens,
-                    supports_tools: Some(p.tools_permitted),
+                    context_window: model.context,
+                    supports_tools: Some(model.tools),
                     upgrade: None,
                 });
             }

@@ -39,7 +39,8 @@ Harness connections store model declarations and preferences under each exact en
 Omitting the map preserves it on the same route. An empty map clears it. Removing an ID
 drops its settings. Profile context is inherited unless set or explicitly cleared.
 Declarations cannot authorize tools. A probe publishes only against the route and
-capability revision it tested.
+capability revision it tested. Catalog and admission resolve the same per-model effort
+choices and context ceiling. Only the probed model can use verified tools.
 
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
