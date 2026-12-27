@@ -195,6 +195,25 @@ it("keeps Add file to message off on the primary repository's tab until the pane
   expect(screen.getByRole("button", { name: "Add file to message" })).toBeDisabled();
 });
 
+it("tabs into the gutter once and anchors a keyboard comment to the displayed repository", async () => {
+  serve({ content: "one\r\ntwo\r\nthree" });
+  render(<Viewer threadId="t" tabId="tab" path="notes.txt" repoId={REPO} repoName="orbyn-planner" line={null} />);
+  const region = await screen.findByRole("region", { name: "Read notes.txt" });
+  region.focus();
+  await userEvent.tab();
+  expect(screen.getByRole("button", { name: "Comment on line 1" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  const second = screen.getByRole("button", { name: "Comment on line 2" });
+  expect(second).toHaveFocus();
+  expect(region.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+  await userEvent.keyboard("{Enter}");
+  await userEvent.type(screen.getByRole("textbox", { name: "File comment" }), "Why here?");
+  await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+  expect(useComposerChips.getState().chips.t).toMatchObject([
+    { kind: "review", repoId: REPO, repoName: "orbyn-planner", line: 2, excerpt: "two", sourceRevision: "r1" },
+  ]);
+});
+
 it("makes a line comment on the primary repository's file name its repository, without a repo_id", async () => {
   serve({ content: "# one\ntwo\n" });
   render(<Viewer threadId="t" tabId="tab" path="README.md" repoName={APP} primaryRepo line={null} />);

@@ -151,6 +151,7 @@ export function ReadOnlyCodeView({
   banner,
   hideHeader = false,
   onLineSelect,
+  renderGutter,
   onEditInCode,
 }: {
   path: string;
@@ -159,6 +160,7 @@ export function ReadOnlyCodeView({
   banner?: ReactNode;
   hideHeader?: boolean;
   onLineSelect?(line: number): void;
+  renderGutter?(line: number, tabStop: boolean): ReactNode;
   onEditInCode?(line: number, column: number): void;
 }) {
   const text = useMemo(() => raw.replace(/\r\n?/g, "\n"), [raw]);
@@ -210,6 +212,7 @@ export function ReadOnlyCodeView({
   const visibleLines = viewportHeight > 0 ? Math.ceil(viewportHeight / LINE_HEIGHT_PX) : FALLBACK_VIEWPORT_LINES;
   const startIndex = virtualized ? Math.max(0, Math.floor(scrollTop / LINE_HEIGHT_PX) - LINE_OVERSCAN) : 0;
   const endIndex = virtualized ? Math.min(lines.length, startIndex + visibleLines + LINE_OVERSCAN * 2) : lines.length;
+  const gutterStop = activeLine > startIndex && activeLine <= endIndex ? activeLine : Math.floor(scrollTop / LINE_HEIGHT_PX) + 1;
   const topPad = virtualized ? startIndex * LINE_HEIGHT_PX : 0;
   const bottomPad = virtualized ? Math.max(0, (lines.length - endIndex) * LINE_HEIGHT_PX) : 0;
 
@@ -254,14 +257,13 @@ export function ReadOnlyCodeView({
                   className="fv-line"
                   data-line-number={lineNumber}
                   data-active={isActive || undefined}
+                  onFocus={renderGutter ? () => setSelection({ path, line: lineNumber }) : undefined}
                   onClick={() => {
                     setSelection({ path, line: lineNumber });
                     onLineSelect?.(lineNumber);
                   }}
                 >
-                  <span className="fv-ln" aria-hidden="true">
-                    {lineNumber}
-                  </span>
+                  {renderGutter ? renderGutter(lineNumber, lineNumber === gutterStop) : <span className="fv-ln" aria-hidden="true">{lineNumber}</span>}
                   <span className="fv-txt">
                     {lineTokens && lineTokens.length > 0
                       ? lineTokens.map((tok, ti) => (
