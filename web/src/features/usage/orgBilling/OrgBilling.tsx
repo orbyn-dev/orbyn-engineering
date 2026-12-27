@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Button } from "../../../ui/controls";
-import type { OrgBillingConnection, OrgBillingProviderSupport } from "../api";
+import type { OrgBillingConnection } from "../api";
 import { ReadingTag, type ReadingTone } from "../UsageParts";
 import { ConnectedOrg } from "./OrgBillingReconcile";
 import { ConnectOrgBillingDialog, DisconnectOrgBillingDialog } from "./OrgBillingDialogs";
 import { orgAttentionMessage, orgMoney, orgProviderLabel } from "./orgBillingFormat";
-import type { OrgBillingController } from "./useOrgBilling";
+import { binding, type OrgBillingController } from "./useOrgBilling";
 import { formatCount } from "../usageReadings";
 
 export function OrgBillingRow({ org }: { org: OrgBillingController }) {
@@ -36,10 +36,9 @@ export function OrgBillingRow({ org }: { org: OrgBillingController }) {
   return row("Not connected", "unavailable", canConnect ? "Optional. Connect a provider below." : "No supported providers.");
 }
 
-function DisconnectedOrg({ providers, onConnect }: {
-  providers: readonly OrgBillingProviderSupport[];
-  onConnect(provider: string): void;
-}) {
+function DisconnectedOrg({ org }: { org: OrgBillingController }) {
+  const [connectFor, setConnectFor] = useState<string | null>(null);
+  const { providers } = org;
   const supported = providers.filter((entry) => entry.supported);
   const unsupported = providers.filter((entry) => !entry.supported);
   return (
@@ -55,7 +54,7 @@ function DisconnectedOrg({ providers, onConnect }: {
             <b>{orgProviderLabel(entry.provider)}</b>
             <span className="pill org-pill-good">Supported</span>
             <span className="grow" />
-            <Button small tone={index === 0 ? "primary" : "secondary"} data-org-connect={entry.provider} onClick={() => onConnect(entry.provider)}>
+            <Button small tone={index === 0 ? "primary" : "secondary"} data-org-connect={entry.provider} onClick={() => setConnectFor(entry.provider)}>
               Connect {orgProviderLabel(entry.provider)}
             </Button>
           </div>
@@ -74,6 +73,14 @@ function DisconnectedOrg({ providers, onConnect }: {
             ))}
           </ul>
         </details>
+      ) : null}
+      {connectFor ? (
+        <ConnectOrgBillingDialog
+          providers={providers}
+          initialProvider={connectFor}
+          onClose={() => setConnectFor(null)}
+          onConnect={org.connect}
+        />
       ) : null}
     </section>
   );
@@ -108,15 +115,46 @@ function AttentionOrg({ connection, onReconnect, onDisconnect, onRetry }: {
   );
 }
 
+// Keep a confirmation or key draft with the connection that opened it. A
+// delayed overview can replace that account while a dialog is still open.
+function ActiveOrg({ org, connection }: { org: OrgBillingController; connection: OrgBillingConnection }) {
+  const [dialog, setDialog] = useState<"connect" | "disconnect" | null>(null);
+  const reconnect = () => setDialog("connect");
+  const disconnect = () => setDialog("disconnect");
+  return (
+    <>
+      {connection.status === "connected" ? (
+        <ConnectedOrg connection={connection} org={org} providers={org.providers}
+          onUpdateKey={reconnect} onDisconnect={disconnect} />
+      ) : (
+        <AttentionOrg connection={connection} onReconnect={reconnect}
+          onDisconnect={disconnect} onRetry={() => void org.load()} />
+      )}
+      {dialog === "connect" ? (
+        <ConnectOrgBillingDialog
+          providers={org.providers}
+          initialProvider={connection.provider}
+          existing={connection}
+          onClose={() => setDialog(null)}
+          onConnect={org.connect}
+        />
+      ) : null}
+      {dialog === "disconnect" ? (
+        <DisconnectOrgBillingDialog
+          connection={connection}
+          onClose={() => setDialog(null)}
+          onConfirm={() => org.disconnect(connection.provider)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function OrgBilling({ org }: { org: OrgBillingController }) {
-  const [connectFor, setConnectFor] = useState<{ provider: string; existing?: OrgBillingConnection } | null>(null);
-  const [disconnectFor, setDisconnectFor] = useState<OrgBillingConnection | null>(null);
-  const { overview, loading, failure, connections, providers } = org;
+  const { overview, loading, failure, connections } = org;
   const active = connections.filter((entry) => entry.status !== "disconnected");
-  const openConnect = (provider: string, existing?: OrgBillingConnection) => setConnectFor(existing ? { provider, existing } : { provider });
-  let body;
   if (!overview) {
-    body = (
+    return (
       <section className="org-section" aria-label="Organization reporting" data-org-billing="disconnected" data-org-status={loading ? "loading" : "error"}>
         <div className="org-head">
           <h3>Organization reporting</h3>
@@ -132,47 +170,9 @@ export function OrgBilling({ org }: { org: OrgBillingController }) {
         )}
       </section>
     );
-  } else if (active.length > 0) {
-    body = active.map((connection) => connection.status === "connected" ? (
-      <ConnectedOrg
-        key={connection.provider}
-        connection={connection}
-        org={org}
-        providers={providers}
-        onUpdateKey={() => openConnect(connection.provider, connection)}
-        onDisconnect={() => setDisconnectFor(connection)}
-      />
-    ) : (
-      <AttentionOrg
-        key={connection.provider}
-        connection={connection}
-        onReconnect={() => openConnect(connection.provider, connection)}
-        onDisconnect={() => setDisconnectFor(connection)}
-        onRetry={() => void org.load()}
-      />
-    ));
-  } else {
-    body = <DisconnectedOrg providers={providers} onConnect={(provider) => openConnect(provider)} />;
   }
-  return (
-    <>
-      {body}
-      {connectFor && overview ? (
-        <ConnectOrgBillingDialog
-          providers={overview.providers}
-          initialProvider={connectFor.provider}
-          existing={connectFor.existing}
-          onClose={() => setConnectFor(null)}
-          onConnect={(provider, request) => org.connect(provider, request)}
-        />
-      ) : null}
-      {disconnectFor ? (
-        <DisconnectOrgBillingDialog
-          connection={disconnectFor}
-          onClose={() => setDisconnectFor(null)}
-          onConfirm={() => org.disconnect(disconnectFor.provider)}
-        />
-      ) : null}
-    </>
-  );
+  if (active.length === 0) return <DisconnectedOrg org={org} />;
+  return active.map((connection) => (
+    <ActiveOrg key={binding(connection)} org={org} connection={connection} />
+  ));
 }

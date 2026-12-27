@@ -45,9 +45,9 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 }
 
 // Sync timestamps and diagnostic messages can change without replacing the account.
-function binding(connection: OrgBillingConnection) {
-  const { status, org_id, label, base_url, connected_at } = connection;
-  return JSON.stringify([status, org_id, label, base_url, connected_at]);
+export function binding(connection: OrgBillingConnection) {
+  const { provider, status, org_id, label, base_url, connected_at } = connection;
+  return JSON.stringify([provider, status, org_id, label, base_url, connected_at]);
 }
 
 const disconnected = (provider: string): OrgBillingConnection => ({ provider, status: "disconnected" });
