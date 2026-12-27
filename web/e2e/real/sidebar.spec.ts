@@ -162,8 +162,8 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
 });
 
 test("usage reads the real report and limits", async ({ page }) => {
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Usage" }).click();
+  await page.getByRole("button", { name: "Tools & Apps", exact: true }).click();
+  await page.getByRole("link", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
   await usage.getByRole("radio", { name: "7 days" }).click();
@@ -294,19 +294,18 @@ test("every settings section loads from the real service", async ({ page }) => {
     if (new URL(response.url()).pathname === "/api/issues/trackers" && response.status() === 404) return;
     if (response.url().includes("/api/") && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
   });
-  await page.goto(`${service.page}#/settings/general`);
+  // Saved Archive links now leave Settings for the standalone history page.
+  await page.goto(`${service.page}#/settings/archive`);
+  await expect(page).toHaveURL(/#\/archive$/);
+  await expect(page.getByRole("heading", { name: "Archived chats" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  for (const [group, sections] of [
-    ["Preferences", ["Keybindings"]],
-    ["Privacy & System", ["System & About"]],
-    ["Workspace & AI", ["Git & Pull Requests", "Chat & Threads"]],
-  ] as const) {
-    const pages = nav.getByRole("group", { name: group, exact: true });
-    for (const name of sections) {
-      await pages.getByRole("link", { name, exact: true }).click();
-      await expect(page.locator(".settings-head")).toContainText(name);
-      await expect(page.getByText(/^Loading/)).toHaveCount(0, { timeout: 10_000 });
-    }
+  for (const name of ["General", "Keybindings", "Crew & Bots", "Providers & Models", "Projects", "Vault", "System", "Permissions & Safety"]) {
+    const link = nav.getByRole("link", { name, exact: true });
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    await expect(page.getByText(/^Loading/)).toHaveCount(0, { timeout: 10_000 });
   }
   const mode = page.getByRole("button", { name: "Default access mode", exact: true });
   for (const [label, value] of [["Auto", "auto"], ["Supervised", "supervised"]] as const) {
@@ -316,8 +315,6 @@ test("every settings section loads from the real service", async ({ page }) => {
       .poll(async () => (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((p) => p.key === "default_permission_mode")?.value)
       .toBe(value);
   }
-  await nav.getByRole("link", { name: "Archive" }).click();
-  await expect(page.getByRole("heading", { name: "Archived chats" })).toBeVisible();
   expect(failures).toEqual([]);
 });
 

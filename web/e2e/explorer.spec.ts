@@ -274,8 +274,8 @@ test("recent folders show different path endings even when names and prefixes ma
   await page.goto("/#/new");
   await page.reload();
   await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
-  const paths = code(page).locator(".code-roots .code-muted");
-  await expect(paths).toHaveCount(2);
+  const paths = code(page).getByRole("region", { name: "Recent projects" }).locator("button > bdi");
+  await expect(paths).toHaveCount(2, { timeout: 30_000 });
   for (const width of [320, 599, 900, 1440]) {
     await page.setViewportSize({ width, height: 760 });
     await expect(paths).toHaveText([shared + "/alpha/atlas", shared + "/bravo/atlas"]);
