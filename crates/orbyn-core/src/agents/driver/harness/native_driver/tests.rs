@@ -340,6 +340,38 @@ fn routing_session_binding_and_revocation_fail_closed() {
     let decoded = decode_session_binding(&encoded).expect("decoded");
     assert_eq!((decoded.profile_id.as_str(), decoded.revision), ("p1", 1));
 
+    let mut legacy = mgr.get_profile("p1").unwrap();
+    legacy.allowed_models.clear();
+    assert!(super::routing::checked_selection(legacy.clone(), "m-global".into()).is_ok());
+    assert!(super::routing::checked_selection(legacy, "m-other".into()).is_err());
+
+    let denied = |model: Option<&str>, session: Option<String>| {
+        let run = test_run_spec("t-missing", session, model.map(str::to_owned));
+        resolve_admitted_route(
+            &run,
+            &store,
+            Some(&mgr),
+            creds.clone(),
+            None,
+            &ro_policy,
+            &[],
+            false,
+        )
+        .is_err()
+    };
+    for model in [
+        "p1:",
+        ":m-global",
+        "missing:m-global",
+        "p1:m-other",
+        "m-other",
+        "p1:M-global",
+    ] {
+        assert!(denied(Some(model), None), "{model}");
+    }
+    assert!(denied(None, Some(encoded.replace("m-global", "removed"))));
+    assert!(denied(Some("m-other"), Some(encoded.clone())));
+
     // A resumed chat keeps its saved account ahead of project settings.
     mgr.upsert_profile(local_profile_spec(
         "p2",
@@ -479,12 +511,11 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
         ("p-crew", 18103, "m-crew"),
         ("p-thr", 18104, "m-thr"),
     ] {
-        mgr.upsert_profile(local_profile_spec(
-            id,
-            &format!("http://127.0.0.1:{port}"),
-            model,
-        ))
-        .unwrap();
+        let mut profile = local_profile_spec(id, &format!("http://127.0.0.1:{port}"), model);
+        if id == "p-thr" {
+            profile.allowed_models = Some(vec!["vendor/M:override".into()]);
+        }
+        mgr.upsert_profile(profile).unwrap();
     }
 
     let resolve = |model: Option<&str>, crew: Option<&str>, preset: Option<&str>| {
@@ -549,7 +580,11 @@ fn routing_scope_precedence_global_project_crew_and_thread_override() {
         ("p-crew".into(), "m-crew".into())
     );
     assert_eq!(
-        resolve(Some("p-thr:m-override"), Some("task-1"), Some("reviewer")),
-        ("p-thr".into(), "m-override".into())
+        resolve(
+            Some("p-thr:vendor/M:override"),
+            Some("task-1"),
+            Some("reviewer")
+        ),
+        ("p-thr".into(), "vendor/M:override".into())
     );
 }

@@ -277,7 +277,12 @@ pub(crate) fn resolve_admitted_route(
     }
 
     if let Some((cfg, local_profile)) = local_fallback {
-        let model = thread_model.unwrap_or(&local_profile.model_id);
+        if prior_binding.is_some() || thread_model.is_some_and(|id| id != local_profile.model_id) {
+            return Err(CoreError::Invalid(
+                "Harness selection is unavailable. Choose a configured model.".into(),
+            ));
+        }
+        let model = &local_profile.model_id;
         return admit_profile(
             local_profile,
             model,
@@ -343,31 +348,43 @@ fn explicit_profile(
     thread_model: Option<&str>,
     prior_binding: Option<&HarnessSessionBinding>,
 ) -> Result<Option<(ManagedProviderProfile, String)>> {
-    if let Some(raw) = thread_model
-        && let Some((pid, mid)) = raw.split_once(':')
-    {
-        let pid = pid.trim();
-        if !pid.is_empty()
-            && let Ok(profile) = mgr.get_profile(pid)
-        {
-            if let Some(b) = prior_binding
-                && b.profile_id == profile.profile_id
-            {
-                mgr.validate_session_binding(&b.profile_id, b.revision)
-                    .map_err(map_conn_err)?;
-            }
-            ensure_not_revoked(&profile)?;
-            let m = mid.trim();
-            let selected = if m.is_empty() {
-                profile.model_id.clone()
-            } else {
-                m.to_owned()
-            };
-            return Ok(Some((profile, selected)));
-        }
+    let Some((pid, mid)) = thread_model.and_then(|id| id.split_once(':')) else {
+        return Ok(None);
+    };
+    if pid.is_empty() || mid.is_empty() || pid.trim() != pid || mid.trim() != mid {
+        return Err(CoreError::Invalid(
+            "Invalid Harness model selection.".into(),
+        ));
     }
+    let profile = match prior_binding.filter(|b| b.profile_id == pid) {
+        Some(b) => mgr.validate_session_binding(pid, b.revision),
+        None => mgr.get_profile(pid),
+    }
+    .map_err(map_conn_err)?;
+    checked_selection(profile, mid.to_owned()).map(Some)
+}
 
-    Ok(None)
+pub(super) fn checked_selection(
+    profile: ManagedProviderProfile,
+    model: String,
+) -> Result<(ManagedProviderProfile, String)> {
+    ensure_not_revoked(&profile)?;
+    if !profile.is_usable() {
+        return Err(CoreError::Invalid(
+            "Connect the Harness provider before using this model.".into(),
+        ));
+    }
+    let allowed = if profile.allowed_models.is_empty() {
+        profile.model_id == model
+    } else {
+        profile.allowed_models.contains(&model)
+    };
+    if !allowed || model.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "Model unavailable. Choose an enabled Harness model.".into(),
+        ));
+    }
+    Ok((profile, model))
 }
 
 /// Match the typed Chief chat's managed selection. A qualified picker entry
@@ -400,12 +417,6 @@ pub(crate) fn resolve_chat_profile(
             inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
         }
     };
-    if !managed.is_usable()
-        || !(managed.allowed_models.contains(&selected)
-            || (managed.allowed_models.is_empty() && managed.model_id == selected))
-    {
-        return None;
-    }
     Some((managed_to_provider_profile(&managed), selected))
 }
 
@@ -438,11 +449,8 @@ fn inherited_selection(
         let profile = mgr
             .validate_session_binding(&b.profile_id, b.revision)
             .map_err(map_conn_err)?;
-        let selected = thread_model
-            .filter(|m| !m.is_empty())
-            .or_else(|| (!b.model_id.trim().is_empty()).then_some(b.model_id.as_str()))
-            .map_or_else(|| profile.model_id.clone(), str::to_owned);
-        return Ok(Some((profile, selected)));
+        let selected = thread_model.unwrap_or(&b.model_id);
+        return checked_selection(profile, selected.to_owned()).map(Some);
     }
 
     let Some(eff) = mgr
@@ -452,11 +460,7 @@ fn inherited_selection(
         return Ok(None);
     };
     let profile = mgr.get_profile(&eff.profile_id).map_err(map_conn_err)?;
-    ensure_not_revoked(&profile)?;
-    Ok(Some((
-        profile,
-        thread_model.map_or(eff.model_id, str::to_owned),
-    )))
+    checked_selection(profile, thread_model.map_or(eff.model_id, str::to_owned)).map(Some)
 }
 
 fn scope_for_run(spec: &RunSpec, project_id: Option<&str>) -> EffectiveScope {
