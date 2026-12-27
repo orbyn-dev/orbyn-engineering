@@ -13,7 +13,8 @@ import {
   hasComputerSafetyBridge,
   installDoubleEscListener,
   isComputerSafetyHelperOwned,
-  setComputerSafetyHelperOwned,
+  captureHelperOwnershipProbe,
+  invalidateHelperOwnershipProbe,
   subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
 import {
@@ -98,17 +99,20 @@ function computeVisible(
 let safetyArmed = false;
 let safetyArmGen = 0;
 
+function startSafety(config: ComputerUseConfig): Promise<unknown> {
+  safetyArmGen += 1;
+  safetyArmed = true;
+  return computerSafetyStart(
+    { pointerPause: config.pointer_pause, doubleEscAbort: config.double_esc_abort },
+    { throwOnError: true },
+  );
+}
+
 function armSafetyIfControlled(config: ComputerUseConfig): void {
   if (!config.enabled || config.mode !== "controlled" || safetyArmed || isComputerSafetyHelperOwned()) return;
-  const gen = ++safetyArmGen;
-  safetyArmed = true;
-  void computerSafetyStart(
-    {
-      pointerPause: config.pointer_pause,
-      doubleEscAbort: config.double_esc_abort,
-    },
-    { throwOnError: true },
-  ).catch(() => {
+  const pending = startSafety(config);
+  const gen = safetyArmGen;
+  void pending.catch(() => {
     if (safetyArmGen === gen) safetyArmed = false;
   });
 }
@@ -120,8 +124,14 @@ function disarmSafetyIfArmed(): void {
   void computerSafetyStop();
 }
 
+function syncOperationSafety({ operating, pausedByHuman, config }: ComputerControlState): void {
+  if (!operating) disarmSafetyIfArmed();
+  else if (!pausedByHuman) armSafetyIfControlled(config);
+}
+
 subscribeComputerSafetyHelperOwned((owned) => {
   if (owned) disarmSafetyIfArmed();
+  else syncOperationSafety(useComputerControlStore.getState());
 });
 
 async function disableControl(config: ComputerUseConfig): Promise<ComputerUseConfig> {
@@ -229,12 +239,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         visible: computeVisible(state.pausedByHuman, activeAppName, operating, state.error),
       };
     });
-    const next = get();
-    if (next.operating && !next.pausedByHuman) {
-      armSafetyIfControlled(next.config);
-    } else if (!next.operating) {
-      disarmSafetyIfArmed();
-    }
+    syncOperationSafety(get());
   },
 
   applyOverlayMode(mode) {
@@ -290,12 +295,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         visible: computeVisible(state.pausedByHuman, activeAppName, operating, state.error),
       };
     });
-    const next = get();
-    if (next.operating && !next.pausedByHuman) {
-      armSafetyIfControlled(next.config);
-    } else if (!next.operating) {
-      disarmSafetyIfArmed();
-    }
+    syncOperationSafety(get());
   },
 
   applyPreviewThumbnail(payload) {
@@ -353,12 +353,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     let attemptedEnable = false;
     try {
       if (hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
-        const gen = ++safetyArmGen;
-        await computerSafetyStart(
-          { pointerPause: config.pointer_pause, doubleEscAbort: config.double_esc_abort },
-          { throwOnError: true },
-        );
-        if (safetyArmGen === gen) safetyArmed = true;
+        await startSafety(config);
       }
       if (pendingTakeover) {
         safetyArmGen += 1;
@@ -369,6 +364,11 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       attemptedEnable = true;
       const saved = await api.updateComputerConfig({ ...config, enabled: true, mode: resumeMode });
       if (!saved.enabled || saved.mode !== resumeMode) throw new Error("Computer control could not resume.");
+      // The helper may have released control during the write. A failed start
+      // must take the same rollback path as a lost enable response.
+      if (saved.mode === "controlled" && !safetyArmed && hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
+        await startSafety(saved);
+      }
       set({
         config: saved,
         mode: saved.mode,
@@ -446,6 +446,8 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
 
   reset() {
     pendingTakeover = null;
+    disarmSafetyIfArmed();
+    invalidateHelperOwnershipProbe();
     safetyArmGen += 1;
     safetyArmed = false;
     mutationSeq += 1;
@@ -495,8 +497,9 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
     };
 
     if (hasComputerSafetyBridge()) {
+      const applyProbe = captureHelperOwnershipProbe();
       void api.computerPermissions()
-        .then((perms) => { if (!cancelled) setComputerSafetyHelperOwned(Boolean(perms.helper_installed)); })
+        .then((perms) => { if (!cancelled) applyProbe(Boolean(perms.helper_installed)); })
         .catch(() => undefined);
     }
     fetchConfig(false);

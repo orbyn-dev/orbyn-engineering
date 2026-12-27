@@ -105,7 +105,7 @@ function toBridgeFailure(failure: unknown): ApiFailure {
 }
 
 function syncHelperSafety(status: PermissionsGuideStatus | null): void {
-  setComputerSafetyHelperOwned(status?.helper_installed === true);
+  if (status) setComputerSafetyHelperOwned(status.helper_installed === true);
 }
 
 function clearPollSubscription(): void {
@@ -543,7 +543,6 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
     snapshotPrefSync.reset();
     clearPollSubscription();
     resetPermissionsBridge();
-    syncHelperSafety(null);
     set({
       overview: null,
       voiceConfig: null,
