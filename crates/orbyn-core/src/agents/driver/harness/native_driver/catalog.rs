@@ -73,7 +73,11 @@ pub(crate) fn catalog_from_connections(
                     is_default,
                     custom: false,
                     options: model.options(),
-                    input_modalities: vec!["text".into()],
+                    input_modalities: if super::media::accepts(p.model_settings.get(mid)) {
+                        vec!["text".into(), "image".into()]
+                    } else {
+                        vec!["text".into()]
+                    },
                     context_window: model.context,
                     supports_tools: Some(model.tools),
                     upgrade: None,

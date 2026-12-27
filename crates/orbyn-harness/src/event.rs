@@ -119,6 +119,7 @@ pub enum HarnessEvent {
 /// decoding and dimensions/size limits before creating these transport inputs.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TurnImage {
+    dimensions: Option<(u32, u32)>,
     pub(crate) media_type: &'static str,
     pub(crate) bytes: std::sync::Arc<[u8]>,
 }
@@ -137,9 +138,28 @@ impl TurnImage {
             return Err("Unsupported image data");
         };
         Ok(Self {
+            dimensions: None,
             media_type,
             bytes: bytes.into(),
         })
+    }
+
+    /// Carry the dimensions from Core's bounded decoder without decoding again.
+    pub fn from_decoded_bytes(
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, &'static str> {
+        if width == 0 || height == 0 {
+            return Err("Missing image dimensions");
+        }
+        let mut image = Self::from_bytes(bytes)?;
+        image.dimensions = Some((width, height));
+        Ok(image)
+    }
+
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.dimensions
     }
 
     pub(crate) fn encoded(&self) -> String {

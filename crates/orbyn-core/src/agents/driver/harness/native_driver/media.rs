@@ -1,0 +1,217 @@
+//! Resolve only current-turn uploads. Paths and raw bytes never enter context or events.
+use std::fs::OpenOptions;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use orbyn_contracts::Attachment;
+use orbyn_harness::TurnImage;
+
+use crate::agents::driver::RunSpec;
+use crate::agents::driver::harness::connections::HarnessModelSettings;
+use crate::error::{CoreError, Result};
+use crate::store::Store;
+
+const MIB: u64 = 1024 * 1024;
+
+pub(super) fn accepts(settings: Option<&HarnessModelSettings>) -> bool {
+    let Some(settings) = settings else {
+        return false;
+    };
+    let mut declared = false;
+    for list in [&settings.detected, &settings.overrides]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.input_modalities.as_ref())
+    {
+        if !list.iter().any(|m| m == "image") {
+            return false;
+        }
+        declared = true;
+    }
+    declared
+}
+
+pub(super) fn check(spec: &RunSpec, settings: Option<&HarnessModelSettings>) -> Result<()> {
+    if !spec.attachments.is_empty() && !accepts(settings) {
+        return Err(CoreError::Invalid(
+            "Choose a model that accepts images or remove the attachments.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn load(store: &Store, spec: &RunSpec) -> Result<Vec<TurnImage>> {
+    let stored = store.list_attachments(&spec.thread_id)?;
+    let paths = spec.attachments.clone();
+    tokio::task::spawn_blocking(move || resolve(&paths, &stored))
+        .await
+        .map_err(|_| invalid())?
+}
+
+fn invalid() -> CoreError {
+    CoreError::Invalid(
+        "Remove and reattach a valid PNG, JPEG or WebP image up to 10 MiB and 16 megapixels."
+            .into(),
+    )
+}
+
+fn resolve(paths: &[PathBuf], stored: &[(Attachment, String)]) -> Result<Vec<TurnImage>> {
+    let mut total = 0;
+    if paths.len() > 4 {
+        return Err(CoreError::Invalid(
+            "Attach up to four images per turn.".into(),
+        ));
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let (attachment, _) = stored
+                .iter()
+                .find(|(_, saved)| Path::new(saved) == path.as_path())
+                .ok_or_else(invalid)?;
+            if attachment.size == 0 || attachment.size > 10 * MIB {
+                return Err(invalid());
+            }
+            total += attachment.size.div_ceil(3) * 4;
+            // Exactly 20 MiB after base64 expansion, accounting for each part's padding.
+            if total > 20 * MIB {
+                return Err(CoreError::Invalid(
+                    "Reduce the combined image size to 15 MiB.".into(),
+                ));
+            }
+            read_image(path, attachment)
+        })
+        .collect()
+}
+
+fn read_image(path: &Path, attachment: &Attachment) -> Result<TurnImage> {
+    let format = match attachment.mime.as_str() {
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        "image/webp" => image::ImageFormat::WebP,
+        _ => return Err(invalid()),
+    };
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|_| invalid())?;
+    let metadata = file.metadata().map_err(|_| invalid())?;
+    if !metadata.is_file() || metadata.len() != attachment.size {
+        return Err(invalid());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(invalid());
+        }
+    }
+    let mut bytes = Vec::new();
+    file.take(attachment.size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() as u64 != attachment.size || image::guess_format(&bytes).ok() != Some(format) {
+        return Err(invalid());
+    }
+    let (w, h) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|_| invalid())?;
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || u64::from(w) * u64::from(h) > 16_000_000 {
+        return Err(invalid());
+    }
+    let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * MIB);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|_| invalid())?;
+    if (decoded.width(), decoded.height()) != (w, h) {
+        return Err(invalid());
+    }
+    TurnImage::from_decoded_bytes(bytes, w, h).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use orbyn_harness::HarnessModelDetails;
+
+    #[test]
+    fn image_support_requires_a_declaration_and_respects_refusals() {
+        let details = |types: &[&str]| HarnessModelDetails {
+            id: "flash".into(),
+            input_modalities: Some(types.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+        assert!(!accepts(None));
+        let mut settings = HarnessModelSettings::default();
+        assert!(!accepts(Some(&settings)));
+        settings.overrides = Some(details(&["text", "image"]));
+        assert!(accepts(Some(&settings)));
+        settings.detected = Some(details(&["text"]));
+        assert!(!accepts(Some(&settings)));
+        std::mem::swap(&mut settings.detected, &mut settings.overrides);
+        assert!(!accepts(Some(&settings)));
+    }
+
+    #[test]
+    fn only_current_authorized_and_decodable_uploads_reach_the_turn() {
+        let dir = TempDir::new();
+        let path = dir.path().join("test.png");
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(4, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = png.into_inner();
+        std::fs::write(&path, &bytes).unwrap();
+        let attachment = Attachment {
+            id: "a".into(),
+            thread_id: "t".into(),
+            name: "test.png".into(),
+            mime: "image/png".into(),
+            size: bytes.len() as u64,
+            created_at: String::new(),
+            source: None,
+        };
+        let mut uploads = vec![(attachment, path.to_string_lossy().into_owned())];
+        let paths = std::slice::from_ref(&path);
+        let images = resolve(paths, &uploads).unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].media_type(), "image/png");
+        assert_eq!(images[0].dimensions(), Some((4, 2)));
+        assert_eq!(images[0].byte_len(), bytes.len());
+        assert!(resolve(paths, &[]).is_err());
+        assert!(resolve(&[dir.path().join("other.png")], &uploads).is_err());
+        assert!(resolve(&vec![path.clone(); 5], &uploads).is_err());
+        uploads[0].0.mime = "image/jpeg".into();
+        assert!(resolve(paths, &uploads).is_err());
+        uploads[0].0.mime = "image/png".into();
+        uploads[0].0.size = 10 * MIB + 1;
+        assert!(resolve(paths, &uploads).is_err());
+        uploads[0].0.size = 8;
+        std::fs::write(&path, &bytes[..8]).unwrap();
+        assert!(resolve(paths, &uploads).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(resolve(paths, &uploads).is_err());
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("target.png");
+            std::fs::write(&target, &bytes).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            uploads[0].0.size = bytes.len() as u64;
+            assert!(resolve(paths, &uploads).is_err());
+        }
+    }
+}
