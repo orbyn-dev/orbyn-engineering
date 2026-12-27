@@ -104,6 +104,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const [query, setQuery] = useState("");
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [narrowSearchOpen, setNarrowSearchOpen] = useState(false);
+  const [stripCanScrollLeft, setStripCanScrollLeft] = useState(false);
   const [stripCanScrollRight, setStripCanScrollRight] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const narrowSearchBtn = useRef<HTMLButtonElement>(null);
@@ -258,17 +259,24 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (row.closest("[hidden]")) return;
-        row.scrollIntoView?.({ block: "center" });
+        const scroller = row.closest(".settings-scroll");
+        const initialBounds = scroller?.getBoundingClientRect();
+        const initialBox = row.getBoundingClientRect();
+        const isTall = Boolean(initialBounds && initialBounds.height > 0 && initialBox.height > initialBounds.height);
+        row.scrollIntoView?.({ block: isTall ? "start" : "center" });
         row.focus({ preventScroll: true });
         // Preferences above and below a linked row can finish loading after the first scroll.
-        const scroller = row.closest(".settings-scroll");
         const body = row.closest(".settings-body");
         if (scroller && body && typeof ResizeObserver !== "undefined") {
           layout = new ResizeObserver(() => {
             if (ringed !== row) return;
             const bounds = scroller.getBoundingClientRect();
             const box = row.getBoundingClientRect();
-            if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
+            if (bounds.height > 0 && box.height > bounds.height) {
+              if (box.top < bounds.top || box.top > bounds.bottom - 44) {
+                row.scrollIntoView?.({ block: "start" });
+              }
+            } else if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
               row.scrollIntoView?.({ block: "center" });
             }
           });
@@ -305,9 +313,11 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const updateStripScroll = useCallback(() => {
     const strip = narrowStrip.current;
     if (!strip) {
+      setStripCanScrollLeft(false);
       setStripCanScrollRight(false);
       return;
     }
+    setStripCanScrollLeft(strip.scrollLeft > 2);
     setStripCanScrollRight(strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2);
   }, []);
   useEffect(() => {
@@ -335,6 +345,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   }, [current, searching, narrow, updateStripScroll]);
   useEffect(() => {
     if (!narrow) {
+      setStripCanScrollLeft(false);
       setStripCanScrollRight(false);
       return;
     }
@@ -471,6 +482,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                 ref={narrowStrip}
                 className="settings-nav-strip"
                 aria-label="Settings sections"
+                data-scroll-left={stripCanScrollLeft ? "true" : undefined}
                 data-scroll-right={stripCanScrollRight ? "true" : undefined}
                 onScroll={updateStripScroll}
                 onFocus={(event) => {
@@ -505,7 +517,11 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                   }
                 }}
               >
-                {narrowSearchOpen ? <X size={16} strokeWidth={1.5} aria-hidden /> : <Search size={16} strokeWidth={1.5} aria-hidden />}
+                {narrowSearchOpen ? (
+                  <><X size={14} strokeWidth={1.5} aria-hidden /><span>Close</span></>
+                ) : (
+                  <><Search size={14} strokeWidth={1.5} aria-hidden /><span>Search settings</span></>
+                )}
               </button>
             </div>
             {narrowSearchOpen ? (

@@ -150,4 +150,35 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
       unmount();
     }
   });
+
+  it("UX-152 & UX-153: exposes bilateral scroll-fade attributes, proximity snap CSS, and a visible scoped Settings search label", async () => {
+    observeWidth(390);
+    render(<SettingsPage section="providers" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    Object.defineProperty(nav, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(nav, "clientWidth", { configurable: true, value: 240 });
+    Object.defineProperty(nav, "scrollLeft", { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(nav);
+    expect(nav).not.toHaveAttribute("data-scroll-left");
+    expect(nav).toHaveAttribute("data-scroll-right", "true");
+    nav.scrollLeft = 120;
+    fireEvent.scroll(nav);
+    expect(nav).toHaveAttribute("data-scroll-left", "true");
+    expect(nav).toHaveAttribute("data-scroll-right", "true");
+    nav.scrollLeft = 660;
+    fireEvent.scroll(nav);
+    expect(nav).toHaveAttribute("data-scroll-left", "true");
+    expect(nav).not.toHaveAttribute("data-scroll-right");
+
+    const searchBtn = screen.getByRole("button", { name: "Search settings" });
+    expect(searchBtn).toHaveTextContent("Search settings");
+    fireEvent.click(searchBtn);
+    expect(screen.getByRole("button", { name: "Close settings search" })).toHaveTextContent("Close");
+
+    const extras = readCss("features/settings/styles/settings-extras.css");
+    expect(extras).toMatch(/\.settings-nav-strip\s*\{[^}]*scroll-snap-type:\s*x proximity;/);
+    expect(extras).toMatch(/\.settings-nav-strip\[data-scroll-left="true"\]/);
+    expect(extras).toMatch(/\.settings-nav-strip\[data-scroll-left="true"\]\[data-scroll-right="true"\]/);
+    expect(extras).toMatch(/\.settings-nav-strip a\s*\{[^}]*scroll-snap-align:\s*start;/);
+  });
 });

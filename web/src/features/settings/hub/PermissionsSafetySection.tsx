@@ -6,7 +6,7 @@ import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, StatusPill } from "../../../ui/native";
-import { getComputerUseTccStatus, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
+import { getComputerUseTccStatus, openComputerUseGrantCompanion, tccStatusError, useComputerControlStore } from "../../computer";
 import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -75,6 +75,8 @@ export function PermissionsSafetySection() {
   const tccUnsupported = desktopBridge && tccStatus?.supported === false;
   const allGranted = tccStatus?.all_granted ?? (permissions !== null && permissions.accessibility && permissions.screen_recording);
   const companionOpen = !tccUnsupported && tccStatus?.open === true && !allGranted;
+  const displayedGrantError = tccStatusError(tccStatus) ?? grantError;
+  const canRetryPane = desktopBridge && !tccUnsupported && !allGranted && Boolean(tccStatus?.pane_open_error);
   const scopedProfile = projectId ? projectsCrew[projectId] : undefined;
   const wakeCeiling = effectiveChiefWakeCeiling(scopedProfile, globalCrew.turnLimit);
   const [wakeDraft, setWakeDraft] = useState(String(wakeCeiling));
@@ -90,7 +92,7 @@ export function PermissionsSafetySection() {
       applyTccStatus(next);
       void refreshPermissions();
       if (!next.supported) setGrantError("The Computer Access guide isn’t supported on this device. Grant permissions in System Settings if needed.");
-      else if (!next.all_granted && !next.open) setGrantError(openError);
+      else if (!tccStatusError(next) && !next.all_granted && !next.open) setGrantError(openError);
     } catch { setGrantError(openError); } finally { setOpeningGrant(false); }
   };
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
@@ -115,8 +117,8 @@ export function PermissionsSafetySection() {
         <SettingRow settingId="general-accessibility" title="Computer Use" description="Screen observation, guidance overlays, and macOS Accessibility & Screen Recording permissions.">
           <StatusPill tone={computerUse?.enabled ? "done" : "idle"} label={computerUse?.enabled ? `Enabled (${computerUse.mode})` : "Off by default"} />
           {desktopBridge && !allGranted && !tccUnsupported ? (
-            <NativeButton size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
-              {companionOpen ? "Companion open" : "Grant Computer Access"}
+            <NativeButton size="sm" variant="primary" busy={openingGrant} disabled={openingGrant || (companionOpen && !canRetryPane)} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantComputerAccess()}>
+              {canRetryPane ? "Retry System Settings" : companionOpen ? "Companion open" : "Grant Computer Access"}
             </NativeButton>
           ) : desktopBridge && allGranted ? (
             <StatusPill tone="done" label="Access granted" />
@@ -132,7 +134,7 @@ export function PermissionsSafetySection() {
           />
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Point and Chat</LinkButton>
         </SettingRow>
-        {grantError ? <SettingsBanner tone="err">{grantError}</SettingsBanner> : null}
+        {displayedGrantError ? <SettingsBanner tone="err">{displayedGrantError}</SettingsBanner> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">

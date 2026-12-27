@@ -258,4 +258,32 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(screen.getByTestId("bots-computer-live-img")).toBeVisible();
     expect(detail).toHaveTextContent("Active in Safari · Privacy-safe preview.");
   });
+
+  it("UX-139 & OC-18: surfaces pane_open_error and helper_error from background TCC updates, allows retry, and clears when resolved", async () => {
+    const invoke = vi.fn(async (cmd: string) => cmd === "open_computer_use_grant_companion"
+      ? { supported: true, open: true, accessibility: true, screen_recording: false, all_granted: false, step: "screen_recording", step_index: 2, total_steps: 2 } : null);
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} />);
+
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      pane_open_error: "Could not open System Settings (Screen Recording). Open manually, or retry.",
+    }));
+    expect(screen.getByTestId("bots-computer-tcc-steps")).toHaveTextContent("✓ Accessibility → 2/2 Screen Recording");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open System Settings (Screen Recording). Open manually, or retry.");
+    const retry = screen.getByRole("button", { name: "Retry System Settings" });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Companion open" })).toBeDisabled();
+
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2,
+      helper_error: "Computer Use helper bundle is missing or unsigned.",
+    }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Computer Use helper bundle is missing or unsigned.");
+  });
 });

@@ -1,8 +1,30 @@
 import { CheckCircle2, GitBranch } from "lucide-react";
-import type { ScheduledTask } from "../../../api/types";
+import type { Project, ScheduledTask } from "../../../api/types";
 import type { TaskRunDestination } from "../../../generated/TaskRunDestination";
+import { ACCESS } from "../../../product/composer/access";
 import { useWorkspace } from "../../../product/state/workspace";
 import { cadence } from "./scheduleTime";
+
+/** Compact checkout and thread-access summary shown on each task row before enabling. */
+export function TaskRowScope({ task, project }: { task: ScheduledTask; project?: Project }) {
+  const thread = useWorkspace((state) => (task.thread_id ? state.threads[task.thread_id] : undefined));
+  const current = thread?.project_id === task.project_id ? thread : undefined;
+  const checkout = current?.worktree
+    ? current.worktree.branch
+    : current?.cwd
+      ? current.cwd
+      : task.thread_id
+        ? current?.title || "Existing thread"
+        : "Current checkout";
+  const mode = current?.lifecycle?.permission_mode ?? task.permission_mode;
+  const access = mode
+    ? (mode in ACCESS ? ACCESS[mode].shortLabel : mode.replaceAll("_", " "))
+    : task.thread_id ? "Thread access not reported" : "Project default access";
+  const parts = [project?.name, checkout, access].filter((entry): entry is string => Boolean(entry));
+  const fullPath = current?.worktree?.path ?? current?.cwd ?? project?.path;
+  const title = fullPath ? `${parts.join(" · ")} (${fullPath})` : parts.join(" · ");
+  return <small className="task-scope-line" title={title}>{parts.join(" · ")}</small>;
+}
 
 export function ScheduleScope({ threadId, projectId }: { threadId?: string | null; projectId: string }) {
   const thread = useWorkspace((state) => threadId ? state.threads[threadId] : undefined);

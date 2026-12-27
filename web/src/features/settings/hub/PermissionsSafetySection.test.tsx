@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
@@ -161,5 +161,29 @@ describe("PermissionsSafetySection", () => {
     expect(screen.getByText("Desktop app")).toBeVisible();
     expect(screen.queryByText("Unsupported on this OS")).toBeNull();
     expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+  });
+
+  it("UX-139 & OC-18: surfaces pane_open_error and helper_error in Settings alert banners and lets users retry Step 2", async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "computer_permissions_status") return { platform: "macos", accessibility: true, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      if (command === "computer_use_tcc_status") return { supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false, step: "screen_recording", step_index: 2, total_steps: 2, pane_open_error: "Could not open System Settings (Screen Recording)." };
+      if (command === "open_computer_use_grant_companion") return { supported: true, open: true, accessibility: true, screen_recording: false, all_granted: false, step: "screen_recording", step_index: 2, total_steps: 2 };
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open System Settings (Screen Recording).");
+    const retry = screen.getByRole("button", { name: "Retry System Settings" });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+    act(() => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+      step: "screen_recording", step_index: 2, total_steps: 2,
+      helper_error: "Helper app unavailable.",
+    }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Helper app unavailable.");
   });
 });
