@@ -211,6 +211,8 @@ async fn journey(endpoint_url: String) {
             credential_ref: None,
             api_key: None,
             model_id: "profile-default".into(),
+            model_settings: None,
+            clear_context_limit: false,
             allowed_models: Some(vec![
                 "profile-default".into(),
                 "model-a".into(),
