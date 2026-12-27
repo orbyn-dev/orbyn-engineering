@@ -113,7 +113,7 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
     await seed(service, [named("work", "Work"), local("peer")]); const seen = writes(page); await open(page, service);
     await page.getByRole("button", { name: "Open Claude Code", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Account & Connection", exact: true, selected: true })).toBeVisible();
-    await edit(page, "Work").click();
+    await page.getByRole("button", { name: "Edit account: Work", exact: true }).click();
     const external = [ { ...named("work", "Work"), name: "External", forward: { keep: "external" } }, local("peer") ];
     await seed(service, external);
     const dialog = page.getByRole("dialog", { name: /^Edit / });
@@ -127,7 +127,7 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     const reloaded = page.waitForResponse((response) => response.url().endsWith("/api/settings/preferences/query"));
     await page.getByRole("button", { name: "Reload", exact: true }).click(); await reloaded;
-    await page.getByRole("button", { name: /^Edit (Work|External)$/ }).click();
+    await page.getByRole("button", { name: /^Edit account: (Work|External)$/ }).click();
     await expect(name).toHaveValue("External");
     await name.fill("Draft work");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();

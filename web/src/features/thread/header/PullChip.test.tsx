@@ -57,7 +57,7 @@ afterEach(() => {
 const open = async () => {
   const user = userEvent.setup();
   render(<PullChip thread={thread} />);
-  await user.click(await screen.findByRole("button", { name: "Pull requests" }));
+  await user.click(await screen.findByRole("button", { name: /Pull requests$/ }));
   return user;
 };
 
@@ -66,18 +66,18 @@ describe("pull request chip", () => {
     serve([]);
     render(<PullChip thread={thread} />);
     await waitFor(() => expect(server.calls("GET", "/api/threads/t1/pulls")).toHaveLength(1));
-    expect(screen.queryByRole("button", { name: "Pull requests" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pull requests$/ })).not.toBeInTheDocument();
   });
 
   it("reads #number for one pull request and PRs N for several, with a red dot when a check failed", async () => {
     serve([pull(142)]);
     const { unmount } = render(<PullChip thread={thread} />);
-    expect(await screen.findByRole("button", { name: "Pull requests" })).toHaveTextContent("#142");
+    expect(await screen.findByRole("button", { name: "#142, Pull requests" })).toHaveTextContent("#142");
     unmount();
     useThreadPulls.setState({ byThread: {} });
     serve(three);
     render(<PullChip thread={thread} />);
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs 3, Pull requests" });
     expect(chip).toHaveTextContent("PRs 3");
     expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "red");
   });
@@ -85,7 +85,7 @@ describe("pull request chip", () => {
   it("shows a blue dot while checks run", async () => {
     serve([pull(1, { checks_state: "pending", checks: { total: 4, passing: 1, failing: 0, running: 2, failing_names: [] } })]);
     render(<PullChip thread={thread} />);
-    expect((await screen.findByRole("button", { name: "Pull requests" })).querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
+    expect((await screen.findByRole("button", { name: "#1, Pull requests" })).querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
   });
 });
 
@@ -204,7 +204,7 @@ describe("pull request popover", () => {
   it("thread-prs-refresh-failed-gitlab: writes a GitLab merge request as !number, and names GitLab when it does not answer", async () => {
     serve([pull(3, { url: "https://gitlab.com/acme/orbyn/-/merge_requests/3" })]);
     const user = await open();
-    expect(screen.getByRole("button", { name: "Pull requests" })).toHaveTextContent("!3");
+    expect(screen.getByRole("button", { name: "!3, Pull requests" })).toHaveTextContent("!3");
     expect(await screen.findByRole("button", { name: "!3 Pull 3" })).toBeInTheDocument();
     server.networkError("POST", "/api/threads/t1/pulls/refresh");
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -217,7 +217,8 @@ describe("pull request popover", () => {
     server.networkError("GET", "/api/threads/t1/pulls", { once: true });
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
-    await user.click(await screen.findByRole("button", { name: "Pull requests" }));
+    expect(await screen.findByRole("button", { name: "PRs, Pull requests" })).toHaveTextContent("PRs");
+    await user.click(screen.getByRole("button", { name: "PRs, Pull requests" }));
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     await waitFor(() => expect(within(dialog).getByText("The host didn’t answer.")).toBeInTheDocument());
     expect(within(dialog).getByRole("button", { name: "Link a pull request…" })).toBeInTheDocument();
@@ -234,7 +235,7 @@ describe("pull request popover", () => {
         <PullChip thread={thread} />
       </>,
     );
-    await user.click(await screen.findByRole("button", { name: "Pull requests" }));
+    await user.click(await screen.findByRole("button", { name: "#1, Pull requests" }));
     await user.click(await screen.findByRole("button", { name: "Unlink #1" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Details" })).toHaveFocus());
   });
@@ -313,7 +314,7 @@ describe("pull request cache", () => {
     serve(three);
     const chip = render(<PullChip thread={thread} />);
     const row = render(<PullsRow thread={thread} />);
-    await screen.findAllByRole("button", { name: "Pull requests" });
+    await screen.findAllByRole("button", { name: /Pull requests$/ });
     vi.useFakeTimers();
     chip.unmount();
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -432,7 +433,7 @@ describe("pull request store", () => {
   it("drops a thread's entry when its chip goes", async () => {
     serve([pull(1)]);
     const { unmount } = render(<PullChip thread={thread} />);
-    await screen.findByRole("button", { name: "Pull requests" });
+    await screen.findByRole("button", { name: "#1, Pull requests" });
     unmount();
     await waitFor(() => expect(useThreadPulls.getState().byThread["t1"]).toBeUndefined());
   });
@@ -444,7 +445,7 @@ describe("the thread's link to its pull request", () => {
       pull(142, { title: "Return to the page people came from", head: "fix/login", checks_state: "pending", checks: { total: 4, passing: 2, failing: 0, running: 2, failing_names: [] } }),
     ]);
     const user = await open();
-    const chip = screen.getByRole("button", { name: "Pull requests" });
+    const chip = screen.getByRole("button", { name: "#142, Pull requests" });
     expect(chip).toHaveTextContent("#142");
     expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
@@ -476,7 +477,7 @@ describe("pull request frames", () => {
       ]);
       const user = userEvent.setup();
       render(<PullChip thread={thread} />);
-      const chip = await screen.findByRole("button", { name: "Pull requests" });
+      const chip = await screen.findByRole("button", { name: "#142, Pull requests" });
       expect(chip).toHaveTextContent("#142");
       expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
       await user.click(chip);
@@ -535,7 +536,7 @@ describe("pull request frames", () => {
     serve(three);
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs 3, Pull requests" });
     chip.focus();
     await user.keyboard("{Enter}");
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
@@ -581,7 +582,7 @@ describe("pull request frames", () => {
       serve(three);
       const user = userEvent.setup();
       render(<PullChip thread={thread} />);
-      const chip = await screen.findByRole("button", { name: "Pull requests" });
+      const chip = await screen.findByRole("button", { name: "PRs 3, Pull requests" });
       await user.click(chip);
       const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
       expect(await within(sheet).findAllByRole("button", { name: /^#\d+ / })).toHaveLength(3);

@@ -164,6 +164,9 @@ describe("Settings -> Providers -> DeepSeek Connections", () => {
     expect(builtInRow).not.toBeNull();
     expect(within(builtInRow).getByText("Connected")).toBeVisible();
     expect(screen.getByText("DeepSeek Work · router endpoint")).toBeVisible();
+    const editNamed = screen.getByRole("button", { name: "Edit account: DeepSeek Work" });
+    expect(editNamed).toHaveTextContent("Edit account");
+    expect(editNamed.getAttribute("aria-label")?.startsWith("Edit account")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Named account" }));
     expect(onAddAccount).toHaveBeenCalledExactlyOnceWith("deepseek");
   });

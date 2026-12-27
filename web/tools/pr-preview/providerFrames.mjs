@@ -24,7 +24,7 @@ export const providerFrames = {
   route: "#/settings/providers",
   scenario: "providers-binding",
   steps: [
-    click("button", "OpenCode"), click("tab", "Connections"), click("button", "Edit OpenCode · Work"),
+    click("button", "OpenCode"), click("tab", "Connections"), click("button", "Change endpoint: OpenCode · Work"),
     { do: "fill", label: "Server URL", value: "https://gateway.example.com/v1" },
     click("button", "Save"), { do: "wait", ms: 600 },
   ],

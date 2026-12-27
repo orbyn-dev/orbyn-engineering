@@ -242,7 +242,13 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
         />
         {instance ? (
           <>
-            <NativeButton size="sm" aria-label={`Edit ${account.name}`} onClick={onEdit}>{instance.server_url ? "Change endpoint" : "Edit account"}</NativeButton>
+            <NativeButton
+              size="sm"
+              aria-label={`${instance.server_url ? "Change endpoint" : "Edit account"}: ${account.name}`}
+              onClick={onEdit}
+            >
+              {instance.server_url ? "Change endpoint" : "Edit account"}
+            </NativeButton>
             <NativeButton size="sm" variant="ghost" className="set-remove" aria-label={`Remove ${account.name}`} disabled={running !== undefined} title={runningReason ?? undefined} onClick={() => setConfirming(true)}>Remove…</NativeButton>
           </>
         ) : null}

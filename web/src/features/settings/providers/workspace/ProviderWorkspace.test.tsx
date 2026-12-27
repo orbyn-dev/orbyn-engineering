@@ -383,7 +383,10 @@ describe("models, behavior and connections", () => {
     expect(testCall).toBeDefined();
 
     // Change the endpoint: nothing is written until the credential is explicitly bound or the change is cancelled.
-    await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
+    const changeEndpoint = screen.getByRole("button", { name: "Change endpoint: OpenCode · Work" });
+    expect(changeEndpoint).toHaveTextContent("Change endpoint");
+    expect(changeEndpoint.getAttribute("aria-label")?.startsWith("Change endpoint")).toBe(true);
+    await user.click(changeEndpoint);
     const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url = within(editor).getByRole("textbox", { name: "Server URL" });
     await user.clear(url);
@@ -404,7 +407,7 @@ describe("models, behavior and connections", () => {
     expect(wireWrites().some((call) => call.path.endsWith("/endpoint"))).toBe(false);
 
     // Bind explicitly: the endpoint moves through the service route with every saved alias and the list revision.
-    await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
+    await user.click(screen.getByRole("button", { name: "Change endpoint: OpenCode · Work" }));
     const editor2 = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url2 = within(editor2).getByRole("textbox", { name: "Server URL" });
     await user.clear(url2);

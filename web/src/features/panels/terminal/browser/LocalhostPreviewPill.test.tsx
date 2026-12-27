@@ -40,9 +40,10 @@ describe("LocalhostPreviewPill", () => {
       />,
     );
 
-    const button = screen.getByRole("button", { name: "Open 127.0.0.1:5173 in browser" });
+    const button = screen.getByRole("button", { name: "Open in browser: 127.0.0.1:5173" });
     expect(button).toHaveTextContent("Open in browser");
     expect(button).toHaveTextContent("127.0.0.1:5173");
+    expect(button.getAttribute("aria-label")?.startsWith("Open in browser")).toBe(true);
 
     fireEvent.click(button);
 
@@ -63,7 +64,7 @@ describe("LocalhostPreviewPill", () => {
     );
 
     render(<LocalhostPreviewPill threadId="thread-1" urls={["http://localhost:5173"]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open localhost:5173 in browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in browser: localhost:5173" }));
 
     selectThread("thread-2");
     resolvePreview({ id: "tab-stale" });
@@ -78,7 +79,7 @@ describe("LocalhostPreviewPill", () => {
     const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
 
     render(<LocalhostPreviewPill threadId="thread-1" urls={["http://localhost:4173"]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open localhost:4173 in browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in browser: localhost:4173" }));
 
     expect(openWindow).toHaveBeenCalledExactlyOnceWith("http://localhost:4173", "_blank", "noopener,noreferrer");
   });

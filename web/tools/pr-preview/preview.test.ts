@@ -84,7 +84,7 @@ describe("the catalog", () => {
     expect(watches).toHaveLength(23);
     for (const [id, frame] of watches) expect(frame.scenario).toEqual(id);
     expect(catalog["crew-step-watch-setup"]?.steps).toMatchObject([
-      { do: "click", name: "Pull requests" }, { do: "click", name: "Watch this step" },
+      { do: "click", name: "#184, Pull requests" }, { do: "click", name: "Watch this step" },
       { do: "select", label: "Plan step", value: "verify" },
     ]);
     for (const state of ["handoff", "blocked", "assigned"]) {

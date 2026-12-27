@@ -73,7 +73,7 @@ export function LocalhostPreviewPill({ threadId, urls, className, onOpen }: Loca
     <button
       type="button"
       className={className ? `term-localhost-pill ${className}` : "term-localhost-pill"}
-      aria-label={`Open ${host} in browser`}
+      aria-label={`Open in browser: ${host}`}
       title={url}
       disabled={opening}
       onClick={handleOpen}

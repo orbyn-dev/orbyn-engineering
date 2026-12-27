@@ -316,12 +316,12 @@ describe("CodeTerminal close semantics", () => {
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
     act(() => FakeSocket.instances[0]!.open());
     act(() => FakeSocket.instances[0]!.emitMessage("http://localhost:5173\r\n"));
-    expect(await screen.findByRole("button", { name: "Open localhost:5173 in browser" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Open in browser: localhost:5173" })).toBeVisible();
 
     act(() => FakeSocket.instances[0]!.emitClose(1000, "exited:0"));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Exited (0)");
-    expect(screen.queryByRole("button", { name: "Open localhost:5173 in browser" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open in browser: localhost:5173" })).toBeNull();
     expect(screen.queryByText(/Disconnected/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
     expect(mocks.forgetPersonKey).not.toHaveBeenCalled();
