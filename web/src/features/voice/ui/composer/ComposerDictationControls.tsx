@@ -83,15 +83,26 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
     if (ref.current !== null) { clearTimeout(ref.current); ref.current = null; }
   }, []);
 
+  // A release belongs to the recording that failed. Only a new action may
+  // insert its preserved text, even if the key or pointer is still down.
+  useEffect(() => useDictationStore.subscribe((next, previous) => {
+    if (next.threadId !== threadId || !next.error || next.error === previous.error) return;
+    clearTimer(pTimer);
+    clearTimer(kTimer);
+    pDownAt.current = null;
+    pStopOnUp.current = false;
+    kDownAt.current = null;
+  }), [threadId, clearTimer]);
+
   useEffect(() => {
     const finishPointer = (event: PointerEvent) => {
-      if (pDownAt.current === null && !pStopOnUp.current) return;
+      if (pDownAt.current === null && !pStopOnUp.current && !skipClick.current) return;
       clearTimer(pTimer);
       const stopNow = pStopOnUp.current;
       const downAt = pDownAt.current;
       pDownAt.current = null;
       pStopOnUp.current = false;
-      if (!(event.target instanceof Node && btnRef.current?.contains(event.target))) {
+      if (event.type === "pointercancel" || !(event.target instanceof Node && btnRef.current?.contains(event.target))) {
         skipClick.current = false;
       }
       if (stopNow || (downAt !== null && Date.now() - downAt >= DICTATION_HOLD_MS)) stopDictation(onInsertRef.current);
@@ -192,7 +203,11 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
   };
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (skipClick.current) { skipClick.current = false; return; }
+    // A long hold can end without a click. Never consume the next keyboard activation.
+    if (skipClick.current) {
+      skipClick.current = false;
+      if (event.detail !== 0) return;
+    }
     if (effectiveDisabled) return;
     if (active || hasSalvageable) stopDictation(onInsertRef.current);
     else {
@@ -254,6 +269,20 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const rules = useShortcuts();
 
   const scopedError = threadMatches ? dictationError : null;
+  const actions = useRef<HTMLSpanElement>(null);
+  const lostFocus = useRef(false);
+  const trackAction = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => { if (document.activeElement === button) lostFocus.current = true; };
+  }, []);
+  useLayoutEffect(() => {
+    // A failed capture removes Pause and, without text, Insert. Follow only the
+    // action that held focus when removed, leaving an editor or another control alone.
+    if (lostFocus.current && scopedError && document.activeElement === document.body) {
+      actions.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    }
+    lostFocus.current = false;
+  });
   if ((!active && !scopedError) || liveCallActive) return null;
 
   const isPaused = active && paused;
@@ -309,10 +338,11 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
           </span>
         ) : null}
       </span>
-      <span className="dictate-inline-actions">
+      <span ref={actions} className="dictate-inline-actions">
         {active && !starting && !displayError ? (
           <button
             type="button"
+            ref={trackAction}
             className={isPaused ? "dictate-inline-action orbyn-dictation-resume" : "dictate-inline-action orbyn-dictation-pause"}
             aria-label={isPaused ? "Resume dictation" : "Pause dictation"}
             title={isPaused ? "Resume dictation" : "Pause dictation"}
@@ -327,6 +357,7 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         {(active && !displayError) || transcript ? (
           <button
             type="button"
+            ref={trackAction}
             className="dictate-inline-action dictate-inline-done"
             aria-label="Insert dictation"
             title="Insert dictation"
