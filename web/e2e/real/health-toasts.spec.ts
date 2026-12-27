@@ -32,11 +32,11 @@ test("a reported database upgrade is announced once and not after a reload", asy
 });
 
 test("a permission change during a live run is noted in the thread and toasted", async ({ page }) => {
-  const { service, projectId, engines } = await startProject({ fakeEngines: true });
+  const { service, projectId } = await startProject({ fakeEngines: true });
   try {
     const thread = await service.api<{ id: string }>("POST", "/api/threads", {
       project_id: projectId,
-      engine: engines[0]?.id,
+      engine: "codex",
       model: null,
       title: "Live permissions",
       worktree: null,
