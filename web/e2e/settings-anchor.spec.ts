@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * Issue #982, checked on screen: the row an address names draws the designed ring and halo, and the Settings callouts and
- * narrow navigation drawer keep their focus rings and their narrow layout. The dev-only mock serves the data; nothing here reads the
+ * narrow navigation strip keep their focus rings and their narrow layout. The dev-only mock serves the data; nothing here reads the
  * private designs. The stylesheet rules are covered by src/features/settings/settingsFocusRing.test.ts.
  */
 
@@ -62,25 +62,28 @@ for (const width of [390, 1360]) {
     await page.setViewportSize({ width, height: 760 });
     await openSettings(page, "/settings/source-control?project=mock%3Ap-app&checkout=p-app");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    const phone = width <= 640;
+    const phone = width < 768;
+    const toggleSearch = page.getByRole("button", { name: "Search settings", exact: true });
+    await expect(nav).toBeVisible();
+    await expect(nav.getByRole("link")).toHaveCount(8);
     if (phone) {
-      await expect(nav).toBeHidden();
-      await page.getByRole("button", { name: "Open Settings navigation" }).click();
-      await expect(nav).toBeVisible();
+      await expect(nav).toHaveClass(/settings-nav-strip/);
+      await expect(toggleSearch).toHaveAttribute("aria-expanded", "false");
+    } else {
+      await expect(nav.getByRole("heading")).toHaveText(["Preferences", "Workspace", "Access & system"]);
     }
-    await expect(nav.getByRole("group")).toHaveCount(3);
-    const pages = nav.getByRole("group", { name: "Workspace & AI" });
-    await expect(pages.getByRole("link", { name: "Git & Pull Requests" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Providers & Models" })).toHaveAttribute("aria-current", "page");
     const row = page.locator("#source-control-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });
     const before = await selected.innerText();
     const search = page.getByRole("combobox", { name: "Search settings" });
+    if (phone) await toggleSearch.click();
     await search.fill("PR");
-    const link = page.getByRole("option", { name: "Open pull request links here · Git & Pull Requests" });
-    await expect(link).toContainText("Workspace & AI › Git & Pull Requests");
-    await expect(link).toHaveAttribute("href", "#/settings/source-control/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
+    const link = page.getByRole("option", { name: "Open pull request links here · Providers & Models" });
+    await expect(link).toContainText("Workspace › Providers & Models");
+    await expect(link).toHaveAttribute("href", "#/settings/providers/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
     await expect(link).toBeInViewport({ ratio: 1 });
-    // The search menu opens over the page beside the sidebar; the clipped sidebar must not cut it off.
+    // Both the narrow panel and the sidebar must keep the search results inside the viewport.
     const menu = page.getByLabel("Search results");
     await expect(menu).toBeVisible();
     const menuBox = await menu.boundingBox();
@@ -92,15 +95,15 @@ for (const width of [390, 1360]) {
     await expect(row).toHaveAttribute("data-anchored", "true");
     await expect(selected).toHaveText(before);
     await expect(page).toHaveURL(/project=mock%3Ap-app&checkout=p-app/);
-    if (phone) await expect(nav).toBeHidden();
-    if (phone) await page.getByRole("button", { name: "Open Settings navigation" }).click();
+    if (phone) await expect(toggleSearch).toHaveAttribute("aria-expanded", "false");
+    if (phone) await toggleSearch.click();
     await expect(search).toHaveValue("");
     await page.reload();
     await expect(row).toBeFocused();
     await expect(selected).toHaveText(before);
-    if (phone) await page.getByRole("button", { name: "Open Settings navigation" }).click();
+    if (phone) await toggleSearch.click();
     await search.fill("shortcut");
-    await expect(page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Keybindings" })).toBeVisible();
+    await expect(page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Keybindings", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await expect(search).toBeFocused();
     await expect(page.getByLabel("Search results")).toHaveCount(0);
@@ -110,8 +113,8 @@ for (const width of [390, 1360]) {
 test("a row an address names draws its ring and halo, without the native focus ring", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.addInitScript(ANCHOR_INIT);
-  await openSettings(page, "/settings/chat/search-engine");
-  const row = page.locator("#chat-search-engine");
+  await openSettings(page, "/settings/chat/thread-notifications");
+  const row = page.locator("#general-thread-notifications");
   await expect(row).toHaveAttribute("data-anchored", "true");
   await expect(row).toBeFocused();
   // The row really is keyboard-visible, so "outline: none" below is the designed ring replacing a ring, not a vacuous pass.
@@ -135,8 +138,8 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(ANCHOR_INIT);
-  await openSettings(page, "/settings/chat/search-engine");
-  const row = page.locator("#chat-search-engine");
+  await openSettings(page, "/settings/chat/thread-notifications");
+  const row = page.locator("#general-thread-notifications");
   await expect(row).toHaveAttribute("data-anchored", "true");
   await expect.poll(() => anchor(page)).not.toBeNull();
   await expect.poll(() => row.evaluate((element) => getComputedStyle(element).boxShadow)).toContain(await expectedRing(row));
@@ -146,19 +149,27 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   expect(seen.outlineStyle).toBe("none");
 });
 
-test("a 767px window keeps the back link for a sub-page, 768px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
+test("Settings switches from strip to sidebar at 768px and rings the row without clipping at 375px", async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 900 });
   await openSettings(page, "/settings/appearance/theme-editor");
-  await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to General/);
-  await expect(page.locator("nav.settings-crumbs")).toHaveCount(0);
+  // The retired editor redirects to General at both widths.
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  const general = nav.getByRole("link", { name: "General", exact: true });
+  const sidebar = page.getByRole("complementary", { name: "Settings navigation" });
+  await expect(nav).toHaveClass(/settings-nav-strip/);
+  await expect(general).toHaveAttribute("aria-current", "page");
+  await expect(sidebar).toBeHidden();
+  await expect(page.getByRole("button", { name: "Return to workspace" })).toBeVisible();
 
   await page.setViewportSize({ width: 768, height: 900 });
-  await expect(page.locator("nav.settings-crumbs")).toBeVisible();
-  await expect(page.locator(".settings-crumbs-back")).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+  await expect(general).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".settings-nav-strip")).toHaveCount(0);
 
   await page.setViewportSize({ width: 375, height: 900 });
-  await page.goto("/#/settings/chat/search-engine");
-  const row = page.locator("#chat-search-engine");
+  await page.goto("/#/settings/chat/thread-notifications");
+  const row = page.locator("#general-thread-notifications");
   await expect(row).toHaveAttribute("data-anchored", "true");
   const measured = await row.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -239,8 +250,8 @@ test("the unknown-page note wraps at 640px and stays on one row above it", async
 test("forced colors keeps a visible focus outline on the row an address names", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.emulateMedia({ forcedColors: "active" });
-  await openSettings(page, "/settings/chat/search-engine");
-  const row = page.locator("#chat-search-engine");
+  await openSettings(page, "/settings/chat/thread-notifications");
+  const row = page.locator("#general-thread-notifications");
   await expect(row).toHaveAttribute("data-anchored", "true");
   await expect(row).toBeFocused();
   const measured = await row.evaluate((element) => {
