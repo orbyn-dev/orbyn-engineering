@@ -24,14 +24,19 @@ describe("Settings › Crew operational eviction (CrewSettingsPage)", () => {
     expect(screen.queryByRole("link", { name: "Open Escape report" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Configure Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
     expect(screen.getByRole("link", { name: "Open Lessons" })).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-app");
     expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-web" }));
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+    const webCapacityLink = screen.getByRole("link", { name: "Configure Review capacity" });
+    expect(webCapacityLink).toHaveTextContent("Configure");
+    expect(webCapacityLink).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+    const webLessonsLink = screen.getByRole("link", { name: "View Lessons" });
+    expect(webLessonsLink).toHaveTextContent("View");
+    expect(webLessonsLink).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-web");
     expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team?project=p-web");
   });
 });
@@ -158,7 +163,7 @@ it("restores the chosen project on Back from Review capacity opened through the 
   await user.click(scope());
   await user.click(screen.getByRole("option", { name: "orbyn-web" }));
   await user.click(screen.getByRole("button", { name: "Advanced" }));
-  const href = screen.getByRole("link", { name: "Open Review capacity" }).getAttribute("href")!;
+  const href = screen.getByRole("link", { name: "Configure Review capacity" }).getAttribute("href")!;
   expect(href).toBe("#/settings/crew/capacity?repo=p-web");
   act(() => goToHash(href.slice(1)));
   expect(window.location.hash).toBe(href);
@@ -167,7 +172,7 @@ it("restores the chosen project on Back from Review capacity opened through the 
   window.history.back();
   await waitFor(() => expect(scope()).toHaveTextContent("orbyn-web"));
   await user.click(screen.getByRole("button", { name: "Advanced" }));
-  expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
+  expect(screen.getByRole("link", { name: "Configure Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-web");
 });
 
 it.each(["missing", ""])("keeps unavailable repo=%s isolated until All projects is explicitly requested", async (repo) => {

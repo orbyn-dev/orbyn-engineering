@@ -224,13 +224,15 @@ describe("ComparisonCard", () => {
     );
     const user = await open();
     const card = screen.getByRole("article", { name: /Counterexample comparison/ });
-    await user.click(within(card).getByRole("button", { name: "Choose fix 2: Keep #41, labelled" }));
+    const chooseFix2 = within(card).getByRole("button", { name: "Choose Keep #41, labelled (Fix 2)" });
+    expect(chooseFix2).toHaveTextContent("Choose Keep #41, labelled");
+    await user.click(chooseFix2);
     expect(api.decideComparison).toHaveBeenCalledWith("c1", { digest: "d".repeat(64), choice: "chooseFix2" });
     expect((await within(card).findAllByText(/Rule saved/)).length).toBeGreaterThan(0);
     const status = within(card).getAllByRole("status").map((node) => node.textContent).join(" ");
     expect(status).toContain(ruleSummary);
     expect(status).toContain("Future changes must do the same.");
-    expect(within(card).queryByRole("button", { name: /Choose fix 1/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix 1\)/ })).toBeNull();
     expect(within(card).queryByRole("button", { name: "Accept both" })).toBeNull();
   });
 
@@ -251,12 +253,14 @@ describe("ComparisonCard", () => {
     expect(api.decideComparison).toHaveBeenLastCalledWith("c1", { digest: "d".repeat(64), choice: "decideLater" });
     expect((await within(card).findAllByText(/Still open/)).length).toBeGreaterThan(0);
     // The question is still open and can be answered.
-    expect(within(card).getByRole("button", { name: "Choose fix 1: Blank while loading" })).toBeEnabled();
+    const chooseFix1 = within(card).getByRole("button", { name: "Choose Blank while loading (Fix 1)" });
+    expect(chooseFix1).toHaveTextContent("Choose Blank while loading");
+    expect(chooseFix1).toBeEnabled();
     await user.click(within(card).getByRole("button", { name: "Accept both" }));
     expect(api.decideComparison).toHaveBeenLastCalledWith("c1", { digest: "d".repeat(64), choice: "acceptBoth" });
     expect((await within(card).findAllByText("Both valid")).length).toBeGreaterThan(0);
     expect(within(card).getAllByText(/Both fixes are accepted on this comparison; no project rule was saved/).length).toBeGreaterThan(0);
-    expect(within(card).queryByRole("button", { name: /Choose fix 2/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix 2\)/ })).toBeNull();
   });
 
   it("dismiss closes the question and records no rule", async () => {
@@ -341,8 +345,8 @@ describe("ComparisonCard", () => {
     const card = screen.getByRole("article", { name: /Counterexample comparison/ });
     expect(within(card).getByText("Needs replay")).toBeVisible();
     expect(within(card).getByText(/The checkout revision changed after this comparison./)).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Choose fix 1: Blank while loading" })).toBeDisabled();
-    expect(within(card).getByRole("button", { name: "Choose fix 2: Keep #41, labelled" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Blank while loading (Fix 1)" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Keep #41, labelled (Fix 2)" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Accept both" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Decide later" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();
@@ -406,7 +410,7 @@ describe("ComparisonCard", () => {
     expect(within(versions).getByText(/Recorded failing frame for Blank while loading \+ Blank while loading: Mismatch: the header says #42/)).toBeVisible();
     expect(within(card).getByText(/No question for you on this comparison./)).toBeVisible();
     expect(within(card).queryByRole("region", { name: "Paired replay" })).toBeNull();
-    expect(within(card).queryByRole("button", { name: /Choose fix/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix [12]\)/ })).toBeNull();
   });
 
   it("keeps the recorded question when hydration fails and offers Retry", async () => {

@@ -528,7 +528,7 @@ export function LivePillView({
                 <button
                   type="button"
                   className="lp-action-btn lp-action-btn-danger"
-                  aria-label="Stop computer use (Esc×2)"
+                  aria-label="Esc×2 Stop — stop computer use"
                   onClick={handlePanicStop}
                 >
                   <ShieldAlert size={12} aria-hidden />

@@ -106,3 +106,18 @@ it("shows readable assignments and evidence when the browser cannot draw SVG", a
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps relationship link aria-label aligned with visible label for both worker evidence and source threads", async () => {
+  const user = userEvent.setup();
+  const withWorker = report("dates", { bot_name: "Reviewer", worker_thread_id: "worker-dates" });
+  const sourceOnly = report("source", { bot_name: "Builder", worker_thread_id: null });
+  render(<RunDiagramAction item={row(withWorker, sourceOnly)} />);
+  await user.click(screen.getByRole("button", { name: "Diagram this run" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Run diagram" }));
+  const evidenceLink = dialog.getByRole("link", { name: "Open evidence for Reviewer, relationship 1" });
+  expect(evidenceLink).toHaveTextContent("Open evidence");
+  expect(evidenceLink).toHaveAttribute("href", "#/threads/worker-dates");
+  const sourceLink = dialog.getByRole("link", { name: "Open source thread for Builder, relationship 2" });
+  expect(sourceLink).toHaveTextContent("Open source thread");
+  expect(sourceLink).toHaveAttribute("href", "#/threads/session");
+});
