@@ -143,7 +143,7 @@ impl ClaudeDriver {
     }
 
     /// Routes MCP elicitations from one-shot control sessions to `ask` instead of cancelling them.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_control_ask(mut self, ask: Arc<dyn ElicitationAsk>) -> Self {
         self.control_ask = Some(ask);
         self

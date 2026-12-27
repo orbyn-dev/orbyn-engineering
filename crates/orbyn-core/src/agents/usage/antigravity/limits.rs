@@ -140,7 +140,7 @@ impl AntigravityLimitsCache {
         state.inflight.clear();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn rewind_for_test(&self, id: &str, by: Duration) {
         if let Some(entry) = self.lock().cached.get_mut(id) {
             entry.at = entry.at.checked_sub(by).unwrap_or_else(Instant::now);
