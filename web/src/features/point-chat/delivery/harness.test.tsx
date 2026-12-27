@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { currentCaptureDestination } from "../../../product/engines/harnessDestination";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Panel } from "../Panel";
-import { createDelivery, listDestinations, type Destination } from "./index";
+import { createDelivery, listDestinations, openDestination, type Destination } from "./index";
 
 const engine = "orbyn-harness";
 const vision = "camera:vision:v1";
@@ -121,4 +122,22 @@ it("checks the binding again after upload and before admission", async () => {
   await expect(send(row!)).rejects.toMatchObject({ code: "destination_changed" });
   expect(writes).toContain("/api/threads/t/attachments");
   expect(writes.some((path) => path.endsWith("/runs"))).toBe(false);
+});
+
+
+it("keeps only the reviewed identity in a transferred draft and blocks drift even when the raw model stays null", async () => {
+  const { state } = service();
+  const [, row] = await listDestinations();
+  const recipient = await openDestination(row!, () => true);
+  expect(recipient.model).toBeNull();
+  expect(recipient.harness).toEqual({ profile_id: "camera", model_id: "vision:v1", revision: 1, probe_generation: "a" });
+  await expect(currentCaptureDestination([recipient])).resolves.toBe(true);
+  state.effective!.model_id = "text";
+  await expect(currentCaptureDestination([recipient])).resolves.toBe(false);
+  state.effective!.model_id = "vision:v1";
+  state.profile.probe_generation = "replacement";
+  await expect(currentCaptureDestination([recipient])).resolves.toBe(false);
+  const [, next] = await listDestinations();
+  const updated = await openDestination(next!, () => true);
+  await expect(currentCaptureDestination([updated, recipient])).resolves.toBe(false);
 });

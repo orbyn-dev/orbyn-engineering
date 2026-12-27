@@ -55,7 +55,7 @@ async function resolveThread(target: Destination, shots: readonly { file: { size
   if (reason) blocked(reason);
   if (!current()) blocked();
   if (existing) return existing;
-  const selected = target.harness?.id ?? model;
+  const selected = target.harness ? `${target.harness.profile_id}:${target.harness.model_id}` : model;
   const created = await api.createThread({ project_id: projectId, engine, model: selected, title: null, worktree: null, skill_profile: null });
   if (created.project_id !== projectId || created.engine !== engine || (selected && created.model !== selected)) blocked();
   // Only a new thread needs an initial mode. Set it before publishing the

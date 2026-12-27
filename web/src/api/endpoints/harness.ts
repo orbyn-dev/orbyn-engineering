@@ -72,6 +72,14 @@ export interface ModelEvidence {
   tested_at_ms: number;
 }
 
+/** In-memory identity of a reviewed capture. Never retain an endpoint or credential. */
+export type HarnessDestination = Readonly<{
+  profile_id: string;
+  model_id: string;
+  revision: number;
+  probe_generation: string;
+}>;
+
 export interface ManagedProviderProfile {
   probe_generation?: string;
   model_evidence?: Record<string, ModelEvidence>;

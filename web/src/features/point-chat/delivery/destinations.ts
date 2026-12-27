@@ -1,4 +1,4 @@
-import { getEffectiveHarnessModel, listHarnessProfiles } from "../../../api/endpoints/harness";
+import { harnessDestinations, sameDestination, type HarnessDestination } from "../../../product/engines/harnessDestination";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { api } from "../../../api/client";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
@@ -21,7 +21,7 @@ export interface Destination {
   preferred: boolean;
   engine: string;
   model: string | null;
-  harness?: { id: string; binding: string };
+  harness?: HarnessDestination;
 }
 
 export function inaccessible(thread: Thread) {
@@ -33,37 +33,20 @@ async function imageCheck(engine: EngineStatus | undefined) {
   if (!engine?.installed || engine.auth === "logged_out" || engine.updating) {
     return () => "Connect this engine before sending.";
   }
-  const harness = isOrbynHarnessEngine(engine.id);
-  const [catalog, profiles] = await Promise.all([
-    api.models(engine.id).catch(() => null),
-    harness ? listHarnessProfiles().catch(() => null) : null,
-  ]);
-  const load = (project_id: string) => getEffectiveHarnessModel({ project_id }).then((r) => r.effective).catch(() => null);
-  const inherited = new Map<string, ReturnType<typeof load>>();
+  const resolve = isOrbynHarnessEngine(engine.id) ? harnessDestinations() : null;
+  const catalog = await api.models(engine.id).catch(() => null);
   return async (row: Destination, reviewing = false) => {
     let model = row.model;
-    if (harness) {
-      const unavailable = "Couldn’t verify this model. Choose another conversation.";
-      const project = row.projectId;
-      if (model === null && !inherited.has(project)) inherited.set(project, load(project));
-      const effective = model === null ? await inherited.get(project) : null;
-      if (effective) model = `${effective.profile_id}:${effective.model_id}`;
-      if (!model || !profiles) return unavailable;
-      const matches = profiles.profiles.filter((profile) =>
-        (profile.allowed_models.length ? profile.allowed_models : [profile.model_id])
-          .some((id) => `${profile.profile_id}:${id}` === model));
-      const profile = matches[0];
-      if (!profile || matches.length !== 1 || profile.credential_revoked ||
-          (profile.auth_mode !== "none_local_trusted" && !profile.has_credential) ||
-          profile.verification === "restricted" || (effective && (effective.verification === "restricted" ||
-            effective.profile_id !== profile.profile_id || effective.revision !== profile.revision ||
-            effective.protocol !== profile.protocol || effective.normalized_route !== profile.normalized_route))) return unavailable;
-      // The panel gets labels only. Keep the reviewed identity private to the delivery session.
-      const binding = JSON.stringify([model, profile.revision, profile.probe_generation, profile.protocol, profile.normalized_route]);
+    if (resolve) {
+      const binding = await resolve(row.projectId, model);
+      if (!binding || (!reviewing && !sameDestination(row.harness, binding))) {
+        return "Couldn’t verify this model. Choose another conversation.";
+      }
       if (reviewing) {
-        row.harness = { id: model, binding };
+        row.harness = binding;
         row.id = JSON.stringify([row.id, binding]);
-      } else if (row.harness?.binding !== binding) return unavailable;
+      }
+      model = `${binding.profile_id}:${binding.model_id}`;
     }
     const chosen = model ? catalog?.models.find((item) => item.id === model)
       : catalog?.models.find((item) => item.is_default) ?? catalog?.models[0];

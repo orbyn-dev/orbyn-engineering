@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as harnessApi from "../../../../api/endpoints/harness";
 import { api, ApiFailure } from "../../../../api/client";
-import type { Attachment, EngineStatus, QueuedMessage, Run, Thread } from "../../../../api/types";
+import type { Attachment, EngineModels, EngineStatus, QueuedMessage, Run, Thread } from "../../../../api/types";
 import { createSnapshotMock } from "../../../../../mock/snapshot";
 import { useConnection } from "../../../../product/state/connection";
 import * as crew from "../../../crew";
@@ -56,7 +57,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const view = () => render(<><SnapshotRuntime /><Composer thread={thread} engine={engine} showContext /></>);
+const view = (selected = thread) => render(<><SnapshotRuntime /><Composer thread={selected} engine={engine} showContext /></>);
 const snapShot = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole("button", { name: "Composer actions" }));
   return screen.findByRole("menuitem", { name: "Point and Chat" });
@@ -441,7 +442,8 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
     crew.useCrewProfiles.setState(original, true);
     clearInitialThreadModes();
   });
-  async function mountSolo(direct = false) {
+  async function mountSolo(direct = false, harness?: harnessApi.HarnessDestination) {
+    const selected = harness ? { ...thread, engine: "orbyn-harness", model: "lab:visual" } : thread;
     useConnection.setState({ crewPreview: true });
     crew.useCrewProfiles.setState({
       projects: { p: { ...original.getProjectProfile("p"), status: "ready", defaultThreadMode: "team" } },
@@ -451,19 +453,19 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
     const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "shot" } as Attachment);
     vi.spyOn(api, "attachmentSource").mockResolvedValue();
     const start = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run" } as Run);
-    const latest = vi.spyOn(api, "thread").mockResolvedValue(thread);
+    const latest = vi.spyOn(api, "thread").mockResolvedValue(selected);
     const modes = vi.spyOn(api, "projectThreadModes").mockResolvedValue({ t1: "solo" });
-    view();
+    view(selected);
     const toggleMenu = () => fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
     toggleMenu();
     expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
     toggleMenu();
     if (direct) return { post, upload, start, modes, latest };
-    const recipient = { projectId: "p", threadId: "t1", mode: "solo" as const, engine: thread.engine, model: thread.model };
+    const recipient = { projectId: "p", threadId: "t1", mode: "solo" as const, engine: selected.engine, model: selected.model, harness };
     await act(async () => {
       rememberInitialThreadMode("t1", recipient.mode);
       await transferSnapshots("t1", [{
-        recipient, captureId: "one", file: new File(["a"], "a"), name: "a", preview: "blob:one", source: sourceOf(),
+        recipient, captureId: "one", file: new File(["a"], "a", { type: "image/png" }), name: "a", preview: "blob:one", source: sourceOf(),
       }], "Question", () => true);
     });
     toggleMenu();
@@ -471,6 +473,25 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
     toggleMenu();
     return { post, upload, start, modes, latest };
   }
+
+  it("refuses a replaced Harness connection before uploading the transferred capture", async () => {
+    const binding = { profile_id: "lab", model_id: "visual", revision: 1, probe_generation: "reviewed" };
+    const profile = { ...binding, name: "Lab", protocol: "open_ai_chat_completions", verification: "configured",
+      normalized_route: "https://example.invalid/chat/completions", allowed_models: ["visual"], has_credential: true,
+      capabilities: {}, auth_mode: "bearer_key" } as harnessApi.ManagedProviderProfile;
+    vi.spyOn(harnessApi, "listHarnessProfiles").mockResolvedValue({ profiles: [profile] });
+    vi.spyOn(harnessApi, "getEffectiveHarnessModel").mockResolvedValue({ scope: { kind: "global" }, effective: null });
+    useModelStore.setState({ byEngine: { "orbyn-harness": {
+      models: [{ id: "lab:visual", label: "Lab · visual", input_modalities: ["image"], options: [] }], options: [],
+    } as unknown as EngineModels } });
+    const { upload, start } = await mountSolo(false, binding);
+    profile.probe_generation = "replaced";
+    await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
+    await screen.findByText(/Couldn’t verify the selected conversation/);
+    expect(upload).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("Question");
+  });
 
   it("starts only a guarded Solo run without writing the thread mode", async () => {
     const { post, start, modes } = await mountSolo();

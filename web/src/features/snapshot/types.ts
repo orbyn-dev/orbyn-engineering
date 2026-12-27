@@ -3,6 +3,7 @@
  * web side runs against the dev-only mock; the shape here changes only when the shell contract does.
  */
 import type { Attachment, AttachmentSource } from "../../api/types";
+import type { HarnessDestination } from "../../product/engines/harnessDestination";
 import type { SnapShotShortcutPref, SnapShotSound } from "../../product/state/ui/types";
 
 export type SnapShotShortcut = SnapShotShortcutPref;
@@ -94,6 +95,7 @@ export interface SnapShotTake {
 export interface SnapShotDraft {
   /** Local handoff only. Never included in attachment source or native panel data. */
   recipient?: Readonly<{
+    harness?: HarnessDestination;
     projectId: string; threadId: string; engine: string; model: string | null; mode: "solo" | "team";
   }>;
   selection?: SnapShotSelection;

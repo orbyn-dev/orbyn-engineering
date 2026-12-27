@@ -53,7 +53,7 @@ export async function openDestination(destination: Destination, current: () => b
   rememberInitialThreadMode(threadId, mode);
   useWorkspace.getState().putThread(thread);
   navigate({ name: "thread", id: threadId });
-  return { projectId, threadId, engine, model, mode } as const;
+  return { projectId, threadId, engine, model, mode, harness: destination.harness } as const;
 }
 
 type Result = { phase: "reply" | "approval"; message: string; status?: import("../model").PointChatView["status"] };
