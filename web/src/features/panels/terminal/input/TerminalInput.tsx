@@ -1,5 +1,5 @@
 import { History, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../../../../api/client";
 import { isMacClient } from "../../../../lib/platform";
 import { toFailure } from "../../../../lib/useAsync";
@@ -77,6 +77,11 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     }
   }, [reported, keyOf]);
   const full = held === null ? line : line === "" ? held : `${held}\n${line}`;
+  // A response may only replace the draft it started with, including a held paste.
+  const draftRevision = useRef(0);
+  useLayoutEffect(() => {
+    draftRevision.current += 1;
+  }, [line, held]);
   const route = useMemo(() => routeLine(mode, full, engine, keepInShell), [mode, full, engine, keepInShell]);
   const tokens = useMemo(() => (route.target === "engine" ? [] : tokenize(line)), [route.target, line]);
 
@@ -138,12 +143,13 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const sendToEngine = async () => {
     if (sending.current || !thread) return;
     sending.current = true;
+    const revision = draftRevision.current;
     const text = full.trim();
     try {
       const to = await sendPrompt(thread, text);
       setSent({ text: full, to });
       setAskedRun(to.kind === "run" ? to.id : null);
-      clear();
+      if (draftRevision.current === revision) clear();
       void useWorkspace.getState().refreshThread(threadId);
     } catch (failure) {
       // The text stays where it is, so nothing is lost and nothing ran.
@@ -156,19 +162,27 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const undo = async () => {
     if (!sent || undoing.current) return;
     undoing.current = true;
+    const revision = draftRevision.current;
     const back = sent;
     const stopped = back.to.kind === "run";
     setSent(null);
     try {
       await takeBack(back.to);
-      if (stopped) setAskedRun(null);
-      pushToast(`${stopped ? "Stopped the run that started" : "Took it out of the queue"}. Your text is back in the line.`);
-      edit(back.text);
-      field.current?.focus();
+      if (back.to.kind === "run") {
+        const runId = back.to.id;
+        setAskedRun((id) => id === runId ? null : id);
+      }
+      const restored = full === "" && draftRevision.current === revision;
+      const result = stopped ? "Stopped the run that started." : "Took it out of the queue.";
+      pushToast(restored ? `${result} Your text is back in the line.` : result);
+      if (restored) {
+        edit(back.text);
+        field.current?.focus();
+      }
       void useWorkspace.getState().refreshThread(threadId);
     } catch (failure) {
       // It was not taken back, so the offer stays and nothing is claimed.
-      setSent(back);
+      setSent((latest) => latest ?? back);
       pushToast(`${stopped ? "Couldn't stop the run" : "Couldn't take it out of the queue"}. ${toFailure(failure).message}`);
     } finally {
       undoing.current = false;
@@ -188,9 +202,11 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const tryAgain = async () => {
     if (retrying.current) return;
     retrying.current = true;
+    const revision = draftRevision.current;
     try {
       await api.refreshEngines();
       await useWorkspace.getState().refreshEngines();
+      if (revision !== draftRevision.current) return;
       const fresh = readEngineTarget(threadId);
       const next = routeLine(mode, full, fresh, keepInShell);
       if (next.target === "blocked") pushToast(`${fresh.name} still can't be reached.`);
@@ -249,7 +265,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     } else if (event.ctrlKey && event.key.toLowerCase() === "r") {
       event.preventDefault();
       setSearching(event.shiftKey ? "project" : "shell");
-    } else if (meta && event.key.toLowerCase() === "z" && sent && line === "") {
+    } else if (meta && event.key.toLowerCase() === "z" && sent && full === "") {
       event.preventDefault();
       void undo();
     } else if (event.key === "Enter" && !event.shiftKey) {

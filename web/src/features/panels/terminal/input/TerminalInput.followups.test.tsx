@@ -67,6 +67,58 @@ afterEach(() => {
 });
 
 describe("Undo after the engine started", () => {
+  it("stops the run without replacing a new draft", async () => {
+    const { field, user } = setup();
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await user.type(field, "echo next-draft");
+    await user.click(undo);
+    await waitFor(() => expect(toasts()).toContain("Stopped the run that started."));
+    expect(cancels()).toHaveLength(1);
+    expect(field.value).toBe("echo next-draft");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("preserves typing while a queued Undo is in flight", async () => {
+    const { field, user } = setup({ active: true });
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    const slow = holdFetch("DELETE", /^\/api\/queue\//);
+    await user.click(undo);
+    await waitFor(() => expect(removals()).toHaveLength(1));
+    await user.type(field, "echo next");
+    slow.release();
+    await waitFor(() => expect(toasts()).toContain("Took it out of the queue."));
+    expect(field.value).toBe("echo next");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("does not combine a held paste with the sent prompt on Ctrl+Z or button Undo", async () => {
+    const { field, user } = setup();
+    await user.type(field, "why is it slow?{Enter}");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne\nf" } });
+    fireEvent.keyDown(field, { key: "z", ctrlKey: true });
+    expect(undo).toBeInTheDocument();
+    await user.click(undo);
+    await waitFor(() => expect(toasts()).toContain("Stopped the run that started."));
+    expect(screen.getByText(/Pasted 6 lines/)).toBeVisible();
+    expect(field.value).toBe("");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer draft when the previous send is acknowledged", async () => {
+    const { field, user } = setup();
+    const slow = holdFetch("POST", `/api/threads/${THREAD}/runs`);
+    await user.type(field, "why is it slow?{Enter}");
+    await waitFor(() => expect(prompts()).toHaveLength(1));
+    fireEvent.change(field, { target: { value: "echo next" } });
+    slow.release();
+    await screen.findByRole("button", { name: "Undo" });
+    expect(field.value).toBe("echo next");
+    expect(prompts()[0]?.body).toMatchObject({ prompt: "why is it slow?" });
+  });
+
   it("english-undo: says it stops the run, really cancels it and tells the person it did", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
