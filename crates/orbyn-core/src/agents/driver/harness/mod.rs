@@ -134,6 +134,7 @@ impl ScriptedHarnessDriver {
 /// scratch paths, engine options, attachments, and confinement descriptors.
 pub fn translate_run_spec(spec: &RunSpec, limits: TurnLimits) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: spec.run_id.clone(),
         thread_id: spec.thread_id.clone(),
         user_prompt: spec.user_prompt.clone(),
