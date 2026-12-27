@@ -215,7 +215,7 @@ mod tests {
         let steers = Arc::new(Mutex::new(Vec::new()));
         second.steerable = true;
         second.steers_out = Some(steers.clone());
-        let (driver, _, _) = ArbitrationDriver::new(vec![first, second]);
+        let (driver, prompts, _) = ArbitrationDriver::new(vec![first, second]);
         let (_dir, core, _, tid) = live_test_core(driver).await;
         core.runs.admit(&tid, "Busy", "user").unwrap();
         let item = core.runs.enqueue(&tid, "Check login", &[]).unwrap();
@@ -229,6 +229,8 @@ mod tests {
             run_id: None,
             state: "queued".into(),
         };
+        // Observe the gated turn before timing promotion of the edited item.
+        wait_for("busy task", || prompts.lock().unwrap().len() == 1).await;
         release.notify_one();
         let promoted = || {
             core.store
