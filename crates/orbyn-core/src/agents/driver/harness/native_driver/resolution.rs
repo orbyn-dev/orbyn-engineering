@@ -18,15 +18,19 @@ pub(super) struct ModelResolution {
 }
 
 impl ModelResolution {
+    // A saved preference can outlive a provider capability. UI and dispatch
+    // both inherit only current choices. Explicit requests still need validation.
+    fn inherited_effort(&self) -> Option<&str> {
+        self.preferred
+            .as_deref()
+            .filter(|v| self.levels.iter().any(|l| l == v))
+    }
+
     pub fn options(&self) -> Vec<ModelOption> {
         if self.levels.is_empty() {
             return Vec::new();
         }
-        let preferred = self
-            .preferred
-            .as_deref()
-            .filter(|v| self.levels.iter().any(|l| l == v))
-            .unwrap_or("default");
+        let preferred = self.inherited_effort().unwrap_or("default");
         vec![effort_option(
             std::iter::once("default").chain(self.levels.iter().map(String::as_str)),
             Some(preferred),
@@ -39,7 +43,7 @@ impl ModelResolution {
                 "Choose a model that accepts and returns text.".into(),
             ));
         }
-        let Some(raw) = explicit.or(self.preferred.as_deref()) else {
+        let Some(raw) = explicit.or_else(|| self.inherited_effort()) else {
             return Ok(None);
         };
         let value = raw.trim().to_ascii_lowercase();
@@ -50,7 +54,7 @@ impl ModelResolution {
             return Ok(Some(value));
         }
         Err(CoreError::Invalid(
-            "Choose an effort supported by this model or use the provider default.".into(),
+            "This effort is unavailable. Reset effort to provider default in Harness settings or choose another model.".into(),
         ))
     }
 
@@ -122,4 +126,21 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
             .find_map(|d| d.name.clone())
             .filter(|n| !n.trim().is_empty()),
     }
+}
+
+#[test]
+fn sparse_endpoint_recovers_inherited_effort_only() {
+    let mut model = ModelResolution {
+        levels: vec![],
+        preferred: Some("medium".into()),
+        context: None,
+        tools: false,
+        name: None,
+        text: true,
+    };
+    assert_eq!(model.effort(None).unwrap(), None);
+    assert!(model.effort(Some("medium")).is_err());
+    model.levels.push("medium".into());
+    assert_eq!(model.effort(None).unwrap().as_deref(), Some("medium"));
+    assert_eq!(model.effort(Some("default")).unwrap(), None);
 }
