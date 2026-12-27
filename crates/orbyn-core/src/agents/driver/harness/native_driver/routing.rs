@@ -291,7 +291,7 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         let resolved = super::resolution::resolve(&managed, &model);
-        super::media::check(spec, managed.model_settings.get(&model))?;
+        super::media::check(spec, Some((&managed, &model)))?;
         let effort = resolved.effort(spec.effort.as_deref())?;
         let profile = resolved.constrain(managed_to_provider_profile(&managed));
         return admit_profile(
@@ -572,12 +572,5 @@ pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &
 /// Shared by the picker and both native adapters. A compatible gateway may
 /// expose a DeepSeek model name without implementing DeepSeek's wire format.
 pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool {
-    protocol != ProviderProtocol::OpenAiResponses
-        && reqwest::Url::parse(route).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.host_str() == Some("api.deepseek.com")
-                && url.port().is_none()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+    protocol != ProviderProtocol::OpenAiResponses && super::resolution::is_deepseek_origin(route)
 }
