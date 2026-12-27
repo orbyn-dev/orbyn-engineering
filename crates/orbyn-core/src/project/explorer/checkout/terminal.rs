@@ -301,21 +301,17 @@ mod tests {
         project_id: &str,
         repo: Option<String>,
     ) -> CodeCheckout {
-        let list = crate::in_repo(
-            repo.clone(),
-            core.explorer_worktrees(project_id, None, true),
-        )
-        .await
-        .unwrap();
-        let row = &list.worktrees[0];
-        core.code_checkout(
-            project_id,
-            &row.id,
-            repo,
-            row.checkout_revision.as_deref().unwrap(),
-        )
-        .await
-        .unwrap()
+        // Listing worktrees launches a status refresh that can announce the same
+        // explorer change these tests attribute to a terminal operation.
+        let project = crate::in_repo(repo.clone(), async { core.explorer_project(project_id) })
+            .await
+            .unwrap();
+        let path = crate::util::canonicalize(Path::new(&project.path)).unwrap();
+        let id = crate::project::explorer::worktree_id_of(&path);
+        let revision = super::super::revision(&path).unwrap();
+        core.code_checkout(project_id, &id, repo, &revision)
+            .await
+            .unwrap()
     }
 
     fn terminal_req(title: &str) -> OpenTerminal {
