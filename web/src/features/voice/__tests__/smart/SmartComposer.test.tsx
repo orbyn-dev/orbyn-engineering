@@ -9,6 +9,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useDictationStore } from "../../state/dictationStore";
 import { readSmartPrefs, saveSmartPrefs } from "../../state/smartDictationPrefs";
 import { useSmartDictation } from "../../ui/composer/useSmartDictation";
+import { SpeechReview, type ReviewPhase } from "../../ui/composer/SpeechReview";
 
 const ok = { outcome: "refined" as const, text: "Check login.", elapsed_ms: 1 };
 const raw = "um check login";
@@ -394,3 +395,141 @@ it.each(["tag", "added prefix", "ambiguous", "chat revision", "saved revision", 
     }
   },
 );
+
+function MountedSpeechReview({ phase, suggestion = ok.text }: { phase: ReviewPhase; suggestion?: string }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  return <>
+    <textarea ref={field} aria-label="Draft" />
+    <button type="button">Outside control</button>
+    <SpeechReview field={field} phase={phase} original={raw} suggestion={suggestion} act={vi.fn()} />
+  </>;
+}
+
+it("moves focus to the new phase primary action when phase transitions while mounted", () => {
+  const view = render(<MountedSpeechReview phase="pending" />);
+  const stop = screen.getByRole("button", { name: "Stop correction" });
+  stop.focus();
+  expect(stop).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="review" />);
+  expect(screen.getByRole("button", { name: "Compare" })).toHaveFocus();
+  expect(document.activeElement).not.toBe(document.body);
+
+  view.rerender(<MountedSpeechReview phase="timeout" />);
+  expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="conflict" />);
+  expect(screen.getByRole("button", { name: "Copy suggestion" })).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="original" />);
+  expect(screen.getByRole("button", { name: "Discard" })).toHaveFocus();
+});
+
+it("does not steal focus on phase transitions when focus moved outside SpeechReview", () => {
+  const view = render(<MountedSpeechReview phase="pending" />);
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  outside.focus();
+  expect(outside).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="review" />);
+  expect(outside).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="unavailable" />);
+  expect(outside).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="conflict" />);
+  expect(outside).toHaveFocus();
+});
+
+it("resets compare and copyStatus across phase transitions while mounted", async () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    const view = render(<MountedSpeechReview phase="review" />);
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(screen.getByText(raw)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Hide original" })).toHaveAttribute("aria-expanded", "true");
+
+    view.rerender(<MountedSpeechReview phase="original" />);
+    expect(screen.queryByText(raw)).toBeNull();
+
+    view.rerender(<MountedSpeechReview phase="review" />);
+    expect(screen.queryByText(raw)).toBeNull();
+    expect(screen.getByRole("button", { name: "Compare" })).toHaveAttribute("aria-expanded", "false");
+
+    view.rerender(<MountedSpeechReview phase="conflict" />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy suggestion" }));
+    });
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(ok.text);
+    expect(screen.getByText("Copied")).toBeVisible();
+
+    view.rerender(<MountedSpeechReview phase="review" />);
+    expect(screen.queryByText("Copied")).toBeNull();
+
+    view.rerender(<MountedSpeechReview phase="conflict" />);
+    expect(screen.queryByText("Copied")).toBeNull();
+  } finally {
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else delete (navigator as { clipboard?: unknown }).clipboard;
+  }
+});
+
+it("ignores deferred copy results after a conflict -> review -> conflict ABA transition", async () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  let resolveCopy!: () => void;
+  let rejectCopy!: (error: Error) => void;
+  const writeText = vi.fn()
+    .mockImplementationOnce(() => new Promise<void>(resolve => { resolveCopy = resolve; }))
+    .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectCopy = reject; }));
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    const view = render(<MountedSpeechReview phase="conflict" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy suggestion" }));
+
+    view.rerender(<MountedSpeechReview phase="review" />);
+    view.rerender(<MountedSpeechReview phase="conflict" />);
+    await act(async () => { resolveCopy(); });
+    expect(screen.queryByText("Copied")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy suggestion" }));
+    view.rerender(<MountedSpeechReview phase="review" />);
+    view.rerender(<MountedSpeechReview phase="conflict" />);
+    await act(async () => { rejectCopy(new Error("denied")); });
+    expect(screen.queryByText("Select the suggestion to copy it.")).toBeNull();
+  } finally {
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else delete (navigator as { clipboard?: unknown }).clipboard;
+  }
+});
+
+it.each(["Settings", "Discard"])("preserves focus on still-mounted %s button across phase transitions", label => {
+  const view = render(<MountedSpeechReview phase="pending" />);
+  const button = screen.getByRole("button", { name: label });
+  button.focus();
+  expect(button).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="review" />);
+  expect(button).toHaveFocus();
+
+  view.rerender(<MountedSpeechReview phase="timeout" />);
+  expect(button).toHaveFocus();
+});
+
+it("does not hijack focus from document.body when SpeechReview was never focused", () => {
+  const view = render(<MountedSpeechReview phase="pending" />);
+  expect(document.activeElement).toBe(document.body);
+
+  view.rerender(<MountedSpeechReview phase="review" />);
+  expect(document.activeElement).toBe(document.body);
+
+  view.rerender(<MountedSpeechReview phase="timeout" />);
+  expect(document.activeElement).toBe(document.body);
+});
