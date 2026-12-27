@@ -7,23 +7,40 @@ use orbyn_contracts::Attachment;
 use orbyn_harness::TurnImage;
 
 use crate::agents::driver::RunSpec;
-use crate::agents::driver::harness::connections::HarnessModelSettings;
+use crate::agents::driver::harness::connections::{HarnessModelSettings, ManagedProviderProfile};
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
 const MIB: u64 = 1024 * 1024;
 
-pub(super) fn accepts(settings: Option<&HarnessModelSettings>) -> bool {
-    let Some(settings) = settings else {
+pub(super) fn accepts(profile: &ManagedProviderProfile, id: &str) -> bool {
+    profile.allows_model(id)
+        && image_input(
+            &profile.normalized_route,
+            id,
+            profile.model_settings.get(id),
+        )
+}
+
+fn image_input(route: &str, id: &str, settings: Option<&HarnessModelSettings>) -> bool {
+    let direct = super::resolution::is_deepseek_origin(route);
+    // https://api-docs.deepseek.com/quick_start/pricing/ lists the two retired aliases.
+    if direct
+        && !matches!(
+            id,
+            "deepseek-flash" | "deepseek-v4-flash" | "deepseek-v4-flash-vision-exp"
+        )
+    {
         return false;
-    };
-    let mut declared = false;
-    for list in [&settings.detected, &settings.overrides]
+    }
+    let mut declared = direct;
+    for list in settings
         .into_iter()
+        .flat_map(|s| [&s.detected, &s.overrides])
         .flatten()
         .filter_map(|d| d.input_modalities.as_ref())
     {
-        if !list.iter().any(|m| m == "image") {
+        if !list.iter().any(|m| m == "image") || !list.iter().any(|m| m == "text") {
             return false;
         }
         declared = true;
@@ -31,8 +48,12 @@ pub(super) fn accepts(settings: Option<&HarnessModelSettings>) -> bool {
     declared
 }
 
-pub(super) fn check(spec: &RunSpec, settings: Option<&HarnessModelSettings>) -> Result<()> {
-    if !spec.attachments.is_empty() && !accepts(settings) {
+pub(super) fn check(
+    spec: &RunSpec,
+    selection: Option<(&ManagedProviderProfile, &str)>,
+) -> Result<()> {
+    if !spec.attachments.is_empty() && !selection.is_some_and(|(profile, id)| accepts(profile, id))
+    {
         return Err(CoreError::Invalid(
             "Choose a model that accepts images or remove the attachments.".into(),
         ));
@@ -155,6 +176,9 @@ mod tests {
             input_modalities: Some(types.iter().map(|s| s.to_string()).collect()),
             ..Default::default()
         };
+        fn accepts(settings: Option<&HarnessModelSettings>) -> bool {
+            image_input("https://gateway.example/v1", "flash", settings)
+        }
         assert!(!accepts(None));
         let mut settings = HarnessModelSettings::default();
         assert!(!accepts(Some(&settings)));
@@ -164,6 +188,46 @@ mod tests {
         assert!(!accepts(Some(&settings)));
         std::mem::swap(&mut settings.detected, &mut settings.overrides);
         assert!(!accepts(Some(&settings)));
+    }
+
+    #[test]
+    fn flash_image_defaults_are_exact_and_never_override_a_refusal() {
+        let direct = "https://api.deepseek.com/v1/responses";
+        for id in [
+            "deepseek-flash",
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
+        ] {
+            assert!(image_input(direct, id, None));
+            assert!(!image_input(
+                "https://api.deepseek.com.example/v1",
+                id,
+                None
+            ));
+            assert!(!image_input("http://api.deepseek.com/v1", id, None));
+        }
+        let mut settings = HarnessModelSettings {
+            overrides: Some(HarnessModelDetails {
+                id: "deepseek-flash".into(),
+                input_modalities: Some(vec!["text".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!image_input(direct, "deepseek-flash", Some(&settings)));
+        settings.overrides.as_mut().unwrap().input_modalities =
+            Some(vec!["text".into(), "image".into()]);
+        assert!(!image_input(direct, "deepseek-v4-pro", Some(&settings)));
+        assert!(!image_input(
+            direct,
+            "deepseek-flash-custom",
+            Some(&settings)
+        ));
+        assert!(image_input(
+            "https://gateway.example/v1",
+            "deepseek-flash",
+            Some(&settings)
+        ));
     }
 
     #[test]

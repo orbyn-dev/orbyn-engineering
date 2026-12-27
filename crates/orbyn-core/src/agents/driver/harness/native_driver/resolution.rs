@@ -71,6 +71,17 @@ impl ModelResolution {
     }
 }
 
+// Image inputs use the same origin across Chat, Messages and Responses.
+pub(super) fn is_deepseek_origin(route: &str) -> bool {
+    reqwest::Url::parse(route).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some("api.deepseek.com")
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolution {
     let proof = profile.model_proof(id);
     let settings = profile.model_settings.get(id);

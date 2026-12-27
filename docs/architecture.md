@@ -69,8 +69,11 @@ Each stateless request keeps the prompt and ordered images together in one
 user message before tool continuations. Chat and Responses carry inline data
 URLs. Messages carries base64 image blocks. Text-only wire shapes stay stable.
 
-The native Harness admits images only when the exact selected model declares
-image input and no known input list excludes it. It checks current-turn paths
+Only the official DeepSeek origin supplies implicit image support for
+`deepseek-flash`, `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp`.
+Other direct DeepSeek models cannot opt in. Gateways must declare image input
+for the exact model. Any known input list that omits text or images blocks
+multimodal requests. The native Harness checks current-turn paths
 against that thread’s stored uploads at execution, including queued turns, and
 decodes PNG, JPEG or WebP with limits of four images, 10 MiB each, 20 MiB
 combined base64, 8192 pixels per side and 16 megapixels each. It never injects
