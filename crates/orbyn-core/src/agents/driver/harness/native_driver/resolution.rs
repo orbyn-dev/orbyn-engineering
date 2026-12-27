@@ -97,32 +97,35 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
     let deepseek = is_deepseek_route(profile.protocol, &profile.normalized_route);
     let mut levels = Vec::new();
     if details().all(|d| d.supports_thinking != Some(false)) {
-        if deepseek {
-            levels.extend(["off".to_owned(), "on".to_owned()]);
-        }
-        let allowed: &[&str] = if deepseek {
-            &["low", "high", "max"]
-        } else if profile.protocol == ProviderProtocol::AnthropicMessages {
-            &["low", "medium", "high", "max"]
+        if !deepseek && profile.protocol == ProviderProtocol::AnthropicMessages {
+            levels = super::super::messages_thinking::MessagesThinking::for_model(profile, id)
+                .levels(facts);
         } else {
-            &["none", "minimal", "low", "medium", "high", "xhigh"]
-        };
-        let reported = details().find_map(|d| d.effort_levels.as_ref());
-        if let Some(order) = reported {
-            for level in order {
-                if allowed.contains(&level.as_str())
-                    && !levels.contains(level)
-                    && details().all(|d| {
-                        d.effort_levels
-                            .as_ref()
-                            .is_none_or(|values| values.contains(level))
-                    })
-                {
-                    levels.push(level.clone());
-                }
+            if deepseek {
+                levels.extend(["off".to_owned(), "on".to_owned()]);
             }
-        } else if deepseek {
-            levels.extend(allowed.iter().map(|v| v.to_string()));
+            let allowed: &[&str] = if deepseek {
+                &["low", "high", "max"]
+            } else {
+                &["none", "minimal", "low", "medium", "high", "xhigh"]
+            };
+            let reported = details().find_map(|d| d.effort_levels.as_ref());
+            if let Some(order) = reported {
+                for level in order {
+                    if allowed.contains(&level.as_str())
+                        && !levels.contains(level)
+                        && details().all(|d| {
+                            d.effort_levels
+                                .as_ref()
+                                .is_none_or(|values| values.contains(level))
+                        })
+                    {
+                        levels.push(level.clone());
+                    }
+                }
+            } else if deepseek {
+                levels.extend(allowed.iter().map(|v| v.to_string()));
+            }
         }
     }
     ModelResolution {
