@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { OrgBillingConnection, OrgBillingProviderSupport, OrgBillingReconciliationReport } from "../api";
 import type { OrgBillingController } from "../orgBilling/useOrgBilling";
@@ -30,6 +31,24 @@ const renderOrg = (over: Partial<OrgBillingController> = {}) => render(
 );
 
 describe("connected organization reconciliation", () => {
+  it.each([
+    { estimates: [], expected: "EUR reported €2.50" },
+    { estimates: [{ currency: "USD", amount: 1.2 }], expected: "EUR reported €2.50 · USD estimated $1.20" },
+  ])("keeps local reported charges separate from estimates and the organization statement: $expected", async ({ estimates, expected }) => {
+    const openai = {
+      ...report,
+      local_summary: {
+        ...report.local_summary,
+        reported_costs_by_currency: [{ currency: "EUR", amount: 2.5 }],
+        estimated_costs_by_currency: estimates,
+      },
+    };
+    renderOrg({ reports: { openai } });
+    await userEvent.click(screen.getByText("Reconciliation breakdown & caveats"));
+    expect(screen.getByText(expected, { selector: ".org-facts em" })).toBeVisible();
+    expect(screen.getByText("$5.00 USD", { selector: ".org-facts b" })).toBeVisible();
+  });
+
   it("draws separate facts, buckets, UTC days, caveats and inline errors", () => {
     const { rerender } = renderOrg();
     const section = screen.getByRole("region", { name: "Organization reporting" });

@@ -71,9 +71,12 @@ function dayLabel(day: string): string {
 function OrgFacts({ report }: { report: OrgBillingReconciliationReport }) {
   const org = report.org_statement;
   const local = report.local_summary;
-  const estimate = local.estimated_costs_by_currency.length > 0
-    ? local.estimated_costs_by_currency.map((entry) => `${entry.currency.trim().toUpperCase()} estimated ${formatCost(entry.amount, entry.currency)}`).join(" · ")
-    : "No local estimated cost reported";
+  const localCosts = [
+    ...local.reported_costs_by_currency.map(({ currency, amount }) =>
+      `${currency.trim().toUpperCase()} reported ${formatCost(amount, currency)}`),
+    ...local.estimated_costs_by_currency.map(({ currency, amount }) =>
+      `${currency.trim().toUpperCase()} estimated ${formatCost(amount, currency)}`),
+  ];
   return (
     <div className="org-facts">
       <div>
@@ -89,7 +92,7 @@ function OrgFacts({ report }: { report: OrgBillingReconciliationReport }) {
       <div>
         <small>Local measured</small>
         <b>{formatCount(Number(local.tokens))} tokens · {local.request_count} {local.request_count === 1 ? "request" : "requests"}</b>
-        <em>{estimate}</em>
+        <em>{localCosts.join(" · ") || "No local estimated cost reported"}</em>
       </div>
       <div>
         <small>Pages fetched</small>
