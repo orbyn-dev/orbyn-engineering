@@ -367,13 +367,13 @@ impl PumpState {
     fn finish_usage_commit(
         &mut self,
         scope: &RunScope,
-        res: crate::Result<crate::store::UsageLedgerWrite>,
+        res: crate::Result<bool>,
         observe: Option<&ThreadUsage>,
         cancel_on_closed: bool,
     ) -> Option<EngineOutcome> {
         match res {
-            Ok(_) => {
-                if let (Some(core), Some(u)) = (&self.crew, observe) {
+            Ok(emitted) => {
+                if emitted && let (Some(core), Some(u)) = (&self.crew, observe) {
                     core.crew_channel_observe_usage(&scope.thread_id, Some(u));
                 }
                 None
