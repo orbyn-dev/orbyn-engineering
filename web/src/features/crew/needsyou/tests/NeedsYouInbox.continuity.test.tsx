@@ -45,6 +45,34 @@ function ShellHarness({ showInbox, hiddenView = false }: { showInbox: boolean; h
 }
 
 describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
+  it("keeps a targeted Team request focused when a saved filter becomes available again", async () => {
+    const user = userEvent.setup();
+    function TargetedInbox({ targeted, refreshed }: { targeted: boolean; refreshed?: boolean }) {
+      const state = useNeedsYou(null);
+      if (state.status !== "ready") return null;
+      const target = state.items.find((item) => item.kind === "main");
+      if (!target) return null;
+      const items = targeted && !refreshed ? [target] : state.items;
+      return (
+        <SharedNeedsContext.Provider value={{ project: null, inboxProject: null, state: { ...state, items }, setRequestId: vi.fn() }}>
+          <NeedsYouInbox key={String(targeted)} requestId={targeted ? target.id : undefined} />
+        </SharedNeedsContext.Provider>
+      );
+    }
+    const view = render(<TargetedInbox targeted={false} />);
+    await user.click(await screen.findByRole("button", { name: "Approvals 3" }));
+    view.rerender(<TargetedInbox targeted />);
+    const row = within(screen.getByRole("list", { name: "Needs you" })).getByRole("listitem");
+    expect(row).toHaveFocus();
+
+    view.rerender(<TargetedInbox targeted refreshed />);
+    expect(row).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Needs you 5" })).toHaveAttribute("aria-pressed", "true");
+
+    view.rerender(<TargetedInbox targeted={false} />);
+    expect(screen.getByRole("button", { name: "Approvals 3" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it.each([0, 180])("restores the mounted Inbox to %i when Settings gives back the shared main scroller", async (position) => {
     function KeptInbox() {
       const route = useRoute();

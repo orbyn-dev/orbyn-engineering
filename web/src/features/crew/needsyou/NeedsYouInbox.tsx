@@ -69,7 +69,10 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const projects = useWorkspace((s) => s.projects.data);
   const threads = useWorkspace((s) => s.threads);
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
-  const [filter, setFilter] = useState<NeedsKind | "all">(() => savedFilters.get(scopeKey) ?? "all");
+  // Team opens a specific row. A later refresh must not hide it behind a saved filter.
+  const [initialFilter] = useState(() => savedFilters.get(scopeKey) ?? "all");
+  const [pickedFilter, setFilter] = useState<NeedsKind | "all">();
+  const filter = pickedFilter ?? (requestId ? "all" : initialFilter);
   const pickFilter = useCallback(
     (next: NeedsKind | "all") => {
       if (next === "all") savedFilters.delete(scopeKey);
@@ -78,9 +81,6 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     },
     [scopeKey],
   );
-  useEffect(() => {
-    setFilter(savedFilters.get(scopeKey) ?? "all");
-  }, [scopeKey]);
   const [narrowRef, narrow] = useNarrow();
   const rootRef = useRef<HTMLElement | null>(null);
   const ref = useCallback(
