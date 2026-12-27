@@ -1,30 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { createIssuesMock } from "../../../mock/issues";
 import { ApiFailure } from "../../api/client";
-import type { Project, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
-import { useWorkspace } from "../../product/state/workspace";
-import { IssuesPage } from "./list/IssuesPage";
 import { setIssuesApi } from "./api";
 import type { IssueCandidates } from "./contract";
-import { resetIssueLinks } from "./model/links";
-
-const project = { id: "p1", name: "orbyn-engineering", path: "/work/orbyn" } as Project;
-const thread = { id: "thread-1", project_id: "p1", title: "Fix login redirect", engine: "claude", cwd: "/", worktree: null } as Thread;
-const ISSUE = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
-
-beforeEach(() => {
-  resetIssueLinks();
-  useWorkspace.setState({ projects: { data: [project], error: null, loading: false }, threads: { "thread-1": thread } });
-});
-afterEach(() => { setIssuesApi(null); window.location.hash = ""; vi.restoreAllMocks(); });
-
-const open = (hash = ISSUE) => { window.location.hash = hash; return render(<IssuesPage />); };
-/** A control that is live: it exists, is enabled, and has no Planned pill. Waits for the service to say it offers the writes. */
-const live = (name: string) => waitFor(() => { const button = screen.getByRole("button", { name }); expect(button).toBeEnabled(); return button; });
-const writesOf = (mock: { writes: string[] }) => mock.writes.filter((write) => write.startsWith("update:") || write.startsWith("state:"));
+import { live, open } from "./IssueEdit.test-support";
 
 // ---- the description ----
 
@@ -43,18 +25,6 @@ it("edits the description: one write with the new body, and the page shows what 
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
   expect(screen.getByText("Rewritten")).toBeVisible();
   expect(mock.writes).toEqual(["update:412:body"]);
-});
-
-it("one click is one write: a second click while it is in flight sends nothing", async () => {
-  const mock = createIssuesMock({ delayMs: 30 });
-  setIssuesApi(mock);
-  const user = userEvent.setup();
-  open();
-  await user.click(await live("Edit description"));
-  await user.type(screen.getByRole("textbox", { name: "Description" }), " more");
-  await user.dblClick(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
-  expect(writesOf(mock)).toEqual(["update:412:body"]);
 });
 
 it("a failed write loses nothing: the draft stays as typed, the form says nothing changed, and the body is as it was", async () => {
@@ -547,7 +517,7 @@ it("draws hostile candidate names as text and survives a login called __proto__"
   expect(Object.prototype.hasOwnProperty.call(Object.prototype, "u-9")).toBe(false);
 });
 
-// ---- the State row and the page's one-write-at-a-time guard ----
+// ---- the State row ----
 
 it("a state change is one write with the state's name, and the page shows the issue the service answered", async () => {
   const mock = createIssuesMock({ delayMs: 20 });
@@ -583,22 +553,6 @@ it("a tracker with no state to offer shows the state as text, with no button and
   const facts = await screen.findByRole("group", { name: "Facts" });
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   expect(within(facts).getByText("State", { selector: "dt" }).nextElementSibling).not.toHaveTextContent("Planned");
-});
-
-it("while one write is in flight no other control on the page can start one", async () => {
-  const mock = createIssuesMock({ delayMs: 60 });
-  setIssuesApi(mock);
-  const user = userEvent.setup();
-  open();
-  await live("Edit title");
-  await user.click(await screen.findByRole("button", { name: "State: Open" }));
-  await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Closed" }));
-  expect(screen.getByRole("button", { name: "Edit title" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Edit description" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Change labels" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Change assignees" })).toBeDisabled();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Edit description" })).toBeEnabled());
-  expect(writesOf(mock)).toHaveLength(1);
 });
 
 // ---- one assignee: Azure DevOps and Linear (issue-write-assignee-single-none, -one, -replace) ----

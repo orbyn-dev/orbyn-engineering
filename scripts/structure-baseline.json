@@ -265,7 +265,7 @@
     "web/src/features/crew/lessons/card.test.tsx": 766,
     "web/src/features/crew/settings/CrewSettingsPage.test.tsx": 703,
     "web/src/features/issues/IssueDetail.test.tsx": 861,
-    "web/src/features/issues/IssueEdit.test.tsx": 676,
+    "web/src/features/issues/IssueEdit.test.tsx": 630,
     "web/src/features/library/LibraryPanel.test.tsx": 616,
     "web/src/features/onboarding/onboarding.css": 740,
     "web/src/features/panels/PanelHost.tabs.test.tsx": 1190,
