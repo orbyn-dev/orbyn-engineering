@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { DeviceUsageSummary } from "../../api/types";
 import { formatTokens } from "../../lib/format";
 import { NativeButton, StatusPill } from "../../ui/native";
@@ -20,16 +21,37 @@ export function UsageDevices({
   nameOf(engine: string): string;
   onSelectDevice(device: string): void;
 }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pendingResetFocus = useRef(false);
+
+  useEffect(() => {
+    if (selectedDevice !== "all" || !pendingResetFocus.current) return;
+    pendingResetFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [selectedDevice]);
+
   if (devices.length <= 1) return null;
   const shares = deviceShares(devices, metric);
 
   return (
     <section className="usage-section" aria-label="Connected computers">
       <div className="usage-section-head">
-        <h2>Connected computers</h2>
+        <h2 ref={headingRef} tabIndex={-1}>Connected computers</h2>
         <span className="usage-devices-meta">{devices.length} computers synced via relay</span>
         {selectedDevice !== "all" ? (
-          <NativeButton size="sm" variant="secondary" onClick={() => onSelectDevice("all")}>Show all computers</NativeButton>
+          <NativeButton
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              pendingResetFocus.current = true;
+              onSelectDevice("all");
+            }}
+          >
+            Show all computers
+          </NativeButton>
         ) : null}
       </div>
       <div className="usage-table">
