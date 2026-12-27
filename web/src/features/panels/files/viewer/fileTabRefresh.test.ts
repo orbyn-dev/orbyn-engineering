@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { noteFilesChanged, useFileTabRefresh } from "./fileTabRefresh";
+import { noteFilesChanged, useFileTabRefresh } from "../../../../product/state/fileTabRefresh";
 
 it("refreshes only matching open file tabs and forgets closed paths", () => {
   const checkout = { projectId: "app", cwd: "/task/lib", repoId: "lib" };
