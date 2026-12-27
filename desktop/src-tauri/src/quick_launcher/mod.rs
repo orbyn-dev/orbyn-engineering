@@ -587,7 +587,7 @@ pub fn menubar_action(
             let _ = app.emit_to(
                 "main",
                 "launcher://navigate",
-                json!({ "href": "#/settings/maintenance/quick-launcher" }),
+                json!({ "href": "#/settings/keybindings/quick-launcher" }),
             );
         }
         MenubarAction::NewThread { project_id, draft } => {
