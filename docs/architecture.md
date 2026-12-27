@@ -7431,6 +7431,12 @@ backend never replies. A late stop or status read cannot end or revive a replace
 For externally captured PCM, Core checks a supplied `session_id` against the active call before
 forwarding audio. Older clients can omit the field.
 
+The desktop sends the call ID with cloud audio. If input ends, fails or produces no samples for
+five seconds, it releases the microphone, discards unfinished speech and stops only that call.
+Quiet audio still contains samples. Even while muted, the desktop checks the local service every
+ten seconds. An inactive or replaced session releases only its own capture. Two consecutive
+failed checks also trigger a stop request for the original call ID.
+
 On macOS, `orbynd` services the main run loop for Apple speech callbacks while a joined worker owns the Tokio runtime. Local Hybrid serializes speech submission and cancellation. It checks completion against the active utterance and bounds the wait by text length and speed, excluding intentional pauses. On uncertain completion it stops the queue without retrying the sentence. Captions continue independently. Local Hybrid emits `speaking` on observed playback and `listening` when speech completes. The client treats local assistant text as captions only.
 
 Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
