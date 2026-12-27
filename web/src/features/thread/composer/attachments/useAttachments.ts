@@ -59,6 +59,7 @@ export function useAttachments(thread: Thread, setError: (message: string | null
           settle({
             id: done.id,
             name: done.name,
+            stored: { mime: done.action === "converted" ? "image/jpeg" : entry.file.type, size: done.size },
             conversion: {
               kind,
               phase: "converted",
@@ -76,7 +77,7 @@ export function useAttachments(thread: Thread, setError: (message: string | null
     }
     settle({ failure: null });
     api.uploadAttachment(thread.id, entry.file).then(
-      (kept) => settle({ id: kept.id, name: kept.name }),
+      (kept) => settle({ id: kept.id, name: kept.name, stored: { mime: kept.mime, size: Number(kept.size) } }),
       (failure: unknown) => settle({ failure: toFailure(failure).message }),
     );
   };

@@ -4,7 +4,9 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
-import { useModelStore } from "../../../../product/state/modelStore";
+import { composerModel } from "../view/useComposerControls";
+import { harnessMediaError } from "../attachments/harnessSend";
+import { resolveModel, useModelStore } from "../../../../product/state/modelStore";
 import { installMockFetch } from "../../../../test-support";
 import { ModelPickerTrigger } from "./ModelPicker";
 
@@ -188,4 +190,55 @@ describe("ModelPicker Orbyn Harness grouping", () => {
     expect(harnessOpt.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
     expect(harnessOpt.textContent).not.toContain("reasoning_effort");
   });
+});
+
+it("checks the exact account and model before sending media, including a refresh after editing", async () => {
+  const engine = harnessCatalog.engine;
+  const thread = { engine, model: "one:vendor/Flash" };
+  const image = [{ file: new File(["image"], "shot.png", { type: "image/png" }) }];
+  const text = { ...harnessCatalog.models[0]!, id: thread.model, input_modalities: ["text"] };
+  const vision = { ...text, id: "two:vendor/Flash", input_modalities: ["text", "image"] };
+  const initial = { ...harnessCatalog, models: [text, vision] };
+  seedModels({ [engine]: initial });
+  expect(harnessMediaError(thread, image, false)).toMatch(/remove the images/);
+  expect(harnessMediaError({ engine, model: vision.id }, image, false)).toBeNull();
+  expect(resolveModel(initial, "two:vendor/flash")).toBeNull();
+  expect(harnessMediaError(thread, [], false)).toBeNull();
+  mock.setEngineModels(engine, { ...initial, models: [{ ...vision, id: thread.model }] });
+  const reload = useModelStore.getState().reload(engine);
+  expect(harnessMediaError(thread, image, false)).toMatch(/Refresh/);
+  await reload;
+  expect(harnessMediaError(thread, image, false)).toBeNull();
+  expect(harnessMediaError(thread, [], true)).toMatch(/attached files/);
+});
+
+it("checks the resolved inherited profile and stored sizes, including per-image base64 padding", () => {
+  const engine = harnessCatalog.engine;
+  const thread = { engine, model: null };
+  const id = "project:vision";
+  const global = { ...harnessCatalog.models[0]!, input_modalities: ["text"] };
+  seedModels({ [engine]: { ...harnessCatalog, models: [global, { ...global, id, is_default: false, input_modalities: ["text", "image"] }] } });
+  const mib = 1024 * 1024;
+  const image = (size: number, mime = "image/jpeg") => ({
+    file: new File(["original"], "original.heic", { type: "image/heic" }), stored: { mime, size },
+  });
+  const check = (...files: ReturnType<typeof image>[]) => harnessMediaError(thread, files, false, id);
+  expect(harnessMediaError(thread, [image(1)], false)).toMatch(/Select/);
+  expect(harnessMediaError({ engine, model: global.id }, [image(1)], false, id)).toMatch(/remove/);
+  expect(check(image(1, "image/gif"))).toMatch(/PNG/);
+  expect(check(image(0))).toMatch(/nonempty/);
+  expect(check(image(10 * mib))).toBeNull();
+  expect(check(image(10 * mib + 1))).toMatch(/10 MiB/);
+  expect(check(image(9 * mib, "image/png"), image(6 * mib, "image/webp"))).toBeNull();
+  expect(check(image(9 * mib - 1), image(6 * mib + 1))).toMatch(/combined/);
+  expect(check(...Array(4).fill(image(1)))).toBeNull();
+  expect(check(...Array(5).fill(image(1)))).toMatch(/four/);
+});
+
+it("does not borrow global effort while the project model is unresolved", () => {
+  const [global, project] = harnessCatalog.models;
+  expect(composerModel(harnessCatalog, null, null)).toBeNull();
+  expect(composerModel(harnessCatalog, null, "missing:id")).toBeNull();
+  expect(composerModel(harnessCatalog, null, project!.id)).toBe(project);
+  expect(composerModel(harnessCatalog, global!.id, project!.id)).toBe(global);
 });

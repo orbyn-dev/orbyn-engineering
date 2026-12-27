@@ -12,6 +12,11 @@ export function HarnessModelOptionContent({
   reasoningEffortLabel: string | null;
 }) {
   const parsed = parseHarnessModel(model);
+  const detail = [
+    model.input_modalities?.includes("image") ? "Images" : null,
+    model.context_window ? `${model.context_window.toLocaleString()} context` : null,
+    parsed.detail,
+  ].filter(Boolean).join(" · ");
   return (
     <span className="model-row-text">
       <span className="model-option-top">
@@ -22,7 +27,7 @@ export function HarnessModelOptionContent({
         {parsed.profileName ? <span className="model-via-pill">{parsed.profileName}</span> : null}
         {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
       </span>
-      {parsed.detail ? <small>{parsed.detail}</small> : null}
+      {detail ? <small>{detail}</small> : null}
     </span>
   );
 }

@@ -8,10 +8,12 @@ import {
 } from "../../../api/endpoints/harness";
 import type { EngineStatus, Thread } from "../../../api/types";
 import {
+  harnessModelProof,
   isOrbynHarnessEngine,
   ORBYN_HARNESS_ENGINE_ID,
   splitHarnessModelRef,
 } from "../../../product/engines/harnessModel";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { StatusPillTone } from "../../../ui/native";
@@ -159,9 +161,11 @@ export function resolveHarnessStatus({
             : "remote"
           : "unknown";
 
-  const verification: VerificationState =
-    matchedProfile?.verification ?? effective?.verification ?? "configured";
-  const toolsPermitted = matchedProfile?.tools_permitted ?? effective?.tools_permitted ?? false;
+  const proof = matchedProfile && modelId ? harnessModelProof(matchedProfile, modelId) : null;
+  const exact = effective?.model_id === modelId && !missingPinnedProfile &&
+    (!threadRef.profileId || threadRef.profileId === effective.profile_id) ? effective : null;
+  const verification = proof?.verification ?? exact?.verification ?? "configured";
+  const toolsPermitted = proof?.tools ?? exact?.tools_permitted ?? false;
   const credentialRevoked = matchedProfile?.credential_revoked ?? false;
   const missingBoundKey =
     matchedProfile !== null &&
@@ -327,7 +331,7 @@ export function resolveHarnessStatus({
         actionLabel: "Settings › Providers & Models",
         capabilitySummary: "Coding tools verified",
         limitationNotice:
-          "File edits, verification checks, and tool calls are enabled for this profile.",
+          "File edits, verification checks, and tool calls are enabled for this model.",
       };
     }
     return {
@@ -381,6 +385,7 @@ export function resolveHarnessStatus({
 
 export interface HarnessChatStatusResult {
   status: HarnessChatStatus;
+  inheritedModel: string | null;
   loading: boolean;
 }
 
@@ -396,6 +401,8 @@ export function useHarnessChatStatus(
   const isHarness = isOrbynHarnessEngine(thread.engine);
   const enginesLoaded = useWorkspace((state) => state.engines.data !== null);
   const logItems = useThreadLogs((state) => (isHarness ? state.logs[thread.id]?.items : undefined));
+  const catalog = useModelStore((state) => isHarness ? state.byEngine[thread.engine] : undefined);
+  const [resolved, setResolved] = useState<{ project: string; catalog: typeof catalog }>();
   const [effective, setEffective] = useState<EffectiveModelSelection | null>(null);
   const [profiles, setProfiles] = useState<ManagedProviderProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
@@ -433,6 +440,7 @@ export function useHarnessChatStatus(
 
     void Promise.all([effectivePromise, profilesPromise]).then(([effectiveRes, profilesRes]) => {
       if (controller.signal.aborted) return;
+      setResolved({ project: thread.project_id, catalog });
       setEffective(effectiveRes?.effective ?? null);
       setProfiles(profilesRes?.profiles ?? []);
       setProfilesLoaded(profilesOk);
@@ -441,7 +449,7 @@ export function useHarnessChatStatus(
     });
 
     return () => controller.abort();
-  }, [isHarness, thread.project_id]);
+  }, [isHarness, thread.project_id, catalog]);
 
   const latestLogError = useMemo(() => {
     if (!logItems || logItems.length === 0) return null;
@@ -474,5 +482,10 @@ export function useHarnessChatStatus(
   );
 
   if (!isHarness || !status) return null;
-  return { status, loading };
+  const inheritedModel = !loading && !profilesFailed && effective && resolved?.project === thread.project_id && resolved.catalog === catalog &&
+    profiles.some((profile) => profile.profile_id === effective.profile_id && !profile.credential_revoked &&
+      profile.revision === effective.revision && profile.normalized_route === effective.normalized_route &&
+      (profile.model_id === effective.model_id || profile.allowed_models.includes(effective.model_id)))
+    ? `${effective.profile_id}:${effective.model_id}` : null;
+  return { status, loading, inheritedModel };
 }

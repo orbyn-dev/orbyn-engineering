@@ -77,7 +77,7 @@ export function parseHarnessModel(
   if (model.supports_tools === true) {
     detail = "Coding tools verified";
   } else if (model.supports_tools === false) {
-    detail = "Text-only · verify coding tools";
+    detail = "Coding tools unverified";
   } else if (rawDesc && rawDesc !== profileName && rawDesc !== modelName) {
     detail = rawDesc;
   }
