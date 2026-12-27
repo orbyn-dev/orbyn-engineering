@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createDevicesMock, stateFixture } from "../../../mock/devices";
 import { useUi } from "../../product/state/ui";
 import { DevicesFloat } from "./FloatingDevice";
@@ -197,4 +197,77 @@ it("docks the device back as the active tab and opens the Devices panel", async 
   expect(useUi.getState().devices.active).toBe(device.id);
   expect(useUi.getState().panelOpen).toBe(true);
   expect(useUi.getState().panelTab).toBe("devices");
+});
+
+it("resizes the floating device with the keyboard within the min and max width limits", async () => {
+  const device = stateFixture("booted", "android");
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  floatAt(device.id, 50, 60, 360);
+  render(<DevicesFloat threadId="t1" />);
+  const float = await screen.findByRole("complementary", { name: "Floating device" });
+  const handle = within(float).getByRole("separator", { name: "Resize floating device" });
+  expect(handle).toHaveAttribute("tabindex", "0");
+  expect(handle).toHaveAttribute("aria-orientation", "vertical");
+  expect(handle).toHaveAttribute("aria-valuemin", "280");
+  expect(handle).toHaveAttribute("aria-valuemax", "720");
+  expect(handle).toHaveAttribute("aria-valuenow", "360");
+  expect(handle).toHaveAttribute("aria-valuetext", "360 px");
+
+  handle.focus();
+  expect(handle).toHaveFocus();
+
+  fireEvent.keyDown(handle, { key: "ArrowRight" });
+  expect(float).toHaveStyle({ width: "376px" });
+  expect(handle).toHaveAttribute("aria-valuenow", "376");
+  expect(handle).toHaveAttribute("aria-valuetext", "376 px");
+  expect(floatPrefs()).toEqual({ id: device.id, x: 50, y: 60, width: 376 });
+
+  fireEvent.keyDown(handle, { key: "ArrowUp", shiftKey: true });
+  expect(float).toHaveStyle({ width: "440px" });
+  expect(handle).toHaveAttribute("aria-valuenow", "440");
+  expect(floatPrefs()).toMatchObject({ width: 440 });
+
+  fireEvent.keyDown(handle, { key: "ArrowLeft" });
+  expect(float).toHaveStyle({ width: "424px" });
+  expect(floatPrefs()).toMatchObject({ width: 424 });
+
+  fireEvent.keyDown(handle, { key: "ArrowDown", shiftKey: true });
+  expect(float).toHaveStyle({ width: "360px" });
+  expect(floatPrefs()).toMatchObject({ width: 360 });
+
+  fireEvent.keyDown(handle, { key: "End" });
+  expect(float).toHaveStyle({ width: "720px" });
+  expect(handle).toHaveAttribute("aria-valuenow", "720");
+  expect(handle).toHaveAttribute("aria-valuetext", "720 px");
+
+  const writes = vi.fn();
+  const unsubscribe = useUi.subscribe(writes);
+  fireEvent.keyDown(handle, { key: "ArrowRight", shiftKey: true });
+  fireEvent.keyDown(handle, { key: "End" });
+  expect(writes).not.toHaveBeenCalled();
+  expect(float).toHaveStyle({ width: "720px" });
+  expect(floatPrefs()).toMatchObject({ width: 720 });
+
+  fireEvent.keyDown(handle, { key: "Home" });
+  expect(float).toHaveStyle({ width: "280px" });
+  expect(handle).toHaveAttribute("aria-valuenow", "280");
+  expect(handle).toHaveAttribute("aria-valuetext", "280 px");
+  writes.mockClear();
+  fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
+  fireEvent.keyDown(handle, { key: "Home" });
+  expect(writes).not.toHaveBeenCalled();
+  expect(float).toHaveStyle({ width: "280px" });
+  expect(floatPrefs()).toMatchObject({ width: 280 });
+  unsubscribe();
+
+  // Modifier chords and active title-bar drags are ignored.
+  fireEvent.keyDown(handle, { key: "ArrowRight", ctrlKey: true });
+  expect(float).toHaveStyle({ width: "280px" });
+  const bar = float.querySelector(".dev-float-bar")!;
+  fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(bar, { pointerId: 1, clientX: 140, clientY: 140 });
+  fireEvent.keyDown(handle, { key: "ArrowRight" });
+  expect(float).toHaveStyle({ width: "280px" });
+  expect(floatPrefs()).toEqual({ id: device.id, x: 50, y: 60, width: 280 });
+  fireEvent.pointerCancel(bar, { pointerId: 1 });
 });
