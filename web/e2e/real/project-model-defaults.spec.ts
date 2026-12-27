@@ -7,7 +7,8 @@ import type { EngineModels, EngineStatus } from "../../src/api/types";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog";
 import { projectSettingsUrl, startProject, settled, type Service } from "./service";
 
-const modelRow = (page: Page) => page.locator(".setting-line").filter({
+const defaults = (page: Page) => page.getByRole("region", { name: "Model defaults", exact: true });
+const modelRow = (page: Page) => defaults(page).locator(".setting-line").filter({
   has: page.locator(".setting-line-title").filter({ hasText: /^Default model$/ }),
 });
 const values = async (service: Service, project?: string) => Object.fromEntries(
@@ -17,8 +18,8 @@ const values = async (service: Service, project?: string) => Object.fromEntries(
 async function selectModel(page: Page, label: string, provider = "Codex") {
   await modelRow(page).locator("[data-model-trigger]").click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
-  await picker.getByRole("button", { name: provider, exact: true }).click();
-  await picker.getByRole("option").filter({ hasText: label }).click();
+  await picker.getByRole("toolbar", { name: "Provider" }).getByRole("button", { name: provider, exact: true }).click();
+  await picker.getByRole("option").filter({ has: page.getByText(label, { exact: true }) }).click();
 }
 
 test("a scoped model pick commits the tuple, preserves environment defaults and reaches a new draft thread", async ({ page }, info) => {
@@ -30,7 +31,7 @@ test("a scoped model pick commits the tuple, preserves environment defaults and 
     await service.api("PUT", "/api/preferences", { values: { default_engine: "codex", default_model: "fake-model" } });
     const before = await values(service);
     const originalReadme = readFileSync(join(service.repo, "README.md"), "utf8");
-    await page.goto(await projectSettingsUrl(service, projectId));
+    await page.goto(await projectSettingsUrl(service, projectId, "providers"));
     await expect(modelRow(page)).toBeVisible();
     const saved = page.waitForResponse((response) => response.request().method() === "PUT"
       && new URL(response.url()).pathname === "/api/settings/preferences");
@@ -63,15 +64,16 @@ test("a real version conflict retains the model choice until explicit reload and
   try {
     const catalog = await service.api<EngineModels>("GET", "/api/engines/codex/models");
     const model = catalog.models.find((entry) => entry.id === "fake-small")!;
-    await page.goto(await projectSettingsUrl(service, projectId));
-    await expect(modelRow(page)).toBeVisible();
+    await page.goto(await projectSettingsUrl(service, projectId, "providers"));
+    await expect(modelRow(page).locator("[data-model-trigger]")).toBeEnabled();
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "external-choice" } });
     await selectModel(page, model.label);
-    await expect(page.getByRole("alert").filter({ has: page.getByRole("button", { name: "Reload", exact: true }) })).toBeVisible();
+    const conflict = defaults(page).getByRole("alert").filter({ has: page.getByRole("button", { name: "Reload", exact: true }) });
+    await expect(conflict).toBeVisible();
     expect(await values(service, projectId)).toEqual({ default_engine: "codex", default_model: "external-choice" });
-    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    const retry = defaults(page).getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeDisabled();
-    await page.getByRole("button", { name: "Reload", exact: true }).click();
+    await conflict.getByRole("button", { name: "Reload", exact: true }).click();
     await expect(retry).toBeEnabled();
     expect(await values(service, projectId)).toEqual({ default_engine: "codex", default_model: "external-choice" });
     await retry.click();
@@ -84,12 +86,12 @@ test("Inherit and environment Reset all preserve defaults and remove only projec
   try {
     await service.api("PUT", "/api/preferences", { values: { default_engine: "codex", default_model: "fake-model" } });
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
-    await page.goto(await projectSettingsUrl(service, projectId));
+    await page.goto(await projectSettingsUrl(service, projectId, "providers"));
     await modelRow(page).getByRole("button", { name: "Inherit", exact: true }).click();
     await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
     await expect.poll(() => values(service, projectId)).toEqual(await values(service));
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
-    await page.goto(`${service.page}#/settings/projects`);
+    await page.goto(`${service.page}#/settings/providers`);
     await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("fake-model");
     await modelRow(page).getByRole("button", { name: "Reset all", exact: true }).click();
     await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
@@ -113,14 +115,14 @@ test("a Mixed project group changes both captured checkouts while a checkout cho
     expect(group.members).toHaveLength(2);
     const catalog = await service.api<EngineModels>("GET", "/api/engines/codex/models");
     const small = catalog.models.find((entry) => entry.id === "fake-small")!;
-    await page.goto(`${service.page}#/settings/projects?project=${encodeURIComponent(group.key)}`);
-    await expect(modelRow(page).getByText("Mixed", { exact: true })).toBeVisible();
+    await page.goto(`${service.page}#/settings/providers?project=${encodeURIComponent(group.key)}`);
+    await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("Mixed");
     await page.screenshot({ path: info.outputPath("mixed-model-group.png") });
     expect((await values(service, peer.id)).default_model).toBe("fake-model");
     await selectModel(page, small.label);
     await expect.poll(() => values(service, peer.id)).toEqual({ default_engine: "codex", default_model: "fake-small" });
     expect(await values(service, projectId)).toEqual({ default_engine: "codex", default_model: "fake-small" });
-    await page.goto(await projectSettingsUrl(service, peer.id));
+    await page.goto(await projectSettingsUrl(service, peer.id, "providers"));
     await modelRow(page).getByRole("button", { name: "Automatic", exact: true }).click();
     await expect.poll(() => values(service, peer.id)).toEqual({ default_engine: "", default_model: "" });
     expect(await values(service, projectId)).toEqual({ default_engine: "codex", default_model: "fake-small" });
@@ -131,7 +133,7 @@ test("Escape closes only the model picker inside the settings page, including fr
   const { service, projectId } = await startProject({ fakeEngines: true });
   try {
     for (const focus of ["search", "provider"]) {
-      await page.goto(await projectSettingsUrl(service, projectId));
+      await page.goto(await projectSettingsUrl(service, projectId, "providers"));
       const settings = page.getByRole("region", { name: "Settings", exact: true });
       await expect(settings).toBeVisible();
       const trigger = modelRow(page).locator("[data-model-trigger]");
@@ -142,7 +144,7 @@ test("Escape closes only the model picker inside the settings page, including fr
       await expect(search).toBeFocused();
       if (focus === "provider") {
         await search.press("Tab");
-        await expect(picker.getByRole("button", { pressed: true })).toBeFocused();
+        await expect(picker.getByRole("toolbar", { name: "Provider" }).getByRole("button", { pressed: true })).toBeFocused();
       }
       await page.keyboard.press("Escape");
       await expect(picker).toHaveCount(0);
@@ -168,7 +170,7 @@ test("default effort, options and fallback save for the project and reach a new 
     expect(tier).toBeTruthy();
     const deep = effort.values.find((value) => !value.default)!;
     const before = await prefs(service);
-    await page.goto(await projectSettingsUrl(service, projectId));
+    await page.goto(await projectSettingsUrl(service, projectId, "providers"));
     await expect(modelRow(page)).toBeVisible();
     const put = () => page.waitForResponse((response) => response.request().method() === "PUT"
       && new URL(response.url()).pathname === "/api/settings/preferences");
@@ -248,7 +250,7 @@ test("a provider pick saves a different engine and the Unmanaged default carries
     expect(codexModel).toBeTruthy();
     const before = await values(service);
 
-    await page.goto(await projectSettingsUrl(service, projectId));
+    await page.goto(await projectSettingsUrl(service, projectId, "providers"));
     await expect(modelRow(page)).toBeVisible();
     await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("Automatic");
     await expect(modelRow(page).getByText("Unmanaged", { exact: true })).toHaveCount(0);
@@ -272,7 +274,7 @@ test("a provider pick saves a different engine and the Unmanaged default carries
     await expect(unmanaged).toBeVisible();
     await expect(unmanaged).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
     await expect(modelRow(page).getByText("Not verified", { exact: true })).toBeVisible();
-    await expect(page.getByText("Orbyn cannot ask before Kiro acts. New threads on it carry no access control.")).toBeVisible();
+    await expect(defaults(page).getByText("Orbyn cannot ask before Kiro acts. New threads on it carry no access control.")).toBeVisible();
 
     // Changing the provider to a managed engine removes the words.
     saved = put();
@@ -286,7 +288,7 @@ test("a provider pick saves a different engine and the Unmanaged default carries
     await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName(codexModel.label);
     await expect(modelRow(page).getByText("Unmanaged", { exact: true })).toHaveCount(0);
     await expect(modelRow(page).getByText("Not verified", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/carry no access control/)).toHaveCount(0);
+    await expect(defaults(page).getByText(/carry no access control/)).toHaveCount(0);
     expect(await values(service)).toEqual(before);
   } finally { await service.stop(); }
 });
