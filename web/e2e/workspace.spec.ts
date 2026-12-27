@@ -128,7 +128,6 @@ test("unavailable skills get a quiet line, never a blocking screen", async ({ pa
 
 test("the Skills page opens from the sidebar, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  // Skills opens from the sidebar Tools & Apps hub (UX-069).
   await page.getByRole("button", { name: "Tools & Apps" }).click();
   await page.getByRole("link", { name: "Skills", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible();
@@ -148,7 +147,7 @@ test("the Skills page opens from the sidebar, filters by the library's categorie
   await expect(page.getByRole("region", { name: "Skills" }).getByRole("status")).toContainText("No skills match “migrations”");
   await page.getByRole("region", { name: "Skills" }).getByRole("status").getByRole("button", { name: "Clear search" }).click();
   await page.getByRole("button", { name: /architect/ }).click();
-  await expect(page).toHaveURL(/#\/skills\/architect\?project=.+$/);
+  await expect(page).toHaveURL(/#\/skills\/architect$/);
   await page.goBack();
   await expect(page.getByRole("button", { name: /architect/ })).toBeFocused();
 });
@@ -311,13 +310,15 @@ test("the draft centres its heading and composer together", async ({ page }) => 
   }
 });
 
-test("usage opens through Settings search even when Account is unavailable", async ({ page }) => {
+test("usage opens from Settings through the command palette even when Account is unavailable", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/threads/t-done");
-  await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("combobox", { name: "Search settings" }).fill("usage");
-  await page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Usage", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Search settings" })).toBeVisible();
+  expect(await (await page.request.get("/api/account")).json()).toMatchObject({ available: false });
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("dialog", { name: "Search chats" }).getByRole("combobox", { name: "Search" }).fill("usage");
+  await page.getByRole("option", { name: /^Usage\b/ }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
   await usage.getByRole("tab", { name: "Tokens" }).focus();
@@ -398,7 +399,7 @@ test("a project with threads goes straight to the composer, and the empty text n
 
 test("the pull requests page lists and filters", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: "Work", exact: true }).click();
+  await page.getByRole("button", { name: "Tools & Apps", exact: true }).click();
   await page.getByRole("link", { name: /^Reviews/ }).click();
   await expect(page.getByRole("option", { name: /Add approval timeouts/ })).toBeVisible();
   await page.getByRole("button", { name: "More review options" }).click();
@@ -410,7 +411,6 @@ test("the pull requests page lists and filters", async ({ page }) => {
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page.getByRole("button", { name: /Add approval timeouts/ })).toBeVisible();
 
-  // With a project chosen, the empty state names it.
   await page.getByRole("button", { name: "All projects" }).click();
   await page.getByRole("menuitemradio", { name: /^(?!All projects)/ }).first().click();
   await page.getByLabel("Search pull requests").fill("label:nothing ");
