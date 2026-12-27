@@ -5,6 +5,7 @@ export interface ToggleSwitchProps {
   onChange(checked: boolean): void;
   label: string;
   ariaLabel?: string;
+  ariaDescribedBy?: string;
   description?: string;
   hideLabel?: boolean;
   disabled?: boolean;
@@ -17,6 +18,7 @@ export function ToggleSwitch({
   onChange,
   label,
   ariaLabel,
+  ariaDescribedBy,
   description,
   hideLabel = false,
   disabled = false,
@@ -27,6 +29,7 @@ export function ToggleSwitch({
   const switchId = id ?? generatedId;
   const labelId = `${switchId}-label`;
   const descId = description ? `${switchId}-desc` : undefined;
+  const describedBy = [hideLabel ? undefined : descId, ariaDescribedBy].filter(Boolean).join(" ") || undefined;
 
   const classes = className ? `native-toggle-row ${className}` : "native-toggle-row";
 
@@ -56,7 +59,7 @@ export function ToggleSwitch({
         aria-checked={checked}
         aria-label={ariaLabel ?? (hideLabel ? label : undefined)}
         aria-labelledby={ariaLabel || hideLabel ? undefined : labelId}
-        aria-describedby={hideLabel ? undefined : descId}
+        aria-describedby={describedBy}
         disabled={disabled}
         className="native-toggle-track"
         data-checked={checked ? "true" : "false"}

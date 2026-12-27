@@ -165,4 +165,12 @@ describe("standalone controls' 24px hit target minimum", () => {
     const workflow = read("features/panels/strip/panelWorkflow.css").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(workflow).not.toMatch(/\.ctx-more/);
   });
+
+  it("UX-192: lets a sole open panel tab use available strip width without early truncation", () => {
+    const strip = read("styles/panelStrip.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const soleTab = /\.ctx-tabs\s*>\s*\.ctx-tab:only-of-type\s*\{([^}]*)\}/.exec(strip)?.[1] ?? "";
+    expect(soleTab).toMatch(/flex:\s*0 1 auto;/);
+    expect(soleTab).toMatch(/max-width:\s*100%;/);
+    expect(soleTab).toMatch(/container-type:\s*normal;/);
+  });
 });
