@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * Issue #2877 (parity K15): while the theme editor's element inspector is active (`html[data-inspecting]`),
- * `.settings-page` is hidden and `.main-view[hidden]` behind Settings must become visible with `display: contents`
- * (overriding `[hidden] { display: none !important }` in base.css without breaking `.thread-layout` height).
+ * #4591 retired the K15 editor. Its open contract in docs/preview-inspector.md still calls for
+ * revealing the workspace during inspection, rejecting terminal content, picking a composer
+ * colour token, and cancelling back to Settings. K14 built-in themes exercise the shared
+ * hide/restore and terminal layout behaviour without claiming inspector coverage.
  */
-
-test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm while Settings is hidden", async ({ page }) => {
+test("changing Appearance preserves the docked terminal behind Settings and restores its layout", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/threads/t-done");
@@ -28,52 +28,34 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance" }).click();
-  await page.getByRole("button", { name: /^More appearance/ }).click();
-  await page.getByRole("button", { name: "Edit…" }).click();
-  await expect(page.getByRole("button", { name: "Inspect" })).toBeVisible();
+  await page.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Appearance" }).click();
 
   const mainView = page.locator(".main-view");
   await expect(mainView).toHaveAttribute("hidden", "");
-  await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("none");
+  await expect(mainView).toHaveCSS("display", "none");
   await expect(xterm).toBeHidden();
 
-  await page.getByRole("button", { name: "Inspect" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
+  const theme = page.getByRole("radiogroup", { name: "Theme", exact: true });
+  for (const mode of ["Light", "Dark"]) {
+    const option = theme.getByRole("radio", { name: mode, exact: true });
+    await option.click();
+    await expect(option).toBeChecked();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", mode.toLowerCase());
+    await expect(xterm).toBeAttached();
+    await expect(xterm).toBeHidden();
+  }
+
+  await page.getByRole("button", { name: "Return to workspace", exact: true }).click();
   await expect(page.locator(".settings-page")).toBeHidden();
-  await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("contents");
+  await expect(mainView).toHaveCSS("display", "contents");
+  await expect(mainView.locator(".composer-box")).toBeVisible();
   await expect(xterm).toBeVisible();
-
-  // Inspection restores the workspace title bar and its reserved space above the docked terminal.
-  await expect.poll(async () => (await xterm.boundingBox())?.y).toBeCloseTo(beforeBox!.y, 0);
-  const inspectingBox = await xterm.boundingBox();
-  expect(inspectingBox).not.toBeNull();
-  expect(inspectingBox!.width).toBeCloseTo(beforeBox!.width, 0);
-  expect(inspectingBox!.height).toBeCloseTo(beforeBox!.height, 0);
-  const layoutHeightInspecting = await page.locator(".thread-layout").evaluate((el) => el.getBoundingClientRect().height);
-  expect(layoutHeightInspecting).toBeCloseTo(mainHeight, 0);
-
-  // Terminal output belongs to content, not the theme (pb-k15-unmapped): clicking it keeps the inspector open.
-  await xterm.click();
-  await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
-  await expect(page.getByRole("region", { name: "Pick a colour" })).toContainText(
-    "This colour belongs to the content, not the theme.",
-  );
-
-  // Cancel restores Settings and hides .main-view again (pb-k15-cancelled).
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", "true");
-  await expect(page.locator(".settings-page")).toBeVisible();
-  await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("none");
-  await expect(page.getByText("Nothing picked. The colours are as they were.")).toBeVisible();
-
-  // Picking a themed element in the revealed .main-view selects its token and restores Settings (pb-k15-selected).
-  await page.getByRole("button", { name: "Inspect" }).click();
-  const composerBox = mainView.locator(".composer-box");
-  await expect(composerBox).toBeVisible();
-  await composerBox.click();
-  await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", "true");
-  await expect(page.locator(".settings-page")).toBeVisible();
-  await expect(page.getByRole("status", { name: "Picked colour" })).toContainText("--color-sidebar");
-  await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("none");
+  await expect(page.locator(".term-conn-text")).toHaveText("Connected");
+  await expect(page.locator(".xterm-rows")).toContainText("resized to");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const edge of ["x", "y", "width", "height"] as const) {
+    await expect.poll(async () => (await xterm.boundingBox())?.[edge]).toBeCloseTo(beforeBox![edge], 0);
+  }
+  const restoredHeight = await page.locator(".thread-layout").evaluate((el) => el.getBoundingClientRect().height);
+  expect(restoredHeight).toBeCloseTo(mainHeight, 0);
 });
