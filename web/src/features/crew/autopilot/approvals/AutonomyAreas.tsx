@@ -224,6 +224,17 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         </div>
         {rows.map((row) => <AreaRow key={row.area_key} row={row} showEscapes={showEscapes} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days) ?? recentPromotion(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
       </div>
+      {rows.length === 0 ? (
+        <Panel title={`No area activity for ${project.name} in the last ${plural(t.window_days, "day")}`}>
+          <p>
+            Crew lists an area once merges are recorded for {project.name} in this {plural(t.window_days, "day")} window. Inspect recent approvals in the ledger or review repository settings in Crew &amp; Bots.
+          </p>
+          <div className="ar-acts">
+            <Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button>
+            <Button small onClick={() => navigate({ name: "settings", section: "crew", repo: project.id })}>Crew &amp; Bots</Button>
+          </div>
+        </Panel>
+      ) : null}
       {allThin ? (
         <Panel title={`Not enough data: each area has fewer than ${t.min_merges} merges`}>
           <p>A trip needs at least {t.min_merges} merges in the window. Below that Crew shows the merges themselves and changes nothing: no area is demoted on a handful of merges, and an area that was never measured says “Not measured”.</p>
@@ -239,10 +250,12 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
           open={override.open}
         />
       ))}
-      <div className="ar-acts">
-        <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>
-        {footerTarget ? <span className="ar-narrow"><OverrideButton area={footerTarget.area} onOpen={(anchor) => override.open(footerTarget, anchor)} /></span> : null}
-      </div>
+      {rows.length > 0 ? (
+        <div className="ar-acts">
+          <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>
+          {footerTarget ? <span className="ar-narrow"><OverrideButton area={footerTarget.area} onOpen={(anchor) => override.open(footerTarget, anchor)} /></span> : null}
+        </div>
+      ) : null}
       <p className="ar-note"><Info size={14} aria-hidden /><span>{GUARD_WORKERS}</span></p>
       {override.node}
     </section>

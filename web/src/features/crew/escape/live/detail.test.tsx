@@ -198,4 +198,19 @@ describe("one escape's own page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/feed neither the circuit breaker/)).toBeNull();
   });
+
+  it("UX-260: uses a concise breadcrumb leaf while keeping the full incident heading once for both long and short titles", async () => {
+    for (const reason of [
+      "Short incident",
+      "A very long post-merge regression sentence that explains how the legacy redirect flow dropped query parameters across three routes",
+    ]) {
+      answers.detail = { status: 200, body: detail({ escape: row({ reason }) }) };
+      const { unmount } = render(<LiveEscapes view="detail" id="esc-1" />);
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+      expect(document.querySelector(".cx-flcr > b")).toHaveTextContent("Incident");
+      expect(document.querySelector(".cx-t10hd > b")).toHaveTextContent(reason);
+      expect(screen.getAllByText(reason)).toHaveLength(1);
+      unmount();
+    }
+  });
 });
