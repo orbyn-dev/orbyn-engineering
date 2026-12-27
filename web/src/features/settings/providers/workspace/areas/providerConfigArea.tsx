@@ -15,9 +15,9 @@ import { useConfigPreview } from "./mcp/useConfigPreview";
 import { useDraftValue } from "../state/providerDrafts";
 import { ANTIGRAVITY_CONFIG, ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 import { ConfigMcpSection, McpPreviewTable, configMcpOf, type ConfigMcpEdit } from "./mcp/providerConfigMcpUi";
-import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
+import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, configEditingSummary, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
-  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
+  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore, writeSuccessText,
 } from "./providerConfigRestore";
 
 export interface ConfigAreaProps {
@@ -140,9 +140,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing changed" : `Written · ${totalChanges} change${totalChanges === 1 ? "" : "s"}`,
-        text: result.prior_generation
-          ? `The profile was updated atomically. Prior generation: ${result.prior_generation}. Restoring a prior version isn't available from this service yet.`
-          : "The profile was updated atomically. Comments and unknown fields were preserved.",
+        text: writeSuccessText(result),
       });
     } catch (failure) {
       const apiFailure = describeFailure(failure);
@@ -326,7 +324,7 @@ export function ConfigArea({ engine, engines }: ConfigAreaProps) {
       <SummaryStrip>
         <span>Effective source <b>{sourceSummary(view)}</b></span>
         <span>Profile path <b>{view.path ? shortenHome(view.path) : unsupported?.reopen_hint ?? "Not reported by the service"}</b></span>
-        <span>Config editing <b>{view.supported ? "Supported profile · preview and validate available" : "Unsupported · provider's own configuration"}</b></span>
+        <span>Config editing <b>{configEditingSummary(view.supported, own)}</b></span>
       </SummaryStrip>
       {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
       {notice ? (
