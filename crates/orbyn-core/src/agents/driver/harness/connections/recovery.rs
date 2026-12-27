@@ -1,8 +1,8 @@
 //! An older service rewrites the registry without model settings or probe generations.
 //! The companion keeps preferences only. No saved proof can cross that boundary.
 use super::*;
+use crate::util::sha256_hex;
 use orbyn_harness::HarnessModelDetails;
-use sha2::{Digest, Sha256};
 
 const MODELS: &str = "harness_connections:models:v1";
 type Settings = BTreeMap<String, HarnessModelSettings>;
@@ -36,7 +36,7 @@ fn binding(p: &ManagedProviderProfile) -> Result<String, HarnessConnectionError>
         &p.extra_headers,
     ))
     .map_err(storage)?;
-    Ok(format!("{:x}", Sha256::digest(identity)))
+    Ok(sha256_hex(&identity))
 }
 
 impl HarnessConnectionsManager {
@@ -64,10 +64,8 @@ impl HarnessConnectionsManager {
                     p.verification = VerificationState::Restricted;
                 }
                 let current = binding(p)?;
-                let generation = Sha256::new()
-                    .chain_update(&record.generation)
-                    .chain_update(&current);
-                p.probe_generation = format!("{:x}", generation.finalize());
+                p.probe_generation =
+                    sha256_hex(format!("{}{current}", record.generation).as_bytes());
                 if restricted || p.credential_revoked || record.binding != current {
                     continue;
                 }
