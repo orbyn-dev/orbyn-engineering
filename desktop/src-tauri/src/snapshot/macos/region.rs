@@ -1,5 +1,5 @@
 //! A display filter must never admit a window first seen after the picker closed.
-use super::overlay::{self, SelectionOutcome, WindowCandidate};
+use super::overlay::{self, WindowCandidate};
 use super::{Failure, Rect, RegionFailure, SCWindow};
 
 pub(super) fn capture_failure() -> Failure {
@@ -19,7 +19,9 @@ pub(super) fn verify(
     let live = overlay::macos_windows::snapshot_window_candidates();
     match overlay::region::pin(region, &live, own, excluded) {
         Ok(now) if now == pinned => Ok(()),
-        Err(SelectionOutcome::Excluded { app_name }) => Err(Failure::Excluded { app_name }),
+        Err(overlay::region::PinFailure::Excluded { app_name }) => {
+            Err(Failure::Excluded { app_name })
+        }
         _ => Err(Failure::Region(RegionFailure::Unverified)),
     }
 }

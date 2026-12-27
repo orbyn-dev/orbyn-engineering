@@ -10,9 +10,9 @@
 //! On Windows/Linux, places the window in physical virtual-desktop bounds (`PhysicalPosition`/`Size`).
 
 use tauri::webview::WebviewWindowBuilder;
-use tauri::{
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-};
+use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow};
+#[cfg(any(test, not(target_os = "macos")))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use super::types::{
     DesktopOverlayCommand, OverlayCommandEvent, OverlayDisplayBounds, OverlayMode, OverlayModeEvent,
@@ -53,10 +53,12 @@ pub fn logical_monitor_bounds(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Ove
     }
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn physical_monitor_bounds(x: i32, y: i32, w: u32, h: u32) -> OverlayDisplayBounds {
     logical_monitor_bounds(x, y, w, h, 1.0)
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn bounds_to_physical(b: OverlayDisplayBounds) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
     let i = |v: f64| v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
     let u = |v: f64| v.round().clamp(1.0, f64::from(u32::MAX)) as u32;
