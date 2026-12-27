@@ -73,7 +73,8 @@ test("Add token… on a not-connected tracker goes to Settings › Source contro
   await forgejo.getByRole("button", { name: "Add a token for Forgejo" }).click();
 
   // The button is navigation only: the one token dialog lives in Settings, and it is not opened on the way there.
-  await expect(page).toHaveURL(/#\/settings\/source-control$/);
+  await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);
+  await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   await expect(page.getByText("Issue trackers", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   const trackers = page.getByRole("table", { name: "Issue trackers" });
   await expect(trackers).toBeVisible();

@@ -99,7 +99,8 @@ test("with the flag on and no tracker connected the page offers the five tracker
     await expect(page.getByRole("group", { name: "State" })).toHaveCount(0);
 
     await items.filter({ hasText: "Linear" }).getByRole("button", { name: "Connect", exact: true }).click();
-    await expect(page).toHaveURL(/#\/settings\/source-control$/);
+    await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);
+    await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
     // Going there changed nothing: no write was sent, and no token field was opened on the way.
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     expect(writes).toEqual([]);
