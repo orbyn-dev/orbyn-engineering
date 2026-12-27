@@ -3,7 +3,6 @@
 use orbyn_contracts::ModelOption;
 use orbyn_harness::{ProviderProfile, ProviderProtocol};
 
-use super::routing::is_deepseek_route;
 use crate::agents::driver::effort_option;
 use crate::agents::driver::harness::connections::ManagedProviderProfile;
 use crate::error::{CoreError, Result};
@@ -94,7 +93,7 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
         settings.and_then(|s| s.detected.as_ref()),
     ];
     let details = || facts.into_iter().flatten();
-    let deepseek = is_deepseek_route(profile.protocol, &profile.normalized_route);
+    let deepseek = is_deepseek_origin(&profile.normalized_route);
     let mut levels = Vec::new();
     if details().all(|d| d.supports_thinking != Some(false)) {
         if !deepseek && profile.protocol == ProviderProtocol::AnthropicMessages {
@@ -102,7 +101,11 @@ pub(super) fn resolve(profile: &ManagedProviderProfile, id: &str) -> ModelResolu
                 .levels(facts);
         } else {
             if deepseek {
-                levels.extend(["off".to_owned(), "on".to_owned()]);
+                if profile.protocol == ProviderProtocol::OpenAiResponses {
+                    levels.push("none".into());
+                } else {
+                    levels.extend(["off".to_owned(), "on".to_owned()]);
+                }
             }
             let allowed: &[&str] = if deepseek {
                 &["low", "high", "max"]
@@ -205,10 +208,7 @@ pub(crate) fn managed_turn(
 
 #[test]
 fn compatible_gateway_paths_do_not_select_deepseek() {
-    for (protocol, path) in [
-        (ProviderProtocol::OpenAiChatCompletions, "chat/completions"),
-        (ProviderProtocol::AnthropicMessages, "anthropic/v1/messages"),
-    ] {
+    for path in ["chat/completions", "responses", "anthropic/v1/messages"] {
         for origin in [
             "https://gateway.example",
             "https://other.deepseek.com",
@@ -216,12 +216,11 @@ fn compatible_gateway_paths_do_not_select_deepseek() {
             "https://api.deepseek.com@other.example",
             "http://api.deepseek.com",
         ] {
-            assert!(!is_deepseek_route(protocol, &format!("{origin}/{path}")));
+            assert!(!is_deepseek_origin(&format!("{origin}/{path}")));
         }
-        assert!(is_deepseek_route(
-            protocol,
-            &format!("https://api.deepseek.com/{path}")
-        ));
+        assert!(is_deepseek_origin(&format!(
+            "https://api.deepseek.com/{path}"
+        )));
     }
 }
 
