@@ -417,4 +417,31 @@ describe("config ownership and conflict", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("UX-158: read-only profiles name the blocking reason instead of promising preview and validate", async () => {
+    for (const [scenario, expectedSummary, expectedCompatibility] of [
+      ["providers-codex-ownership-readonly", "Read-only · admin requirements unreadable", "Supported TOML · read-only (admin requirements unreadable)"],
+      ["providers-codex-ownership-fallback", "Read-only · shared config fallback", "Supported TOML · read-only (shared config fallback)"],
+    ] as const) {
+      mock.reset(scenario);
+      await useWorkspace.getState().refreshEngines();
+      const user = userEvent.setup();
+      const { unmount } = render(<ProvidersSection />);
+      await openProvider(user, "Codex");
+      await openTab(user, "Config");
+      expect(await screen.findByText(expectedSummary)).toBeVisible();
+      expect(screen.getByText(expectedCompatibility)).toBeVisible();
+      expect(screen.queryByText(/preview and validate available/i)).toBeNull();
+      unmount();
+    }
+
+    // An editable supported profile still offers preview and validate.
+    mock.reset("providers");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Supported profile · preview and validate available")).toBeVisible();
+  });
+
 });

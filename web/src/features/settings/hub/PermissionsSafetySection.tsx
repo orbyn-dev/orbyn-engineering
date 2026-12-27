@@ -127,9 +127,10 @@ export function PermissionsSafetySection() {
       <SettingGroup ariaLabel="Protected apps blocklist">
         <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Point and Chat screen capture (system keychains remain protected; up to 64 apps)." stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
-            <input ref={addAppInputRef} id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
+            <input ref={addAppInputRef} id={inputId} type="text" aria-label="Add protected app" aria-describedby={`${inputId}-hint`} placeholder="e.g. 1Password" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
             <NativeButton type="submit" size="sm" variant="secondary" icon={<Plus size={13} aria-hidden />}>Add app</NativeButton>
           </form>
+          <p id={`${inputId}-hint`} className="setting-line-desc">Enter an app name or full bundle ID, e.g. 1Password or <code>com.agilebits.onepassword7</code>.</p>
           {excludedApps.length > 0 ? <ul className="settings-tag-list" aria-label="Protected apps">{excludedApps.map((app, index) => <li key={app} className="settings-tag-item"><span>{app}</span><NativeButton ref={(el) => { if (el) removeBtnRefs.current.set(app, el); else removeBtnRefs.current.delete(app); }} size="sm" variant="ghost" aria-label={`Remove protected app ${app}`} icon={<Trash2 size={12} aria-hidden />} onClick={(event) => { if (event.currentTarget.contains(document.activeElement)) pendingRemoveFocus.current = { app, index }; setPrefs({ snapshotExcludedApps: excludedApps.filter((x) => x !== app) }); }} /></li>)}</ul> : <p className="setting-line-desc">No extra apps excluded yet (system keychains remain protected).</p>}
         </SettingRow>
       </SettingGroup>

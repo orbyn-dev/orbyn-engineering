@@ -14,6 +14,17 @@ const managedDefaultsFact = (note: string): string => {
   return plain.replace(/; explicit profile values override them, so these keys stay editable\.?$/, " — explicit profile values override them; these keys stay editable");
 };
 
+const readOnlySummaryReason = (own: ConfigOwnershipCopy): string => (
+  own.sharedFallback ? "shared config fallback" : own.locksUnknown ? "admin requirements unreadable" : "edits blocked"
+);
+
+/** Summary-strip label for Config editing; names the blocking reason instead of promising preview when read-only. */
+export function configEditingSummary(supported: boolean, own: ConfigOwnershipCopy): string {
+  if (!supported) return "Unsupported · provider's own configuration";
+  if (own.readOnly) return `Read-only · ${readOnlySummaryReason(own)}`;
+  return "Supported profile · preview and validate available";
+}
+
 /** Facts for a Codex ownership state: honest shared/isolated/read-only/locks/admin-defaults readings. */
 export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCopy, editing: boolean, lockedList: string, base: readonly (readonly [string, string])[]): [string, string][] {
   const facts: [string, string][] = base.map(([label, value]) => [label, value]);
@@ -46,7 +57,11 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
   }
   facts.push(
     ["Overrides", view.active_profile ? `Active profile ${view.active_profile} overrides base values` : "None reported"],
-    ["Compatibility", view.supported ? `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available` : "Unsupported profile · provider's own configuration"],
+    ["Compatibility", !view.supported
+      ? "Unsupported profile · provider's own configuration"
+      : own.readOnly
+        ? `Supported ${view.format?.toUpperCase() ?? "profile"} · read-only (${readOnlySummaryReason(own)})`
+        : `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available`],
     ["Prior version", priorVersionFact(view.previous, { supported: view.supported })],
     ["Restore", restoreFact(view.previous, view.supported, editing)],
   );

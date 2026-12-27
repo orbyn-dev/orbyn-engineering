@@ -95,6 +95,21 @@ export function RestoreConfirmDialog({ previous, fileLabel, expectedGeneration, 
   );
 }
 
+/** Post-write confirmation copy aligned with the updated snapshot state (`result.config.previous`). */
+export function writeSuccessText(result: ProviderConfigApplyResult): string {
+  if (result.unchanged) {
+    return "The profile already had these values; nothing was written.";
+  }
+  const prior = result.prior_generation ? ` Prior generation: ${result.prior_generation}.` : "";
+  if (result.config.previous) {
+    return `The profile was updated atomically.${prior} A previous-version snapshot was saved; use Restore previous version below to undo this write.`;
+  }
+  if (result.prior_generation) {
+    return `The profile was updated atomically.${prior} No previous-version snapshot is available to restore.`;
+  }
+  return "The profile was updated atomically. Comments and unknown fields were preserved.";
+}
+
 /** Successful restore: restored/prior generations, changes count, snapshot consumed. */
 export function restoreSuccessNotice(previous: ConfigPreviousVersion, result: ProviderConfigApplyResult, expectedGeneration: string): ConfigNotice {
   const time = snapshotClock(previous.written_at);

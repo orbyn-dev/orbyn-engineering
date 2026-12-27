@@ -90,4 +90,22 @@ describe("PermissionsSafetySection", () => {
     await user.click(screen.getByRole("button", { name: "Remove protected app Keychain" }));
     expect(screen.getByRole("textbox", { name: "Add protected app" })).toHaveFocus();
   });
+
+  it("UX-151: places the full bundle ID example in wrapping aria-describedby helper text and keeps stored identifiers intact", async () => {
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    const input = screen.getByRole("textbox", { name: "Add protected app" });
+    expect(input).toHaveAttribute("placeholder", "e.g. 1Password");
+    const hintId = input.getAttribute("aria-describedby");
+    expect(hintId).toBeTruthy();
+    const hint = document.getElementById(hintId!);
+    expect(hint).not.toBeNull();
+    expect(hint).toHaveTextContent("com.agilebits.onepassword7");
+
+    await user.type(input, "com.agilebits.onepassword7");
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toEqual(["com.agilebits.onepassword7"]);
+  });
 });

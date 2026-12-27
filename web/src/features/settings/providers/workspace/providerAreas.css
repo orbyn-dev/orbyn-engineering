@@ -391,4 +391,5 @@
 /* Model visibility and order controls in the Models table. */
 .pw-model-order { white-space: nowrap; }
 .pw-model-fav { width: 44px; text-align: center; white-space: nowrap; }
+.pw-favourite-row-error { margin: 4px 0 0; font-weight: 400; white-space: normal; }
 .pw-hidden-models { margin-top: 1rem; }
