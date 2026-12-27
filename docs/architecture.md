@@ -29,6 +29,12 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+Harness connections store model declarations and preferences under each exact enabled ID.
+Omitting the map preserves it on the same route. An empty map clears it. Removing an ID
+drops its settings. Profile context is inherited unless set or explicitly cleared.
+Declarations cannot authorize tools. A probe publishes only against the route and
+capability revision it tested.
+
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
 and a resumed turn must reauthorize its original attachment references.

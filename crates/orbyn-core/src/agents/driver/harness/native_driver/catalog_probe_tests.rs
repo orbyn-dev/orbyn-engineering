@@ -75,6 +75,8 @@ fn upsert_spec(
         credential_ref: None,
         api_key: api_key.map(crate::agents::driver::harness::credentials::RedactedSecret::new),
         model_id: model_id.into(),
+        model_settings: None,
+        clear_context_limit: false,
         allowed_models: allowed,
         explicit_local_trust: true,
         extra_headers: BTreeMap::new(),

@@ -1,6 +1,8 @@
 //! Persistent harness provider profiles, destination-bound revocation,
 //! session revision pinning, and effective inherited model resolution.
 
+mod model_settings;
+pub use model_settings::HarnessModelSettings;
 mod secrets;
 mod types;
 
@@ -158,6 +160,7 @@ impl HarnessConnectionsManager {
             has_credential: false,
             model_id: resolved.model_id.clone(),
             allowed_models: initial_models,
+            model_settings: BTreeMap::new(),
             extra_headers,
             verification: VerificationState::Configured,
             capabilities: preview.capabilities.to_snapshot(spec.max_context_tokens),
@@ -213,13 +216,8 @@ impl HarnessConnectionsManager {
                         managed.allowed_models.push(managed.model_id.clone());
                     }
                 }
-                let was_revoked =
-                    prev.credential_revoked || prev.verification == VerificationState::Restricted;
-                if probe_inputs_changed || (api_key.is_some() && was_revoked) {
-                    managed.verification = VerificationState::Configured;
-                    managed.capabilities.observed_tools = None;
-                    managed.capabilities.observed_streaming = None;
-                    managed.capabilities.version = prev.capabilities.version.saturating_add(1);
+                if probe_inputs_changed || api_key.is_some() {
+                    managed.invalidate_probe();
                 } else {
                     managed.verification = prev.verification;
                 }
@@ -227,6 +225,12 @@ impl HarnessConnectionsManager {
             managed.tools_permitted = managed.capabilities.tools_verified(managed.verification);
         }
 
+        model_settings::apply_settings(
+            &mut managed,
+            &mut spec,
+            prev.as_ref(),
+            api_key.as_ref().map(|key| key.expose()),
+        )?;
         let old_cred_ref = prev.as_ref().and_then(|p| p.credential_ref.clone());
         let saved_new_secret = if let Some(secret) = api_key {
             let cred_ref = managed
@@ -304,10 +308,8 @@ impl HarnessConnectionsManager {
             .ok_or_else(|| HarnessConnectionError::NotFound(profile_id.to_owned()))?;
         entry.credential_revoked = true;
         entry.has_credential = false;
-        entry.verification = VerificationState::Restricted;
-        entry.capabilities.observed_tools = None;
-        entry.capabilities.version = entry.capabilities.version.saturating_add(1);
-        entry.tools_permitted = false;
+        entry.invalidate_probe();
+        entry.clear_detected_models();
         let mut updated = entry.clone();
         self.save_state(&state)?;
         if let Some(cred_ref) = updated.credential_ref.as_deref() {
@@ -389,7 +391,16 @@ impl HarnessConnectionsManager {
             let _guard = self.lock_writes()?;
             let mut state = self.load_state()?;
             match state.profiles.get_mut(&profile.profile_id) {
-                Some(entry) if ok && entry.revision == start_rev && !entry.credential_revoked => {
+                Some(entry)
+                    if entry.revision != start_rev
+                        || entry.capabilities.version != profile.capabilities.version
+                        || entry.credential_revoked =>
+                {
+                    return Err(HarnessConnectionError::InvalidScope(
+                        "Connection changed during the test. Test it again.".into(),
+                    ));
+                }
+                Some(entry) if ok => {
                     let next_ver = entry.capabilities.version.saturating_add(1);
                     entry.verification = outcome.verification_state;
                     entry.endpoint_capabilities = outcome.capabilities;
@@ -406,7 +417,7 @@ impl HarnessConnectionsManager {
                     cloned
                 }
                 Some(entry) => entry.clone(),
-                None => profile,
+                None => return Err(HarnessConnectionError::NotFound(profile.profile_id.clone())),
             }
         };
         self.refresh_has_credential(&mut updated);
