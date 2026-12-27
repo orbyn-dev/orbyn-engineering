@@ -80,7 +80,8 @@ it("keeps a typed question through Cancel after a failed replacement, then focus
   fireEvent.click(screen.getByLabelText("Remove CSV export"));
   expect(send).toHaveBeenLastCalledWith({ kind: "remove", index: 0 });
   rerender(<Panel view={{ ...view, picks: [] }} act={send} />);
-  fireEvent.click(screen.getByText("Add another"));
+  expect(screen.getByText("Add a selection to send or add to draft. Your question stays here.")).toBeVisible();
+  fireEvent.click(screen.getByText("Add selection"));
   expect(send).toHaveBeenLastCalledWith({ kind: "add" });
   const failed = { ...view, picks: [], error: "Couldn’t select that area." };
   rerender(<Panel view={failed} act={send} />);
@@ -392,4 +393,74 @@ it("UX-289: confirms before discarding unsent work on retry close/Escape and on 
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
   expect(invoke).toHaveBeenLastCalledWith("point_chat_action", { session: "capture-session-ipc-fail", action: { kind: "discard" }, views: undefined });
+});
+
+it("UX-284: explains empty selection state, labels Add selection, and retains the draft", () => {
+  const send = vi.fn();
+  const { rerender } = render(<Panel view={{ ...view, picks: [] }} act={send} />);
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Check totals" } });
+  expect(screen.getByText("Add a selection to send or add to draft. Your question stays here.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add selection" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add another" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Add to draft" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByLabelText("Question")).toHaveValue("Check totals");
+  fireEvent.click(screen.getByRole("button", { name: "Add selection" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "add" });
+  rerender(<Panel view={{ ...view, picks: [{ label: "CSV export" }] }} act={send} />);
+  expect(screen.getByRole("button", { name: "Add another" })).toBeVisible();
+  expect(screen.getByLabelText("Question")).toHaveValue("Check totals");
+});
+
+it("UX-286: names expiring selections and targets each retake action explicitly", () => {
+  const send = vi.fn();
+  const { rerender } = render(<Panel view={{ ...view, expiring: true }} act={send} />);
+  const multi = screen.getByRole("status");
+  expect(multi).toHaveTextContent("All 2 selections expire in 1 minute. Choose one to replace:");
+  fireEvent.click(screen.getByRole("button", { name: "Retake Mapping" }));
+  expect(send).toHaveBeenLastCalledWith({ kind: "replace", index: 1 });
+  rerender(<Panel view={{ ...view, expiring: true }} act={send} />);
+  fireEvent.click(screen.getByRole("button", { name: "Retake CSV export" }));
+  expect(send).toHaveBeenLastCalledWith({ kind: "replace", index: 0 });
+  rerender(<Panel view={{ ...view, picks: [{ label: "CSV export" }], expiring: true }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("CSV export expires in 1 minute.");
+  expect(screen.getByRole("button", { name: "Retake CSV export" })).toBeVisible();
+  rerender(<Panel view={{ ...view, picks: [], expiring: true }} act={send} />);
+  expect(screen.queryByRole("button", { name: /^Retake/ })).toBeNull();
+});
+
+it("UX-288: announces visible role=status progress text while send, draft, or host actions are busy", () => {
+  const send = vi.fn();
+  const { rerender } = render(<Panel view={{ ...view, prompt: "Why?" }} act={send} />);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: true }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(send).toHaveBeenCalledTimes(1);
+
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: false }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("2 selections · Local until Send");
+  fireEvent.click(screen.getByRole("button", { name: "Add to draft" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Adding to draft…");
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: true }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Adding to draft…");
+
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: false }} act={send} />);
+  fireEvent.click(screen.getByLabelText("Mapping"));
+  fireEvent.click(screen.getByRole("button", { name: "Remove text" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Updating selection…");
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: true }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Updating selection…");
+
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: false }} act={send} />);
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  rerender(<Panel view={{ ...view, prompt: "Why?", busy: true }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Working…");
+
+  rerender(<Panel view={{ ...view, phase: "retry", picks: [], busy: true, error: "Delivery unconfirmed." }} act={send} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Working…");
 });
