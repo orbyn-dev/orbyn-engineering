@@ -295,7 +295,7 @@ test("the sidebar rail resizes and remembers", async ({ page }) => {
   await page.mouse.move(500, 300); // Beyond the width clamp, hover cannot light the rail.
   await expect(indicator).toHaveCSS("opacity", "0.6");
   await expect(page.locator(".sidebar")).toHaveCSS("width", "420px");
-  await page.mouse.move(300, 300);
+  await page.mouse.move(300 - (await rail.boundingBox())!.width / 2, 300); // Drag from the centre of the inset rail.
   await page.mouse.up();
   await expect.poll(async () => (await page.locator(".sidebar").boundingBox())?.width).toBe(300);
   await page.reload();
