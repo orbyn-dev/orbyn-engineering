@@ -154,7 +154,7 @@ describe("the catalog", () => {
       route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
       steps: [
         { do: "click", role: "button", name: "Diagram this run", exact: true },
-        { do: "click", role: "button", name: "Show evidence for decision 3", exact: true },
+        { do: "click", role: "button", name: "Review · Fail · Finding · 2026-11-07 13:29:00 UTC", exact: true },
       ],
     });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });

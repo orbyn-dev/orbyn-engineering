@@ -379,7 +379,7 @@ for (const width of [320, 375, 1440]) {
     await expectControlFits(switchBack);
     await switchBack.click();
     await direct.fill("Keep this draft");
-    await expectControlFits(panel.getByRole("button", { name: "Steer " + name }));
+    await expectControlFits(panel.getByRole("button", { name: "Send — Steer " + name }));
 
     // The single action changes from Steer to Queue when the draft carries a file.
     const picker = page.waitForEvent("filechooser");

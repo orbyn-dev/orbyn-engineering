@@ -102,6 +102,15 @@ function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: Ne
   );
 }
 
+function actionAccessibleName(actionLabel: string, itemTitle: string): string {
+  const title = itemTitle.trim();
+  if (!title || title === actionLabel) return actionLabel;
+  if (title.startsWith(actionLabel) && /^[\s:,—–·-]/.test(title.slice(actionLabel.length))) {
+    return title;
+  }
+  return `${actionLabel}: ${title}`;
+}
+
 function ActionButton({ item, action, handlers }: { item: NeedsItem; action: NeedsAction; handlers: NeedsActions }) {
   const reason = handlers.act ? (handlers.off?.(item, action) ?? null) : UNAVAILABLE_REASON;
   const off = !handlers.act || reason !== null;
@@ -109,7 +118,7 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
     <Button
       small
       tone={action.primary ? "primary" : "quiet"}
-      aria-label={`${action.label}: ${item.title}`}
+      aria-label={actionAccessibleName(action.label, item.title)}
       onClick={(event) => handlers.act?.(item, action, event.currentTarget, event)}
       {...(!handlers.act ? unavailable : reason ? { title: reason, "aria-description": reason } : {})}
       disabled={off}

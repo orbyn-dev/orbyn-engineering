@@ -23,7 +23,7 @@ const BUDGET_HINT = "Budget for each run. Turns 1 to 1000, minutes 1 to 1440. It
 const DAILY_HINT = "Daily budget for each engine. Runs 1 to 1000, turns 1 to 10000. It is set now and does not change after, and it resets at your midnight.";
 
 /** Opens the create form from a template, with the mock's five-field page already read. */
-async function openCreate(template = "Use the Fix failing CI template") {
+async function openCreate(template = "Use this template: Fix failing CI") {
   mock.reset("crew-background-empty");
   const user = userEvent.setup();
   render(<BackgroundTab />);
@@ -103,7 +103,7 @@ describe("Background crews on the Crew routes", () => {
     const user = userEvent.setup();
     render(<BackgroundTab />);
     expect(await screen.findByText("No background crews yet")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Use the Dependency bump template" }));
+    await user.click(screen.getByRole("button", { name: "Use this template: Dependency bump" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     expect(within(dialog).getByRole("radio", { name: "Dependency bump" })).toBeChecked();
     expect(within(dialog).getByRole("radio", { name: "A dependency update opens" })).toBeChecked();
@@ -130,7 +130,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Flaky test template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Flaky test" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     const dailyRuns = within(dialog).getByLabelText("Runs a day");
     await user.clear(dailyRuns);
@@ -351,7 +351,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Flaky test template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Flaky test" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     expect(within(dialog).getByRole("radio", { name: "On a schedule" })).toBeChecked();
     const hours = within(dialog).getByLabelText("Every N hours");
@@ -368,7 +368,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Fix failing CI template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Fix failing CI" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     await user.click(within(dialog).getByRole("radio", { name: "An issue gets a label" }));
     expect(within(dialog).getByRole("button", { name: "Create background crew" })).toBeDisabled();
@@ -445,7 +445,7 @@ describe("Background crews on the Crew routes", () => {
     render(<BackgroundTab />);
     expect(await screen.findByText("No git project")).toBeVisible();
     expect(screen.queryByRole("table", { name: "Background crews" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Use the Flaky test template" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Use this template: Flaky test" })).toBeDisabled();
   });
 
   it("says it can't read the crews, and reads again on Retry", async () => {

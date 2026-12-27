@@ -361,7 +361,7 @@ const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
       await user.type(textbox(), "Queue this with the image.");
       await user.upload(attachmentInput(), sized("keyboard-focus.png", "image/png", 245_760));
       expect(await screen.findByText("keyboard-focus.png")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Steer U2/ })).toBeNull();
       expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
       expect(screen.getByRole("button", { name: "Queue for U2" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Queue for U2" })).toHaveTextContent("Queue");

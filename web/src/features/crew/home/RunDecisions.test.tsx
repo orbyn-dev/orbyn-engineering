@@ -23,7 +23,7 @@ const projectId = "p-app";
 const path = "/api/crew/flow/tasks/task-invoice/gates";
 const ready = { data: projects, error: null, loading: false };
 const button = (name: string) => screen.getByRole("button", { name });
-const evidence = (n: number) => "Show evidence for decision " + n;
+const firstDecision = "Checks · Pass · Automated · 2026-11-07 13:25:00 UTC";
 let api: ReturnType<typeof installMockFetch>;
 
 function item(ambiguous = false) {
@@ -96,7 +96,7 @@ it("discards late gate responses on trust loss and never exports evidence from a
   view.rerender(activity({ trusted: false }));
   await act(async () => pending.release());
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByRole("button", { name: evidence(1) })).toBeNull();
+  expect(screen.queryByRole("button", { name: firstDecision })).toBeNull();
   expect(screen.queryByRole("button", { name: "Export SVG" })).toBeNull();
   expect(saveTextFile).not.toHaveBeenCalled();
 });
@@ -105,7 +105,7 @@ it.each([{ task: "different" }, { crew: "different" }])("rejects a cross-scope r
   respond(scope);
   await open();
   expect(await screen.findByText("Decision evidence unavailable for this task.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: evidence(1) })).toBeNull();
+  expect(screen.queryByRole("button", { name: firstDecision })).toBeNull();
   expect(screen.queryByRole("button", { name: "Export SVG" })).toBeNull();
   expect(document.body).not.toHaveTextContent("Correctness");
   expect(wire()).toEqual([{ method: "GET", path }]);
@@ -120,7 +120,7 @@ it("eng2-run-decisions: shows only the matching gate evidence, with edits local 
   expect(sequence).toHaveTextContent("Same time · order unknown");
   expect(sequence).toHaveTextContent("Time unknown");
   expect(wire()).toEqual([{ method: "GET", path }]);
-  await user.click(button(evidence(1)));
+  await user.click(button(firstDecision));
   const details = dialog.getByRole("region", { name: "Decision evidence" });
   expect(details).toHaveFocus();
   expect(details).toHaveTextContent("Checks");
@@ -132,12 +132,39 @@ it("eng2-run-decisions: shows only the matching gate evidence, with edits local 
   await user.click(button("Regenerate"));
   expect(dialog.getByLabelText("Decision 1 label")).toHaveValue("Invoice checks");
   expect(dialog.getByRole("region", { name: "Decision sequence" })).toHaveTextContent("Invoice checks");
+  expect(button("Invoice checks · Pass · Automated · 2026-11-07 13:25:00 UTC")).toBeVisible();
   await user.click(dialog.getByText("Mermaid source"));
   expect(dialog.getByText("Mermaid source").parentElement).toHaveTextContent("Invoice checks");
   await user.click(button("Export SVG"));
   expect(saveTextFile).toHaveBeenCalledTimes(1);
   expect(vi.mocked(saveTextFile).mock.calls[0]![1]).toContain("Invoice checks");
   expect(wire()).toEqual([{ method: "GET", path }]);
+});
+
+it("includes visible outcome text in decision button accessible names and keeps tied or repeated stages distinct", async () => {
+  const base = (api.handle("GET", path).body as FlowTaskGates).gates[0]!;
+  respond({
+    gates: [
+      { ...base, stage: "checks", outcome: "pass", decider: "code", at: "2026-11-07T13:25:00Z" },
+      { ...base, stage: "review", outcome: "fail", decider: "finding", at: "2026-11-07T13:29:00Z" },
+      { ...base, stage: "review", outcome: "fail", decider: "finding", at: "2026-11-07T13:29:00Z" },
+      { ...base, stage: "checks", outcome: "pass", decider: "code", at: "2026-11-07T13:35:00Z" },
+    ],
+  });
+  await open();
+  const sequence = await within(screen.getByRole("dialog", { name: "Run diagram" })).findByRole("region", { name: "Decision sequence" });
+  const buttons = within(sequence).getAllByRole("button");
+  const names = buttons.map((node) => node.getAttribute("aria-label"));
+  expect(names).toEqual([
+    "Checks · Pass · Automated · 2026-11-07 13:25:00 UTC",
+    "Review · Fail · Finding · 2026-11-07 13:29:00 UTC (1 of 2)",
+    "Review · Fail · Finding · 2026-11-07 13:29:00 UTC (2 of 2)",
+    "Checks · Pass · Automated · 2026-11-07 13:35:00 UTC",
+  ]);
+  expect(new Set(names).size).toBe(buttons.length);
+  for (const node of buttons) {
+    expect(node.getAttribute("aria-label")).not.toMatch(/decision \d/i);
+  }
 });
 
 it("signals partial history without including service reasons, source code or links in diagram exports", async () => {
@@ -149,7 +176,7 @@ it("signals partial history without including service reasons, source code or li
   const user = await open();
   const dialog = within(screen.getByRole("dialog", { name: "Run diagram" }));
   expect(await dialog.findByText("Partial history · Some decisions are missing.")).toBeVisible();
-  await user.click(button(evidence(1)));
+  await user.click(button(firstDecision));
   expect(document.body).not.toHaveTextContent("Withheld sensitive reason");
   await user.click(button("Back to diagram"));
   await user.click(dialog.getByText("Edit labels"));

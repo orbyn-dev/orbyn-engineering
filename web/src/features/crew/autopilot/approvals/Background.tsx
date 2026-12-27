@@ -158,7 +158,7 @@ function Templates({ onUse }: { onUse?(template: TemplateId): void }) {
             <h4><Workflow size={14} aria-hidden />{template.name}</h4>
             <p className="ap-muted">Starts when: {template.starts}</p>
             <p>{template.does}</p>
-            <Button small disabled={!onUse} onClick={() => onUse?.(template.id)} aria-label={`Use the ${template.name} template`}>Use this template</Button>
+            <Button small disabled={!onUse} onClick={() => onUse?.(template.id)} aria-label={`Use this template: ${template.name}`}>Use this template</Button>
           </article>
         ))}
       </div>
