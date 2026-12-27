@@ -1,6 +1,7 @@
 //! Full-duplex Live Talker controller, lifecycle, and [`VoiceService`]/[`Core`] integration.
 
 mod idle;
+pub(super) mod input;
 mod progress;
 mod start;
 #[cfg(test)]
@@ -289,6 +290,7 @@ impl LiveTalkerController {
                 Arc::clone(&tts),
                 Arc::clone(&self.muted),
                 turn_end_silence_ms,
+                input::CaptureOwner::new(self, session_id.clone()),
             )
         });
 

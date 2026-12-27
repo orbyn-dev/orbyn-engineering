@@ -110,6 +110,7 @@ pub(super) fn spawn_mic_capture_loop(
     tts: Arc<dyn TtsEngine>,
     muted: Arc<AtomicBool>,
     turn_end_silence_ms: u32,
+    mut owner: super::live::input::CaptureOwner,
 ) -> CaptureHandles {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let reader_stop = Arc::clone(&stop_flag);
@@ -128,10 +129,14 @@ pub(super) fn spawn_mic_capture_loop(
 
         while !reader_stop.load(Ordering::Acquire) {
             let frame = match source.read_chunk(LIVE_MIC_FRAME_SAMPLES) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(err) => {
-                    tracing::debug!(%err, "live talker mic capture read ended");
+                Ok(Some(frame)) if !owner.stalled(&frame.samples, std::time::Instant::now()) => {
+                    frame
+                }
+                // A stopped stream is expected only during intentional teardown.
+                _ => {
+                    if !reader_stop.swap(true, Ordering::AcqRel) {
+                        tokio::spawn(owner.lost());
+                    }
                     break;
                 }
             };
