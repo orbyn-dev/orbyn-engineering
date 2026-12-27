@@ -8,6 +8,8 @@ import { startDataRefresh } from "../../../../lib/dataRefresh";
 import { useUi } from "../../../../product/state/ui";
 import { Workbench } from "../../Workbench";
 import { pruneProjectSessions, sessionFor, type CodeSession } from "../../session/codeSession";
+import { ConflictResolverPane } from "./ConflictResolverPane";
+import { CONFLICT_PREVIEW_LINES } from "./conflictDiff";
 import { DiffViewerPane, LARGE_DIFF_BYTES } from "./DiffViewerPane";
 import { sourceControlApi } from "./sourceControlApi";
 
@@ -451,5 +453,68 @@ describe("SourceControl Round-2 hardening regressions", () => {
     } finally {
       stopRefresh();
     }
+  });
+
+  it("relocates focus to the scroll container when DiffViewerPane or ConflictResolverPane buttons unmount", async () => {
+    const session = sessionFor({ projectId: `focus-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    const bigPatch = `${SAMPLE_PATCH}\n+${"x".repeat(LARGE_DIFF_BYTES + 32)}\n`;
+    apiMocks.stage.mockRejectedValueOnce(new Error("Stage failed"));
+    const diffView = render(
+      <DiffViewerPane
+        session={session}
+        diff={makeDiff("src/big.ts", { patch: bigPatch })}
+        diffScope="worktree"
+        otherScopeAvailable={false}
+        locked={false}
+        browserReadOnly={false}
+        onSelectScope={vi.fn()}
+        onAfterMutation={vi.fn(async () => undefined)}
+        onJumpToLine={vi.fn()}
+        onOpenFile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const loadFull = screen.getByRole("button", { name: "Load full diff" });
+    loadFull.focus();
+    fireEvent.click(loadFull);
+    expect(document.querySelector(".ide-diff-scroll")).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stage file" }));
+    const dismissErr = await screen.findByRole("button", { name: "Dismiss diff error" });
+    dismissErr.focus();
+    fireEvent.click(dismissErr);
+    expect(document.querySelector(".ide-diff-scroll")).toHaveFocus();
+    diffView.unmount();
+
+    const draftLines = Array.from({ length: CONFLICT_PREVIEW_LINES + 50 }, (_, i) => `draft-${i}`).join("\n");
+    const diskLines = Array.from({ length: CONFLICT_PREVIEW_LINES + 50 }, (_, i) => `disk-${i}`).join("\n");
+    const current = {
+      file: makeFile("src/c.ts", draftLines),
+      text: draftLines,
+      dirty: true,
+      saving: false,
+      pinned: true,
+      loadedAt: 1,
+    };
+    render(
+      <ConflictResolverPane
+        session={session}
+        current={current}
+        conflict={makeFile("src/c.ts", diskLines, { revision: "r2" })}
+        locked={false}
+        browserReadOnly={false}
+        onClose={vi.fn()}
+      />,
+    );
+    const loadMore = screen.getByRole("button", { name: "Load more preview" });
+    loadMore.focus();
+    fireEvent.click(loadMore);
+    expect(document.querySelector(".ide-conflict-rows")).toHaveFocus();
+    while (screen.queryByRole("button", { name: /^Show next \d+ rows$/ })) {
+      const nextBtn = screen.getByRole("button", { name: /^Show next \d+ rows$/ });
+      nextBtn.focus();
+      fireEvent.click(nextBtn);
+    }
+    expect(document.querySelector(".ide-conflict-rows")).toHaveFocus();
   });
 });

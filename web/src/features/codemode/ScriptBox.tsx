@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./codemode.css";
 import { NativeButton } from "../../ui/native";
 import { LIMITS, scriptLines, scriptMeta, shortHash, sizeLabel } from "./model";
@@ -15,6 +15,8 @@ const num = (at: number, width: number) => String(at + 1).padStart(width, "0");
 export function ScriptBox({ script, sha, defaultOpen = false }: { script: string; sha?: string | null; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [pages, setPages] = useState(1);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const pendingMoreFocus = useRef(false);
   const lines = scriptLines(script);
   const meta = scriptMeta(script);
   const width = Math.max(2, String(lines.length).length);
@@ -23,6 +25,16 @@ export function ScriptBox({ script, sha, defaultOpen = false }: { script: string
   const canOpen = lines.length > EXCERPT_LINES;
   const big = meta.bytes >= 1024;
   const openLabel = big ? `Show all ${meta.lines} lines · ${sizeLabel(meta.bytes)} of 64 KiB` : `Show all ${meta.lines} lines`;
+
+  useEffect(() => {
+    if (!pendingMoreFocus.current) return;
+    pendingMoreFocus.current = false;
+    if (more > 0) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [pages, more]);
   return (
     <div className="cm-sc">
       <div className="cm-sh">
@@ -40,14 +52,21 @@ export function ScriptBox({ script, sha, defaultOpen = false }: { script: string
       </pre>
       {more > 0 ? (
         <div className="cm-sf">
-          <NativeButton variant="ghost" size="sm" onClick={() => setPages((count) => count + 1)}>
+          <NativeButton
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              pendingMoreFocus.current = true;
+              setPages((count) => count + 1);
+            }}
+          >
             Show {Math.min(more, LIMITS.scriptPage)} more lines
           </NativeButton>
         </div>
       ) : null}
       {canOpen ? (
         <div className="cm-sf">
-          <NativeButton variant="ghost" size="sm" aria-expanded={open} onClick={() => { setOpen(!open); setPages(1); }}>
+          <NativeButton ref={toggleRef} variant="ghost" size="sm" aria-expanded={open} onClick={() => { setOpen(!open); setPages(1); }}>
             {open ? "Hide script" : openLabel}
           </NativeButton>
         </div>

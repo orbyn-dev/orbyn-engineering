@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import type { EngineStatus, UsageReport } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
+import { UsageDevices } from "./UsageDevices";
 import { UsagePage } from "./UsagePage";
 import { UsageView } from "./UsageView";
 
@@ -423,4 +425,22 @@ it("UsageView computes period dates using its now prop rather than drifting to w
   expect(ticks).toContain(expectedTick("2025-01-12"));
   expect(ticks).toContain(expectedTick("2025-01-15"));
   expect(container.querySelectorAll("rect.usage-bar")).toHaveLength(1);
+});
+
+it("moves focus to the Connected computers heading when Show all computers unmounts", async () => {
+  const user = userEvent.setup();
+  const devices = [
+    { device_id: "self", device_name: "Mac Mini", os: "macos", is_self: true, scanned_at: "2025-01-15T12:00:00Z", engines: ["claude"], total_tokens: 100, total_cost: 1 },
+    { device_id: "peer", device_name: "Windows Rig", os: "windows", is_self: false, scanned_at: "2025-01-15T12:00:00Z", engines: ["codex"], total_tokens: 200, total_cost: 2 },
+  ];
+  function Harness() {
+    const [selected, setSelected] = useState("peer");
+    return <UsageDevices devices={devices} selectedDevice={selected} metric="tokens" now={Date.parse("2025-01-15T12:05:00Z")} nameOf={(id) => id} onSelectDevice={setSelected} />;
+  }
+  render(<Harness />);
+  const reset = screen.getByRole("button", { name: "Show all computers" });
+  reset.focus();
+  await user.click(reset);
+  expect(screen.queryByRole("button", { name: "Show all computers" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Connected computers" })).toHaveFocus();
 });

@@ -307,8 +307,11 @@ describe("long content never builds an unbounded tree", () => {
     const button = await screen.findByRole("button", { name: /^Show all 412 lines · \d+ KiB of 64 KiB$/ });
     await userEvent.click(button);
     expect(document.querySelectorAll(".cm-line")).toHaveLength(400);
-    await userEvent.click(screen.getByRole("button", { name: "Show 12 more lines" }));
+    const showMore = screen.getByRole("button", { name: "Show 12 more lines" });
+    showMore.focus();
+    await userEvent.keyboard("{Enter}");
     expect(document.querySelectorAll(".cm-line")).toHaveLength(412);
+    expect(screen.getByRole("button", { name: "Hide script" })).toHaveFocus();
   });
 
   it("keeps the newest 500 log lines and says the older ones were dropped", async () => {
