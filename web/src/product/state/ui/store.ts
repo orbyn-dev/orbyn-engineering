@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useWorkspace } from "../workspace";
-import { readJson, writeJson } from "../../../lib/storage";
+import { isRecord, readJson, writeJson } from "../../../lib/storage";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   DRAFT_LAYOUT,
@@ -35,6 +35,13 @@ export function syncReduceMotionAttr(panelAnimationMs: number): void {
   else delete document.documentElement.dataset.reduceMotion;
 }
 const DRAFTS_KEY = "orbyn.drafts.v1";
+
+function savedDrafts(): Record<string, string> {
+  const raw = readJson<unknown>(DRAFTS_KEY);
+  if (!isRecord(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
 /** How many closed panel tabs Reopen closed tab remembers for one thread. */
 export const CLOSED_TABS_KEPT = 20;
 /** The tabs closed last, newest at the end, per thread layout. Kept for this run only, never saved. */
@@ -171,7 +178,7 @@ export const useUi = create<UiState>((set, get) => {
       }));
       savePrefs();
     },
-    drafts: readJson<Record<string, string>>(DRAFTS_KEY) ?? {},
+    drafts: savedDrafts(),
     palette: null,
     setPalette(palette) {
       set({ palette });
