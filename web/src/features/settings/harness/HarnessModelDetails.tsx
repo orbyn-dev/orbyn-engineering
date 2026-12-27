@@ -17,16 +17,27 @@ function directDeepSeek(route: DiscoverHarnessModelsPayload) {
   return url.protocol === "https:" && url.origin === "https://api.deepseek.com" && !url.username && !url.password;
 }
 
-function effortChoices(route: DiscoverHarnessModelsPayload, draft: Draft, known?: HarnessModelDetails, manual?: HarnessModelDetails) {
-  const deepSeek = route.protocol !== "open_ai_responses" && directDeepSeek(route);
-  const supported = deepSeek ? ["low", "high", "max"] : route.protocol === "anthropic_messages"
-    ? ["low", "medium", "high", "max"] : ["none", "minimal", "low", "medium", "high", "xhigh"];
+function effortChoices(route: DiscoverHarnessModelsPayload, id: string, draft: Draft, known?: HarnessModelDetails, manual?: HarnessModelDetails) {
+  const url = URL.canParse(route.endpoint_url) ? new URL(route.endpoint_url) : undefined;
+  const origin = url?.protocol === "https:" && !url.username && !url.password ? url.origin : undefined;
+  const deepSeek = route.protocol !== "open_ai_responses" && origin === "https://api.deepseek.com";
+  const messages = route.protocol === "anthropic_messages";
+  const direct = messages && origin === "https://api.anthropic.com";
+  const extra = direct && ["claude-opus-4-7", "claude-opus-4-8"].includes(id);
+  const claude = extra || (direct && ["claude-opus-4-6", "claude-sonnet-4-6"].includes(id));
   const thinking = known?.supports_thinking !== false && manual?.supports_thinking !== false;
+  const adaptive = messages && known?.supports_adaptive_thinking !== false && (manual?.supports_adaptive_thinking ?? known?.supports_adaptive_thinking ?? claude);
+  const legacy = messages && (manual?.supports_manual_thinking ?? known?.supports_manual_thinking) === true;
+  const disable = messages && known?.supports_disabled_thinking !== false && (manual?.supports_disabled_thinking ?? known?.supports_disabled_thinking ?? claude);
+  const supported = deepSeek ? ["low", "high", "max"] : messages
+    ? ["low", "medium", "high", ...(extra || (!claude && adaptive && known?.effort_levels?.includes("xhigh")) ? ["xhigh"] : []), "max"]
+    : ["none", "minimal", "low", "medium", "high", "xhigh"];
   const offered = thinking ? (known?.effort_levels ?? supported).filter((level) => supported.includes(level)) : [];
-  const levels = draft.effort_levels?.filter((v) => offered.includes(v)) ?? (deepSeek || known?.effort_levels ? offered : []);
-  const modes = deepSeek && thinking ? ["off", "on"] : [];
+  const inherited = deepSeek || claude || known?.effort_levels ? offered : [];
+  const levels = draft.effort_levels?.filter((v) => offered.includes(v)) ?? inherited;
+  const modes = thinking ? [...(deepSeek || disable ? ["off"] : []), ...(deepSeek || adaptive || legacy ? ["on"] : [])] : [];
   const preferred = [...new Set([...modes, ...levels])];
-  return { deepSeek, offered, modes, preferred };
+  return { inherited, offered, modes, preferred };
 }
 
 function readDraft(settings?: HarnessModelSettings): Draft {
@@ -80,7 +91,7 @@ export function applyModelEdits(ids: string[], current: Record<string, HarnessMo
     if (known?.supports_tools === false && overrides.supports_tools) throw new Error(`${id} does not support tools.`);
     const preferred = draft.preferred_effort || undefined;
     if (preferred && !["default", "auto"].includes(preferred)
-      && !effortChoices(route, draft, known, overrides).preferred.includes(preferred)) {
+      && !effortChoices(route, id, draft, known, overrides).preferred.includes(preferred)) {
       throw new Error(`${id} · Choose a supported effort level.`);
     }
     const manual = Object.keys(overrides).length > 1 ? overrides : undefined;
@@ -118,7 +129,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
   const known = saved?.detected;
   const draft = edits.get(id) ?? readDraft(saved);
   const update = (changes: Draft) => onChange(new Map(edits).set(id, { ...draft, ...changes }));
-  const { deepSeek, offered, modes, preferred } = effortChoices(route, draft, known, saved?.overrides);
+  const { inherited, offered, modes, preferred } = effortChoices(route, id, draft, known, saved?.overrides);
   const direct = directDeepSeek(route);
   const flash = direct && ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].includes(id);
   const inputs = direct && !flash ? ["text"] : ["text", "image"];
@@ -129,10 +140,10 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
     const available = key === "effort_levels" ? offered : defaults.filter((v) => !detected || detected.includes(v));
     const extra = key === "effort_levels" ? [] : [...new Set([...(detected ?? []), ...(manual ?? [])])]
       .filter((v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v) && !available.includes(v));
-    const selectedValues = manual ?? detected ?? (key === "effort_levels" ? (deepSeek ? offered : [])
+    const selectedValues = manual ?? detected ?? (key === "effort_levels" ? inherited
       : key === "input_modalities" && flash ? inputs : ["text"]);
     const change = (next?: string[]) => {
-      const keep = next ?? (deepSeek || detected ? offered : []);
+      const keep = next ?? inherited;
       const reset = key === "effort_levels" && draft.preferred_effort &&
         ![...modes, ...keep].includes(draft.preferred_effort);
       if (next && key !== "effort_levels") {

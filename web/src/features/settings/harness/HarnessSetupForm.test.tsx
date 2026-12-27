@@ -188,6 +188,36 @@ it("refuses a default without text output", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("accepts and returns text");
 });
 
+it("offers Anthropic thinking modes only for supported routes, IDs and facts", async () => {
+  const { user } = setup("anthropic");
+  await user.click(screen.getByText("Model details"));
+  const preferred = screen.getByLabelText("Preferred effort");
+  const options = async () => {
+    await user.click(preferred);
+    const labels = within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent);
+    await user.keyboard("{Escape}");
+    return labels;
+  };
+  expect(await options()).toEqual(["Provider default", "Off", "On", "Low", "Medium", "High", "Max"]);
+  const id = "claude-opus-4-7";
+  await user.type(screen.getByLabelText("Additional model ID"), id + "{Enter}");
+  expect(await options()).toContain("Extra high");
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: ["low", "turbo"], supports_adaptive_thinking: false }],
+  });
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  expect(await options()).toEqual(["Provider default", "Off", "Low"]);
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.clear(endpoint);
+  await user.type(endpoint, "https://api.anthropic.com.example.org");
+  expect(await options()).toEqual(["Provider default"]);
+  vi.mocked(api.discoverHarnessModels).mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, effort_levels: [], supports_manual_thinking: true }],
+  });
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  expect(await options()).toEqual(["Provider default", "On"]);
+});
+
 it("shows only transport options while retaining provider metadata", async () => {
   const id = "qwen2.5-coder:14b";
   const detected = { id, input_modalities: ["text", "image", "file", "audio", "video", "custom"], output_modalities: ["text", "image"] };
