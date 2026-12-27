@@ -72,8 +72,11 @@ test("project settings explain inheritance and reset only their own override", a
     const settingsUrl = (section: string) => `http://localhost:${port}/?token=${ready.token}#/settings/${section}?${scopeQuery}`;
     await page.goto(settingsUrl("worktrees"));
     const dialog = page.locator(".settings-body");
-    const submodules = dialog.locator(".setting-line").filter({ has: page.getByText("Submodules", { exact: true }) });
-    const submodulesSelect = submodules.locator('button[aria-haspopup="listbox"]');
+    // The Providers hub mounts both panels. Wait for the selected panel and its scoped preferences.
+    const worktrees = dialog.getByRole("tabpanel", { name: "Worktrees", exact: true });
+    await expect(worktrees).toBeVisible();
+    const submodules = worktrees.locator(".setting-line").filter({ has: page.getByText("Submodules", { exact: true }) });
+    const submodulesSelect = worktrees.getByRole("button", { name: "Submodules", exact: true });
     await expect(submodulesSelect).toHaveText("Skip");
     await submodulesSelect.click();
     await page.getByRole("option", { name: "Top level only", exact: true }).click();
@@ -84,7 +87,9 @@ test("project settings explain inheritance and reset only their own override", a
     await expect(submodulesSelect).toHaveText("Skip");
     await page.goto(settingsUrl("source-control"));
     const title = "Automatically pull";
-    const row = dialog.locator(".setting-line").filter({ has: page.getByText(title, { exact: true }) });
+    const gitPrs = dialog.getByRole("tabpanel", { name: "Git & PRs", exact: true });
+    await expect(gitPrs).toBeVisible();
+    const row = gitPrs.locator(".setting-line").filter({ has: page.getByText(title, { exact: true }) });
     // Its name says where the value comes from, and changes with it.
     const source = row.locator("button[aria-haspopup='dialog']");
     await source.focus(); await page.keyboard.press("Enter");
