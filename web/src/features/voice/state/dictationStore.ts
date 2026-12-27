@@ -40,6 +40,7 @@ const BROWSER_RESTART_BASE_MS = 150;
 const BROWSER_RESTART_MAX_MS = 2000;
 const BROWSER_MAX_NON_PROGRESS_RESTARTS = 5;
 const BROWSER_MAX_CONSECUTIVE_ABORTS = 3;
+const INTERRUPTED_CAPTURE = "Microphone capture was interrupted. Check the text before inserting it.";
 
 let activeRec: SpeechRec | null = null;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,7 +124,7 @@ function startBrowserRec(seq: number): void {
       const code = typeof event?.error === "string" ? event.error.trim().toLowerCase() : "";
       if (code === "aborted") {
         if (pending) {
-          failBrowserRec("Microphone capture was interrupted. Check the text before inserting it.");
+          failBrowserRec(INTERRUPTED_CAPTURE);
           return;
         }
         sawAbort = true;
@@ -140,7 +141,7 @@ function startBrowserRec(seq: number): void {
       activeRec = null;
       rec.onresult = rec.onerror = rec.onend = null;
       const s = useDictationStore.getState();
-      if (pending) { pending.complete(); return; }
+      if (pending) { pending.complete(sawAbort ? INTERRUPTED_CAPTURE : undefined); return; }
       if (!s.active || s.paused || s.error) return;
       if (runText) {
         const committed = joinDictationText(s.committedPrefix, runText);
