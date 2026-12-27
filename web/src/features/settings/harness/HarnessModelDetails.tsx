@@ -20,7 +20,8 @@ function directDeepSeek(route: DiscoverHarnessModelsPayload) {
 function effortChoices(route: DiscoverHarnessModelsPayload, id: string, draft: Draft, known?: HarnessModelDetails, manual?: HarnessModelDetails) {
   const url = URL.canParse(route.endpoint_url) ? new URL(route.endpoint_url) : undefined;
   const origin = url?.protocol === "https:" && !url.username && !url.password ? url.origin : undefined;
-  const deepSeek = route.protocol !== "open_ai_responses" && origin === "https://api.deepseek.com";
+  const deepSeek = origin === "https://api.deepseek.com";
+  const responses = deepSeek && route.protocol === "open_ai_responses";
   const messages = route.protocol === "anthropic_messages";
   const direct = messages && origin === "https://api.anthropic.com";
   const extra = direct && ["claude-opus-4-7", "claude-opus-4-8"].includes(id);
@@ -35,7 +36,7 @@ function effortChoices(route: DiscoverHarnessModelsPayload, id: string, draft: D
   const offered = thinking ? (known?.effort_levels ?? supported).filter((level) => supported.includes(level)) : [];
   const inherited = deepSeek || claude || known?.effort_levels ? offered : [];
   const levels = draft.effort_levels?.filter((v) => offered.includes(v)) ?? inherited;
-  const modes = thinking ? [...(deepSeek || disable ? ["off"] : []), ...(deepSeek || adaptive || legacy ? ["on"] : [])] : [];
+  const modes = thinking && responses ? ["none"] : thinking ? [...(deepSeek || disable ? ["off"] : []), ...(deepSeek || adaptive || legacy ? ["on"] : [])] : [];
   const preferred = [...new Set([...modes, ...levels])];
   return { inherited, offered, modes, preferred };
 }
@@ -204,7 +205,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
         {choices("effort_levels", offered)}
         {select("Preferred effort", draft.preferred_effort ?? "", [
           { label: known?.default_effort ? `Default (${known.default_effort})` : "Provider default", value: "" },
-          ...preferred.map((value) => ({ value, label: choiceLabel(value) })),
+          ...preferred.map((value) => ({ value, label: value === "none" && direct ? "Off" : choiceLabel(value) })),
           ...(draft.preferred_effort && !preferred.includes(draft.preferred_effort)
             ? [{ label: `${draft.preferred_effort} (unavailable)`, value: draft.preferred_effort, disabled: true }] : []),
         ], (preferred_effort) => update({ preferred_effort }))}

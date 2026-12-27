@@ -113,6 +113,9 @@ export function resolveEndpointUrls(
         ? "/responses"
         : "/chat/completions";
 
+  if (!trimmedPath && origin === "https://api.deepseek.com" && protocol === "open_ai_responses") {
+    return { normalizedRoute: origin + "/responses", modelsProbeUrl: origin + "/models" };
+  }
   if (trimmedPath.endsWith(terminal)) {
     const prefix = trimmedPath.slice(0, -terminal.length);
     return {
@@ -142,8 +145,8 @@ export function discoverPresetModels(endpointUrl: string, protocol: ProviderProt
   if (lower.includes("openai.com")) {
     return ["gpt-5.2", "gpt-5-mini", "o4-mini", "gpt-4.1"];
   }
-  if (lower.includes("deepseek.com")) {
-    return ["deepseek-chat", "deepseek-reasoner"];
+  if (URL.canParse(endpointUrl) && new URL(endpointUrl).origin === "https://api.deepseek.com") {
+    return ["deepseek-flash", "deepseek-v4-pro"];
   }
   if (lower.includes("generativelanguage.googleapis.com") || lower.includes("gemini")) {
     return ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
