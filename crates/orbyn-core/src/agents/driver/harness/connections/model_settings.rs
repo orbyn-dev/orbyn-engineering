@@ -149,6 +149,9 @@ pub(super) fn apply_settings(
     } else {
         BTreeMap::new()
     };
+    if previous.is_some() && (same_route.is_none() || secret.is_some()) {
+        profile.clear_detected_models();
+    }
     if let Some(old) = same_route
         && (old.allowed_models != profile.allowed_models
             || old.model_settings != profile.model_settings
@@ -157,4 +160,30 @@ pub(super) fn apply_settings(
         profile.capabilities.version = old.capabilities.version.saturating_add(1);
     }
     Ok(())
+}
+
+impl ManagedProviderProfile {
+    pub(super) fn clear_detected_models(&mut self) {
+        self.model_settings.retain(|_, entry| {
+            entry.detected = None;
+            if entry.overrides.is_none() {
+                entry.preferred_effort = None;
+            }
+            entry.overrides.is_some()
+        });
+    }
+
+    pub(super) fn invalidate_probe(&mut self) {
+        let context = self.capabilities.max_context_tokens;
+        let version = self.capabilities.version.saturating_add(1);
+        self.verification = if self.credential_revoked {
+            orbyn_harness::VerificationState::Restricted
+        } else {
+            orbyn_harness::VerificationState::Configured
+        };
+        self.endpoint_capabilities = Default::default();
+        self.capabilities = self.endpoint_capabilities.to_snapshot(context);
+        self.capabilities.version = version;
+        self.tools_permitted = false;
+    }
 }

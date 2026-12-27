@@ -217,10 +217,7 @@ impl HarnessConnectionsManager {
                     }
                 }
                 if probe_inputs_changed || api_key.is_some() {
-                    managed.verification = VerificationState::Configured;
-                    managed.capabilities.observed_tools = None;
-                    managed.capabilities.observed_streaming = None;
-                    managed.capabilities.version = prev.capabilities.version.saturating_add(1);
+                    managed.invalidate_probe();
                 } else {
                     managed.verification = prev.verification;
                 }
@@ -311,10 +308,8 @@ impl HarnessConnectionsManager {
             .ok_or_else(|| HarnessConnectionError::NotFound(profile_id.to_owned()))?;
         entry.credential_revoked = true;
         entry.has_credential = false;
-        entry.verification = VerificationState::Restricted;
-        entry.capabilities.observed_tools = None;
-        entry.capabilities.version = entry.capabilities.version.saturating_add(1);
-        entry.tools_permitted = false;
+        entry.invalidate_probe();
+        entry.clear_detected_models();
         let mut updated = entry.clone();
         self.save_state(&state)?;
         if let Some(cred_ref) = updated.credential_ref.as_deref() {
@@ -397,11 +392,15 @@ impl HarnessConnectionsManager {
             let mut state = self.load_state()?;
             match state.profiles.get_mut(&profile.profile_id) {
                 Some(entry)
-                    if ok
-                        && entry.revision == start_rev
-                        && entry.capabilities.version == profile.capabilities.version
-                        && !entry.credential_revoked =>
+                    if entry.revision != start_rev
+                        || entry.capabilities.version != profile.capabilities.version
+                        || entry.credential_revoked =>
                 {
+                    return Err(HarnessConnectionError::InvalidScope(
+                        "Connection changed during the test. Test it again.".into(),
+                    ));
+                }
+                Some(entry) if ok => {
                     let next_ver = entry.capabilities.version.saturating_add(1);
                     entry.verification = outcome.verification_state;
                     entry.endpoint_capabilities = outcome.capabilities;
@@ -418,7 +417,7 @@ impl HarnessConnectionsManager {
                     cloned
                 }
                 Some(entry) => entry.clone(),
-                None => profile,
+                None => return Err(HarnessConnectionError::NotFound(profile.profile_id.clone())),
             }
         };
         self.refresh_has_credential(&mut updated);
