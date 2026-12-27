@@ -45,6 +45,13 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
     }
   };
 
+  const cancelReconcile = () => {
+    clearRetryTimer();
+    reconcileToken += 1;
+    reconciling = false;
+    buffered = [];
+  };
+
   const startReconcile = () => {
     clearRetryTimer();
     if (!handlers.onReconnect) {
@@ -125,10 +132,7 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
             return;
           }
           if (status === "down") {
-            clearRetryTimer();
-            reconcileToken += 1;
-            reconciling = false;
-            buffered = [];
+            cancelReconcile();
             reconnecting = true;
             handlers.onStatus("reconnecting");
             return;
@@ -138,10 +142,7 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
         closed: (reason) => {
           stopTopic = undefined;
           if (stopped) return;
-          clearRetryTimer();
-          reconcileToken += 1;
-          reconciling = false;
-          buffered = [];
+          cancelReconcile();
           if (reason === "unavailable") {
             reconnecting = true;
             handlers.onStatus("reconnecting");
@@ -170,13 +171,7 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
   connect();
   return () => {
     stopped = true;
-    reconcileToken += 1;
-    reconciling = false;
-    buffered = [];
-    if (retryTimer !== undefined) {
-      clearTimeout(retryTimer);
-      retryTimer = undefined;
-    }
+    cancelReconcile();
     stopTopic?.();
     stopTopic = undefined;
   };
