@@ -81,6 +81,23 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const [hitAt, setHitAt] = useState(0);
   const [width, setWidth] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const findReturnFocus = useRef<HTMLElement | null>(null);
+  const restoreFindFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (findOpen || !restoreFindFocus.current) return;
+    restoreFindFocus.current = false;
+    const target = findReturnFocus.current;
+    findReturnFocus.current = null;
+    if (target?.isConnected) {
+      target.focus();
+      return;
+    }
+    const fallback =
+      root.current?.querySelector<HTMLElement>('[role="group"][aria-label="Patch"]') ??
+      root.current?.querySelector<HTMLElement>('[role="searchbox"], button');
+    fallback?.focus();
+  }, [findOpen]);
 
   const placePicker = (kind: "turn" | "commit") => {
     const head = root.current?.querySelector(".ch2")?.getBoundingClientRect();
@@ -227,7 +244,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const bar = findOpen ? (
     <FindBar value={needle} onChange={setNeedle} at={Math.min(hitAt, Math.max(hits.length - 1, 0))} total={hits.length}
       onStep={(step) => setHitAt((at) => (hits.length === 0 ? 0 : (at + step + hits.length) % hits.length))}
-      onClose={() => { setFindOpen(false); setNeedle(""); }} />
+      onClose={(hadFocus) => { restoreFindFocus.current = hadFocus; setFindOpen(false); setNeedle(""); }} />
   ) : undefined;
   const semRepoId = choice.multi && repoId && repoId !== projectId ? undefined : repoId;
   const jumpToLine = (filePath: string, line: number | null) => {
@@ -286,6 +303,10 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f" && !event.altKey && !event.shiftKey) {
           event.preventDefault();
+          if (!findOpen) {
+            const active = document.activeElement;
+            findReturnFocus.current = active instanceof HTMLElement ? active : null;
+          }
           setFindOpen(true);
         }
       }}
