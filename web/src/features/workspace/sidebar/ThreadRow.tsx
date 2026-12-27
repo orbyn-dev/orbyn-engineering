@@ -332,6 +332,7 @@ export const ThreadRow = memo(function ThreadRow({
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
+                  event.stopPropagation();
                   actions.onWake(thread);
                 }}
               >
@@ -346,6 +347,7 @@ export const ThreadRow = memo(function ThreadRow({
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
+                  event.stopPropagation();
                   actions.onUnsettle(thread);
                 }}
               >
@@ -360,6 +362,7 @@ export const ThreadRow = memo(function ThreadRow({
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();
+                    event.stopPropagation();
                     actions.onSnooze(event, thread);
                   }}
                 >
@@ -373,6 +376,7 @@ export const ThreadRow = memo(function ThreadRow({
                   onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                   onClick={(event) => {
                     event.preventDefault();
+                    event.stopPropagation();
                     actions.onSettle(thread);
                   }}
                 >
@@ -394,6 +398,7 @@ export const ThreadRow = memo(function ThreadRow({
       title="This chat woke early. Dismiss"
       onClick={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         actions.onDismissWoke(thread);
       }}
     >
@@ -411,6 +416,7 @@ export const ThreadRow = memo(function ThreadRow({
       title="Unpin chat"
       onClick={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         actions.onUnpin(thread);
       }}
     >

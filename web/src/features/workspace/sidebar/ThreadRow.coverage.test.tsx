@@ -187,6 +187,30 @@ describe("the thread row marks and sections", () => {
     expect(actions.onDismissWoke).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
     expect(actions.onUnpin).toHaveBeenCalledOnce();
+    expect(actions.onClick).not.toHaveBeenCalled();
+  });
+
+  it("never triggers the parent row link onClick when clicking any row action button", () => {
+    const active = row(
+      baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Snooze chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settle chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
+    expect(active.actions.onClick).not.toHaveBeenCalled();
+    active.unmount();
+
+    const snoozed = row(baseThread({ lifecycle: lifecycle({ snoozed_until: new Date(Date.now() + 3_600_000).toISOString() }) }), { section: "snoozed" });
+    fireEvent.click(screen.getByRole("button", { name: "Wake chat now" }));
+    expect(snoozed.actions.onWake).toHaveBeenCalledOnce();
+    expect(snoozed.actions.onClick).not.toHaveBeenCalled();
+    snoozed.unmount();
+
+    const settled = row(baseThread(), { section: "settled" });
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle chat" }));
+    expect(settled.actions.onUnsettle).toHaveBeenCalledOnce();
+    expect(settled.actions.onClick).not.toHaveBeenCalled();
   });
 
   it.each<[DropVerb, string]>([
