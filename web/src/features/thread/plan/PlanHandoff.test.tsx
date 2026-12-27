@@ -1,13 +1,15 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
+import { dataChanged } from "../../../api/shell";
+import { startDataRefresh } from "../../../lib/dataRefresh";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { wireWrites } from "../../../wire.test-support";
+import { wire, wireWrites } from "../../../wire.test-support";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 
 const path = "/api/threads/t-done/session-plan";
@@ -150,6 +152,31 @@ it("previews the assigned check and excludes private evidence from the Crew dial
   await screen.findByRole("link", { name: "Open on the board" });
   expect(JSON.stringify(wireWrites())).not.toContain("Private workstation");
   expect(wireWrites()[0]?.body).toMatchObject({ plan_step: { revision: 2, step_id: "three" } });
+});
+
+it("keeps the Crew draft through a live plan refresh and applies the new summary on cancel", async () => {
+  const stop = startDataRefresh();
+  try {
+    const { user, dialog } = await preview();
+    const goal = dialog.getByLabelText("Goal");
+    await user.clear(goal);
+    await user.type(goal, "Keep my draft");
+    const next = { ...saved.plan!, title: "Revised checklist" };
+    expect(api.handle("POST", path, { expected_revision: 1, plan: next }).status).toBe(200);
+    const reads = () => wire().filter((call) => call.method === "GET" && call.path === path).length;
+    const before = reads();
+    act(() => dataChanged("session_plan:t-done"));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+
+    const active = within(screen.getByRole("dialog", { name: "Start a crew" }));
+    expect(active.getByLabelText("Goal")).toHaveValue("Keep my draft");
+    expect(active.getByText(/Revision 1$/)).toBeVisible();
+    await user.click(active.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Revised checklist")).toBeVisible();
+    expect(wireWrites()).toEqual([]);
+  } finally {
+    stop();
+  }
 });
 
 it("reviews successive revisions with the original Crew draft and dispatches only on explicit confirmation", async () => {
