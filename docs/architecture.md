@@ -80,6 +80,10 @@ combined base64, 8192 pixels per side and 16 megapixels each. It never injects
 these paths into generated context or silently resends earlier turns’ images.
 Missing, unsupported and invalid files stop the turn before provider dispatch.
 
+A saved Orbyn Harness model pins its provider destination. If it disappears,
+the global fallback model cannot replace it, including on queued dispatch.
+The person must choose an available model before retrying.
+
 Switching Harness models clears inherited effort at validation and in the
 thread write transaction, including queued promotion. Explicit effort takes
 precedence over legacy `config:reasoning_effort` and must match the selected
@@ -90,6 +94,7 @@ same effort and token limits as chat. A Chief turn honors the thread's
 explicit effort. A managed Fast Companion needs tool verification on the
 selected model even on first-party hosts. Native Crew child transports
 inherit the parent's admitted effort and limits when restricting their tools.
+
 
 ## Hard product rules
 

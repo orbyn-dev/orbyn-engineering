@@ -1,0 +1,168 @@
+//! A saved connection, a restarted service and the actual provider request.
+use std::io::Cursor;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+
+use super::harness_coding::init_repo_with;
+use super::routing_mock::{LoopbackProviderServer, openai_text_step};
+use crate::support::{Options, Service, TempDir};
+
+async fn setup(dir: &TempDir) -> (Service, LoopbackProviderServer, String, Value) {
+    let server = LoopbackProviderServer::start(|_, _| {
+        openai_text_step(
+            "marked",
+            "received",
+            json!({"prompt_tokens":30,"completion_tokens":2,"total_tokens":32}),
+        )
+    })
+    .await;
+    let repo = dir.path().join("repo");
+    init_repo_with(&repo, "media fixture");
+    let svc = Service::start(
+        &dir.path().join("data"),
+        Options {
+            env: vec![("ORBYN_HARNESS_BETA".into(), "1".into())],
+            args: Vec::new(),
+        },
+    );
+    let project = svc.project(&repo, true).await;
+    let profile = json!({
+        "profile_id":"media","name":"Test connection","protocol":"open_ai_chat_completions",
+        "endpoint_url":server.url(""),"auth_mode":"none_local_trusted","explicit_local_trust":true,
+        "model_id":"plain","allowed_models":["plain","visual"],
+        "model_settings":{
+            "plain":{"overrides":{"id":"plain","input_modalities":["text"],"max_output_tokens":128}},
+            "visual":{"overrides":{"id":"visual","input_modalities":["text","image"],"effort_levels":["low","high"],"max_output_tokens":512},"preferred_effort":"low"}
+        }
+    });
+    let (status, saved) = svc.send("/api/harness/profiles", profile.clone()).await;
+    assert_eq!(status, 200, "{saved}");
+    (svc.restart(), server, project, profile)
+}
+
+async fn upload(svc: &Service, thread: &str, bytes: &[u8]) -> Value {
+    let res = svc
+        .post(&format!("/api/threads/{thread}/attachments"))
+        .query(&[("name", "private-marker-5642.png")])
+        .header("Content-Type", "image/png")
+        .body(bytes.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 201);
+    let body: Value = res.json().await.unwrap();
+    assert!(body["id"].is_string());
+    body["id"].clone()
+}
+
+#[tokio::test]
+async fn restarted_harness_delivers_marked_image_only_to_selected_visual_model() {
+    let dir = TempDir::new();
+    let (svc, server, project, _) = setup(&dir).await;
+    let profiles = svc.json("/api/harness/profiles").await;
+    let settings = &profiles["profiles"][0]["model_settings"];
+    assert_eq!(settings["visual"]["preferred_effort"], "low");
+    assert_eq!(settings["plain"]["overrides"]["max_output_tokens"], 128);
+    let mut png = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([56, 42, 137])))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let bytes = png.into_inner();
+    let thread = svc.thread(&project, "orbyn-harness").await;
+    let id = upload(&svc, &thread, &bytes).await;
+    let (status,run)=svc.send(&format!("/api/threads/{thread}/runs"),json!({
+        "prompt":"Read this marker","model":"media:visual","effort":"high","attachment_ids":[id]
+    })).await;
+    assert_eq!(status, 202, "{run}");
+    assert_eq!(svc.finished(&thread).await, "completed");
+    let requests = server.post_requests();
+    assert_eq!(requests.len(), 1);
+    let body = &requests[0].body;
+    assert_eq!(body["model"], "visual");
+    assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(body["max_completion_tokens"], 512);
+    let marker = format!("data:image/png;base64,{}", STANDARD.encode(&bytes));
+    let user = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "user")
+        .unwrap();
+    assert_eq!(
+        user["content"],
+        json!([{"type":"text","text":"Read this marker"},{"type":"image_url","image_url":{"url":marker}}])
+    );
+    let wire = body.to_string();
+    assert_eq!(wire.matches(&marker).count(), 1);
+    assert!(!wire.contains("private-marker-5642"));
+    let plain = svc.thread(&project, "orbyn-harness").await;
+    let other = upload(&svc, &plain, &bytes).await;
+    let (status, run) = svc
+        .send(
+            &format!("/api/threads/{plain}/runs"),
+            json!({
+                "prompt":"Must not send","model":"media:plain","attachment_ids":[other]
+            }),
+        )
+        .await;
+    assert_eq!(status, 202, "{run}");
+    assert_eq!(svc.finished(&plain).await, "failed");
+    assert_eq!(server.post_requests().len(), 1);
+    let (status, run) = svc
+        .send(
+            &format!("/api/threads/{plain}/runs"),
+            json!({
+                "prompt":"Text only","model":"media:plain"
+            }),
+        )
+        .await;
+    assert_eq!(status, 202, "{run}");
+    assert_eq!(svc.finished(&plain).await, "completed");
+    let requests = server.post_requests();
+    assert_eq!(requests.len(), 2);
+    let body = &requests[1].body;
+    assert_eq!(body["model"], "plain");
+    assert_eq!(body["max_completion_tokens"], 128);
+    assert!(body.get("reasoning_effort").is_none());
+    assert!(!body.to_string().contains(&marker));
+    svc.stop().await;
+}
+
+#[tokio::test]
+async fn removed_harness_model_cannot_dispatch_to_the_global_fallback() {
+    let dir = TempDir::new();
+    let (svc, server, project, mut profile) = setup(&dir).await;
+    let thread = svc.thread(&project, "orbyn-harness").await;
+    let (status, body) = svc.patch(&thread, json!({"model":"media:visual"})).await;
+    assert_eq!(status, 200, "{body}");
+    let response = svc
+        .client
+        .put(format!("{}/api/preferences", svc.url))
+        .bearer_auth(&svc.token)
+        .json(&json!({"values":{"fallback_model":"media:plain"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    profile["allowed_models"] = json!(["plain"]);
+    profile["model_settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("visual");
+    let (status, body) = svc.send("/api/harness/profiles", profile).await;
+    assert_eq!(status, 200, "{body}");
+    let svc = svc.restart();
+    let models = svc
+        .json("/api/engines/orbyn-harness/models?refresh=true")
+        .await;
+    let listed = models["models"].as_array().unwrap();
+    assert!(listed.iter().any(|m| m["id"] == "media:plain"));
+    assert!(!listed.iter().any(|m| m["id"] == "media:visual"));
+    svc.admit(&thread, "Do not change destination").await;
+    assert_eq!(svc.finished(&thread).await, "failed");
+    assert!(server.post_requests().is_empty());
+    let kept = svc.json(&format!("/api/threads/{thread}")).await;
+    assert_eq!(kept["model"], "media:visual");
+    svc.stop().await;
+}
