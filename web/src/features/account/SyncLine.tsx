@@ -169,7 +169,17 @@ export function SyncFooter({ view, reload, settingsCurrent }: { view: AccountVie
         aria-expanded={open}
         aria-label={`Account and sync: ${line.label}`}
         data-on={open || undefined}
-        onClick={() => setOpen((was) => !was)}
+        onClick={(event) => {
+          // Returning from Settings can leave the sidebar sliding under the first click.
+          // Settle its entrance before the popover measures and watches the trigger.
+          if (!open) {
+            const sidebar = event.currentTarget.closest(".sidebar");
+            for (const motion of sidebar?.getAnimations?.() ?? []) {
+              if ("transitionProperty" in motion && motion.transitionProperty === "translate") motion.finish();
+            }
+          }
+          setOpen((was) => !was);
+        }}
       >
         <span className="ac-avs" aria-hidden>{email.slice(0, 1).toUpperCase()}</span>
         <Status view={view} />
