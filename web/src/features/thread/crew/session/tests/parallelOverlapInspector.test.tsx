@@ -9,6 +9,7 @@ import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
 import { summarizeSessionParallelism } from "../../../../crew";
+import { setViewportWidth } from "../../../../../test-support";
 import { SessionPanel } from "../SessionPanel";
 
 const baseTime = Date.parse("2026-12-13T10:42:00.000Z");
@@ -330,7 +331,8 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
     expect(strip).toHaveTextContent("2 waiting");
     expect(strip).toHaveTextContent("1 queued");
     expect(strip).toHaveTextContent(/Overlap/);
-    expect(strip).toHaveTextContent(/Stop all below · open a worker to stop one\./);
+    expect(strip).toHaveTextContent(/Use Stop all in the thread · open a worker to stop one\./);
+    expect(strip).not.toHaveTextContent(/Stop all below/);
 
     const depChain = within(strip).getByLabelText("Dependency chain");
     expect(depChain).toHaveTextContent("Edit settings (Executing)");
@@ -446,5 +448,13 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
     const collapsedRow = within(tasksRegion).getByRole("button", { name: /Claimed verified without evidence/ });
     expect(collapsedRow).toHaveTextContent("Unknown evidence");
     expect(collapsedRow).not.toHaveTextContent("Verified");
+  });
+
+  it("uses phone-sheet guidance instead of 'Stop all below' on phone layout", async () => {
+    setViewportWidth(390);
+    render(<SessionPanel thread={thread} goal={null} />);
+    const strip = await screen.findByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).toHaveTextContent(/Close this sheet to use Stop all in the thread · open a worker to stop one\./);
+    expect(strip).not.toHaveTextContent(/Stop all below/);
   });
 });
