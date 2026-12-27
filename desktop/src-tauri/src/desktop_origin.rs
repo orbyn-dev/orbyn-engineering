@@ -150,7 +150,7 @@ pub fn is_application(url: &Url) -> bool {
 }
 
 /// The bundled product document's one main window is the only caller of the product
-/// commands (`crew_presence`, `person_key`, `pick_folder`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
+/// commands (`crew_presence`, `person_key`, `pick_folder`, `pick_local_file`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
 pub fn is_product_caller(label: &str, url: &Url) -> bool {
     label == "main" && is_application(url)
 }
@@ -415,7 +415,7 @@ mod tests {
             allow-computer-safety-status allow-computer-safety-stop allow-computer-use-tcc-status allow-crew-presence \
             allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
             allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
-            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder allow-point-chat-panel \
+            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder allow-pick-local-file allow-point-chat-panel \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
             allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core allow-resolve-code-reload \
             allow-restart-core allow-reveal-saved-run-page allow-save-run-page allow-set-code-menu-state \
@@ -434,7 +434,7 @@ mod tests {
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         let expected_handlers: Vec<&str> = "\
             restart_core show_core_log quit_core window_actions::quit::code_quit_guard window_actions::quit::resolve_code_reload menu::set_code_menu_state \
-            presence::crew_presence person_key::person_key folder_picker::pick_folder \
+            presence::crew_presence person_key::person_key folder_picker::pick_folder folder_picker::pick_local_file \
             run_page_save::save_run_page run_page_save::reveal_saved_run_page \
             snapshot::snapshot_state snapshot::snapshot_configure snapshot::snapshot_capture \
             snapshot::snapshot_take snapshot::snapshot_discard snapshot::snapshot_setup \
@@ -558,7 +558,7 @@ mod tests {
         let build = include_str!("../build.rs");
         for command in "\
             restart_core show_core_log quit_core code_quit_guard resolve_code_reload set_code_menu_state crew_presence person_key \
-            pick_folder save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
+            pick_folder pick_local_file save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
             snapshot_capture snapshot_take snapshot_discard snapshot_setup point_chat_panel point_chat_action quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
