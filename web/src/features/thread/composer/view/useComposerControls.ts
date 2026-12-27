@@ -58,7 +58,7 @@ export function useComposerControls({
   setError: (message: string | null) => void;
 }) {
   const plus = useRef<HTMLButtonElement>(null);
-  const { putThread, setAccess, setEffort, pickModel, effortReset } = useThreadSettings(thread, setError);
+  const { putThread, setAccess, setEffort, pickModel, effortReset } = useThreadSettings(thread, setError, inheritedModel);
   const unmanaged = isUnmanaged(engine);
   const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "full_access");
   const engineName = engine?.name ?? thread.engine;

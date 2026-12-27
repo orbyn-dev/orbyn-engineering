@@ -214,6 +214,9 @@ export function effortSelectedValue(
   const option = effortOption(model);
   if (!option) return null;
   const raw = option.id === "effort" ? (effort ?? extras?.["config:reasoning_effort"] ?? null) : (extras?.[option.id] ?? null);
+  if (raw === "auto" && !option.values.some((value) => value.id === "auto")) {
+    return effortValue(model, "default");
+  }
   return effortValue(model, raw);
 }
 

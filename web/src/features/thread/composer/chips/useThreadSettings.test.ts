@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../../../api/types";
 import { ApiFailure } from "../../../../api/client";
-import { useModelStore } from "../../../../product/state/modelStore";
+import { effortSelectedValue, resolveModel, useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useLiveVoiceCallStore } from "../../../voice";
@@ -142,26 +142,26 @@ it("asks before resetting a hidden legacy effort and clears both keys in the mod
   expect(patch).toHaveBeenCalledWith("t", { model: "two:B", effort: "", options: { "config:reasoning_effort": "" } });
 });
 
-function harnessPicker() {
+function harnessPicker(inherited?: string) {
   const engine = "orbyn-harness";
-  const initial: Thread = { ...thread, engine, model: "one:A", effort: "high" };
+  const initial: Thread = { ...thread, engine, model: inherited ? null : "one:A", effort: "high" };
   useWorkspace.setState({ threads: { t: initial } });
-  const catalog = (levels: string[]) => useModelStore.setState({ byEngine: { [engine]: {
+  const catalog = (levels: string[], preferred = "low") => useModelStore.setState({ byEngine: { [engine]: {
     engine, favorites: [], checked_at: "", error: null, source: "engine",
     models: ["one:A", "two:A", "one:plain"].map((id) => ({
       id, label: id, custom: false, description: null, is_default: false,
       options: id === "one:plain" ? [] : [{ id: "effort", label: "Effort",
-        values: levels.map((value) => ({ id: value, label: value, default: value === "low" })) }],
+        values: levels.map((value) => ({ id: value, label: value, default: value === preferred })) }],
     })),
   } } });
   catalog(["low", "high"]);
   const patch = vi.spyOn(api, "patchThread").mockImplementation(async (id, body) => ({
-    ...useWorkspace.getState().threads[id]!, model: body.model ?? useWorkspace.getState().threads[id]!.model,
+    ...useWorkspace.getState().threads[id]!, model: body.model === "" ? null : body.model ?? useWorkspace.getState().threads[id]!.model,
     effort: body.effort || undefined,
   }));
   const setError = vi.fn();
-  const { result, rerender } = renderHook((t: Thread) => useThreadSettings(t, setError), { initialProps: initial });
-  const pick = async (model: string) => {
+  const { result, rerender } = renderHook((t: Thread) => useThreadSettings(t, setError, inherited), { initialProps: initial });
+  const pick = async (model: string | null) => {
     await act(async () => result.current.pickModel({ engine, model }));
     if (result.current.effortReset) await act(async () => result.current.effortReset!.onConfirm());
     rerender(useWorkspace.getState().threads.t);
@@ -209,4 +209,26 @@ it("rechecks the original model after holding Chief input and fails closed on a 
   expect(patch).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledWith(false);
   expect(setError).toHaveBeenLastCalledWith(expect.stringContaining("selection changed"));
+});
+
+it.each(["default", "auto"])("keeps explicit %s over an inherited model's preferred High", async (effort) => {
+  const { result, pick, patch, catalog, rerender, initial } = harnessPicker("one:A");
+  catalog(["default", "high"], "high");
+  await act(async () => result.current.setEffort(effort));
+  rerender(useWorkspace.getState().threads.t);
+  const display = () => {
+    const model = resolveModel(useModelStore.getState().byEngine[initial.engine]!, "one:A");
+    return effortSelectedValue(model, useWorkspace.getState().threads.t!.effort ?? null)?.id;
+  };
+  expect(display()).toBe("default");
+  await pick("one:plain");
+  await pick("one:A");
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "one:A", effort: "default" });
+  expect(display()).toBe("default");
+  await act(async () => result.current.setEffort(""));
+  rerender(useWorkspace.getState().threads.t);
+  await pick("one:plain");
+  await pick(null);
+  expect(patch).toHaveBeenLastCalledWith("t", { model: "", effort: "" });
+  expect(display()).toBe("high");
 });

@@ -22,17 +22,18 @@ function ensureCurrent(thread: Thread) {
 }
 
 /** Changes to the thread's access, effort and model, each reporting its own failure. */
-export function useThreadSettings(thread: Thread, setError: (message: string | null) => void) {
+export function useThreadSettings(thread: Thread, setError: (message: string | null) => void, inheritedModel?: string | null) {
   const putThread = useWorkspace((state) => state.putThread);
   const setPrefs = useUi((state) => state.setPrefs);
   const [pending, setPending] = useState<{ id: string; model: string | null; previous: string | null; effort: string }>();
   // Only thread overrides are remembered. A model's configured default stays in its profile.
   const overrides = useRef(new Map<string, string>());
   const remember = (source: Thread) => {
-    if (!isOrbynHarnessEngine(source.engine) || !source.model) return;
-    const id = key(source, source.model);
+    const model = source.model ?? inheritedModel;
+    if (!isOrbynHarnessEngine(source.engine) || !model) return;
+    const id = key(source, model);
     const value = choice(source);
-    if (!value || value === "default" || value === "auto") overrides.current.delete(id);
+    if (!value) overrides.current.delete(id);
     else overrides.current.set(id, value);
   };
   const legacy = thread.options?.["config:reasoning_effort"];
@@ -74,25 +75,29 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
     api.patchThread(thread.id, { effort, ...clearLegacy }));
   const pickModel = async (next: { engine: string; model: string | null }, confirmReset = false) => {
     const harness = isOrbynHarnessEngine(next.engine) && next.engine === thread.engine;
-    const model = harness ? listed(next.engine, next.model) : null;
+    const destination = next.model ?? inheritedModel ?? null;
+    const model = harness ? listed(next.engine, destination) : null;
     const effort = choice(thread);
     const reset = harness && effort && !effortOption(model)?.values.some((v) => v.id === effort);
     if (reset && !confirmReset && effort !== "default" && effort !== "auto") {
-      setPending({ id: thread.id, previous: thread.model, model: next.model, effort });
+      setPending({ id: thread.id, previous: thread.model ?? inheritedModel ?? null, model: next.model, effort });
       return;
     }
     setPending(undefined);
     await save("model", () => {
       if (next.engine !== thread.engine) return api.switchEngine(thread.id, next.engine, next.model);
       if (!harness) return api.patchThread(thread.id, next.model ? { model: next.model } : {});
-      const target = listed(next.engine, next.model);
-      if (!target && next.model) throw new ApiFailure("model_unavailable", "This model is unavailable. Pick another model.", 409);
-      const previous = next.model === thread.model ? effort : next.model && overrides.current.get(key(thread, next.model));
-      const restored = previous && effortOption(target)?.values.some((v) => v.id === previous) ? previous : "";
+      const target = listed(next.engine, destination);
+      if (!target && destination) throw new ApiFailure("model_unavailable", "This model is unavailable. Pick another model.", 409);
+      const previous = destination === (thread.model ?? inheritedModel)
+        ? effort : destination && overrides.current.get(key(thread, destination));
+      const levels = effortOption(target)?.values;
+      const restored = levels?.find((v) => v.id === previous)?.id ??
+        (previous === "auto" ? levels?.find((v) => v.id === "default")?.id : undefined) ?? "";
       return api.patchThread(thread.id, { model: next.model ?? "", ...clearLegacy, effort: restored });
     });
   };
-  const effortReset = pending && pending.id === thread.id && pending.previous === thread.model &&
+  const effortReset = pending && pending.id === thread.id && pending.previous === (thread.model ?? inheritedModel ?? null) &&
     pending.effort === choice(thread) && isOrbynHarnessEngine(thread.engine) ? {
       title: "Switch models and change effort?",
       children: `The new model doesn’t offer “${pending.effort}”. Your draft and attachments will stay here.`,
