@@ -1,7 +1,7 @@
 import { EyeOff, MonitorOff, Pause, Play, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { Button } from "../../../ui/controls";
-import { closeComputerUseGrantCompanion, openComputerUseGrantCompanion, type TccCompanionStatus } from "./computerTccBridge";
+import { closeComputerUseGrantCompanion, openComputerUseGrantCompanion, tccStatusError, type TccCompanionStatus } from "./computerTccBridge";
 import { useComputerControlStore } from "./useComputerControl";
 import { useComputerPreview } from "./useComputerPreview";
 import "./botsComputerCard.css";
@@ -38,6 +38,9 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
   const tccUnsupported = canLaunch && tccStatus?.supported === false;
   const canOpenCompanion = canLaunch && !tccUnsupported;
   const companionOpen = canOpenCompanion && tccStatus?.open === true && !allGranted;
+  const statusError = tccStatusError(tccStatus);
+  const displayedGrantError = statusError ?? grantError;
+  const canRetryPane = canOpenCompanion && !allGranted && Boolean(tccStatus?.pane_open_error);
   const computerEnabled = enabled ?? (config.enabled && config.mode !== "off");
   const isAwake = canLaunch && !pausedByHuman && (operating || (computerEnabled && allGranted));
   const computerState: "unavailable" | "asleep" | "awake" = !canLaunch ? "unavailable" : isAwake ? "awake" : "asleep";
@@ -54,7 +57,7 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
       if (!next) return setGrantError(GRANT_OPEN_ERROR);
       updateTcc(next);
       if (!next.supported) setGrantError(GRANT_UNSUPPORTED_ERROR);
-      else if (!next.all_granted && !next.open) setGrantError(GRANT_OPEN_ERROR);
+      else if (!tccStatusError(next) && !next.all_granted && !next.open) setGrantError(GRANT_OPEN_ERROR);
     } catch { setGrantError(GRANT_OPEN_ERROR); } finally { setOpening(false); }
   };
   const handleDismissGuide = async () => {
@@ -157,7 +160,7 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
               <span>{!accessibility ? "1/2 Accessibility → 2/2 Screen Recording" : "✓ Accessibility → 2/2 Screen Recording"}</span>
             </div>
           ) : null}
-          {tccUnsupported && !grantError ? (
+          {tccUnsupported && !displayedGrantError ? (
             <p className="bots-computer-detail" data-testid="bots-computer-unsupported">
               The Computer Access guide isn’t supported on this device.
             </p>
@@ -168,13 +171,13 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
             ) : canLaunch && pausedByHuman && resumeMode !== "off" ? (
               <><Button small tone="primary" disabled={busy} icon={<Play size={13} aria-hidden />} onClick={() => runControl(() => resume())}>Resume</Button><Button small tone="quiet" icon={<Square size={12} aria-hidden />} onClick={() => runControl(() => stopPanic())}>Stop</Button></>
             ) : null}
-            {!allGranted && canOpenCompanion ? <Button ref={grantButtonRef} small tone="primary" busy={opening} disabled={opening || companionOpen} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
+            {!allGranted && canOpenCompanion ? <Button ref={grantButtonRef} small tone="primary" busy={opening} disabled={opening || (companionOpen && !canRetryPane)} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{canRetryPane ? "Retry System Settings" : companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
             {companionOpen ? <Button ref={dismissButtonRef} small tone="quiet" onClick={() => void handleDismissGuide()}>Dismiss guide</Button> : null}
             {canLaunch && !isAwake && !pausedByHuman && allGranted && onWake ? <Button small onClick={onWake}>Wake computer</Button> : null}
           </div>
-          {grantError ? (
+          {displayedGrantError ? (
             <p className="bots-computer-error" role="alert" data-testid="bots-computer-grant-error">
-              {grantError}
+              {displayedGrantError}
             </p>
           ) : null}
         </div>

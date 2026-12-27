@@ -523,7 +523,11 @@ export function MaintenanceSection() {
           Couldn’t check for updates. {failure}
         </SettingsBanner> : null}
         {!noChannel && available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
-        {!noChannel && activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
+        {!noChannel && activeRuns && (available || ready) ? <SettingsBanner>{
+          ready ? "Wait for active runs to finish before installing the update."
+            : !offline && app?.can_apply ? "You can download this update now. Wait for active runs to finish before installing it."
+            : "Wait for active runs to finish before downloading and installing the update."
+        }</SettingsBanner> : null}
         {!noChannel && app?.update_error ? <SettingsBanner tone="err">
           <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
           {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
