@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub struct SendAttempt {
+    harness: Option<String>,
     key: String,
     digest: String,
     pub(crate) expected: Option<CrewThreadMode>,
@@ -19,6 +20,88 @@ pub struct SendAttempt {
 pub struct ChannelMode {
     pub enabled: bool,
     pub live: Option<CrewThreadMode>,
+}
+
+// ':' is excluded from client idempotency keys. These private receipts share the
+// thread's lifetime and contain only a digest, never a model, URL or credential.
+fn marker(id: &str) -> String {
+    format!(":harness-image:{id}")
+}
+
+fn fingerprint(binding: &orbyn_contracts::ExpectedHarness) -> Result<String> {
+    Ok(sha256_hex(&serde_json::to_vec(binding)?))
+}
+
+fn changed() -> CoreError {
+    CoreError::Stale(
+        "The image destination changed. Review the conversation and attach again.".into(),
+    )
+}
+
+impl Store {
+    pub fn check_image_destination(
+        &self,
+        thread: &str,
+        ids: &[String],
+        selected: Option<&orbyn_contracts::ExpectedHarness>,
+    ) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let digest = selected.map(fingerprint).transpose()?;
+        let db = self.reader();
+        for id in ids {
+            let saved: Option<String> = db
+                .query_row(
+                    "SELECT digest FROM send_attempts WHERE thread_id = ?1 AND attempt_key = ?2",
+                    params![thread, marker(id)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if saved.is_some() && saved != digest {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SendAttempt {
+    pub fn expecting_harness(
+        mut self,
+        binding: Option<&orbyn_contracts::ExpectedHarness>,
+    ) -> Result<Self> {
+        self.harness = binding.map(fingerprint).transpose()?;
+        Ok(self)
+    }
+
+    pub(crate) fn pin_images(
+        &self,
+        tx: &Transaction<'_>,
+        thread: &str,
+        ids: &[String],
+    ) -> Result<()> {
+        let Some(digest) = &self.harness else {
+            return Ok(());
+        };
+        if ids.is_empty() {
+            return Err(changed());
+        }
+        for id in ids {
+            let saved = tx.execute(
+                "INSERT INTO send_attempts (thread_id, attempt_key, digest, receipt)
+                 SELECT ?1, ?2, ?3, 'null' FROM attachments a JOIN threads t ON t.id = a.thread_id
+                 WHERE a.thread_id = ?1 AND a.id = ?4 AND t.engine = 'orbyn-harness'
+                 ON CONFLICT(thread_id, attempt_key) DO UPDATE SET digest = excluded.digest
+                 WHERE send_attempts.digest = excluded.digest",
+                params![thread, marker(id), digest, id],
+            )?;
+            if saved != 1 {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -87,6 +170,7 @@ impl SendAttempt {
         Ok(Self {
             key: key.to_owned(),
             expected: None,
+            harness: None,
             runtime: ChannelMode::default(),
             digest: sha256_hex(&serde_json::to_vec(&(operation, body))?),
         })
@@ -159,6 +243,58 @@ mod tests {
         Admission,
         tests::{fixture, seed_attachment},
     };
+
+    #[test]
+    fn reviewed_upload_pins_are_atomic_immutable_and_thread_scoped() {
+        let f = fixture();
+        f.store
+            .writer()
+            .execute(
+                "UPDATE threads SET engine='orbyn-harness' WHERE id=?1",
+                [&f.thread],
+            )
+            .unwrap();
+        seed_attachment(&f.store, &f.thread, "shot");
+        let mut dest = orbyn_contracts::ExpectedHarness {
+            model_id: "visual".into(),
+            profile_id: "lab".into(),
+            revision: 1,
+            probe_generation: "g1".into(),
+        };
+        let pin = |binding: &orbyn_contracts::ExpectedHarness, ids: &[String]| {
+            let attempt =
+                SendAttempt::new("send", "queue", &"ask")?.expecting_harness(Some(binding))?;
+            f.store
+                .commit(|tx, _| attempt.pin_images(tx, &f.thread, ids))
+        };
+        let ids = vec!["shot".to_string()];
+        assert!(SendAttempt::new(":harness-image:shot", "runs", &"ask").is_err());
+        assert!(pin(&dest, &["shot".into(), "missing".into()]).is_err());
+        f.store
+            .check_image_destination(&f.thread, &ids, None)
+            .unwrap();
+        pin(&dest, &ids).unwrap();
+        pin(&dest, &ids).unwrap();
+        assert!(
+            f.store
+                .check_image_destination(&f.thread, &ids, None)
+                .is_err()
+        );
+        f.store
+            .check_image_destination(&f.thread, &ids, Some(&dest))
+            .unwrap();
+        dest.probe_generation = "g2".into();
+        assert!(pin(&dest, &ids).is_err());
+        assert!(
+            f.store
+                .check_image_destination(&f.thread, &ids, Some(&dest))
+                .is_err()
+        );
+        f.store.remove_attachment("shot").unwrap();
+        f.store
+            .check_image_destination(&f.thread, &ids, None)
+            .unwrap();
+    }
 
     #[test]
     fn expected_mode_is_checked_at_both_queue_admission_and_promotion() {

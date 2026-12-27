@@ -3,7 +3,7 @@ use std::fs::OpenOptions;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
-use orbyn_contracts::Attachment;
+use orbyn_contracts::{Attachment, ExpectedHarness};
 use orbyn_harness::TurnImage;
 
 use crate::agents::driver::RunSpec;
@@ -69,6 +69,41 @@ pub(super) async fn load(store: &Store, spec: &RunSpec) -> Result<Vec<TurnImage>
         .map_err(|_| invalid())?
 }
 
+fn destination(profile: &ManagedProviderProfile, model: &str) -> ExpectedHarness {
+    ExpectedHarness {
+        profile_id: profile.profile_id.clone(),
+        model_id: model.to_owned(),
+        revision: profile.revision,
+        probe_generation: profile.probe_generation.clone(),
+    }
+}
+
+/// Check against the managed profile actually pinned by the driver. The queued
+/// message may have waited through a restart or an account change.
+pub(super) fn check_binding(
+    store: &Store,
+    spec: &RunSpec,
+    profile: &ManagedProviderProfile,
+    model: &str,
+) -> Result<()> {
+    if spec.attachments.is_empty() {
+        return Ok(());
+    }
+    let stored = store.list_attachments(&spec.thread_id)?;
+    let ids = spec
+        .attachments
+        .iter()
+        .map(|path| {
+            stored
+                .iter()
+                .find(|(_, saved)| Path::new(saved) == path.as_path())
+                .map(|(a, _)| a.id.clone())
+                .ok_or_else(invalid)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    store.check_image_destination(&spec.thread_id, &ids, Some(&destination(profile, model)))
+}
+
 impl crate::app::Core {
     /// Run before saving the picker or accepting a send or queue entry. Dispatch
     /// repeats validation because uploads and profile permissions can change.
@@ -77,10 +112,17 @@ impl crate::app::Core {
         thread: &orbyn_contracts::Thread,
         changes: &orbyn_contracts::ModelSelection,
         ids: &[String],
+        expected: Option<&ExpectedHarness>,
     ) -> Result<()> {
         use crate::agents::selection;
         self.check_turn_for(thread, changes).await?;
         if ids.is_empty() || thread.engine != selection::HARNESS {
+            if expected.is_some() {
+                return Err(CoreError::Invalid(
+                    "Choose a Harness conversation and attach an image.".into(),
+                ));
+            }
+            self.store.check_image_destination(&thread.id, ids, None)?;
             return Ok(());
         }
         if ids.len() > 4 {
@@ -123,6 +165,14 @@ impl crate::app::Core {
         .ok_or_else(|| {
             CoreError::Invalid("Reconnect Harness or choose an available image model.".into())
         })?;
+        let selected = destination(&profile, &model);
+        if expected.is_some_and(|binding| binding != &selected) {
+            return Err(CoreError::Stale(
+                "The image destination changed. Review the conversation again.".into(),
+            ));
+        }
+        self.store
+            .check_image_destination(&current.id, ids, Some(&selected))?;
         super::managed_turn(
             &profile,
             &model,

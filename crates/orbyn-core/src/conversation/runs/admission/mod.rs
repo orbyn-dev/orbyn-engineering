@@ -308,6 +308,10 @@ impl RunManager {
         actor: &str,
     ) -> Result<()> {
         let is_compact = RunKind::parse(&prompt) == RunKind::Compact;
+        if thread.engine != crate::agents::selection::HARNESS {
+            self.store
+                .check_image_destination(&thread.id, attachments, None)?;
+        }
         let (mut files, sent) = self.attachment_files(&thread.id, attachments)?;
         // Direct-message worker launches hand native image paths to their run; queued attachment
         // ids stay the ordinary path. Images are masked-copy-exempt and keep their stored path.

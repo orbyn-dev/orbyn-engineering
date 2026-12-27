@@ -153,7 +153,7 @@ pub struct ManagedProviderProfile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_evidence: BTreeMap<String, super::ModelEvidence>,
     #[serde(default)]
-    pub(super) probe_generation: String,
+    pub(in crate::agents::driver::harness) probe_generation: String,
     pub extra_headers: BTreeMap<String, String>,
     pub verification: VerificationState,
     pub capabilities: CapabilitySnapshot,

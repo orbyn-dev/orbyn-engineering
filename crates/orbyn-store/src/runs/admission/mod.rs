@@ -30,6 +30,7 @@ impl Store {
             }
             if let Some(key) = attempt {
                 key.check_mode(tx, admission.thread_id)?;
+                key.pin_images(tx, admission.thread_id, attachments)?;
             }
             let run = crate::runs::admit_in(tx, appended, &self.epoch, &admission)?;
             if let Some(expected) = attempt.and_then(|key| key.expected) {
