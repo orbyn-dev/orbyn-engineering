@@ -481,9 +481,8 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
       capabilities: {}, auth_mode: "bearer_key" } as harnessApi.ManagedProviderProfile;
     vi.spyOn(harnessApi, "listHarnessProfiles").mockResolvedValue({ profiles: [profile] });
     vi.spyOn(harnessApi, "getEffectiveHarnessModel").mockResolvedValue({ scope: { kind: "global" }, effective: null });
-    useModelStore.setState({ byEngine: { "orbyn-harness": {
-      models: [{ id: "lab:visual", label: "Lab · visual", input_modalities: ["image"], options: [] }], options: [],
-    } as unknown as EngineModels } });
+    const models = [{ id: "lab:visual", label: "Lab · visual", input_modalities: ["image"], options: [] }];
+    useModelStore.setState({ byEngine: { "orbyn-harness": { models, options: [] } as unknown as EngineModels } });
     const { upload, start } = await mountSolo(false, binding);
     profile.probe_generation = "replaced";
     await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
@@ -491,6 +490,9 @@ describe("the reviewed recipient survives transfer to a Crew-ready project", () 
     expect(upload).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue("Question");
+    profile.probe_generation = binding.probe_generation;
+    await userEvent.setup().type(screen.getByRole("textbox"), "{Enter}");
+    await waitFor(() => expect(start.mock.calls[0]?.[4]).toMatchObject({ mode: "solo", expectedHarness: binding }));
   });
 
   it("starts only a guarded Solo run without writing the thread mode", async () => {

@@ -51,9 +51,11 @@ import type {
   UpdateThread,
 } from "../types";
 
+import type { HarnessDestination } from "./harness";
+
 const q = encodeURIComponent;
 
-type Admission = { key: string; mode?: "solo" | "team" };
+type Admission = { key: string; mode?: "solo" | "team"; expectedHarness?: HarnessDestination };
 const admissionOptions = (admission?: Admission) => admission && {
   headers: { "Idempotency-Key": admission.key, ...(admission.mode ? { "X-Orbyn-Expected-Mode": admission.mode } : {}) },
 };
@@ -95,6 +97,7 @@ export const threadEndpoints = {
     request<QueuedMessage>("POST", `/api/threads/${q(threadId)}/queue`, {
       prompt,
       attachment_ids: attachmentIds,
+      expected_harness: admission?.expectedHarness,
     }, undefined, admissionOptions(admission)),
   jjStatus: (threadId: string, signal?: AbortSignal) =>
     request<JjStatus | null>("GET", `/api/threads/${q(threadId)}/jj`, undefined, signal),
@@ -228,6 +231,7 @@ export const threadEndpoints = {
       prompt,
       ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
       ...turn,
+      expected_harness: admission?.expectedHarness,
     }, undefined, admissionOptions(admission)),
   searchMessages: (query: string, signal?: AbortSignal) =>
     request<MessageSearch>("GET", `/api/search/messages?q=${q(query)}&limit=20`, undefined, signal),

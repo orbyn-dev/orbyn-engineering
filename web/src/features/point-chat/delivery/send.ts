@@ -101,7 +101,7 @@ interface Admission {
 
 async function submit({ target, prompt, ids, key, threadId, queued }: Admission): Promise<Receipt> {
   const { botId } = target;
-  const admission = { key, mode: target.kind === "channel" ? "team" as const : "solo" as const };
+  const admission = { key, expectedHarness: target.harness, mode: target.kind === "channel" ? "team" as const : "solo" as const };
   if (botId) {
     const { message } = await postDirectBotMessage(threadId, botId, {
       project_id: target.projectId, client_message_id: key, text: prompt, action: "send", attachment_ids: ids,

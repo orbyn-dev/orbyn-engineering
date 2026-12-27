@@ -1,4 +1,5 @@
 import { api, ApiFailure } from "../../../api/client";
+import type { HarnessDestination } from "../../../api/endpoints/harness";
 import type { Thread } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { isSnapShotSource } from "../types";
@@ -11,7 +12,7 @@ type Request = {
   route: "run" | "queue" | "override";
   turn?: Parameters<typeof api.startRun>[3];
 };
-type Attempt = Request & { review: string; admission: { key: string; mode?: Mode } };
+type Attempt = Request & { review: string; admission: { key: string; mode?: Mode; expectedHarness?: HarnessDestination } };
 
 // The shelf survives a composer remount. Never persist a replay or keep a
 // capture, its accessible text or the original composer closure alive.
@@ -36,9 +37,10 @@ export function snapshotSubmission(
   files: readonly File[],
   stillCurrent: () => boolean,
   includeText: boolean,
+  expectedHarness?: HarnessDestination,
 ) {
   const includesText = includeText && shots.some(({ source }) => isSnapShotSource(source) && source.accessible_text !== undefined);
-  const review = JSON.stringify([prompt, mode, context, files.map(identity), includesText,
+  const review = JSON.stringify([prompt, mode, expectedHarness, context, files.map(identity), includesText,
     shots.map(({ file, source }) => [identity(file), isSnapShotSource(source) && identity(source)])]);
   const previous = shots.map(({ file }) => pending.get(file)).find(Boolean);
   if (previous && (previous.review !== review || previous.route === "override")) {
@@ -69,6 +71,6 @@ export function snapshotSubmission(
   return {
     replay: previous && { thread: previous.thread, send: () => send(previous) },
     submit: (request: Request, override?: () => Promise<{ id: string } | null>) =>
-      send({ ...request, review, admission: { key: crypto.randomUUID(), mode } }, override),
+      send({ ...request, review, admission: { key: crypto.randomUUID(), mode, expectedHarness } }, override),
   };
 }

@@ -229,7 +229,7 @@ export function useComposerSend({
       const submission = shots.length ? snapshotSubmission(
         shots, prompt.trim(), snapshotMode,
         [thread.id, thread.project_id, thread.engine, thread.model, attachments.map((file) => file.id), transcripts.ids],
-        attachments.map((entry) => entry.file), stillCurrent, includeText,
+        attachments.map((entry) => entry.file), stillCurrent, includeText, recipients[0]?.harness,
       ) : null;
       const capture = shots.length && snapshotMode ? { mode: snapshotMode, pinned: recipients.length > 0 } : undefined;
       if (!submission?.replay && recipients.some((to) => to.harness)) await verifyRecipient();

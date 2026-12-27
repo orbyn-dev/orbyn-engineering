@@ -11,13 +11,14 @@ const vision = "camera:vision:v1";
 const shot = { file: new File(["image"], "sample.png", { type: "image/png" }), source: { kind: "snap_shot", captured_at: "now", app_name: "App", window_title: "Window" } };
 const send = (row: Destination) => createDelivery(row, "Describe", [shot], false, () => true).send();
 
-function service(model: string | null = null) {
+function service(model: string | null = null, busy = false) {
   const profile = { profile_id: "camera", allowed_models: ["text", "vision:v1"], model_id: "text",
     protocol: "open_ai_chat_completions", normalized_route: "https://example.invalid/chat/completions",
     has_credential: true, revision: 1, probe_generation: "a", verification: "configured" };
   const state = { profile, effective: { ...profile, model_id: "vision:v1" } as typeof profile | null,
     globalVision: false, afterUpload: () => {} };
-  const thread = { id: "t", project_id: "p", engine, model };
+  const thread = { id: "t", project_id: "p", engine, model, active_run: busy ? { id: "current" } : null };
+  const admissions: { key: string | null; body: unknown }[] = [];
   const writes: string[] = [];
   const reads: string[] = [];
   const created: string[] = [];
@@ -47,11 +48,14 @@ function service(model: string | null = null) {
       return Response.json({ id: "shot" });
     }
     if (route.endsWith("/source") || init.method === "DELETE") return new Response(null, { status: 204 });
+    if (init.method === "POST" && (route.endsWith("/runs") || route.endsWith("/queue"))) {
+      admissions.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: JSON.parse(String(init.body)) });
+    }
     if (route.endsWith("/approvals") || route.endsWith("/queue")) return Response.json([]);
     if (route.endsWith("/runs")) return Response.json({ id: "receipt" });
     throw new Error(path);
   });
-  return { state, writes, reads, created };
+  return { state, writes, reads, created, admissions };
 }
 
 afterEach(() => {
@@ -140,4 +144,15 @@ it("keeps only the reviewed identity in a transferred draft and blocks drift eve
   const [, next] = await listDestinations();
   const updated = await openDestination(next!, () => true);
   await expect(currentCaptureDestination([updated, recipient])).resolves.toBe(false);
+});
+
+it.each([false, true])("pins only the reviewed Harness identity in an idempotent admission, busy=%s", async (busy) => {
+  const { admissions, writes } = service(null, busy);
+  const [, row] = await listDestinations();
+  await send(row!);
+  expect(writes).toContain(busy ? "/api/threads/t/queue" : "/api/threads/t/runs");
+  expect(admissions).toEqual([{ key: expect.any(String), body: {
+    prompt: "Describe", attachment_ids: ["shot"],
+    expected_harness: { profile_id: "camera", model_id: "vision:v1", revision: 1, probe_generation: "a" },
+  } }]);
 });
