@@ -46,6 +46,21 @@ describe("codex feedback", () => {
     expect((await screen.findByText(/report-1/)).closest("[role=status]")).toHaveTextContent("report-1");
   });
 
+  it.each(["Cancel", "Send feedback"])("requires fresh log consent after %s", async (action) => {
+    const user = userEvent.setup();
+    await report([engine()]);
+    render(<ProvidersSection />);
+    await openProvider("Codex");
+    const open = await screen.findByRole("button", { name: "Open send feedback" });
+    await user.click(open);
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("switch", { name: "Include Codex logs" }));
+    await user.click(dialog.getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(open);
+    expect(await screen.findByRole("switch", { name: "Include Codex logs" })).not.toBeChecked();
+  });
+
   it("keeps the dialog open and reports a failed send", async () => {
     const user = userEvent.setup();
     await report([engine()]);
@@ -55,10 +70,13 @@ describe("codex feedback", () => {
 
     await user.click(await screen.findByRole("button", { name: "Open send feedback" }));
     const dialog = await screen.findByRole("dialog");
+    const logs = within(dialog).getByRole("switch", { name: "Include Codex logs" });
+    await user.click(logs);
     await user.click(within(dialog).getByRole("button", { name: "Send feedback" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Codex refused the report.");
     expect(screen.getByRole("dialog")).toBeVisible();
+    expect(logs).toBeChecked();
   });
 
   it("blocks duplicate sends and closing while the report is pending", async () => {
