@@ -497,7 +497,7 @@
   flex-direction: column;
   gap: 1px;
   min-height: 0;
-  padding: 0 16px;
+  padding: 4px 16px 12px; scroll-padding-block: 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
