@@ -230,15 +230,15 @@ describe("a trusted device answering", () => {
     const row = await screen.findByRole("listitem", { name: "iPad asks to sign in" });
     expect(within(row).getByText(/Waiting for approval · Near Melbourne/)).toBeVisible();
     expect(within(row).getByText("Orbyn Planner")).toBeVisible();
-    expect(within(row).getByRole("button", { name: "Review" })).toBeVisible();
-    await user.click(within(row).getByRole("button", { name: "Don’t allow" }));
+    expect(within(row).getByRole("button", { name: "Review iPad" })).toBeVisible();
+    await user.click(within(row).getByRole("button", { name: "Don’t allow iPad" }));
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "iPad asks to sign in" })).toBeNull());
     expect(screen.queryByRole("dialog", { name: "Confirm it’s you" })).toBeNull();
   });
 
   it("shows Allow and Don't allow first, with no digits, and never allows by itself", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     const prompt = await screen.findByRole("dialog", { name: "New sign-in" });
     expect(prompt).toHaveTextContent("Allow it only if you started this sign-in on that device.");
     expect(prompt).toHaveTextContent("Orbyn Planner on iPad");
@@ -251,7 +251,7 @@ describe("a trusted device answering", () => {
 
   it("Allow asks for the password for that request, then shows the six digits to type on the new device", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     const prompt = await screen.findByRole("dialog", { name: "New sign-in" });
     await user.click(within(prompt).getByRole("button", { name: "Allow" }));
     const confirm = await screen.findByRole("dialog", { name: "Confirm it’s you" });
@@ -276,7 +276,7 @@ describe("a trusted device answering", () => {
 
   it("the digits dialog closes by itself when the request leaves the list", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     await user.click(within(await screen.findByRole("dialog", { name: "New sign-in" })).getByRole("button", { name: "Allow" }));
     const confirm = await screen.findByRole("dialog", { name: "Confirm it’s you" });
     await user.type(within(confirm).getByLabelText("Password"), PASSWORD);
@@ -289,7 +289,7 @@ describe("a trusted device answering", () => {
 
   it("cancelling the password step returns to Allow and Don't allow", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     await user.click(within(await screen.findByRole("dialog", { name: "New sign-in" })).getByRole("button", { name: "Allow" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Confirm it’s you" })).getByRole("button", { name: "Cancel" }));
     expect(await screen.findByRole("dialog", { name: "New sign-in" })).toBeVisible();
@@ -298,7 +298,7 @@ describe("a trusted device answering", () => {
 
   it("Don't allow in the prompt refuses it", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     const prompt = await screen.findByRole("dialog", { name: "New sign-in" });
     await user.click(within(prompt).getByRole("button", { name: "Don’t allow" }));
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "iPad asks to sign in" })).toBeNull());
@@ -308,7 +308,7 @@ describe("a trusted device answering", () => {
     const user = await devicesPage();
     const row = await screen.findByRole("listitem", { name: "iPad asks to sign in" });
     vi.spyOn(accountApi, "deny").mockRejectedValueOnce(new ApiFailure("request_gone", "That request has ended.", 404));
-    await user.click(within(row).getByRole("button", { name: "Don’t allow" }));
+    await user.click(within(row).getByRole("button", { name: "Don’t allow iPad" }));
     expect(await screen.findByText("Denied or cancelled.")).toBeVisible();
     vi.restoreAllMocks();
   });
@@ -403,7 +403,7 @@ describe("answering a request, the edges", () => {
 
   it("a request that ended before the password was confirmed reads Denied or cancelled.", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     const prompt = await screen.findByRole("dialog", { name: "New sign-in" });
     await user.click(within(prompt).getByRole("button", { name: "Allow" }));
     const confirm = await screen.findByRole("dialog", { name: "Confirm it’s you" });
@@ -416,7 +416,7 @@ describe("answering a request, the edges", () => {
 
   it("the prompt closes when its request leaves the list", async () => {
     const user = await devicesPage();
-    await user.click(await screen.findByRole("button", { name: "Review" }));
+    await user.click(await screen.findByRole("button", { name: "Review iPad" }));
     await screen.findByRole("dialog", { name: "New sign-in" });
     mock.setAccount({ dropIncoming: "req-ipad" });
     act(() => announceAccountChange());
@@ -427,7 +427,7 @@ describe("answering a request, the edges", () => {
     const user = await devicesPage();
     const deny = vi.spyOn(accountApi, "deny");
     const row = await screen.findByRole("listitem", { name: "iPad asks to sign in" });
-    const button = within(row).getByRole("button", { name: "Don’t allow" });
+    const button = within(row).getByRole("button", { name: "Don’t allow iPad" });
     await user.dblClick(button);
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "iPad asks to sign in" })).toBeNull());
     expect(deny).toHaveBeenCalledTimes(1);
@@ -439,10 +439,36 @@ describe("answering a request, the edges", () => {
     const user = await devicesPage();
     vi.spyOn(accountApi, "deny").mockRejectedValueOnce(new ApiFailure("reauth_required", "Sign in to answer this.", 403));
     const row = await screen.findByRole("listitem", { name: "iPad asks to sign in" });
-    await user.click(within(row).getByRole("button", { name: "Don’t allow" }));
+    await user.click(within(row).getByRole("button", { name: "Don’t allow iPad" }));
     expect(await screen.findByText("Sign in to answer this.")).toBeVisible();
     expect(screen.queryByText("Denied or cancelled.")).toBeNull();
     vi.restoreAllMocks();
+  });
+
+  it("moves focus to the next remaining request or Devices heading after denying a sign-in request", async () => {
+    const requests = [
+      { id: "req-1", device_name: "Work Mac", app: "orbyn-engineering", asked_at: "2026-12-27T10:00:00Z", allowed: false, expires_in_secs: 600 },
+      { id: "req-2", device_name: "Studio iPad", app: "orbyn-planner", asked_at: "2026-12-27T10:01:00Z", allowed: false, expires_in_secs: 600 },
+    ];
+    let current = [...requests];
+    vi.spyOn(accountApi, "approvals").mockImplementation(async () => [...current]);
+    vi.spyOn(accountApi, "deny").mockImplementation(async (id) => {
+      current = current.filter((item) => item.id !== id);
+    });
+    try {
+      const user = await devicesPage();
+      const firstDeny = await screen.findByRole("button", { name: "Don’t allow Work Mac" });
+      await user.click(firstDeny);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Don’t allow Work Mac" })).toBeNull());
+      const secondDeny = screen.getByRole("button", { name: "Don’t allow Studio iPad" });
+      expect(secondDeny).toHaveFocus();
+
+      await user.click(secondDeny);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Don’t allow Studio iPad" })).toBeNull());
+      expect(screen.getByRole("heading", { name: "Devices" })).toHaveFocus();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -524,5 +550,26 @@ describe("a session the service ended, told once", () => {
     render(<AccountSection />);
     expect(await screen.findByText("Sign in to sync settings")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "You were signed out" })).toBeNull();
+  });
+
+  it("restores focus when BackLink returns to SignedOutHome or SignedInPage without stealing initial focus", async () => {
+    mock.reset("account");
+    const user = userEvent.setup();
+    render(<><button type="button">Outside</button><AccountSection /></>);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    await screen.findByRole("heading", { name: "Sign in to sync settings" });
+    expect(outside).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(await screen.findByRole("button", { name: "Account" }));
+    expect(await screen.findByRole("heading", { name: "Sign in to sync settings" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await signIn(user, "dev@example.com");
+    await user.click(await screen.findByRole("button", { name: "Manage devices" }));
+    expect(await screen.findByRole("heading", { name: "Devices" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Account" }));
+    expect(await screen.findByRole("button", { name: "Manage devices" })).toHaveFocus();
   });
 });

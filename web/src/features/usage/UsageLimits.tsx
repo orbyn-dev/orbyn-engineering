@@ -417,7 +417,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           {failedAllIds.map((id) => (
             <ProviderRow key={id} id={id} name={nameOf(id)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
-                <NativeButton size="sm" variant="secondary" onClick={() => onRetry(id)}>
+                <NativeButton size="sm" variant="secondary" aria-label={`Try again for ${nameOf(id)}`} onClick={() => onRetry(id)}>
                   Try again
                 </NativeButton>
               ) : null}
