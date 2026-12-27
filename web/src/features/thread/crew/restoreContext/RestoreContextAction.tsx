@@ -5,35 +5,42 @@ import { useEffect, useId, useState } from "react";
 import { getRestoreCandidates, restoreStateLine, restoreSummaryOf } from "./restoreContext";
 import { RestoreContextDialog } from "./RestoreContextDialog";
 
-export function RestoreContextAction({
-  threadId,
-  worker,
-  trusted,
-  onChanged,
-  showStateLine = true,
-  className,
-}: {
+interface RestoreContextActionProps {
   threadId: string | null | undefined;
   worker: unknown;
   trusted: boolean;
-  onChanged?: () => void;
+  onChanged?(): void;
   showStateLine?: boolean;
   className?: string;
-}) {
+}
+
+export function RestoreContextAction(props: RestoreContextActionProps) {
+  const { trusted, threadId, worker } = props;
+  const raw = worker as { worker_thread_id?: unknown; context?: unknown } | null;
+  const workerThreadId = raw?.worker_thread_id;
+  if (!trusted || !threadId || typeof workerThreadId !== "string" || !workerThreadId.trim()) return null;
+  // Keep the probe and open dialog scoped to one trusted parent/worker pair.
+  return (
+    <WorkerRestoreAction
+      key={JSON.stringify([threadId, workerThreadId])}
+      {...props}
+      threadId={threadId}
+      workerThreadId={workerThreadId}
+      hasContext={Boolean(raw?.context)}
+    />
+  );
+}
+
+function WorkerRestoreAction({
+  threadId, workerThreadId, worker, hasContext, onChanged, showStateLine = true, className,
+}: RestoreContextActionProps & { threadId: string; workerThreadId: string; hasContext: boolean }) {
   const restore = restoreSummaryOf(worker);
-  const raw = (worker ?? null) as { worker_thread_id?: unknown; context?: unknown } | null;
-  const workerThreadId = typeof raw?.worker_thread_id === "string" && raw.worker_thread_id.trim() ? raw.worker_thread_id : null;
-  const hasContext = Boolean(raw?.context);
   const [available, setAvailable] = useState<"unknown" | "yes" | "no">(restore ? "yes" : "unknown");
   const [open, setOpen] = useState(false);
   const dialogId = "restore-dialog-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
   const stateKey = restore ? restore.state + ":" + restore.selectionId : "";
 
   useEffect(() => {
-    if (!trusted || !threadId || !workerThreadId) {
-      setAvailable("no");
-      return;
-    }
     if (restore) {
       setAvailable("yes");
       return;
@@ -56,9 +63,9 @@ export function RestoreContextAction({
       alive = false;
       abort.abort();
     };
-  }, [trusted, threadId, workerThreadId, hasContext, stateKey, restore]);
+  }, [threadId, workerThreadId, hasContext, stateKey, restore]);
 
-  if (!trusted || !threadId || !workerThreadId || available !== "yes") return null;
+  if (available !== "yes") return null;
 
   return (
     <div className={"crew-restore-action-wrap" + (className ? " " + className : "")} data-restore-action-wrap={workerThreadId}>
