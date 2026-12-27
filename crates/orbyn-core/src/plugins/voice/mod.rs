@@ -142,7 +142,8 @@ impl VoiceService {
         let app_resources_dir = std::env::var_os(APP_RESOURCES_DIR_ENV)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        let tts_muted = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(LiveTalkerController::new());
+        let tts_muted = Arc::clone(&live.hybrid_cancel.tts_muted);
         let tts_generation = Arc::new(AtomicU64::new(0));
         let guarded_tts = Arc::new(MuteAwareTts::new(
             tts,
@@ -158,7 +159,7 @@ impl VoiceService {
                 tts_muted,
                 tts_generation,
                 settings: Mutex::new(()),
-                live: Arc::new(LiveTalkerController::new()),
+                live,
                 events_tx,
                 state: Mutex::new(VoiceRuntimeState::default()),
                 spoken_chief_messages: Mutex::new(types::SpokenChiefTracker::default()),
