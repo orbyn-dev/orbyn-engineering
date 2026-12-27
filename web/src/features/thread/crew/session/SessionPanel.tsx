@@ -1,5 +1,5 @@
 import { FileText, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Thread } from "../../../../api/types";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
@@ -166,6 +166,9 @@ export function SessionPanel({
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
+  const noticesJumpRef = useRef<HTMLButtonElement>(null);
+  const recordJumpRef = useRef<HTMLButtonElement>(null);
+  const jumpTo = (target: HTMLButtonElement | null) => { target?.scrollIntoView?.({ block: "nearest" }); target?.focus({ preventScroll: true }); };
 
   useEffect(() => {
     // Switching threads clears the old selection before showing new data.
@@ -523,8 +526,16 @@ export function SessionPanel({
             ) : null}
 
             {noticeCopies.length > 0 ? (
-              <SpSection label="Monitoring notices" count={String(noticeCopies.length)}>
+              <SpSection label="Monitoring notices" count={String(noticeCopies.length)}
+                action={monitoringRecords.length > 0 ? <button ref={noticesJumpRef} type="button" className="crew-sp-edit" onClick={() => jumpTo(recordJumpRef.current)}>View record</button> : undefined}>
                 <NoticeSection notices={noticeCopies} onOpenBot={openBot} />
+              </SpSection>
+            ) : null}
+
+            {monitoringRecords.length > 0 ? (
+              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}
+                action={noticeCopies.length > 0 ? <button ref={recordJumpRef} type="button" className="crew-sp-edit" onClick={() => jumpTo(noticesJumpRef.current)}>Back to notices</button> : undefined}>
+                <MonitoringRecordSection records={monitoringRecords} />
               </SpSection>
             ) : null}
 
@@ -563,12 +574,6 @@ export function SessionPanel({
             {threadContext ? (
               <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
                 <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
-              </SpSection>
-            ) : null}
-
-            {monitoringRecords.length > 0 ? (
-              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
-                <MonitoringRecordSection records={monitoringRecords} />
               </SpSection>
             ) : null}
 

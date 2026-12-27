@@ -15,6 +15,14 @@ const BLOCK_PATH = "M20 11H28L30 14H34L36 11H44L53 20V44L44 53H20L11 44V20Z";
 const GRANT_OPEN_ERROR = "Couldn’t open the Computer Access guide. Try again or grant Accessibility and Screen Recording in System Settings.";
 const GRANT_UNSUPPORTED_ERROR = "The Computer Access guide isn’t supported on this device. Grant permissions in System Settings if needed.";
 
+function previewUnavailableDetail(reason: string): string {
+  const trimmed = reason.trim();
+  if (!trimmed || /^preview unavailable\.?$/i.test(trimmed)) {
+    return "Live screen capture is temporarily unavailable. Preview resumes automatically when capture returns.";
+  }
+  return trimmed;
+}
+
 /** Calm `Bot's computer` Awake/Asleep mini-preview card with 1-click macOS Drag-to-Grant TCC Companion. */
 export function BotsComputerCard({ desktopSupported = false, enabled, accessibilityGranted, screenRecordingGranted, helperBundlePath, onWake, onTccUpdated, onControlChange }: BotsComputerCardProps): JSX.Element {
   const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
@@ -96,7 +104,9 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
       ? "Desktop control is asleep. Screen capture is off."
       : previewMasked
         ? "Screen preview paused while a protected app is frontmost."
-        : previewUnavailableReason ?? (activeAppName ? `Active in ${activeAppName} · Privacy-safe preview.` : "Computer Use is awake · Privacy-safe preview.");
+        : previewUnavailableReason
+          ? previewUnavailableDetail(previewUnavailableReason)
+          : activeAppName ? `Active in ${activeAppName} · Privacy-safe preview.` : "Computer Use is awake · Privacy-safe preview.";
 
   return (
     <section className="bots-computer-card" data-testid="bots-computer-card" data-computer-state={computerState} aria-label="Bot's computer">
@@ -118,7 +128,7 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
             ) : safeThumb ? (
               <img src={safeThumb} alt="Bot's computer live preview" width={previewWidth} height={previewHeight} data-testid="bots-computer-live-img" />
             ) : previewUnavailableReason ? (
-              <span className="bots-computer-stage-caption" data-testid="bots-computer-unavailable">{previewUnavailableReason}</span>
+              <span className="bots-computer-stage-caption" data-testid="bots-computer-unavailable">Preview unavailable</span>
             ) : (
               <span className="bots-computer-stage-caption">{activeAppName ? `Operating in ${activeAppName}` : "Live preview ready"}</span>
             )

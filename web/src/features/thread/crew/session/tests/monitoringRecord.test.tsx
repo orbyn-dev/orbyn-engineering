@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../../../api/types";
 import { useConnection } from "../../../../../product/state/connection";
@@ -100,6 +101,45 @@ describe("Chief-thread SessionPanel monitoring record", () => {
     expect(screen.getByText(/Orbyn monitoring/)).toBeInTheDocument();
     expect(screen.getByText(/1 items/)).toBeInTheDocument();
     expect(screen.getAllByText(/does not prove the model used or acted on it/).length).toBeGreaterThan(0);
+  });
+
+  it("UX-181: places Monitoring record adjacent to Monitoring notices outside Details with jump and return focus", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "/api/crew/threads/t-done/session") {
+        return new Response(JSON.stringify({
+          thread_id: "t-done", project_id: "p-app", generated_at: "2026-12-16T10:42:00Z",
+          environment: { project_name: "Atlas", trusted: true, branch: "main", goal_state: "paused" },
+          workers: [{ bot_id: "u2", bot_name: "Builder", role: "build", group: "running", status_label: "Working", queue_depth: 0, source: "channel" }],
+          shared_tasks: [], background_jobs: [],
+          notices: [{ code: "stuck_quiet", tone: "warning", reason: "Quiet for 6 min.", bot_id: "u2" }],
+          monitoring: [record()],
+          deliverables: [],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }));
+
+    render(<SessionPanel thread={thread} goal={null} />);
+    const notices = await screen.findByRole("region", { name: "Monitoring notices" });
+    const monitoringRecord = screen.getByRole("region", { name: "Monitoring record" });
+    const recovery = screen.getByRole("group", { name: "Recovery" });
+    const deliverables = screen.getByRole("region", { name: "Deliverables" });
+    const details = document.querySelector("details.crew-sp-details");
+
+    expect(monitoringRecord.closest("details")).toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(notices.compareDocumentPosition(monitoringRecord) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(monitoringRecord.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(recovery.compareDocumentPosition(deliverables) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const viewRecordBtn = within(notices).getByRole("button", { name: "View record" });
+    await user.click(viewRecordBtn);
+    const backBtn = within(monitoringRecord).getByRole("button", { name: "Back to notices" });
+    expect(backBtn).toHaveFocus();
+    await user.click(backBtn);
+    expect(viewRecordBtn).toHaveFocus();
   });
 });
 

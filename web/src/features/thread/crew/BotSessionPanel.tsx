@@ -202,9 +202,6 @@ export function BotSessionPanel({
   const formattedModel = roleConfig
     ? formatCrewModelLabel(roleConfig.model, liveModels)
     : null;
-  const modelLabel = roleConfig
-    ? `${roleConfig.provider} · ${formattedModel}`
-    : "Configured by profile";
   const resolvedWorktree = worktree ?? bot.worktree ?? transcript.threadMeta?.worktree?.branch ?? null;
   const resolvedOwnedPaths =
     ownedPaths && ownedPaths.length > 0
@@ -256,11 +253,16 @@ export function BotSessionPanel({
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
   const targetBotName = worker?.bot_name?.trim() || bot.bot_name;
   const cumulativeTokens = toCount(statsWorker?.cumulative_tokens);
-  const compactModel = roleConfig
+  const configuredCompact = roleConfig
     ? (formattedModel && formattedModel !== "Default" ? formattedModel : roleConfig.provider)
-    : (transcript.threadMeta?.model || transcript.threadMeta?.engine || "Default model");
+    : null;
+  const recordedEngine = (evidenceAllowed ? worker?.context?.engine?.trim() : null)
+    || transcript.threadMeta?.engine?.trim()
+    || null;
+  const recordedModel = transcript.threadMeta?.model?.trim() || null;
   const summaryParts = [
-    compactModel,
+    configuredCompact ? `Configured default: ${configuredCompact}` : "Configured default: Unavailable",
+    ...(recordedEngine ? [`Recorded engine: ${recordedEngine}`] : []),
     scopeLabel,
     ...(cumulativeTokens !== null ? [`${formatCount(cumulativeTokens)} tok`] : pct !== null ? [`${pct}% ctx`] : []),
   ];
@@ -406,7 +408,7 @@ export function BotSessionPanel({
         <div className="crew-ddetails">
           <div className="crew-dmeta">
             <div className="crew-drow">
-              <span>Model</span>
+              <span>Configured default</span>
               <span className="crew-drow-val">
                 {roleConfig ? (
                   <span className="crew-dmeta-model">
@@ -414,8 +416,16 @@ export function BotSessionPanel({
                     <span>{`${formattedModel} · ${roleConfig.provider}`}</span>
                   </span>
                 ) : (
-                  modelLabel
+                  "Unavailable"
                 )}
+              </span>
+            </div>
+            <div className="crew-drow">
+              <span>Recorded engine</span>
+              <span className="crew-drow-val crew-drow-mono">
+                {recordedEngine
+                  ? (recordedModel ? `${recordedModel} · ${recordedEngine}` : recordedEngine)
+                  : recordedModel ?? "Unavailable"}
               </span>
             </div>
             <div className="crew-drow">

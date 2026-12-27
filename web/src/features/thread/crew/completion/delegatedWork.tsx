@@ -2,7 +2,8 @@
 // feeds both the Chief reply footer and the Session panel section, so counts cannot diverge.
 // Wire mirror for W5's SessionDelegatedWork until the generated TS lands; the parser accepts the
 // agreed field names plus safe aliases so a rename does not break the UI.
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { asRecord, safeText } from "../explain/evidenceFormat";
 import "./delegatedWork.css";
 
@@ -186,10 +187,7 @@ export function delegatedWorkReplyText(status: DelegatedWorkStatus): string {
     case "open": {
       const segments = delegatedWorkSegments(status.counts);
       if (segments.length === 0) return "Last reply finished · Work still open — counts not reported";
-      const summary = segments.length > 3
-        ? `${segments.slice(0, 2).join(" · ")} · +${segments.length - 2} more`
-        : segments.join(" · ");
-      return "Last reply finished · Work still open — " + summary;
+      return "Last reply finished · Work still open — " + segments.join(" · ");
     }
     case "complete": return "Last reply finished · All delegated work finished and verified";
     case "none": return "Last reply finished · No delegated work";
@@ -303,7 +301,7 @@ export function replyFooterTargetOf(
   return { itemKey: last.key, runId: runOf(last) };
 }
 
-/** Chief reply footer row, rendered directly under the finished Chief reply when delegated work is open or unknown. */
+/** Chief reply footer row, rendered directly under the finished Chief reply for open, complete, or unknown delegated work. */
 export function G11ReplyFooter({
   status,
   replyKey,
@@ -315,8 +313,20 @@ export function G11ReplyFooter({
   replyRunId: string | null;
   onOpenSession?: () => void;
 }) {
-  if (status.state === "none" || status.state === "complete") return null;
-  const icon = status.state === "unknown" ? <CircleAlert size={14} aria-hidden /> : null;
+  const [expanded, setExpanded] = useState(false);
+  const breakdownId = useId();
+  useEffect(() => { setExpanded(false); }, [replyKey]);
+  if (status.state === "none") return null;
+  const segments = status.state === "open" ? delegatedWorkSegments(status.counts) : [];
+  const hasBreakdown = segments.length > 3;
+  const summaryText = hasBreakdown
+    ? "Last reply finished · Work still open — " + segments.slice(0, 2).join(" · ")
+    : delegatedWorkReplyText(status);
+  const icon = status.state === "unknown"
+    ? <CircleAlert size={14} aria-hidden />
+    : status.state === "complete"
+      ? <CircleCheck size={14} aria-hidden />
+      : null;
   return (
     <div
       className="crew-g11-reply"
@@ -326,12 +336,41 @@ export function G11ReplyFooter({
       data-g11-reply-run={replyRunId ?? undefined}
       {...delegatedWorkAttrs(status, "reply")}
     >
-      {icon}
-      <span className="crew-g11-reply-text" data-g11-status-text="true">{delegatedWorkReplyText(status)}</span>
-      {onOpenSession ? (
-        <button type="button" className="crew-g11-reply-action" onClick={onOpenSession}>
-          Session details
-        </button>
+      <div className="crew-g11-reply-row">
+        {icon}
+        <span className="crew-g11-reply-text" data-g11-status-text="true">{summaryText}</span>
+        {hasBreakdown || onOpenSession ? (
+          <span className="crew-g11-reply-actions">
+            {hasBreakdown ? (
+              <button
+                type="button"
+                className="crew-g11-reply-action"
+                aria-expanded={expanded}
+                aria-controls={breakdownId}
+                onClick={() => setExpanded((open) => !open)}
+              >
+                {expanded ? "Hide counts" : `All ${segments.length} counts`}
+              </button>
+            ) : null}
+            {onOpenSession ? (
+              <button type="button" className="crew-g11-reply-action" onClick={onOpenSession}>
+                Session details
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
+      {hasBreakdown && expanded ? (
+        <ul
+          id={breakdownId}
+          className="crew-g11-breakdown"
+          aria-label="Open delegated work counts"
+          data-g11-breakdown-for={replyKey}
+        >
+          {segments.map((segment) => (
+            <li key={segment}>{segment}</li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );
