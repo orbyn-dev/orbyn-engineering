@@ -2,6 +2,19 @@
 use super::{MIN_WINDOW_ALPHA, MIN_WINDOW_DIM_PT, Point, Rect, SelectionOutcome, WindowCandidate};
 
 impl WindowCandidate {
+    pub(super) fn verified_at(
+        &self,
+        point: Point,
+        live: &[WindowCandidate],
+        own: i32,
+        excluded: &[String],
+    ) -> bool {
+        pick_hovered_window(point, live, own, excluded).is_some_and(|now| {
+            now.layer == self.layer
+                && self.matches_live(now.window_id, now.owner_pid, &now.app_id, now.bounds)
+        })
+    }
+
     pub fn matches_live(&self, id: u32, pid: i32, bundle: &str, bounds: Rect) -> bool {
         self.window_id == id
             && self.owner_pid == pid

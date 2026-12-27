@@ -4,6 +4,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 mod compositor;
+mod keyboard;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
