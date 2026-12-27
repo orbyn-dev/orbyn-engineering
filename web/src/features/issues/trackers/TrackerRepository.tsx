@@ -119,6 +119,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
 
 /** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`; `projectName` names the target when a project picker chooses it. */
 export function RepositoryRow({ tracker, projectId, projectName = null, binding, onChanged }: { tracker: TrackerKind; projectId: string; projectName?: string | null; binding: ProjectIssueBinding | null; onChanged(): void }) {
+  const name = TRACKER_NAMES[tracker];
   const mine = binding !== null && binding.tracker === tracker ? binding.scope : null;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -160,8 +161,8 @@ export function RepositoryRow({ tracker, projectId, projectName = null, binding,
       </span>
       <span role="cell" />
       <span role="cell" className="trk-acts">
-        {!editing ? <Button ref={trigger} small tone={mine === null ? undefined : "quiet"} disabled={busy} onClick={() => setEditing(true)}>{mine === null ? "Choose…" : "Change…"}</Button> : null}
-        {!editing && mine !== null ? <Button small tone="quiet" busy={busy} onClick={() => void remove()}>Remove</Button> : null}
+        {!editing ? <Button ref={trigger} small tone={mine === null ? undefined : "quiet"} disabled={busy} aria-label={`${mine === null ? "Choose…" : "Change…"} ${name} repository`} onClick={() => setEditing(true)}>{mine === null ? "Choose…" : "Change…"}</Button> : null}
+        {!editing && mine !== null ? <Button small tone="quiet" busy={busy} aria-label={`Remove ${name} repository`} onClick={() => void remove()}>Remove</Button> : null}
       </span>
     </div>
   );

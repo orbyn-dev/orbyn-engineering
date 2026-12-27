@@ -126,11 +126,11 @@ describe("agents", () => {
     render(<WelcomePage />);
     const rows = within(screen.getByRole("list", { name: "Agents on this computer" })).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("2.1.318 · signed in");
-    expect(within(rows[0]!).getByRole("button", { name: "Use for new threads" })).toBeInTheDocument();
+    expect(within(rows[0]!).getByRole("button", { name: "Use for new threads: Claude Code" })).toBeInTheDocument();
     expect(rows[1]).toHaveTextContent("Needs sign-in");
-    expect(within(rows[1]!).getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(within(rows[1]!).getByRole("button", { name: "Sign in to Codex" })).toBeInTheDocument();
     expect(rows[2]).toHaveTextContent("Not found");
-    expect(within(rows[2]!).getByRole("link", { name: "How to install" })).toHaveAttribute("href", "#/settings/providers");
+    expect(within(rows[2]!).getByRole("link", { name: "How to install OpenCode" })).toHaveAttribute("href", "#/settings/providers");
   });
 
   it("says no engine is ready, and Check again reads the engines once", async () => {
@@ -154,9 +154,9 @@ describe("agents", () => {
     load([engine({}), engine({ id: "codex", name: "Codex" })]);
     const user = userEvent.setup();
     render(<WelcomePage />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Use for new threads" })[0]).toBeEnabled());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Use for new threads/ })[0]).toBeEnabled());
     expect(writes()).toHaveLength(0);
-    await user.click(screen.getAllByRole("button", { name: "Use for new threads" })[1]!);
+    await user.click(screen.getByRole("button", { name: "Use for new threads: Codex" }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     const version = (mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["default_engine"] }).body as { catalog: { version: string } }).catalog.version;
     expect(writes()[0]?.body).toMatchObject({ scope: {}, membership_version: version, edits: { default_engine: { op: "set", value: "codex" }, default_model: { op: "set", value: "" } } });
@@ -168,8 +168,8 @@ describe("agents", () => {
     const user = userEvent.setup();
     render(<WelcomePage />);
     expect(screen.getByRole("region", { name: "Agents" })).toBeVisible();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Use for new threads" })[1]).toBeEnabled());
-    await user.click(screen.getAllByRole("button", { name: "Use for new threads" })[1]!);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Use for new threads: Codex" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Use for new threads: Codex" }));
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["New threads start on Codex."]));
   });
 
@@ -177,12 +177,12 @@ describe("agents", () => {
     load([engine({}), engine({ id: "codex", name: "Codex" })]);
     const user = userEvent.setup();
     render(<WelcomePage />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Use for new threads" })[1]).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Use for new threads: Codex" })).toBeEnabled());
     mock.fail("/api/settings/preferences", 1, 503, "unavailable", "The service did not answer.");
-    await user.click(screen.getAllByRole("button", { name: "Use for new threads" })[1]!);
+    await user.click(screen.getByRole("button", { name: "Use for new threads: Codex" }));
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't change the engine. The service did not answer."]));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Use for new threads" })).toHaveLength(2));
-    expect(screen.getAllByRole("button", { name: "Use for new threads" })[1]).toBeEnabled();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Use for new threads/ })).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Use for new threads: Codex" })).toBeEnabled();
     expect(writes()).toHaveLength(1);
     const stored = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["default_engine"] }).body as { rows: { key: string; value: unknown }[] };
     expect(stored.rows.find((row) => row.key === "default_engine")?.value).toBe("");
@@ -193,7 +193,7 @@ describe("agents", () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     render(<WelcomePage />);
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(screen.getByRole("button", { name: "Sign in to Claude Code" }));
     expect(writeText).toHaveBeenCalledWith("claude login");
   });
 
@@ -214,11 +214,11 @@ describe("agents", () => {
     const geminiRow = screen.getByText("Gemini CLI", { selector: "b" }).closest("li")!;
     expect(within(geminiRow).getByText("Needs update")).toBeVisible();
     expect(within(geminiRow).queryByText("Ready")).toBeNull();
-    expect(within(geminiRow).queryByRole("button", { name: "Use for new threads" })).toBeNull();
-    expect(within(geminiRow).getByRole("link", { name: "Update" })).toHaveAttribute("href", "#/settings/providers");
+    expect(within(geminiRow).queryByRole("button", { name: /^Use for new threads/ })).toBeNull();
+    expect(within(geminiRow).getByRole("link", { name: "Update Gemini CLI" })).toHaveAttribute("href", "#/settings/providers");
 
     const deepseekRow = screen.getByText("DeepSeek Harness", { selector: "b" }).closest("li")!;
-    expect(within(deepseekRow).getByRole("link", { name: "Sign in" })).toHaveClass("native-btn");
+    expect(within(deepseekRow).getByRole("link", { name: "Sign in to DeepSeek Harness" })).toHaveClass("native-btn");
     const nativeCss = readFileSync(join(process.cwd(), "src/ui/native/native.css"), "utf8");
     expect(nativeCss).toMatch(/\.native-btn\s*\{[^}]*text-decoration:\s*none;/s);
   });

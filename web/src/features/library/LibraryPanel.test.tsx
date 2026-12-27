@@ -263,7 +263,7 @@ it("adds a value through the one-field form and then shows only the mask", async
   const { user, mock } = await mount();
   await personal(user);
   await pickItem(user, "work-laptop");
-  await user.click(screen.getByRole("button", { name: "Add value" }));
+  await user.click(screen.getByRole("button", { name: "Add value for API_TOKEN" }));
   await user.type(screen.getByLabelText(/Value for API_TOKEN/), "tok-12345");
   await user.click(screen.getByRole("button", { name: "Save value" }));
   await waitFor(() => expect(mock.writes).toEqual(["key:01je0000000000000000000001:API_TOKEN"]));
@@ -277,7 +277,7 @@ it("marks a Planned set, keeps names only and offers no value controls", async (
   await pickItem(user, "work-laptop");
   expect(screen.getByText("Names only")).toBeVisible();
   expect(screen.getByText(/Values are not stored on this computer yet/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Add value" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Add value/ })).toBeNull();
 });
 
 it("creates a personal workflow with the problem marked on its field and the text kept", async () => {
@@ -508,7 +508,7 @@ it("treats a keychain_unavailable on a value save as the Planned note, with the 
   const { user } = await mount(mock);
   await personal(user);
   await pickItem(user, "work-laptop");
-  await user.click(screen.getByRole("button", { name: "Add value" }));
+  await user.click(screen.getByRole("button", { name: "Add value for API_TOKEN" }));
   mock.failNext("keychain_unavailable");
   await user.type(screen.getByLabelText(/Value for API_TOKEN/), "tok-12345");
   await user.click(screen.getByRole("button", { name: "Save value" }));

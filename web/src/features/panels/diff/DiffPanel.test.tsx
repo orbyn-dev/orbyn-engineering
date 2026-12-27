@@ -1033,7 +1033,7 @@ it("switches between Line and Semantic diff modes, handles Line diff fallback, a
   await waitFor(() => expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "auth/redirect.ts", line: 14, switch_to_ide: true })));
 
   // Jumping to a caller with line == null switches back to Line mode and selects that file.
-  await user.click(screen.getByRole("button", { name: "Callers" }));
+  await user.click(screen.getByRole("button", { name: "Callers for after" }));
   await user.click(await screen.findByRole("button", { name: /auth\/redirect\.test\.ts/ }));
   expect(await screen.findByRole("group", { name: "Changed files" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Patch" })).toHaveTextContent("new test");

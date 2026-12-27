@@ -48,24 +48,24 @@ function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen
           chosen ? (
             <StatusPill tone="done" label="Used for new threads" />
           ) : (
-            <NativeButton size="sm" disabled={!canChoose || busy} busy={busy} onClick={() => { setBusy(true); void onUse(engine).finally(() => setBusy(false)); }}>
+            <NativeButton size="sm" disabled={!canChoose || busy} busy={busy} aria-label={`Use for new threads: ${engine.name}`} onClick={() => { setBusy(true); void onUse(engine).finally(() => setBusy(false)); }}>
               Use for new threads
             </NativeButton>
           )
         ) : row.state === "signin" ? (
           isOrbynHarnessEngine(engine.id) ? (
-            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "harness" })}>Set up API key</a>
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "harness" })} aria-label={`Set up API key for ${engine.name}`}>Set up API key</a>
           ) : engine.sign_in_command ? (
-            <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton>
+            <NativeButton size="sm" aria-label={`Sign in to ${engine.name}`} onClick={() => void copy()}>Sign in</NativeButton>
           ) : (
-            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })} aria-label={`Sign in to ${engine.name}`}>Sign in</a>
           )
         ) : row.state === "update" ? (
-          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>
+          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })} aria-label={`${row.status === "Needs update" ? "Update" : "Review"} ${engine.name}`}>
             {row.status === "Needs update" ? "Update" : "Review"}
           </a>
         ) : (
-          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>How to install</a>
+          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })} aria-label={`How to install ${engine.name}`}>How to install</a>
         )}
       </span>
     </li>
