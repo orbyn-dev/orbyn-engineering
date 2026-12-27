@@ -252,7 +252,7 @@ pub(super) fn local_profile_spec(
     }
 }
 
-fn test_run_spec(
+pub(super) fn test_run_spec(
     thread_id: &str,
     resume: Option<String>,
     model: Option<String>,

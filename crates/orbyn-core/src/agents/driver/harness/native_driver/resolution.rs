@@ -165,6 +165,16 @@ pub(crate) struct TurnPolicy {
     pub(super) budget: super::super::request_budget::RequestBudget,
 }
 
+// The standalone local fallback has no effort declaration in its catalog.
+pub(super) fn local_policy(effort: Option<&str>) -> Result<TurnPolicy> {
+    if effort.is_some_and(|v| !matches!(v.trim(), "" | "default" | "auto")) {
+        return Err(CoreError::UnsupportedOption(
+            "The local model has no effort setting.".into(),
+        ));
+    }
+    Ok(TurnPolicy::default())
+}
+
 pub(crate) fn managed_turn(
     profile: &ManagedProviderProfile,
     id: &str,
@@ -273,6 +283,48 @@ fn managed_turn_pins_exact_effort_limits_and_text_permission() {
     );
     spec.model_settings = Some(models);
     let profile = mgr.upsert_profile(spec).unwrap();
+    use crate::agents::driver::harness::connections::EffectiveScope;
+    use crate::agents::selection::{LEGACY_EFFORT, harness_effort};
+    let project = "project";
+    for (scope, id) in [
+        (EffectiveScope::Global, "primary"),
+        (
+            EffectiveScope::Project {
+                project_id: project.into(),
+            },
+            "secondary",
+        ),
+        (
+            EffectiveScope::CrewWorker {
+                project_id: project.into(),
+                worker_preset: "reviewer".into(),
+            },
+            "primary",
+        ),
+    ] {
+        mgr.set_scope_selection(scope, Some("managed".into()), Some(id.into()))
+            .unwrap();
+    }
+    for legacy in [false, true] {
+        let mut run = super::tests::test_run_spec("thread", None, None);
+        if legacy {
+            run.options.insert(LEGACY_EFFORT.into(), "high".into());
+        } else {
+            run.effort = Some("high".into());
+        }
+        for crew in [false, true] {
+            run.crew_task = crew.then(|| "reviewer".into());
+            let (selected, id) =
+                super::routing::resolve_managed_selection(&mgr, &run, Some(project), None, None)
+                    .unwrap()
+                    .unwrap();
+            let effort = harness_effort(run.effort.as_deref(), &run.options);
+            assert_eq!(id, if crew { "primary" } else { "secondary" });
+            assert_eq!(managed_turn(&selected, &id, effort).is_ok(), !crew);
+        }
+    }
+    assert!(local_policy(Some("high")).is_err());
+    assert!(local_policy(Some("default")).is_ok());
     let (selected, policy) = managed_turn(&profile, "secondary", None).unwrap();
     assert_eq!(policy.effort.as_deref(), Some("high"));
     assert_eq!(selected.capabilities.max_context_tokens, Some(8192));

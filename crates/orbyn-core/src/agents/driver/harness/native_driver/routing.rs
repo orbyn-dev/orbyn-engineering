@@ -305,7 +305,11 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         super::media::check(spec, Some((&managed, &model)))?;
-        let (profile, policy) = super::managed_turn(&managed, &model, spec.effort.as_deref())?;
+        let (profile, policy) = super::managed_turn(
+            &managed,
+            &model,
+            crate::agents::selection::harness_effort(spec.effort.as_deref(), &spec.options),
+        )?;
         return admit_profile(
             &profile,
             &model,
@@ -335,10 +339,10 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            TurnPolicy {
-                effort: spec.effort.clone(),
-                ..Default::default()
-            },
+            super::resolution::local_policy(crate::agents::selection::harness_effort(
+                spec.effort.as_deref(),
+                &spec.options,
+            ))?,
         );
     }
 
@@ -460,7 +464,7 @@ pub(crate) fn resolve_chat_profile(
     Some((profile, selected, policy))
 }
 
-fn resolve_managed_selection(
+pub(super) fn resolve_managed_selection(
     mgr: &HarnessConnectionsManager,
     spec: &RunSpec,
     project_id: Option<&str>,

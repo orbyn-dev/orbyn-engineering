@@ -204,21 +204,30 @@ impl Core {
         engine: &str,
         project_id: &str,
     ) -> Result<Option<ModelSelection>> {
+        let views = self.preferences(Some(project_id))?;
+        let view = |key: &str| {
+            views
+                .iter()
+                .find(|v| v.key == key)
+                .ok_or_else(|| CoreError::Invalid(format!("Unknown setting {key}.")))
+        };
         let text = |key: &str| -> Result<String> {
-            Ok(self
-                .preference(key, Some(project_id))?
-                .as_str()
-                .unwrap_or_default()
-                .to_owned())
+            Ok(view(key)?.value.as_str().unwrap_or_default().to_owned())
         };
         let default_engine = text("default_engine")?;
         let model = text("default_model")?;
         if !(default_engine.is_empty() || default_engine == engine) || model.is_empty() {
             return Ok(None);
         }
-        let effort = text("default_effort")?;
-        let options = self
-            .preference("default_model_options", Some(project_id))?
+        let local_model = engine == crate::agents::selection::HARNESS
+            && view("default_model")?.source == "project";
+        let effort = if local_model && view("default_effort")?.source != "project" {
+            String::new()
+        } else {
+            text("default_effort")?
+        };
+        let mut options: BTreeMap<String, String> = view("default_model_options")?
+            .value
             .as_object()
             .map(|options| {
                 options
@@ -227,6 +236,9 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
+        if local_model && view("default_model_options")?.source != "project" {
+            options.remove(crate::agents::selection::LEGACY_EFFORT);
+        }
         Ok(Some(ModelSelection {
             model: Some(model),
             effort: (!effort.is_empty()).then_some(effort),
