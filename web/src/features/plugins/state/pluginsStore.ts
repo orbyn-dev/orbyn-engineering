@@ -313,10 +313,14 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
       const [grants, history, permissions] = await Promise.all([
         api.listComputerGrants(),
         api.listComputerHistory(historyParams),
-        readPermissionsGuideStatus(),
+        readPermissionsGuideStatus().catch((failure: unknown) => {
+          // A newer poll owns permissions, but the grants and history are still current.
+          if (pSeq !== permissionsSeq) return null;
+          throw failure;
+        }),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
-      const applyPermissions = pSeq === permissionsSeq;
+      const applyPermissions = permissions !== null && pSeq === permissionsSeq;
       if (applyPermissions) syncHelperSafety(permissions);
       set(() => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
