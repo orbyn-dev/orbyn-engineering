@@ -2,6 +2,9 @@
 
 mod idle;
 mod progress;
+mod start;
+#[cfg(test)]
+mod start_tests;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -29,6 +32,7 @@ pub(super) mod session;
 const LIVE_CONTROLLER_EVENTS_CAP: usize = 128;
 
 struct LiveRuntimeState {
+    starts: tokio_util::sync::CancellationToken,
     idle: Option<idle::Deadline>,
     progress: Option<progress::Tracked>,
     transcripts: super::transcript_ingress::TranscriptIngress,
@@ -52,6 +56,7 @@ struct LiveRuntimeState {
 impl Default for LiveRuntimeState {
     fn default() -> Self {
         Self {
+            starts: Default::default(),
             idle: None,
             progress: None,
             transcripts: Default::default(),
@@ -219,10 +224,10 @@ impl LiveTalkerController {
         self.events_tx.subscribe()
     }
 
-    /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
     #[allow(clippy::too_many_arguments)]
-    pub async fn start_with_io(
+    pub(super) async fn start_permitted(
         self: &Arc<Self>,
+        permit: tokio_util::sync::CancellationToken,
         mut backend: Box<dyn LiveTalkerBackend>,
         mut config: LiveTalkerConfig,
         chief_chat: bool,
@@ -232,13 +237,13 @@ impl LiveTalkerController {
         voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
         tts: Arc<dyn TtsEngine>,
         key_configured: bool,
-        mic_input: Option<Box<dyn AudioSource>>,
+        mut mic_input: Option<Box<dyn AudioSource>>,
         output_sink: Arc<dyn AudioOutputSink>,
     ) -> Result<LiveTalkerStatus> {
-        let mut ids = self.lifecycle.lock().await;
-        if let Some(id) = &call_id {
-            ids.claim(id)?;
-        }
+        let _lifecycle = self
+            .claim_start(&permit, call_id.as_deref())
+            .await
+            .inspect_err(|_| start::stop_unpublished_io(&mut mic_input, output_sink.as_ref()))?;
         let _ = self.stop_unlocked(&tts, None, false).await;
 
         if let Some(ref source) = mic_input {
@@ -246,10 +251,25 @@ impl LiveTalkerController {
         }
 
         let provider = from_voice_provider(backend.provider());
-        let rx = backend
-            .connect(config.clone())
-            .await
-            .map_err(|err| CoreError::Invalid(err.to_string()))?;
+        let rx = tokio::select! {
+            biased;
+            () = permit.cancelled() => None,
+            result = backend.connect(config.clone()) => Some(result.map_err(|err| CoreError::Invalid(err.to_string()))?),
+        };
+        // Publication and synchronous revocation share the state lock. No driver or
+        // microphone worker can be created in the gap after validation.
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(rx) = rx.filter(|_| !permit.is_cancelled()) else {
+            drop(guard);
+            start::stop_unpublished_io(&mut mic_input, output_sink.as_ref());
+            tokio::spawn(async move {
+                let _ = backend.close_after_tts_stop().await;
+            });
+            return Err(start::revoked());
+        };
 
         let session_id = call_id.unwrap_or_else(new_id);
         let tool_names: Vec<String> = config.tools.iter().map(|t| t.name.clone()).collect();
@@ -291,10 +311,6 @@ impl LiveTalkerController {
         ));
 
         let last_announcement = {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.backend = Some(backend_slot);
             guard.tts = Some(tts);
             guard.output_sink = Some(output_sink);
@@ -415,6 +431,7 @@ impl LiveTalkerController {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut guard.starts).cancel();
             guard.active = false;
             guard.progress = None;
             guard.idle = None;
@@ -538,30 +555,6 @@ impl LiveTalkerController {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.session_id.as_deref() == Some(session_id) {
             guard.last_error = Some(message);
-        }
-    }
-
-    pub(super) fn finish_session(&self, session_id: &str) -> Option<CaptureHandles> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.session_id.as_deref() == Some(session_id) {
-            guard.active = false;
-            guard.progress = None;
-            guard.idle = None;
-            guard.transcripts = Default::default();
-            guard.session_id = None;
-            guard.tts = None;
-            guard.screen_frames_enabled = false;
-            guard.backend = None;
-            guard.output_sink = None;
-            guard.driver_task = None;
-            let _ = self.events_tx.send(LiveTalkerEvent::Closed);
-            self.muted.store(false, Ordering::Release);
-            guard.capture.take()
-        } else {
-            None
         }
     }
 }
