@@ -115,7 +115,7 @@ pub struct FrontmostApp {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrontmostAppState {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(test, not(target_os = "macos")))]
     Unsupported,
     Unknown,
     Identified(FrontmostApp),
@@ -217,7 +217,7 @@ pub fn capture_single_preview_frame(
         PreviewCaptureAccess::Unavailable(None) => return None,
     }
     let front = match capturer.frontmost_app() {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(any(test, not(target_os = "macos")))]
         FrontmostAppState::Unsupported => return None,
         FrontmostAppState::Unknown => {
             return Some(payload(true, true, None, Some(MASKED_REASON), None));
