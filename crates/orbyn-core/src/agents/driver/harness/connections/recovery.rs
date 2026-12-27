@@ -63,8 +63,12 @@ impl HarnessConnectionsManager {
                 if restricted {
                     p.verification = VerificationState::Restricted;
                 }
-                p.probe_generation = format!("{:x}", Sha256::digest(record.generation.as_bytes()));
-                if restricted || p.credential_revoked || record.binding != binding(p)? {
+                let current = binding(p)?;
+                let generation = Sha256::new()
+                    .chain_update(&record.generation)
+                    .chain_update(&current);
+                p.probe_generation = format!("{:x}", generation.finalize());
+                if restricted || p.credential_revoked || record.binding != current {
                     continue;
                 }
                 record.generation.clone_from(&p.probe_generation);
@@ -86,12 +90,10 @@ impl HarnessConnectionsManager {
             }
         }
         // Profiles predating both records need a stable first generation too.
-        for p in state
-            .profiles
-            .values_mut()
-            .filter(|p| p.probe_generation.is_empty())
-        {
-            p.probe_generation = binding(p)?;
+        for p in state.profiles.values_mut() {
+            if p.probe_generation.is_empty() {
+                p.probe_generation = binding(p)?;
+            }
         }
         Ok(state)
     }
@@ -130,20 +132,24 @@ impl HarnessConnectionsManager {
 }
 
 fn limits_only(entry: &HarnessModelSettings) -> HarnessModelSettings {
+    let deny = |value: Option<bool>| value.filter(|&v| !v);
+    let text_only = |v: &[String]| v.iter().filter(|s| s.as_str() == "text").cloned().collect();
     let limits = |d: &HarnessModelDetails| HarnessModelDetails {
         id: d.id.clone(),
         context_window: d.context_window,
         max_input_tokens: d.max_input_tokens,
         max_output_tokens: d.max_output_tokens,
-        supports_tools: d.supports_tools.filter(|&v| !v),
-        input_modalities: d
-            .input_modalities
-            .as_ref()
-            .map(|v| v.iter().filter(|s| s.as_str() == "text").cloned().collect()),
-        output_modalities: d
-            .output_modalities
-            .as_ref()
-            .map(|v| v.iter().filter(|s| s.as_str() == "text").cloned().collect()),
+        supports_tools: deny(d.supports_tools),
+        supports_parallel_tools: deny(d.supports_parallel_tools),
+        supports_streaming: deny(d.supports_streaming),
+        supports_structured_output: deny(d.supports_structured_output),
+        supports_thinking: deny(d.supports_thinking),
+        supports_adaptive_thinking: deny(d.supports_adaptive_thinking),
+        supports_manual_thinking: deny(d.supports_manual_thinking),
+        supports_disabled_thinking: deny(d.supports_disabled_thinking),
+        effort_levels: d.effort_levels.as_ref().map(|_| Vec::new()),
+        input_modalities: d.input_modalities.as_deref().map(text_only),
+        output_modalities: d.output_modalities.as_deref().map(text_only),
         ..Default::default()
     };
     HarnessModelSettings {

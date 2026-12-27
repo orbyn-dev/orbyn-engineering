@@ -16,10 +16,11 @@ fn with_preferences(url: &str) -> UpsertProfileSpec {
                             id: id.into(),
                             context_window: Some(4096),
                             input_modalities: Some(vec!["text".into(), "image".into()]),
+                            supports_thinking: (id == "A").then_some(false),
                             effort_levels: Some(vec!["low".into()]),
                             ..Default::default()
                         }),
-                        preferred_effort: Some("low".into()),
+                        preferred_effort: (id == "B").then(|| "low".into()),
                         ..Default::default()
                     },
                 )
@@ -81,6 +82,7 @@ async fn old_writer_keeps_limits_but_only_a_fresh_model_test_restores_preference
     assert!(settings.preferred_effort.is_none());
     let limits = settings.overrides.as_ref().unwrap();
     assert_eq!(limits.context_window, Some(4096));
+    assert_eq!(limits.supports_thinking, Some(false));
     assert_eq!(limits.input_modalities.as_ref().unwrap(), &["text"]);
     mgr.set_scope_selection(EffectiveScope::Global, Some("team".into()), None)
         .unwrap();
@@ -111,10 +113,7 @@ async fn old_writer_keeps_limits_but_only_a_fresh_model_test_restores_preference
 fn old_writer_changed_identity_or_removed_model_cannot_recover_it() {
     for (key, value) in [
         ("revision", json!(9)),
-        (
-            "normalized_route",
-            json!("http://localhost:5/v1/chat/completions"),
-        ),
+        ("normalized_route", json!("http://localhost:5/v1")),
         ("credential_ref", json!("another/key")),
         ("extra_headers", json!({"x-route":"different"})),
         ("allowed_models", json!(["A"])),
@@ -123,8 +122,13 @@ fn old_writer_changed_identity_or_removed_model_cannot_recover_it() {
         let mgr = open_mgr(&dir);
         mgr.upsert_profile(with_preferences("http://127.0.0.1:11434"))
             .unwrap();
+        legacy_write(&mgr, |_| {});
+        let before = mgr.get_profile("team").unwrap();
         legacy_write(&mgr, |profile| profile[key] = value);
         let p = mgr.get_profile("team").unwrap();
+        if key != "allowed_models" {
+            assert_ne!(before.probe_generation, p.probe_generation, "{key}");
+        }
         assert!(!p.model_settings.contains_key("B"), "{key}");
         assert_eq!(p.model_settings.contains_key("A"), key == "allowed_models");
         assert!(!p.tools_permitted);
