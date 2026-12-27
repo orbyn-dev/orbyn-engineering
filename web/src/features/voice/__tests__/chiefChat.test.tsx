@@ -10,6 +10,7 @@ import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore as live } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { ChiefChatChooser } from "../ui/ChiefChatChooser";
+import { ChiefHandoff } from "../ui/ChiefHandoff";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoiceRuntime } from "../ui/VoiceRuntime";
 
@@ -539,4 +540,51 @@ it("recovers safely if call stop rejects when switching to dictation from ChiefC
   } finally {
     act(() => { live.setState({ stopCall: originalStopCall }); });
   }
+});
+
+it("offers Retry when Chief chat list fails and keeps focus inside the chooser", async () => {
+  const user = userEvent.setup();
+  const projectsSpy = vi.spyOn(api, "projects")
+    .mockRejectedValueOnce(new Error("down"))
+    .mockResolvedValueOnce([{
+      id: "p", name: "Proj", path: "/repo", trusted: true, is_git: true,
+      managed: false, scratch: false, created_at: "2026-01-01",
+    }]);
+  vi.spyOn(api, "threads").mockResolvedValue([]);
+  render(<ChiefChatChooser projectId="p" threadId="t" />);
+  await user.click(screen.getByRole("button", { name: "Choose chat" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load Chief chats.");
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(projectsSpy).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+});
+
+it("hides View run when handoff receipt no longer matches active call context", () => {
+  live.setState({
+    chiefChat: true,
+    sessionId: callId,
+    threadId: "t",
+    handoff: {
+      type: "chief_handoff",
+      request_id: "a",
+      session_id: callId,
+      thread_id: "t",
+      queued_message_id: "q",
+      prompt: "Run checks",
+      run_id: "r-1",
+      state: "running",
+    },
+  });
+  const { rerender } = render(<ChiefHandoff />);
+  expect(screen.getByRole("button", { name: "View run" })).toBeVisible();
+
+  act(() => { live.setState({ threadId: "other" }); });
+  rerender(<ChiefHandoff />);
+  expect(screen.queryByRole("button", { name: "View run" })).toBeNull();
+
+  act(() => { live.setState({ threadId: "t", chiefChat: false }); });
+  rerender(<ChiefHandoff />);
+  expect(screen.queryByRole("button", { name: "View run" })).toBeNull();
 });
