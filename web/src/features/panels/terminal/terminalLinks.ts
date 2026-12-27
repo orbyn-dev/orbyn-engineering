@@ -32,8 +32,9 @@ export type TerminalLink =
   | ({ kind: "url" } & FoundLink)
   | ({ kind: "file" } & FoundFileLink);
 
-/** One token of the line, before the punctuation around it is trimmed. */
-const CANDIDATE = /[^\s<>"'`|]+/g;
+// Only treat quoted drive paths as a single token, so ordinary quoted output
+// can still contain multiple links. PowerShell doubles a literal single quote.
+const CANDIDATE = /"([a-z]:[\\/][^"<>|\r\n]*)"|'([a-z]:[\\/](?:''|[^'"<>|\r\n])*)'|[^\s<>"'`|]+/gi;
 const LEADING = /^[([{]+/;
 /** Punctuation around a path belongs to the sentence. */
 const AROUND = /[.,;:!?)\]}]+$/;
@@ -95,16 +96,16 @@ function parsePath(text: string): Omit<FoundFileLink, "start" | "end"> | null {
 export function findFileLinks(line: string): FoundFileLink[] {
   const urls = findLinks(line);
   return [...line.matchAll(CANDIDATE)].flatMap((match) => {
+    const quoted = match[1] ?? match[2];
     const token = match[0];
-    const at = match.index ?? 0;
-    const lead = token.match(LEADING);
-    const offset = lead ? lead[0].length : 0;
-    const trimmed = token.slice(offset).replace(AROUND, "");
+    const offset = quoted !== undefined ? 1 : (token.match(LEADING)?.[0].length ?? 0);
+    const trimmed = quoted ?? token.slice(offset).replace(AROUND, "");
     if (!trimmed) return [];
-    const start = at + offset;
+    const start = match.index + offset;
+    // Measure the displayed span before decoding PowerShell's doubled quotes.
     const end = start + trimmed.length;
     if (urls.some((url) => start < url.end && end > url.start)) return [];
-    const parsed = parsePath(trimmed);
+    const parsed = parsePath(match[2] ? trimmed.replaceAll("''", "'") : trimmed);
     return parsed ? [{ ...parsed, start, end }] : [];
   });
 }
