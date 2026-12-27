@@ -74,9 +74,12 @@ export function PointChatWindow({ session }: { session: string }) {
   }, [failed, view]);
 
   return <div className="pc-window"><div ref={content}>
-    {failed && <div role="alert">Couldn’t connect to Orbyn.
-      <button data-connect-retry onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
-      <button onClick={() => void act({ kind: "discard" })}>Close</button>
+    {failed && <div className="pc-connect-alert" role="alert">
+      <p>Couldn’t connect to Orbyn.</p>
+      <div className="pc-actions">
+        <button data-connect-retry onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
+        <button onClick={() => void act({ kind: "discard" })}>Close</button>
+      </div>
     </div>}
     {!view && !failed && <p role="status">Connecting to Orbyn…</p>}
     {view && <Panel view={view} act={act} />}

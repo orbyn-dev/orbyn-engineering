@@ -119,6 +119,10 @@ export function Panel({ view, act }: Props) {
         </footer>
       </>;
     }
+    const statusText = [
+      picks.length > 1 ? `${picks.length} selections` : "",
+      destination?.notice?.trim() ?? "",
+    ].filter(Boolean).join(" · ");
     return <>
       <div className="pc-actions">
         {picks.map(({ label, image }, index) => <span key={index} className="pc-chip">
@@ -150,7 +154,7 @@ export function Panel({ view, act }: Props) {
           onClick={() => submit({ kind: "draft", prompt: question })}>Add to draft</button>
         <button className="pc-primary" disabled={!canSend} onClick={() => submit({ kind: "send", prompt: question })}>Send</button>
       </div>
-      <small role="status">{picks.length > 1 && `${picks.length} selections · `}{destination?.notice}</small>
+      {statusText && <small role="status">{statusText}</small>}
     </>;
   }
 
@@ -176,9 +180,10 @@ function Result({ view, act }: Props) {
   if (view.collapsed && !retry) return <button onClick={() => act({ kind: "expand" })}>
     {audience} · {status}
   </button>;
+  const hasPrompt = Boolean(view.prompt?.trim());
   return <>
     <h3>{audience}</h3>
-    <p className="pc-question">{view.prompt}</p>
+    {hasPrompt && <p className="pc-question">{view.prompt}</p>}
     {retry ? <p role="alert">{view.error ?? view.message ?? "Couldn’t confirm delivery."}</p> :
       <div role="status"><b>{status}</b><p>{view.message ?? (approval && "Review the requested action in the conversation.")}</p></div>}
     <footer>

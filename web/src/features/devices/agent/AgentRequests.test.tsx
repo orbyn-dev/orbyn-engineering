@@ -216,3 +216,21 @@ it("counts multiple waiting requests on the tab and decrements as each is answer
   await user.click(within(last).getByRole("button", { name: "Allow once" }));
   await waitFor(() => expect(result.current).toBe(0));
 });
+
+it("distinguishes concurrent requests by the same agent on different threads before and after denial", async () => {
+  const first = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-alpha" };
+  const second = { id: "req-2", agent: "Claude Code", device: "iPhone 16", thread: "thread-beta" };
+  const agent = openPanel({ access: true, requests: [first, second] });
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const cards = screen.getAllByRole("group", { name: "Device permission request" });
+  expect(cards[0]).toHaveTextContent("Thread: thread-alpha");
+  expect(cards[1]).toHaveTextContent("Thread: thread-beta");
+
+  const user = userEvent.setup();
+  await user.click(within(cards[0]!).getByRole("button", { name: "Deny" }));
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(1));
+  const remaining = screen.getByRole("group", { name: "Device permission request" });
+  expect(remaining).toHaveTextContent("Thread: thread-beta");
+  expect(remaining).not.toHaveTextContent("thread-alpha");
+  expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
+});
