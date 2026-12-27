@@ -1,6 +1,6 @@
 use super::helper_bundle::{
-    HELPER_BINARY_REL_PATH, HELPER_INFO_PLIST_REL_PATH, is_intact_app_bundle,
-    resolve_helper_bundle_path_from,
+    HELPER_BINARY_REL_PATH, HELPER_INFO_PLIST_REL_PATH, HelperBundleError, is_intact_app_bundle,
+    resolve_helper_bundle_path_from, resolve_helper_bundle_with_diagnostics_from,
 };
 use super::*;
 use crate::computer_safety::commands;
@@ -190,23 +190,46 @@ fn helper_bundle_path_validation_and_candidate_precedence() {
         Some(s(&env))
     );
     std::fs::remove_dir_all(&installed).unwrap();
-    assert_eq!(
-        probe_then_resolve(|_| Some((true, true)), || resolve(None)),
-        (None, (false, false))
+    let resolve_diag = |explicit: Option<&str>| {
+        resolve_helper_bundle_with_diagnostics_from(
+            Some(&applications),
+            explicit,
+            None,
+            None,
+            Some(&home),
+            Some(&exe),
+        )
+    };
+    let mut probed_paths = Vec::new();
+    let (missing_res, missing_grants) = probe_then_resolve(
+        |target| {
+            probed_paths.push(target.to_owned());
+            Some((true, true))
+        },
+        || resolve_diag(None),
     );
     assert_eq!(
-        probe_then_resolve(
-            |_| {
-                write_bundle(&installed, true);
-                let seal = installed.join("Contents/_CodeSignature/CodeResources");
-                std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
-                std::fs::write(seal, b"seal").unwrap();
-                Some((true, false))
-            },
-            || resolve(None)
-        ),
-        (Some(s(&installed)), (true, false))
+        missing_res,
+        Err(HelperBundleError::NotInstalled {
+            expected: installed.clone()
+        })
     );
+    assert_eq!(missing_grants, (false, false));
+    assert_eq!(probed_paths, vec![s(&installed)]);
+
+    let (staged_res, staged_grants) = probe_then_resolve(
+        |target| {
+            assert_eq!(target, s(&installed));
+            write_bundle(&installed, true);
+            let seal = installed.join("Contents/_CodeSignature/CodeResources");
+            std::fs::create_dir_all(seal.parent().unwrap()).unwrap();
+            std::fs::write(seal, b"seal").unwrap();
+            Some((true, false))
+        },
+        || resolve_diag(None),
+    );
+    assert_eq!(staged_res, Ok(s(&installed)));
+    assert_eq!(staged_grants, (true, false));
     std::fs::remove_dir_all(&staged).unwrap();
     assert_eq!(pick(None, None, None), Some(s(&legacy)));
     std::fs::remove_dir_all(&legacy).unwrap();
