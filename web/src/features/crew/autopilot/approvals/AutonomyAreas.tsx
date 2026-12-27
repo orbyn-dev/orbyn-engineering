@@ -196,7 +196,7 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         <h2 id="ar-title">Autopilot by area</h2>
       </header>
       <p className="ap-lead">
-        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.
+        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, confirmed escapes, or requested changes drop it to On; possible escapes do not. The Router doesn’t use escape counts.
       </p>
       <div className="ar-chips">
         <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>

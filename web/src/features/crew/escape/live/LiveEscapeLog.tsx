@@ -221,7 +221,10 @@ function WhatCounts({ log }: { log: EscapeLog }) {
           Not shown yet: the log counts only. A rate needs {log.min_merges} merges and counts confirmed escapes only; possible ones stay apart
         </b>
         <span>What it feeds</span>
-        <b>Nothing yet: confirmed escapes feed neither the circuit breaker nor the Router</b>
+        <b>
+          A confirmed escape can lower Autopilot from Full to On in affected areas or restart recovery. Possible and
+          dismissed escapes do not change Autopilot. The Router doesn’t use escape counts
+        </b>
       </div>
     </div>
   );
