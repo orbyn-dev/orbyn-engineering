@@ -304,12 +304,14 @@ async function failActivation({ home, env }, phase) {
   if (windows) {
     const driver = join(home, "fail-switch.ps1");
     writeFileSync(driver, [
+      '$ErrorActionPreference = "Stop"',
       'function Move-Item($LiteralPath, $Destination) {',
       '  if ($env:FAIL_PHASE -eq "package" -and $Destination -eq (Join-Path $env:ORBYN_HOME "cli") -and $LiteralPath -notlike "*.old") { throw "injected move error" }',
       '  Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination',
       '}',
       'if ($env:FAIL_PHASE -eq "launcher") {',
-      '  $lock = [IO.File]::OpenRead((Join-Path $env:ORBYN_INSTALL_DIR "orbyn.cmd"))',
+      '  $path = Join-Path $env:ORBYN_INSTALL_DIR "orbyn.cmd"',
+      '  $lock = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)',
       '  try { & $env:INSTALLER_UNDER_TEST } finally { $lock.Dispose() }',
       '} else { & $env:INSTALLER_UNDER_TEST }',
     ].join("\r\n"));
