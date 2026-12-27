@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../api";
-import { InlineLimits } from "./ComposerExtras";
+import { InlineLimits, StashDrawer } from "./ComposerExtras";
 import { dataChanged } from "../../../../api/shell";
 import { startDataRefresh } from "../../../../lib/dataRefresh";
 afterEach(() => vi.restoreAllMocks());
@@ -94,4 +94,30 @@ it("J19: usage-checked-panel-failed, usage-checked-panel-minutes: a failed refre
     expect(screen.getByText("Checked 12 min ago")).toBeVisible();
     expect(read).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); }
+});
+
+it("closes InlineLimits and StashDrawer on Escape restoring opener focus and focuses sibling stash on delete", async () => {
+  const user = userEvent.setup();
+  const opener = document.createElement("button");
+  document.body.appendChild(opener);
+  opener.focus();
+  vi.spyOn(api, "threadLimits").mockResolvedValueOnce(codexWindows(37) as never);
+  const closeLimits = vi.fn();
+  const limitsView = render(<InlineLimits threadId="esc-limits" onClose={closeLimits} />);
+  expect(await screen.findByText("5h: 37% used")).toBeVisible();
+  screen.getByRole("button", { name: "Close usage limits" }).focus();
+  await user.keyboard("{Escape}");
+  expect(closeLimits).toHaveBeenCalledTimes(1);
+  expect(opener).toHaveFocus();
+  limitsView.unmount();
+  const closeStash = vi.fn();
+  const entries = [{ id: "a", text: "first prompt", at: "" }, { id: "b", text: "second prompt", at: "" }];
+  const stashView = render(<StashDrawer entries={entries} onRestore={() => undefined} onDelete={() => undefined} onClose={closeStash} />);
+  await user.click(screen.getByRole("button", { name: "Delete stash: first prompt" }));
+  stashView.rerender(<StashDrawer entries={[entries[1]!]} onRestore={() => undefined} onDelete={() => undefined} onClose={closeStash} />);
+  expect(screen.getByRole("button", { name: "second prompt" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(closeStash).toHaveBeenCalledTimes(1);
+  expect(opener).toHaveFocus();
+  opener.remove();
 });

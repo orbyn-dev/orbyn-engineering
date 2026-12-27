@@ -183,17 +183,19 @@ describe("WindowCapacityDrawer", () => {
 
     await screen.findByText("Operating window & safe pause");
 
-    // Clicking Pause admission opens confirmation without sending POST yet.
+    // Clicking Pause admission opens confirmation without sending POST yet and focuses Pause reason.
     await user.click(screen.getByRole("button", { name: "Pause admission" }));
     expect(screen.getByRole("region", { name: "Confirm admission change" })).toBeVisible();
+    expect(screen.getByLabelText("Pause reason")).toHaveFocus();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 
-    // Cancelling closes confirmation without sending POST.
+    // Cancelling closes confirmation without sending POST and returns focus to Pause admission.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("region", { name: "Confirm admission change" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause admission" })).toHaveFocus();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 
-    // Confirming pause sends POST with paused: true and reason.
+    // Confirming pause sends POST with paused: true and reason, returning focus to Resume admission.
     await user.click(screen.getByRole("button", { name: "Pause admission" }));
     await user.type(screen.getByLabelText("Pause reason"), "maintenance");
     await user.click(screen.getByRole("button", { name: "Confirm pause" }));
@@ -201,20 +203,23 @@ describe("WindowCapacityDrawer", () => {
     await waitFor(() => {
       expect(screen.getByTestId("window-admission-status")).toHaveTextContent("Admission paused");
     });
+    expect(screen.getByRole("button", { name: "Resume admission" })).toHaveFocus();
     expect(screen.getByText("maintenance")).toBeVisible();
 
     const postCall = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")!;
     expect(String(postCall[0])).toBe("/api/crew/projects/p-app/window-capacity/pause");
     expect(JSON.parse(String(postCall[1]?.body))).toEqual({ paused: true, reason: "maintenance" });
 
-    // Resuming admission requires confirmation and sends paused: false.
+    // Resuming admission focuses Confirm resume and returns focus to Pause admission on confirm.
     pauseAnswer = { status: 200, body: makeSnapshot({ paused: false, pause_reason: null }) };
     await user.click(screen.getByRole("button", { name: "Resume admission" }));
+    expect(screen.getByRole("button", { name: "Confirm resume" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Confirm resume" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("window-admission-status")).toHaveTextContent("Admission open");
     });
+    expect(screen.getByRole("button", { name: "Pause admission" })).toHaveFocus();
   });
 
   it("surfaces refusal errors on pause write without silently closing confirmation", async () => {

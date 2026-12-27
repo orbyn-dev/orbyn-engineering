@@ -134,7 +134,7 @@ it("shows the preview, the file label and the project default note", async () =>
   expect(await screen.findByText("Redirect loop on logout")).toBeVisible();
   expect(screen.getByText("Messages")).toBeVisible();
   expect(screen.getByText("214")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Engine" })).toHaveTextContent("Claude Code");
+  expect(screen.getByRole("combobox", { name: "Engine: Claude Code" })).toHaveTextContent("Claude Code");
   expect(screen.getByText("Project default. The file was made with Codex.")).toBeVisible();
   expect(screen.queryByText("SHOULD NOT SHOW")).toBeNull();
 });
@@ -188,7 +188,7 @@ it("shows Importing… with everything disabled until the answer", async () => {
   await user.click(await screen.findByRole("button", { name: "Import as new thread" }));
   expect(await screen.findByRole("button", { name: /Importing/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  expect(screen.getByRole("combobox", { name: "Engine" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Engine: Claude Code" })).toBeDisabled();
   fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
   expect(screen.getByRole("dialog")).toBeInTheDocument();
 });
@@ -199,13 +199,35 @@ it("switches to the chosen engine and sends it on import", async () => {
     .mockResolvedValueOnce(answer() as never)
     .mockResolvedValueOnce({ ...answer(), dry_run: false, thread: importedThread } as never);
   open();
-  await user.click(await screen.findByRole("combobox", { name: "Engine" }));
+  await user.click(await screen.findByRole("combobox", { name: "Engine: Claude Code" }));
   await user.click(screen.getByRole("option", { name: /Codex/ }));
-  expect(screen.getByRole("combobox", { name: "Engine" })).toHaveTextContent("Codex");
+  expect(screen.getByRole("combobox", { name: "Engine: Codex" })).toHaveTextContent("Codex");
   await user.click(screen.getByRole("button", { name: "Import as new thread" }));
   await waitFor(() =>
     expect(transcriptApi.importTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ engine: "codex", dryRun: false })),
   );
+});
+
+it("navigates engine listbox options with ArrowDown, ArrowUp, Home, End, and Escape", async () => {
+  const user = userEvent.setup();
+  vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
+  open();
+  const combo = await screen.findByRole("combobox", { name: "Engine: Claude Code" });
+  combo.focus();
+  await user.keyboard("{ArrowDown}");
+  const options = screen.getAllByRole("option");
+  expect(options[0]).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(options[1]).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(options[0]).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(options.at(-1)).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(options[1]).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(combo).toHaveFocus();
+  expect(screen.queryByRole("listbox")).toBeNull();
 });
 
 it("says the file names no engine", async () => {
@@ -219,7 +241,7 @@ it("lists only the installed engines the project allows", async () => {
   vi.mocked(transcriptApi.readProjectPreferences).mockResolvedValue(preferences("claude", ["codex"]));
   vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
   open();
-  await user.click(await screen.findByRole("combobox", { name: "Engine" }));
+  await user.click(await screen.findByRole("combobox", { name: "Engine: Claude Code" }));
   const names = screen.getAllByRole("option").map((option) => option.textContent);
   expect(names.join(" ")).toContain("Claude Code");
   expect(names.join(" ")).toContain("Kimi Code");
@@ -231,7 +253,7 @@ it("reads Choose an engine and keeps Import disabled without a project default",
   vi.mocked(transcriptApi.readProjectPreferences).mockResolvedValue(preferences(""));
   vi.mocked(transcriptApi.importTranscript).mockResolvedValue(answer() as never);
   open();
-  const select = await screen.findByRole("combobox", { name: "Engine" });
+  const select = await screen.findByRole("combobox", { name: "Engine: Choose an engine" });
   expect(select).toHaveTextContent("Choose an engine");
   expect(screen.getByRole("button", { name: "Import as new thread" })).toBeDisabled();
   await user.click(select);
