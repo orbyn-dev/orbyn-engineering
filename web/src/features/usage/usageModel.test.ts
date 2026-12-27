@@ -267,6 +267,37 @@ describe("usageSpendSummary", () => {
     expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: 3, dailyCost: null });
   });
 
+  it.each([
+    ["", "", null],
+    ["   ", "	", null],
+    [" USD ", " ", 48],
+    [" ", "USD", 4],
+    ["USD", "USD", 52],
+  ] as const)("checks daily estimate %j and charge %j labels independently", (cost_currency, reported_currency, expected) => {
+    const report = engine({
+      models: [{ ...model("eur", 100, 48), cost_currency: "EUR", reported_cost: 4, reported_currency: "EUR" }],
+      days: [{ date, tokens: 100, estimated_cost: 48, cost_currency, reported_cost: 4, reported_currency }],
+    });
+    const daily = usageTotals([report], 1, now).engines[0]?.dailyCost;
+    expect(daily?.get(date) ?? null).toBe(expected);
+    expect(usageSpendSummary([report], 1, now).dailyCost).toBe(expected);
+  });
+
+  it.each([
+    [null, 4, " ", "USD", 4],
+    [48, null, "USD", "", 48],
+    [48, 4, " ", "", 52],
+  ] as const)("inherits only components present in a USD split (%j estimated, %j reported)", (estimate, charge, cost_currency, reported_currency, expected) => {
+    const report = engine({
+      cost_currency: " ", reported_currency: "",
+      costs_by_currency: [{ currency: "USD", tokens: 100, estimated_cost: estimate, reported_cost: charge }],
+      models: [{ ...model("eur", 100, 48), cost_currency: "EUR", reported_cost: 4, reported_currency: "EUR" }],
+      days: [{ date, tokens: 100, estimated_cost: 48, cost_currency, reported_cost: 4, reported_currency }],
+    });
+    expect(usageTotals([report], 1, now).engines[0]?.dailyCost.get(date)).toBe(expected);
+    expect(usageSpendSummary([report], 1, now)).toMatchObject({ periodCost: expected, dailyCost: expected });
+  });
+
   it("does not extend one USD day to unlabeled days with foreign model evidence", () => {
     const day = { date, tokens: 100, estimated_cost: 48 };
     const report = engine({

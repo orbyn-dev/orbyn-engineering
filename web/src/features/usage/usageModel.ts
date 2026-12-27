@@ -114,13 +114,13 @@ function dailyUsd(engine: EngineUsage): Map<string, number> {
     }
   }
   // Legacy daily rows may lack codes even when the models identify foreign amounts.
-  const inheritEstimate = Boolean(engine.costs_by_currency?.length || engine.cost_currency)
+  const inheritEstimate = Boolean(engine.cost_currency?.trim() || engine.costs_by_currency?.some((item) => valid(item.estimated_cost)))
     || engine.models.every((model) => unit(model, "estimated_cost") === "USD");
-  const inheritCharge = Boolean(engine.costs_by_currency?.length || engine.reported_currency)
+  const inheritCharge = Boolean(engine.reported_currency?.trim() || engine.costs_by_currency?.some((item) => valid(item.reported_cost)))
     || engine.models.every((model) => unit(model, "reported_cost") === "USD");
   for (const day of engine.days) {
-    const estimate = day.cost_currency || inheritEstimate ? usdPart(day, "estimated_cost", engine) : null;
-    const charge = day.reported_currency || inheritCharge ? usdPart(day, "reported_cost", engine) : null;
+    const estimate = day.cost_currency?.trim() || inheritEstimate ? usdPart(day, "estimated_cost", engine) : null;
+    const charge = day.reported_currency?.trim() || inheritCharge ? usdPart(day, "reported_cost", engine) : null;
     if (estimate !== null) estimates.set(day.date, estimate);
     if (charge !== null) charges.set(day.date, charge);
   }
