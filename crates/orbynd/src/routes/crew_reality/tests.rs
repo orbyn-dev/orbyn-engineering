@@ -336,7 +336,7 @@ async fn reality_http_bind_and_import_progresses_run_beyond_proposed() {
             slot,
             rev.clone(),
             git(&["rev-parse", &format!("{rev}^{{tree}}")]),
-            std::fs::canonicalize(&wt)
+            orbyn_core::util::canonicalize(&wt)
                 .unwrap()
                 .to_string_lossy()
                 .into_owned(),

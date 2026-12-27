@@ -53,7 +53,10 @@ it("edits a waiting prompt separately from the composer, including by keyboard a
   expect(draft).toHaveValue("Independent draft");
 });
 
-it("blocks shortcut steer while editing and disables Edit while shortcut steer is in flight", async () => {
+it.each([
+  { state: "delivered", removeId: "q1", queued_message_id: undefined },
+  { state: "queued", removeId: "fallback", queued_message_id: "fallback" },
+])("guards delayed $state shortcut cleanup and blocks concurrent edits", async ({ state, removeId, queued_message_id }) => {
   const steerEngine = {
     id: "claude", name: "Claude", installed: true, detail: null,
     capabilities: { steer: true, resume: true, approval_modes: [] },
@@ -70,17 +73,17 @@ it("blocks shortcut steer while editing and disables Edit while shortcut steer i
 
   // While shortcut steer is in flight, Edit button and edit shortcut are blocked; 409 on DELETE is ignored cleanly.
   const pendingSteer = transport.defer("POST", "/api/threads/t1/steer");
-  transport.failOnce("DELETE", "/api/queue/q1", 409, "stale", "That queued message changed before it could be removed.");
+  transport.failOnce("DELETE", `/api/queue/${removeId}`, 409, "stale", "That queued message changed before it could be removed.");
   act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(true); });
   expect(screen.getByRole("button", { name: "Edit: Original prompt" })).toBeDisabled();
   act(() => { expect(runHandlers("thread.editQueuedMessage")).toBe(false); });
   act(() => { expect(runHandlers("thread.steerQueuedMessage")).toBe(false); });
 
   await act(async () => {
-    pendingSteer.resolveJson({ message_id: "m1", state: "delivered" });
+    pendingSteer.resolveJson({ message_id: "m1", state, queued_message_id });
   });
-  await waitFor(() => expect(transport.requestsFor("DELETE", "/api/queue/q1")).toHaveLength(1));
-  expect(transport.lastRequest("DELETE", "/api/queue/q1")?.search).toBe(
+  await waitFor(() => expect(transport.requestsFor("DELETE", `/api/queue/${removeId}`)).toHaveLength(1));
+  expect(transport.lastRequest("DELETE", `/api/queue/${removeId}`)?.search).toBe(
     "?expected_prompt_sha256=fc314b5268ff2f218f405b985fadea45b27c6640d725560ff11658ed6e47d799",
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit: Original prompt" })).toBeEnabled());

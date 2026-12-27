@@ -4,7 +4,7 @@
 // Usage: node scripts/install-real-run.mjs <dir with built orbyn and orbynd>
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { arch, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -65,9 +65,9 @@ try {
   console.log(`platform: ${onMac ? "real macOS, no uname shim" : "uname shim"}; target ${target}`);
 
   // Asynchronous on purpose: a blocking spawn would stop this process from answering the installer's download.
-  const run = (command, args, env) =>
+  const run = (command, args, env, cwd = root) =>
     new Promise((done) =>
-      execFile(command, args, { env, encoding: "utf8" }, (error, stdout, stderr) =>
+      execFile(command, args, { env, cwd, encoding: "utf8" }, (error, stdout, stderr) =>
         done({ status: error ? (error.code ?? 1) : 0, stdout, stderr }),
       ),
     );
@@ -86,7 +86,7 @@ try {
     delete env.ORBYN_VERSION;
     delete env.ORBYN_CHANNEL;
     Object.assign(env, extra);
-    const result = await run("sh", [join(scripts, "install.sh")], env);
+    const result = await run("sh", [join(scripts, "install.sh")], env, home);
     assert.equal(result.status, 0, result.stderr);
     return { home, env, out: result.stdout, asked: [...requests] };
   };
@@ -94,12 +94,17 @@ try {
   const channels = [
     ["stable", {}, "/latest/download/"],
     ["nightly", { ORBYN_CHANNEL: "nightly" }, "/download/nightly/"],
-    ["exact version", { ORBYN_VERSION: "v9.8.7" }, "/download/v9.8.7/"],
+    ["exact version", { ORBYN_VERSION: "v9.8.7", ORBYN_HOME: "Pat's $5 tools" }, "/download/v9.8.7/"],
   ];
   for (const [name, extra, folder] of channels) {
     const { home, asked } = await install(extra);
     assert.ok(asked.length === 2 && asked.every((p) => p.startsWith(folder)), `${name}: ${asked}`);
-    const version = (await run(join(home, "bin", "orbyn"), ["--version"], process.env)).stdout.trim();
+    if (extra.ORBYN_HOME) assert.ok(statSync(join(home, extra.ORBYN_HOME, "cli", "orbyn")).isFile());
+    // Run outside the install directory so a relative ORBYN_HOME cannot depend on the caller's cwd.
+    const launched = await run(join(home, "bin", "orbyn"), ["--version"], process.env);
+    assert.equal(launched.status, 0, launched.stderr);
+    const version = launched.stdout.trim();
+    assert.match(version, /^orbyn /);
     console.log(`${name}: asked ${asked[0]}; launcher prints "${version}"`);
   }
 

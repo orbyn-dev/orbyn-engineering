@@ -75,10 +75,7 @@ fn discovers_roots_plugins_configs_and_blocks_escapes() {
     .unwrap();
     std::fs::write(
         home.join(".gemini/config/skills.json"),
-        format!(
-            r#"{{"inherits":[{{"path":"{}"}}]}}"#,
-            home.join("inh.json").display()
-        ),
+        serde_json::json!({ "inherits": [{ "path": home.join("inh.json") }] }).to_string(),
     )
     .unwrap();
     #[cfg(unix)]

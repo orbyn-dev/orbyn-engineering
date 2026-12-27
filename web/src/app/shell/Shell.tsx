@@ -194,7 +194,11 @@ export function Shell() {
   const threadDockOpen = localDock === "docked";
   const [threadDockWidth, setThreadDockWidth] = useState(() => readStoredThreadDockWidth());
   const threadDockWidthRef = useRef(threadDockWidth);
-  threadDockWidthRef.current = threadDockWidth;
+  const resizeThreadDock = (width: number) => {
+    // Keyboard resizing commits in the same event, before the next render.
+    threadDockWidthRef.current = clampThreadDockWidth(width);
+    setThreadDockWidth(threadDockWidthRef.current);
+  };
   const ignoreRouteScreen = useCallback(() => undefined, []);
   useLayoutEffect(() => {
     // Keep ideIntegrated true while Settings overlays Code (TitleBar resets code={false} separately)
@@ -511,14 +515,14 @@ export function Shell() {
                 <div
                   className="ide-dock-splitter"
                   onDoubleClick={() => {
-                    setThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
+                    resizeThreadDock(THREAD_DOCK_DEFAULT_WIDTH);
                     writeStoredThreadDockWidth(THREAD_DOCK_DEFAULT_WIDTH);
                   }}
                 >
                   <PaneSplitter
                     orientation="vertical"
                     label="Resize docked chat"
-                    onDelta={(delta) => setThreadDockWidth((prev) => clampThreadDockWidth(prev - delta))}
+                    onDelta={(delta) => resizeThreadDock(threadDockWidthRef.current - delta)}
                     onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
                   />
                 </div>

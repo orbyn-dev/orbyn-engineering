@@ -19,7 +19,7 @@ import { browserTreeMemory, clearResources, daemonRssMb, journey, mean, quietFra
  * Labels: `cold` startup is a fresh Chromium against a warm daemon (web cold load); daemon/app cold
  * start is measured separately. `chat-list` is the home/sidebar Inbox; the Crew Inbox (`#/crew/inbox`)
  * is measured with both a live low-disk row and a real worker-capable `task_needs_person` row tied to
- * a 2-turn Codex lead thread (`ORBYN_CLAUDE_BIN=orbyn-fake-engine`), exercising full Crew Inbox <-> chat
+ * a Codex lead thread with two chunk scenes (`ORBYN_CLAUDE_BIN=orbyn-fake-engine`), exercising full Crew Inbox <-> chat
  * state preservation, request deduplication, and warm round-trip timing. Journey timings are page-side
  * pointerdown -> sentinel on rAF (Node wall time secondary). Memory probes are Linux `/proc` (daemon
  * RSS; headless-shell tree RSS/PSS).
@@ -40,6 +40,7 @@ const LONG_OPENS = Number(process.env.PERF_LONG_OPENS ?? 20);
 const PLAN_STEPS = 3;
 
 let service: Service;
+let setupComplete = false;
 let token = "";
 let projectId = "";
 let engine = "";
@@ -102,12 +103,14 @@ const INIT = `(() => {
   new MutationObserver(check).observe(document, { subtree: true, childList: true });
 })();`;
 
+async function appendChunk(threadId: string, turn: number) {
+  await api("POST", `/api/threads/${threadId}/runs`, { prompt: `[scene:chunk] turn ${turn}` });
+  await settled(threadId);
+}
+
 async function makeThread(title: string, turns: number): Promise<string> {
   const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine, model: null, title, worktree: null, skill_profile: null });
-  for (let n = 0; n < turns; n++) {
-    await api("POST", `/api/threads/${thread.id}/runs`, { prompt: `[scene:chunk] turn ${n}` });
-    await settled(thread.id);
-  }
+  for (let n = 0; n < turns; n++) await appendChunk(thread.id, n);
   // The inspector returns at most 500 rows. Reused scene ids silently overwrite earlier turns.
   const items = await api<unknown[]>("GET", `/api/threads/${thread.id}/items`);
   expect(items, "distinct inspector items after seeding").toHaveLength(Math.min(turns * 50, 500));
@@ -179,21 +182,31 @@ test.beforeAll(async () => {
   report.briefing_seed = await seedBriefing();
   // Seed the worker-backed Crew task first (the 500 GB low-disk floor would otherwise refuse it),
   // then raise the floor for the low-disk Needs-you row.
-  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, (id) => attachPlan(id, INBOX_PLAN_MARKER), settled);
+  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, (id) => attachPlan(id, INBOX_PLAN_MARKER), settled, appendChunk);
   report.crew_inbox_thread_seed = inboxThreadSeed;
   report.crew_inbox_seed = await seedCrewInbox();
   if ((report.crew_inbox_seed as { thread_rows: number }).thread_rows < 1) throw new Error("worker-backed Needs-you thread row missing from GET /api/crew/needs-you");
+  setupComplete = true;
 });
 
-test.afterAll(async () => {
+// Playwright runs each afterAll even when a previous hook fails. Keep cleanup
+// independent of report collection and never publish an unseeded fixture.
+test.afterAll(() => {
+  if (!setupComplete) return;
   report.page_errors = pageErrors;
   report.memory_note = "daemon_rss_mb is Linux /proc for the service data dir; browser_tree sums all headless-shell processes on the shared host and may include other runs; browser heap/DOM is this context only";
   report.memory_end = { daemon_rss_mb: daemonRssMb(service.dataDir), browser_tree: browserTreeMemory() };
   writeFileSync(OUT, JSON.stringify(report, null, 2));
-  await service.stop();
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
   expect(pageErrors, "no page errors during the journey matrix").toEqual([]);
+});
+
+test.afterAll(async () => {
+  try {
+    await service?.stop();
+  } finally {
+    if (originalTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = originalTmpdir;
+  }
 });
 
 test("cold browser load (warm daemon), warm reload and idle memory", async () => {
@@ -395,7 +408,7 @@ test("Crew Inbox opening (Needs-you row) and session plan loading", async () => 
     const inboxChat = await journey(page, () => openButton.click(), { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: inboxThreadSeed.thread_id }, 30_000);
     await page.evaluate(() => { window.location.hash = "#/crew/team"; });
     await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
-    report.crew_inbox = { open: { page_ms: mean(inbox, "page_ms"), wall_ms: mean(inbox, "wall_ms"), raw: raw(inbox) }, seed: report.crew_inbox_seed, thread_seed: report.crew_inbox_thread_seed, open_thread_to_chat: inboxChat, label: "Crew Inbox via sidebar; seeded with a worker-capable task_needs_person row tied to a 2-turn Codex lead thread plus the low-disk Needs-you row." };
+    report.crew_inbox = { open: { page_ms: mean(inbox, "page_ms"), wall_ms: mean(inbox, "wall_ms"), raw: raw(inbox) }, seed: report.crew_inbox_seed, thread_seed: report.crew_inbox_thread_seed, open_thread_to_chat: inboxChat, label: "Crew Inbox via sidebar; seeded with a worker-capable task_needs_person row tied to a Codex lead thread with two chunk scenes plus the low-disk Needs-you row." };
     // Session plan: full thread open (transcript + plan dock), with the session-plan request measured.
     await page.goto(service.page);
     await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });

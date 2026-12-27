@@ -91,7 +91,11 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     [narrowRef],
   );
   const restoredForScope = useRef<string | null>(null);
+  const route = useRoute();
+  const behindSettings = route.name === "settings";
   useLayoutEffect(() => {
+    // Settings borrows #main without unmounting the Inbox. Restore on its return.
+    if (behindSettings) return;
     const root = rootRef.current;
     if (!root) return;
     const main = root.closest<HTMLElement>("#main, main");
@@ -119,8 +123,9 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
             if (main && main.scrollTop === initialMain) main.scrollTop = saved.main;
             if (scroller && scroller.scrollTop === initialScroller) scroller.scrollTop = saved.scroller;
           });
-        } else if (scroller) {
-          scroller.scrollTop = 0;
+        } else {
+          if (main) main.scrollTop = 0;
+          if (scroller) scroller.scrollTop = 0;
         }
       }
     }
@@ -146,12 +151,11 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       // restore the saved scroll on the next show instead of treating this scope as already restored.
       restoredForScope.current = null;
     };
-  }, [scopeKey, state.status, requestId]);
+  }, [scopeKey, state.status, requestId, behindSettings]);
   const [asking, setAsking] = useState<NeedsItem | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
   const disconnected = useConnectionKind() !== null;
-  const route = useRoute();
   const selected = route.name === "crew" ? route.repo : undefined;
   const activity = { name: "crew", tab: "activity", ...(selected ? { repo: selected } : {}) } as const;
   const ready = state.status === "ready" ? state : null;

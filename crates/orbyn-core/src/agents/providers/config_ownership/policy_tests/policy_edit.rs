@@ -80,7 +80,7 @@ sandbox_mode = "workspace-write"
 custom_setting = true
 
 [mcp_servers.filesystem]
-command = "npx"
+command = "mcp-fixture-cli"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 env = { API_KEY = "secret-mcp-env" }
 
@@ -92,7 +92,7 @@ approval_policy = "never"
 fn assert_no_profile_secret(view: &impl serde::Serialize) {
     let text = serde_json::to_string(view).unwrap();
     for secret in [
-        "npx",
+        "mcp-fixture-cli",
         "secret-mcp-env",
         "@modelcontextprotocol",
         "API_KEY",
@@ -265,7 +265,7 @@ fn codex_permissions_preview_apply_restore_reset_preserve_mcp_comments_and_other
     assert!(after.contains("custom_setting = true"), "{after}");
     assert!(after.contains("[mcp_servers.filesystem]"), "{after}");
     assert!(
-        after.contains("command = \"npx\""),
+        after.contains("command = \"mcp-fixture-cli\""),
         "mcp entry preserved: {after}"
     );
     assert!(
@@ -324,7 +324,7 @@ fn codex_permissions_preview_apply_restore_reset_preserve_mcp_comments_and_other
         "# Codex profile, kept by hand.",
         "custom_setting = true",
         "[mcp_servers.filesystem]",
-        "command = \"npx\"",
+        "command = \"mcp-fixture-cli\"",
         "secret-mcp-env",
         "# work profile",
         "approval_policy = \"never\"",

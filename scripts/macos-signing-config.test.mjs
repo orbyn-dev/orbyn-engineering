@@ -103,7 +103,7 @@ test("the release check allows the host and main app exactly the keys their plis
 
   // The guarded assignments, so moving an allowed set to another binary's branch fails here.
   assert.equal(
-    (check.match(/if \[ "\$name" = "orbyn-engine-host" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
+    (check.match(/if \[ "\$file" = "\$host" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
     1,
     "only the host branch is allowed the host entitlements set",
   );

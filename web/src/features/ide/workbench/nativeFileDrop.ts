@@ -214,7 +214,7 @@ export async function handleNativeFileDrop(
   projects: readonly Project[],
 ): Promise<void> {
   if (!canSendPersonKey()) return;
-  if (typeof document !== "undefined" && document.querySelector('.main-view[hidden] .code-workspace')) return;
+  if (typeof document !== "undefined" && document.querySelector("[hidden] .code-workspace")) return;
   if (!Array.isArray(rawPaths)) return;
   const paths = rawPaths.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
   if (paths.length === 0) return;

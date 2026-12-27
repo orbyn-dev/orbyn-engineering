@@ -191,6 +191,8 @@ test("the issue page shows the Linked threads card, and Unlink removes this thre
 });
 
 test("the issue page's Link to a thread… writes one link, and the header chip then lists that thread", async ({ page }) => {
+  // The standalone detail owns the header chip. Wide layouts embed the detail beside the issue list.
+  await page.setViewportSize({ width: 960, height: WINDOW.height });
   // No link yet: the issue page draws no header chip and says no thread is linked.
   await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
   await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible();
@@ -222,6 +224,12 @@ test("the issue page's Link to a thread… writes one link, and the header chip 
   await header.click();
   const list = page.getByRole("dialog", { name: "Linked threads" });
   await expect(list.locator(`a[href="#/threads/${threadId}"]`)).toContainText(threadTitle);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize(WINDOW);
+  const wideCard = page.getByRole("region", { name: "Issue details", exact: true })
+    .getByRole("group", { name: "Linked threads", exact: true });
+  await expect(wideCard.locator(`a[href="#/threads/${threadId}"]`)).toContainText(threadTitle);
+  expect(posts).toEqual([`/api/threads/${threadId}/issue-links`]);
 });
 
 test("the chip links and unlinks with its own form, refuses an unknown issue, and is a sheet on a phone", async ({ page }) => {

@@ -129,12 +129,6 @@ export function useDevicesEntry(): DevicesEntry {
   };
 }
 
-/** `true` once the service answered the list and the Devices tab can open; false while asking, on `404`, and on failure. */
-export function useDevicesOffered(): boolean {
-  const entry = useDevicesEntry();
-  return entry.state === "ready" && entry.enabled;
-}
-
 /** The device list. `list` is `null` while loading and when the service reports no devices feature. */
 export function useDevices(): { list: DeviceList | null; error: ApiFailure | null; settled: boolean; reload(): void } {
   const seen = useApiVersion();

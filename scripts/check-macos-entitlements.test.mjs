@@ -207,3 +207,67 @@ test("nested Resources/helpers/Orbyn Computer Use.app passes --release with runt
     rmSync(built.directory, { recursive: true, force: true });
   }
 });
+
+// Exercise the release gate on Linux too, without a signing identity or a real host.
+test("release signing and verification enforce the packaged host contract", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "orbyn-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundle = join(dir, "Test App.app");
+  const mac = join(bundle, "Contents", "MacOS");
+  const host = join(mac, "orbyn-engine-host");
+  const helper = join(bundle, "Contents", "Resources", "helpers", "orbyn-engine-host");
+  mkdirSync(mac, { recursive: true });
+  mkdirSync(dirname(helper), { recursive: true });
+  const stub = (name, body) => writeFileSync(join(dir, name), "#!/bin/bash\n" + body + "\n", { mode: 0o755 });
+  stub("plutil", "echo main");
+  stub("lipo", 'if [ "$1" = -archs ]; then echo "$ARCH"; else [ "$3" = "${HOST_ARCH:-$ARCH}" ]; fi');
+  stub("file", 'if [ -s "$2" ]; then echo "Mach-O 64-bit executable"; else echo empty; fi');
+  stub("codesign", [
+    'case "$1" in',
+    '  -dv) echo "flags=0x10000(runtime)" ;;',
+    '  -d) case "$4" in',
+    '    */MacOS/orbyn-engine-host) echo "$PLIST"; exit "$EXTRACT" ;;',
+    '    */helpers/*) printf "%s" "$HELPER" ;;',
+    '  esac ;;',
+    '  --force) echo "$@" >> "$LOG" ;;',
+    'esac',
+  ].join("\n"));
+  writeFileSync(join(mac, "main"), "binary");
+  writeFileSync(helper, "binary");
+  const keys = [JIT, MEMORY, LIBRARY];
+  const log = join(dir, "sign.log");
+  function runGate(env = {}, sign = false) {
+    return spawnSync("bash", sign ? [join(dirname(script), "sign-macos-release.sh"), bundle] : [script, "--release", bundle], {
+      encoding: "utf8",
+      env: { PATH: dir + ":" + process.env.PATH, ARCH: "arm64", PLIST: plist(keys), EXTRACT: "0", LOG: log, ...env },
+    });
+  }
+  for (const sign of [false, true]) {
+    assert.equal(runGate({}, sign).status, 1, "missing arm64 host");
+  }
+  writeFileSync(host, "", { mode: 0o755 });
+  assert.equal(runGate().status, 1, "empty arm64 host");
+  const intel = runGate({ ARCH: "x86_64" }, true);
+  assert.equal(intel.status, 0, intel.stderr);
+  assert.doesNotMatch(readFileSync(log, "utf8"), /engine-host\/entitlements/);
+  writeFileSync(host, "binary");
+  assert.equal(runGate({ HOST_ARCH: "x86_64" }).status, 1, "Intel host in an arm64 app");
+  const valid = runGate({}, true);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(readFileSync(log, "utf8"), /engine-host\/entitlements\.plist .*\/MacOS\/orbyn-engine-host/);
+  const release = { APPLE_SIGNING_IDENTITY: "Developer ID test fixture", SENTINEL: "private" };
+  writeFileSync(host, '#!/bin/bash\nexit 0\n');
+  assert.equal(runGate(release, true).status, 1, "a silent signed host is not ready");
+  writeFileSync(host, '#!/bin/bash\n[ "$1" = fake ] && [ -z "$SENTINEL" ] || exit 1\necho \'{"type":"hello","family":"fake","protocol":1}\'\n');
+  const started = runGate(release, true);
+  assert.equal(started.status, 0, started.stderr);
+  for (const key of keys) {
+    assert.equal(runGate({ PLIST: plist(keys.filter((item) => item !== key)) }).status, 1, key);
+  }
+  for (const value of ["<false/>", "<integer>1</integer>", "<string>true</string>"]) {
+    assert.equal(runGate({ PLIST: plist(keys).replace("<true/>", value) }).status, 1, value);
+  }
+  for (const env of [{ PLIST: "" }, { PLIST: "invalid" }, { EXTRACT: "1" }, { HELPER: plist(keys) }, { PLIST: plist([...keys, DEBUG]) }]) {
+    assert.equal(runGate(env).status, 1, JSON.stringify(env));
+  }
+});

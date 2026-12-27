@@ -44,18 +44,14 @@ async fn verification_failure_surfaces_nonzero_exit_and_bounded_output() {
         start_coding_svc(&server.url("/v1/chat/completions"), profiles).await;
     let _run = svc.admit(&thread, "Run failing verification.").await;
 
-    let approval = svc.pending().await;
-    assert_eq!(approval["kind"], "command");
-    let id = approval["id"].as_str().expect("id");
-    assert_eq!(svc.decide(id, true).await.0, 200);
-
-    assert_eq!(svc.finished(&thread).await, "completed");
-
-    let events = svc.all_events(&thread).await;
-    let text = text_of(&events);
-    assert!(text.contains("verify-failed-report"), "text: {text}");
-    assert!(text.contains("exit_failed"), "text: {text}");
-    assert!(text.contains("exit_code"), "text: {text}");
+    super::verification::finish_verification(
+        &svc,
+        &thread,
+        "git-bad-ref",
+        "verify-failed-report",
+        &["exit_failed", "exit_code"],
+    )
+    .await;
     svc.stop().await;
 }
 
@@ -88,17 +84,14 @@ async fn verification_timeout_kills_process_tree_and_surfaces_timeout() {
         start_coding_svc(&server.url("/v1/chat/completions"), profiles).await;
     let _run = svc.admit(&thread, "Run hanging verification.").await;
 
-    let approval = svc.pending().await;
-    assert_eq!(approval["kind"], "command");
-    let id = approval["id"].as_str().expect("id");
-    assert_eq!(svc.decide(id, true).await.0, 200);
-
-    assert_eq!(svc.finished(&thread).await, "completed");
-
-    let events = svc.all_events(&thread).await;
-    let text = text_of(&events);
-    assert!(text.contains("verify-timeout-report"), "text: {text}");
-    assert!(text.contains("timed_out"), "text: {text}");
+    super::verification::finish_verification(
+        &svc,
+        &thread,
+        "py-hang",
+        "verify-timeout-report",
+        &["timed_out"],
+    )
+    .await;
     svc.stop().await;
 }
 

@@ -228,6 +228,17 @@ a fresh private target for verification; do not use a hard-linked target alongsi
 a writer to the original. The per-worktree convention above works on both
 supported platforms without a cache-copy tool.
 
+Windows Crew tests create projects in the temporary directory, independently of
+`CARGO_TARGET_DIR`. Keep at least 5 GiB free on the temporary volume throughout
+the run or worker starts can fail with `disk_low`. To use another volume for this
+PowerShell session, enter the full path of an existing writable folder.
+
+```powershell
+$testTemp = Get-Item -LiteralPath (Read-Host 'Test temporary folder') -ErrorAction Stop
+if ($testTemp -isnot [System.IO.DirectoryInfo]) { throw 'Choose a directory' }
+$env:TMP = $env:TEMP = $testTemp.FullName
+```
+
 One component with tests is outside the root Cargo and `web` commands: `engine-host` is a
 separate npm package. For a host change, run `cd engine-host && npm ci && npm test` (and
 `.githooks/pre-push` runs `npm test` there when `engine-host/node_modules` exists).

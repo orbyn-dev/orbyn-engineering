@@ -153,7 +153,10 @@ export function useRouteFocus(
       owed.current = false;
       return;
     }
-    const target = visible("[data-autofocus]") ?? (first.current ? null : visible("[data-page-title]"));
+    // Code shares main with a docked chat. Focusing its composer would cancel the
+    // editor's pending file-link handoff, which can claim focus from main.
+    const target = routeName === "code" ? root
+      : visible("[data-autofocus]") ?? (first.current ? null : visible("[data-page-title]"));
     first.current = false;
     owed.current = false;
     (target ?? root).focus({ preventScroll: true });

@@ -17,7 +17,12 @@ const git = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd: service.repo, encoding: "utf8" }).trim();
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ fakeEngines: true, forge: [] }));
+  // Set the account before any startup probe can cache the forge status.
+  ({ service, projectId } = await startProject({ fakeEngines: true, forge: [], env: { ORBYN_E2E_GH_ACCOUNT: "octo" } }));
+  // Forge identity reads the fetch URL. Keep pushes on the bare fixture and prohibit network fetches.
+  git("config", "protocol.https.allow", "never");
+  git("remote", "set-url", "--push", "origin", service.remote);
+  git("remote", "set-url", "origin", "https://github.com/o/r.git");
   git("checkout", "-q", "-b", branch);
   writeFileSync(join(service.repo, "login.txt"), "one\ntwo\n");
   git("add", "login.txt");

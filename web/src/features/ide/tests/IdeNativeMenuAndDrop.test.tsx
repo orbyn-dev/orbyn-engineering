@@ -382,6 +382,24 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     expect(useUi.getState().toasts).toHaveLength(0);
   });
 
+  it("leaves native drops alone while the narrow Thread tab hides Code", async () => {
+    const session = sessionFor({ projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" });
+    const active = { projectId: "p-atlas", row: worktreeAtlas, rows: [worktreeAtlas], session };
+    const pane = (hidden: boolean) => (
+      <div className="ide-workspace-pane" hidden={hidden}>
+        <section className="code-workspace" />
+      </div>
+    );
+    const { rerender } = render(pane(true));
+    await handleNativeFileDrop(["/repo/atlas/src/app.ts", "/outside/unknown.txt"], active, [projectAtlas]);
+    expect(session.find("src/app.ts")).toBeUndefined();
+    expect(useUi.getState().toasts).toHaveLength(0);
+
+    rerender(pane(false));
+    await handleNativeFileDrop(["/repo/atlas/src/app.ts"], active, [projectAtlas]);
+    expect(session.find("src/app.ts")?.pinned).toBe(true);
+  });
+
   it("allows workbench menu commands from the narrow Thread tab but blocks them behind Settings overlay", async () => {
     const root = { projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" };
     const session = sessionFor(root);

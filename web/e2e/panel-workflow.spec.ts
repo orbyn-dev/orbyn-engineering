@@ -138,6 +138,11 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
     await toggle.press("Enter");
     await expect(panel(page)).toHaveAttribute("data-mode", mode);
     const plus = panel(page).getByRole("button", { name: "Open a tab" });
+    if (mode === "sheet") {
+      await expect(panel(page).getByRole("heading", { level: 1 })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(plus).toBeFocused();
+    }
     await plus.press("Enter");
     await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -216,4 +221,25 @@ test("Git actions stay anchored when opened during docked panel dismissal", asyn
   await page.setViewportSize({ width: 1300, height: 900 });
   await expect(menu).toBeHidden();
   await expect(git).toBeFocused();
+});
+
+test("a narrow terminal panel keeps the wrapped menu above the output", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await openTool(page, "Terminal");
+  const drawer = panel(page).locator(".terminal-drawer-body");
+  await drawer.getByRole("button", { name: "New terminal", exact: true }).click();
+  await expect(drawer.getByRole("tab", { selected: true })).toBeVisible();
+  const menu = drawer.getByRole("button", { name: "Terminal menu" });
+  await page.screenshot({ path: test.info().outputPath("terminal.png") });
+  await expect.poll(() => drawer.evaluate((body) => {
+    const tab = body.querySelector('.term-head [role="tab"][aria-selected="true"]')!.getBoundingClientRect();
+    const menu = body.querySelector('[aria-label="Terminal menu"]')!.getBoundingClientRect();
+    const output = body.querySelector(".terminal-splits")!.getBoundingClientRect();
+    return menu.top >= tab.bottom && menu.bottom <= output.top;
+  })).toBe(true);
+  await menu.click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeVisible();
 });

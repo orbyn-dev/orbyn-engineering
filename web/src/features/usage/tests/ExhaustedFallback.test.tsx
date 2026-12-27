@@ -59,6 +59,7 @@ describe("exhaustedUsageWindow", () => {
       ],
     };
     expect(exhaustedUsageWindow(codexStatus, withoutPlan, now, "gpt-5.2")?.id).toBe("individual");
+    expect(exhaustedUsageWindow(codexStatus, withoutPlan, now)?.id).toBe("individual");
   });
 
   it("Cursor distinguishes auto/default/grok/composer models from API models and ignores totalPercentUsed alone", () => {
@@ -179,6 +180,24 @@ describe("exhaustedUsageWindow", () => {
 });
 
 describe("resolveNewThreadModelSelection and DraftView fallback banner", () => {
+  it("keeps a provider-default Codex draft on a healthy plan until the plan itself runs out", () => {
+    const defaultSelection = { engine: "codex", model: null, effort: null };
+    const fallbackSelection = { engine: "other", model: null, effort: null };
+    const select = (used: number) => resolveNewThreadModelSelection({
+      explicit: false, defaultSelection, fallbackSelection, now,
+      engines: [engine("codex", "Codex"), engine("other", "Other")],
+      limitsOverview: limitsOf([{
+        engine: "codex", checked_at: "", limits: {}, plan: "Plus",
+        windows: [
+          { id: "individual", label: "Monthly credit limit", used_percent: 100, window_minutes: null, resets_at: null },
+          { id: "primary", label: "5 hours", used_percent: used, window_minutes: 300, resets_at: futureReset },
+        ],
+      }]),
+    });
+    expect(select(25)).toEqual({ selection: defaultSelection, fallback: null });
+    expect(select(100)).toMatchObject({ selection: fallbackSelection, fallback: { resetsAt: futureReset } });
+  });
+
   it("falls back only when not explicit and the fallback engine is installed, enabled, signed in, and healthy", () => {
     const engines = [engine("codex", "Codex"), engine("claude", "Claude")];
     const overview: LimitsOverview = limitsOf([
