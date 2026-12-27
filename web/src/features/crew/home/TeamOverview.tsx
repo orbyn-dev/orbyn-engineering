@@ -182,6 +182,7 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
   const groups = useMemo(() => groupSessionsByThread(sessions), [sessions]);
   return groups.map(({ threadId, primary, sessions: activeBots }) => {
     const botLabels = activeBots.map((session) => friendlyBotName(session.botName, session.role));
+    const threadTitle = friendlyTaskTitle(primary.threadTitle, "Untitled thread");
     return (
       <div className="ch-summary-row" key={threadId}>
         <div className="ch-bot-avatars">
@@ -209,14 +210,14 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
           })}
         </div>
         <div className="ch-summary-copy">
-          <strong>{friendlyTaskTitle(primary.threadTitle, "Untitled thread")}</strong>
+          <strong>{threadTitle}</strong>
           <span>
             {botLabels.join(", ")} · {stale ? "Updated " : `${friendlyTaskTitle(primary.label, "Working")} · Updated `}
             <time dateTime={primary.updatedAt}>{stale ? ledgerTime(primary.updatedAt) : when(primary.updatedAt)}</time>
             {stale ? " · last known" : ""}
           </span>
         </div>
-        <NativeButton variant="ghost" size="sm" onClick={() => openSession(primary)}>
+        <NativeButton variant="ghost" size="sm" aria-label={`Open session: ${threadTitle}`} onClick={() => openSession(primary)}>
           Open session
         </NativeButton>
       </div>
@@ -316,7 +317,7 @@ export function TeamResults({ team }: { team: TeamSnapshot }) {
             <span>{result.name} · {result.label} · Thread updated <time dateTime={result.updatedAt}>{when(result.updatedAt)}</time></span>
             {result.reason ? <span className="ch-result-error">{result.reason}</span> : null}
           </div>
-          <NativeButton variant="ghost" size="sm" onClick={() => openSession(result)}>
+          <NativeButton variant="ghost" size="sm" aria-label={`Open session: ${result.title}`} onClick={() => openSession(result)}>
             Open session
           </NativeButton>
         </div>

@@ -76,7 +76,7 @@ describe("PR 5A Crew polish regressions (#4694)", () => {
     const list = await screen.findByRole("list", { name: "Crew activity" });
     expect(list.querySelectorAll(".bf-root[data-shape]").length).toBeGreaterThan(0);
 
-    const rowStopButtons = within(list).getAllByRole("button", { name: "Stop" });
+    const rowStopButtons = within(list).getAllByRole("button", { name: /^Stop:/ });
     expect(rowStopButtons[0]).toHaveClass("btn-danger");
     expect(rowStopButtons[0]).not.toHaveClass("btn-quiet");
 
