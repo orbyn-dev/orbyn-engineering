@@ -427,7 +427,7 @@ pub(crate) fn context_tokens(usage: &orbyn_contracts::ThreadUsage) -> Option<u64
     context_reading(&usage.raw, usage.total_tokens)
 }
 
-pub(crate) fn context_reading(raw: &Value, total: Option<u64>) -> Option<u64> {
+pub(crate) fn context_reading(raw: &serde_json::Value, total: Option<u64>) -> Option<u64> {
     if raw["schema"] == "orbyn-harness-usage-v1" {
         raw["context_used_tokens"].as_u64()
     } else {
