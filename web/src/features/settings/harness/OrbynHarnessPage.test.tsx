@@ -89,7 +89,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     expect(document.getElementById("harness-status")).not.toBeNull();
     expect(document.getElementById("harness-providers")).not.toBeNull();
     // Single Default model control across Providers & Models (no duplicate inside embedded Harness status card).
-    expect(screen.queryByRole("combobox", { name: "Default model for this scope" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /Default model for/ })).toBeNull();
   });
 
   it("shows honest Not configured empty state and 7 quick-connect presets with official ProviderLogo marks", async () => {
@@ -99,7 +99,8 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Ready · Coding tools enabled/i)).toBeNull();
 
-    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for All projects" });
+    expect(defaultSelect).not.toHaveAttribute("aria-label");
     expect(defaultSelect).toBeDisabled();
 
     const presetGroup = screen.getByRole("group", { name: "Quick-connect API provider presets" });
@@ -158,7 +159,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     expect(card.textContent).not.toContain("model(s)");
 
     // 4. Select default model for All projects, then override for a specific project and reset back.
-    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for All projects" });
     expect(defaultSelect).toBeEnabled();
     await user.selectOptions(defaultSelect, "anthropic:claude-opus-4-6");
     await waitFor(() => expect(defaultSelect).toHaveValue("anthropic:claude-opus-4-6"));
@@ -365,7 +366,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(within(anthropicCard).getByRole("button", { name: "Verify coding tools" }));
     await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
-    await user.selectOptions(screen.getByRole("combobox", { name: "Default model for this scope" }), "anthropic:claude-sonnet-4-6");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Default model for All projects" }), "anthropic:claude-sonnet-4-6");
 
     // Add Ollama Local and verify tools on it too.
     await user.click(screen.getByRole("button", { name: "Add API provider" }));
@@ -462,7 +463,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
 
     // 3. Select default model -> updates is_default in useModelStore and triggers readiness refresh.
     const beforeDefault = syncCounts();
-    const defaultSelect = screen.getByRole("combobox", { name: "Default model for this scope" });
+    const defaultSelect = screen.getByRole("combobox", { name: "Default model for All projects" });
     await user.selectOptions(defaultSelect, "anthropic:claude-opus-4-6");
     await waitFor(() => {
       const models = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models ?? [];

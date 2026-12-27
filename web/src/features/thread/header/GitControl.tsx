@@ -71,7 +71,7 @@ export function GitActions({ thread, branch }: { thread: Thread; branch?: string
       <button
         type="button"
         className="git-trigger"
-        aria-label="Git"
+        aria-label={shownBranch ? `Git: ${shownBranch}` : "Git"}
         aria-description={shownBranch ? `Current branch · ${shownBranch}` : undefined}
         title={shownBranch ? `Git · ${shownBranch}` : undefined}
         aria-haspopup="menu"

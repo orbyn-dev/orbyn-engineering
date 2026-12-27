@@ -122,7 +122,7 @@ test("a thread in two repositories gets one task folder and one branch in each, 
   await trustRepository(secondRepo);
   // The new-thread screen offers the repository dialog once the project has two folders.
   await page.goto(`${service.page}#/new/${projectId}`);
-  const start = page.getByRole("button", { name: "Repositories: 2", exact: true });
+  const start = page.getByRole("button", { name: "2 repositories", exact: true });
   await expect(start).toBeVisible({ timeout: 30_000 });
   await start.click();
   const dialog = page.getByRole("dialog").filter({ hasText: "New thread in my-repo" });

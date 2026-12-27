@@ -68,7 +68,7 @@ export function RepoStart({ project, engines, engine, model, effort, options = {
     <div>
       <dt className="sr-only">Repositories</dt>
       <dd>
-        <button type="button" className="context-action" aria-haspopup="dialog" aria-label={`Repositories: ${count}`} onClick={() => setOpen(true)}>
+        <button type="button" className="context-action" aria-haspopup="dialog" onClick={() => setOpen(true)}>
           <FolderGit2 size={12} strokeWidth={1.5} aria-hidden />
           {count} repositories
         </button>
