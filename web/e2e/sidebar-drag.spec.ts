@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Thread } from "../src/generated/Thread";
 
 /**
  * Characterization of dragging a thread row (Sidebar.tsx onPressStart, dragDrop.ts): onto the composer it
@@ -155,6 +156,20 @@ test.describe("Ledger", () => {
 
   test("a row dropped inside its own section is reordered there", async ({ page }) => {
     const saved = await recordOrderSaves(page);
+    // A background refresh can race the drop. Reflect the acknowledged order
+    // in list responses just as the service does, including across projects.
+    await page.route(/\/api\/threads(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const order = saved.at(-1);
+      if (!order || !response.ok()) return route.fulfill({ response });
+      const threads: Thread[] = await response.json();
+      const json = threads.map((thread) => {
+        const index = order.indexOf(thread.id);
+        if (!thread.lifecycle || index < 0) return thread;
+        return { ...thread, lifecycle: { ...thread.lifecycle, position: index - order.length } };
+      });
+      await route.fulfill({ response, json });
+    });
     expect((await drawnIds(page)).slice(0, 2)).toEqual(["t-approval", "t-site-approval"]);
     await pickUp(page, row(page, "Add approval timeout handling"));
     await expect(dragging(page)).toHaveCount(1);
@@ -167,11 +182,19 @@ test.describe("Ledger", () => {
       return ids.indexOf("t-site-approval") < ids.indexOf("t-approval");
     }).toBe(true);
     await page.mouse.up();
-    // The mock keeps no order, so the 4 s poll would put the old one back: read the result right away.
     await expect(dragging(page)).toHaveCount(0);
     expect((await drawnIds(page)).slice(0, 2)).toEqual(["t-site-approval", "t-approval"]);
     await expect.poll(() => saved.length).toBe(1);
     expect(saved[0]?.slice(0, 2)).toEqual(["t-site-approval", "t-approval"]);
+    // Read the list again rather than relying on the optimistic order.
+    const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/threads");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const response = await refreshed;
+    expect(response.ok()).toBe(true);
+    expect(await response.finished()).toBeNull();
+    await settled(page);
+    await expect.poll(async () => (await drawnIds(page)).slice(0, 2)).toEqual(["t-site-approval", "t-approval"]);
+    expect(saved).toHaveLength(1);
   });
 
   test("a row cannot be placed in another section: nothing moves, nothing is saved", async ({ page }) => {
