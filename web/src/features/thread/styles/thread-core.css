@@ -177,6 +177,10 @@
   line-height: 24px;
   margin-block: -3px;
 }
+@container (width > 720px) {
+  /* Reserve the readable title minimum when wrapping, then grow into space left by metadata. */
+  .thread-main > .topbar .crumbs h1 { flex: 1 1 10ch; max-width: max-content; }
+}
 @container (max-width: 720px) {
   .thread-main > .topbar {
     padding-block: 6px;

@@ -7,6 +7,16 @@
   --titlebar-h: var(--topbar-h);
   --topbar-h: 56px;
 }
+@container (width > 720px) {
+  /* With drawer navigation, Windows must fit both groups of caption controls beside the title. */
+  :root[data-window-frame="windows"] .shell[data-layout="small"] .thread-main > .topbar :is(.topbar-project, .crumb-slash) {
+    display: none;
+  }
+  :root[data-window-frame="windows"] .shell[data-layout="small"] .thread-main > .topbar,
+  :root[data-window-frame="windows"] .shell[data-layout="small"] .thread-main > .topbar .crumbs {
+    column-gap: 4px;
+  }
+}
 /* Wide windows (1160 px and up): the bar is a 44 px row of its own over the sidebar and the page, in the sidebar's
    color (the shell's background). The page starts below it, so nothing inside the page makes room for it. Narrower,
    the bar floats in the page header's row as it does on macOS: the header's title starts after the sidebar buttons
