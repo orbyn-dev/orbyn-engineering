@@ -409,3 +409,31 @@ it("has a Copy button for a vendor command whose action does not run an install"
   expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
   expect(planned.installs).toBe(0);
 });
+
+it("focuses the step heading on step transitions without stealing focus on initial mount", async () => {
+  const planned = createDevicesPlannedMock();
+  planned.setTools("android", [{ id: "adb", name: "Platform tools (adb)", required: true, state: "ready", version: "35.0.2", latest: null }]);
+  setDevicesPlannedApi(planned);
+  const user = userEvent.setup();
+  render(page(1, "android"));
+
+  const step1Heading = screen.getByRole("heading", { name: "Choose a platform" });
+  expect(step1Heading).toHaveAttribute("tabindex", "-1");
+  expect(step1Heading).not.toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  const step2Heading = await screen.findByRole("heading", { name: "Tools for the Android Emulator" });
+  expect(step2Heading).toHaveFocus();
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  const step3Heading = await screen.findByRole("heading", { name: "Agent access" });
+  expect(step3Heading).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Finish" }));
+  const doneHeading = await screen.findByRole("heading", { name: "Devices are ready" });
+  expect(doneHeading).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Change" }));
+  expect(await screen.findByRole("heading", { name: "Agent access" })).toHaveFocus();
+});
