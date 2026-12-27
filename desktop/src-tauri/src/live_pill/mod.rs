@@ -49,6 +49,8 @@ pub struct LivePill {
     snapshot: Mutex<LivePillStateSnapshot>,
     #[cfg(target_os = "macos")]
     mac_monitor: macos::MacLivePillMonitor,
+    #[cfg(windows)]
+    win_monitor: windows::native::WinLivePillMonitor,
 }
 
 /// Returns the default logical `(width, height)` for each compact/expanded pill mode.
@@ -169,11 +171,11 @@ fn apply_platform_window_config(
     }
     #[cfg(windows)]
     {
-        let _ = app;
-        if let Ok(status) = windows::native::configure_window(window) {
+        let pill = app.state::<LivePill>();
+        if let Ok(status) = windows::native::configure_window(window, &pill.win_monitor) {
             snapshot.non_activating = status.non_activating;
             snapshot.screen_capture_excluded = status.screen_capture_excluded;
-            snapshot.anti_self_click_installed = false;
+            snapshot.anti_self_click_installed = status.anti_self_click_installed;
         }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -198,9 +200,12 @@ fn show_window_no_activate(
     }
     #[cfg(windows)]
     {
-        let _ = (app, anti_self_click_installed);
-        windows::native::show_no_activate(window);
-        None
+        let pill = app.state::<LivePill>();
+        Some(windows::native::show_no_activate(
+            window,
+            &pill.win_monitor,
+            anti_self_click_installed,
+        ))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -306,6 +311,8 @@ fn show_on_main(
 }
 
 fn hide_on_main(app: &AppHandle) -> Result<LivePillStateSnapshot, &'static str> {
+    #[cfg(windows)]
+    app.state::<LivePill>().win_monitor.clear_target();
     if let Some(window) = app.get_webview_window(LIVE_PILL_WINDOW) {
         let _ = window.hide();
     }
@@ -376,11 +383,13 @@ pub fn on_window_moved(app: &AppHandle, x: f64, y: f64) {
     }
 }
 
-/// Removes the macOS anti-self-click monitor and clears visibility state when the window is destroyed.
+/// Removes native anti-self-click monitors and clears visibility state when the window is destroyed.
 pub fn on_window_destroyed(app: &AppHandle) {
     if let Some(pill) = app.try_state::<LivePill>() {
         #[cfg(target_os = "macos")]
         pill.mac_monitor.remove();
+        #[cfg(windows)]
+        pill.win_monitor.remove();
         if let Ok(mut guard) = pill.snapshot.lock() {
             guard.visible = false;
             guard.anti_self_click_installed = false;
@@ -417,7 +426,14 @@ pub fn shutdown(app: &AppHandle) {
     let removed_sync = app
         .try_state::<LivePill>()
         .is_some_and(|pill| pill.mac_monitor.remove_if_on_main_thread());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let removed_sync = {
+        if let Some(pill) = app.try_state::<LivePill>() {
+            pill.win_monitor.remove();
+        }
+        false
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
     let removed_sync = false;
 
     if removed_sync {
