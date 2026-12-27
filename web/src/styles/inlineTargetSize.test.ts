@@ -173,4 +173,19 @@ describe("standalone controls' 24px hit target minimum", () => {
     expect(soleTab).toMatch(/max-width:\s*100%;/);
     expect(soleTab).toMatch(/container-type:\s*normal;/);
   });
+
+  it("UX-309: wraps command block actions onto a second row on narrow drawers and hides .cb-new-tab under 480px", () => {
+    const cb = read("styles/commandBlocks.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(cb).toMatch(/@container cb \(width < 480px\)\s*\{[\s\S]*?\.cb-fold,\s*\.cb-new-tab\s*\{\s*display:\s*none;\s*\}/);
+    expect(cb).toMatch(/@container cb \(width < 360px\)\s*\{[\s\S]*?\.cb-head\s*\{[^}]*flex-wrap:\s*wrap;[^}]*height:\s*auto;/);
+    expect(cb).toMatch(/@media \(max-width:\s*520px\)\s*\{[\s\S]*?\.cb-head\s*\{[^}]*flex-wrap:\s*wrap;[^}]*height:\s*auto;[\s\S]*?\.cb-acts\s*\{[^}]*flex:\s*1 0 100%;/);
+  });
+
+  it("UX-473 & UX-485: wraps thread error actions below short messages and keeps SubagentBar autonomy note on one phrase", () => {
+    const overlays = read("styles/thread-overlays.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(overlays).toMatch(/\.thread-error > span\s*\{[^}]*flex:\s*1 1 min\(16rem,\s*calc\(100% - 28px\)\);[^}]*min-width:\s*0;/);
+    expect(overlays).toMatch(/\.thread-error-actions\s*\{[^}]*display:\s*inline-flex;[^}]*flex-wrap:\s*wrap;[^}]*margin-left:\s*auto;/);
+    expect(overlays).toMatch(/\.subagent-bar\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(overlays).toMatch(/\.subagent-bar-note\s*\{[^}]*white-space:\s*nowrap;/);
+  });
 });

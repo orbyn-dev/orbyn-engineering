@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { engineName, itemTitle, notificationText, toastText, whyLine } from "./text";
+import { engineName, formatWaitDuration, itemTitle, notificationText, toastText, whyLine } from "./text";
 
 const entry = (over: Record<string, unknown> = {}) => ({ id: "a", threadId: "t1", terminalId: "tm", terminalTitle: "dev", engine: "claude", kind: "yes_no" as const, since: 0, toldAt: 0, excerpt: ["Overwrite? (y/N)"], seq: 1, dismissed: false, cleared: null, ...over });
 
@@ -32,8 +32,18 @@ describe("copy", () => {
       expect(text).not.toMatch(/sudo|dev:|ssh|prod|token|Fix login/);
     }
   });
-  it("says why, in seconds, and never invents more", () => {
+  it("says why, in seconds under 60s and minutes/hours/days for longer waits, while keeping secrets private", () => {
     expect(whyLine(entry({ since: 1000 }), 39_000)).toBe("It stopped printing 38 s ago, and its last line reads like a question.");
-    expect(whyLine(entry({ kind: "secret" }), 0)).toContain("Type it in the terminal");
+    expect(whyLine(entry({ since: 0 }), 60_000)).toBe("It stopped printing 1m ago, and its last line reads like a question.");
+    expect(whyLine(entry({ since: 0 }), 120_000)).toBe("It stopped printing 2m ago, and its last line reads like a question.");
+    expect(whyLine(entry({ since: 0 }), 3_900_000)).toBe("It stopped printing 1h 5m ago, and its last line reads like a question.");
+    expect(whyLine(entry({ since: 0 }), 1_500_000_000)).toBe("It stopped printing 17d 8h ago, and its last line reads like a question.");
+    expect(formatWaitDuration(-5)).toBe("0 s");
+    expect(formatWaitDuration(59)).toBe("59 s");
+    expect(formatWaitDuration(3600)).toBe("1h");
+    expect(formatWaitDuration(86_400)).toBe("1d");
+    const secretWhy = whyLine(entry({ kind: "secret", since: 0 }), 1_500_000_000);
+    expect(secretWhy).toContain("Type it in the terminal");
+    expect(secretWhy).not.toMatch(/17d|ago/);
   });
 });

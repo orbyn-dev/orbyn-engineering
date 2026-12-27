@@ -118,17 +118,30 @@
 
 .transcript-problem-list li {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
 }
 
-.transcript-problem-list li > span {
+.transcript-problem-where {
   color: var(--color-textSoft);
+  white-space: nowrap;
+}
+
+.transcript-problem-reason {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--color-text);
 }
 
 .transcript-problem-list code {
-  color: var(--color-text);
+  color: var(--color-muted);
   font-family: var(--font-mono);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 

@@ -55,6 +55,21 @@ function formatFileSize(bytes: number): string {
   return `${bytes} B`;
 }
 
+const PROBLEM_REASONS = new Map<string, string>([
+  ["unknown_role", "Unsupported sender role"],
+  ["text_empty", "Empty message text"],
+  ["not_an_object", "Invalid message format"],
+  ["text_missing", "Missing message text"],
+  ["message_limit", "Past the message limit"],
+  ["text_cut", "Message text shortened"],
+  ["unknown_fields_dropped", "Extra fields ignored"],
+  ["time_replaced", "Timestamp replaced"],
+]);
+
+function problemReason(code: string): string {
+  return PROBLEM_REASONS.get(code) ?? "Skipped message";
+}
+
 const preference = (rows: readonly PreferenceView[] | null, key: string): unknown =>
   rows?.find((row) => row.key === key)?.value;
 
@@ -260,8 +275,11 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
                 {shownProblems.map((problem, at) =>
                   problem.index === null ? null : (
                     <li key={`${problem.index}-${problem.code}-${at}`}>
-                      <span>Message {problem.index + 1}</span>
-                      <code>{problem.code}</code>
+                      <span className="transcript-problem-where">Message {problem.index + 1}</span>
+                      <span className="transcript-problem-reason">
+                        <span>{problemReason(problem.code)}</span>
+                        <code title={`Diagnostic code: ${problem.code}`}>{problem.code}</code>
+                      </span>
                     </li>
                   ),
                 )}
