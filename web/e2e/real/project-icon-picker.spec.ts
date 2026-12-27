@@ -9,7 +9,12 @@ import type { ProjectIconOverride } from "../../src/generated/ProjectIconOverrid
 import { startProject, type Service } from "./service";
 
 const endpoint = "/api/settings/projects/icon";
-const chooser = (page: Page) => page.getByRole("button", { name: "Choose a project icon", exact: true });
+const chooser = (page: Page) => page.getByRole("button", { name: "Change icon…", exact: true });
+const iconMenu = (page: Page) => page.getByRole("menu", { name: "Change project icon", exact: true });
+async function openIconPicker(page: Page) {
+  await chooser(page).click();
+  await iconMenu(page).getByRole("menuitem", { name: "Icon, emoji, or monogram…", exact: true }).click();
+}
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Choose project icon", exact: true });
 const save = (page: Page) => dialog(page).getByRole("button", { name: "Save icon", exact: true });
 const iconRow = (page: Page) => page.locator(".setting-line").filter({ has: page.getByText("Project icon", { exact: true }) });
@@ -51,12 +56,12 @@ test("icon drafts cancel without writes and group or checkout saves preserve reg
   const requests = writes(page);
   try {
     await page.goto(`${service.page}#/settings/projects`); await expect(chooser(page)).toHaveCount(0);
-    await page.goto(url); await expect(chooser(page)).toBeEnabled(); await chooser(page).click();
+    await page.goto(url); await expect(chooser(page)).toBeEnabled(); await openIconPicker(page);
     await expect(dialog(page).getByRole("group", { name: "Icon color", exact: true }).getByRole("button")).toHaveCount(18);
     await expect(dialog(page).getByRole("group", { name: "Icons", exact: true }).getByRole("button")).toHaveCount(24);
     await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click();
     await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click(); expect(requests).toEqual([]);
-    await chooser(page).click(); await expect(dialog(page).getByRole("button", { name: "Folder Code", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await openIconPicker(page); await expect(dialog(page).getByRole("button", { name: "Folder Code", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(dialog(page).locator(".lucide-rocket")).toBeVisible();
     await page.screenshot({ path: info.outputPath("picker-icons.png") });
     await dialog(page).getByRole("searchbox", { name: "Search Lucide icons" }).fill("  rocket  ");
@@ -67,7 +72,7 @@ test("icon drafts cancel without writes and group or checkout saves preserve reg
     expect(requests).toHaveLength(1); expect(requests[0]).toMatchObject({ scope: { selection: { kind: "project_group", group_key: group.key } }, expected_revisions: Object.fromEntries(initial.filter((row) => [one!.id, two!.id].includes(row.id)).map((row) => [row.id, row.metadata_revision])) });
     await expect(iconRow(page).locator(".lucide-rocket")).toBeVisible();
     await page.screenshot({ path: info.outputPath("group-icon.png") });
-    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await chooser(page).click();
+    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await openIconPicker(page);
     await dialog(page).getByRole("button", { name: "Emoji", exact: true }).click();
     await expect(dialog(page).getByRole("group", { name: "Emoji", exact: true }).getByRole("button")).toHaveCount(30);
     await expect(dialog(page).getByRole("group", { name: "Icon color", exact: true })).toHaveCount(0);
@@ -77,7 +82,10 @@ test("icon drafts cancel without writes and group or checkout saves preserve reg
     await page.getByRole("button", { name: "Reset project icon", exact: true }).click();
     await expect.poll(() => icons(service)).toMatchObject({ [one!.id]: null });
     await expect(iconRow(page).locator("img")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Choose a project icon file", exact: true })).toBeEnabled();
+    await chooser(page).click();
+    await expect(iconMenu(page).getByRole("menuitem", { name: "Image from project…", exact: true })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(chooser(page)).toBeFocused();
     for (const before of initial) {
       const after = (await rows(service)).find((row) => row.id === before.id)!;
       expect({ path: after.path, trusted: after.trusted, name: after.name }).toEqual({ path: before.path, trusted: before.trusted, name: before.name });
@@ -93,14 +101,14 @@ test("picker Unicode transforms stay separate from received icon values", async 
   try {
     await change(service, scope, { kind: "monogram", text: "ab", color: "green" });
     expect((await icons(service))[one!.id]).toEqual({ kind: "monogram", text: "ab", color: "green" });
-    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await chooser(page).click();
+    await page.goto(`${url}&checkout=${encodeURIComponent(one!.id)}`); await openIconPicker(page);
     await expect(dialog(page).getByRole("textbox", { name: "Letters", exact: true })).toHaveValue("ab");
     await dialog(page).getByRole("textbox", { name: "Letters", exact: true }).fill("ABC"); await expect(save(page)).toBeDisabled();
     await dialog(page).getByRole("textbox", { name: "Letters", exact: true }).fill(" ａｂ ");
     await page.screenshot({ path: info.outputPath("picker-monogram.png") }); await save(page).click();
     await expect.poll(() => icons(service)).toMatchObject({ [one!.id]: { kind: "monogram", text: "AB", color: "green" } });
     for (const [pasted, expected] of [[" 🇦🇺 trailing", "🇦🇺"], ["1️⃣second", "1️⃣"], ["🏳️‍🌈suffix", "🏳️‍🌈"]]) {
-      await expect(chooser(page)).toBeEnabled(); await chooser(page).click(); await dialog(page).getByRole("button", { name: "Emoji", exact: true }).click();
+      await expect(chooser(page)).toBeEnabled(); await openIconPicker(page); await dialog(page).getByRole("button", { name: "Emoji", exact: true }).click();
       await dialog(page).getByRole("textbox", { name: "Custom emoji" }).fill(pasted!); await save(page).click();
       await expect.poll(() => icons(service)).toMatchObject({ [one!.id]: { kind: "emoji", emoji: expected } });
     }
@@ -121,7 +129,7 @@ test("an icon conflict retains its draft and a committed save survives a failed 
     else await route.continue();
   });
   try {
-    await page.goto(url); await chooser(page).click(); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click();
+    await page.goto(url); await openIconPicker(page); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click();
     await dialog(page).getByRole("button", { name: "Red", exact: true }).click();
     await change(service, scope, { kind: "emoji", emoji: "✨" }); await save(page).click();
     await expect(dialog(page).getByRole("alert")).toBeVisible();
@@ -133,7 +141,7 @@ test("an icon conflict retains its draft and a committed save survives a failed 
     await save(page).click(); await expect(dialog(page)).toHaveCount(0);
     await expect.poll(() => icons(service)).toMatchObject({ [one!.id]: { kind: "lucide", name: "rocket", color: "red" }, [two!.id]: { kind: "lucide", name: "rocket", color: "red" } });
     expect(requests).toHaveLength(2);
-    await expect(chooser(page)).toBeEnabled(); await chooser(page).click(); await dialog(page).getByRole("button", { name: "Emoji", exact: true }).click();
+    await expect(chooser(page)).toBeEnabled(); await openIconPicker(page); await dialog(page).getByRole("button", { name: "Emoji", exact: true }).click();
     await dialog(page).getByRole("button", { name: "Robot", exact: true }).click(); failRead = true; await save(page).click();
     await expect(dialog(page)).toHaveCount(0); await expect(iconRow(page)).toContainText("🤖");
     await expect(chooser(page)).toBeDisabled(); await expect(page.getByRole("alert").filter({ hasText: "Fixture scope read failed" })).toBeVisible();
@@ -145,7 +153,7 @@ test("an icon conflict retains its draft and a committed save survives a failed 
 test("changed icon membership conflicts and only an explicit save adopts the new members", async ({ page }) => {
   const { service, members, url } = await fixture(); const requests = writes(page);
   try {
-    await page.goto(url); await chooser(page).click(); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click();
+    await page.goto(url); await openIconPicker(page); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click();
     const added = await service.api<Project>("POST", "/api/projects/create", { name: "icon-three", readme: true });
     execFileSync("git", ["-C", added.path, "config", "--local", "remote.origin.url", "https://fixture.invalid/Icon/Group.git"], { stdio: "ignore" });
     await save(page).click(); await expect(dialog(page).getByRole("alert")).toBeVisible();
@@ -169,10 +177,10 @@ test("a delayed icon result cannot close or replace another selection's draft", 
     const response = await route.fetch(); committed(); await held; await route.fulfill({ response });
   });
   try {
-    await page.goto(url); await chooser(page).click(); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click(); await save(page).click(); await written;
+    await page.goto(url); await openIconPicker(page); await dialog(page).getByRole("button", { name: "Rocket", exact: true }).click(); await save(page).click(); await written;
     await page.goto(`${service.page}#/settings/projects?project=${encodeURIComponent(other.key)}`);
     await expect(page.getByRole("textbox", { name: "Project name", exact: true })).toHaveValue(other.label);
-    await chooser(page).click(); await dialog(page).getByRole("button", { name: "Monogram", exact: true }).click();
+    await openIconPicker(page); await dialog(page).getByRole("button", { name: "Monogram", exact: true }).click();
     await dialog(page).getByRole("textbox", { name: "Letters", exact: true }).fill("XY"); release();
     await expect(dialog(page).getByRole("textbox", { name: "Letters", exact: true })).toHaveValue("XY");
     await save(page).click(); await expect(dialog(page)).toHaveCount(0);

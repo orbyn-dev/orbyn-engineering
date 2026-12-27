@@ -9,6 +9,8 @@ import { startProject, type Service } from "./service";
 
 const renamePath = "/api/settings/projects/rename";
 const nameField = (page: Page) => page.getByRole("textbox", { name: "Project name", exact: true });
+const manage = (page: Page, label: string) => page.getByRole("button", { name: `Manage ${label}`, exact: true });
+const allProjects = (page: Page) => page.getByRole("button", { name: "Back to All projects", exact: true });
 const catalog = (service: Service) => service.api<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", {});
 const projects = (service: Service) => service.api<Project[]>("GET", "/api/projects");
 async function checkout(service: Service, name: string) {
@@ -44,11 +46,12 @@ test("selected project names update the group or checkout without changing paths
   const writes = mutations(page);
   try {
     await page.goto(`${service.page}#/settings/projects`);
-    await expect(page.getByText("Choose a project to manage its name, icon, checkouts and actions.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Choose Manage to change a project’s name, icon, checkouts or actions.", { exact: true })).toBeVisible();
     await expect(nameField(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add action", exact: true })).toHaveCount(0);
     await page.goto(`${service.page}#/settings/projects?project=missing-project`);
-    await expect(page.getByRole("button", { name: "Project scope: Unavailable project", exact: true })).toBeVisible();
+    await expect(page.getByText("This project is no longer available.", { exact: true })).toBeVisible();
+    await expect(allProjects(page)).toBeVisible();
     await expect(nameField(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add action", exact: true })).toHaveCount(0);
     await page.goto(url);
@@ -78,7 +81,7 @@ test("selected project names update the group or checkout without changing paths
     await expect(settings.getByText("Revision", { exact: true })).toHaveCount(0);
     await expect(settings.getByRole("button", { name: /^Settings for / })).toHaveCount(0);
     await expect(settings.getByRole("button", { name: "Trust folder", exact: true })).toHaveCount(0);
-    await expect(settings.getByText("Default model", { exact: true })).toBeVisible();
+    await expect(settings.getByText("Default model", { exact: true })).toHaveCount(0);
     await expect(settings.getByRole("button", { name: "Add action", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("selected-project-detail.png") });
     // Returning to the workspace exposes the renamed folder and the separate untrusted checkout.
@@ -146,8 +149,38 @@ test("a conflicting name retains its draft and a saved name survives a failed sc
   } finally { await service.stop(); }
 });
 
+test("retrying the initial project list restores management without changing projects", async ({ page }) => {
+  const { service, group, unrelated, initial } = await fixture();
+  const writes = mutations(page);
+  const deletes = deletions(page);
+  const unavailable = "Fixture project list unavailable.";
+  let failRead = true;
+  await page.route("**/api/settings/project-scopes", (route) =>
+    failRead ? route.fulfill({ status: 503, json: { code: "fixture_read_unavailable", message: unavailable } }) : route.continue());
+  try {
+    await page.goto(`${service.page}#/settings/projects`);
+    const settings = page.getByRole("region", { name: "Settings", exact: true });
+    const error = settings.getByRole("alert").filter({ hasText: unavailable });
+    await expect(error).toBeVisible();
+    await expect(settings.getByRole("button", { name: /^Manage / })).toHaveCount(0);
+    await expect(nameField(page)).toHaveCount(0);
+    failRead = false;
+    const read = page.waitForResponse((response) => response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/api/settings/project-scopes" && response.ok());
+    await settings.getByRole("button", { name: "Retry", exact: true }).click();
+    await read;
+    await expect(error).toHaveCount(0);
+    await expect(manage(page, group.label)).toBeVisible();
+    await expect(manage(page, unrelated.label)).toBeVisible();
+    await expect(nameField(page)).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(deletes).toEqual([]);
+    expect(await projectNames(service)).toEqual(Object.fromEntries(initial.map((project) => [project.id, project.name])));
+  } finally { await service.stop(); }
+});
+
 test("a delayed group rename cannot replace another selection's draft", async ({ page }) => {
-  const { service, one, two, group, unrelated, unrelatedId, url } = await fixture();
+  const { service, one, two, unrelated, unrelatedId, url } = await fixture();
   let release = () => {};
   let committed = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -165,8 +198,8 @@ test("a delayed group rename cannot replace another selection's draft", async ({
     await nameField(page).fill("Committed group name"); await nameField(page).blur();
     await written;
     expect(await projectNames(service)).toMatchObject({ [one.id]: "Committed group name", [two.id]: "Committed group name" });
-    await page.getByRole("button", { name: `Project scope: ${group.label}`, exact: true }).click();
-    await page.getByRole("menuitemradio", { name: unrelated.label, exact: true }).click();
+    await allProjects(page).click();
+    await manage(page, unrelated.label).click();
     await expect(nameField(page)).toHaveValue(unrelated.label);
     await nameField(page).fill("New selection draft");
     release(); await (await oldResponse).finished();
@@ -245,7 +278,8 @@ test("registered checkout removal counts archived threads, cancels without write
     expect(await threadRows(service, one.id)).toEqual([]);
     expect(await threadRows(service, one.id, true)).toHaveLength(2);
     expect(await threadRows(service, two.id)).toContainEqual(expect.objectContaining({ id: peerThread }));
-    await expect(page.getByRole("button", { name: "Project scope: Unavailable project", exact: true })).toBeVisible();
+    await expect(page.getByText("This checkout is no longer available in the selected project and environment.", { exact: true })).toBeVisible();
+    await expect(allProjects(page)).toBeVisible();
     expect(deletes.map((request) => request.pathname)).toEqual([`/api/projects/${one.id}`]);
     expect(deletes[0]!.search).toBe(""); // Existing file-preserving DELETE; no delete_files or force escalation.
     for (const row of [one, two]) expect(readFileSync(join(row.path, "keep-local.txt"), "utf8")).toBe("unchanged local work");
@@ -267,7 +301,7 @@ test("whole project removal clears selection only after the confirmed entries ar
     await expect(dialog.getByText("2 · stay in Archive", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Remove project", exact: true }).click();
     await expect(page).toHaveURL(/#\/settings\/projects$/);
-    await expect(page.getByText("Choose a project to manage its name, icon, checkouts and actions.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Choose Manage to change a project’s name, icon, checkouts or actions.", { exact: true })).toBeVisible();
     await expect(nameField(page)).toHaveCount(0);
     expect(deletes.map((request) => request.pathname).sort()).toEqual([`/api/projects/${one.id}`, `/api/projects/${two.id}`].sort());
     expect((await projects(service)).map((entry) => entry.id)).toContain(unrelatedId);
@@ -290,7 +324,8 @@ test("selected checkout removal never removes its peer or silently broadens the 
     await expect(removalDialog(page)).toHaveAccessibleName(`Remove ${one.name}?`);
     await removalDialog(page).getByRole("button", { name: "Remove checkout", exact: true }).click();
     await expect(removalDialog(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Project scope: Unavailable project", exact: true })).toBeVisible();
+    await expect(page.getByText("This checkout is no longer available in the selected project and environment.", { exact: true })).toBeVisible();
+    await expect(allProjects(page)).toBeVisible();
     expect(page.url()).toContain(`checkout=${encodeURIComponent(one.id)}`);
     await expect(nameField(page)).toHaveCount(0);
     expect(deletes.map((request) => request.pathname)).toEqual([`/api/projects/${one.id}`]);
