@@ -208,7 +208,7 @@ test("/compact comes from the menu and the context meter", async ({ page }) => {
   await expect(page.locator(".msg-user").getByText("/compact")).toHaveCount(0);
 });
 
-test("$ lists the library's skills, and they join the / menu by setting", async ({ page }) => {
+test("$ lists the library's skills, and a saved preference adds them to the / menu", async ({ page }) => {
   const id = await started(page, "[scene:usage] hello");
   await settled(service, id);
   await box(page).pressSequentially("$ho");
@@ -219,10 +219,12 @@ test("$ lists the library's skills, and they join the / menu by setting", async 
   await box(page).pressSequentially("/ho");
   await expect(page.getByRole("listbox", { name: "Suggestions" })).toBeHidden();
   await box(page).fill("");
-  await page.goto(`${service.page}#/settings/chat`);
-  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
-  await page.getByRole("switch", { name: "Show skills in the slash menu" }).check();
-  await page.goto(`${service.page}#/threads/${id}`);
+  // Chat settings retired this control. Existing saved preferences still apply on startup.
+  await page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}");
+    localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, skillsInSlashMenu: true }));
+  });
+  await page.reload();
   await box(page).pressSequentially("/ho");
   await expect(page.getByRole("option", { name: /how/ })).toBeVisible();
   await box(page).fill("");

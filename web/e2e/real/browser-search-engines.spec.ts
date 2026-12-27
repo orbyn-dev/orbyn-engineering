@@ -37,14 +37,8 @@ test("each search engine and a custom address turn typed words into its search a
     const shown = (await sent).postDataJSON().url as string;
     return shown;
   };
-  const revealSearchSettings = async () => {
-    const more = page.getByRole("button", { name: "More chat & links", exact: true });
-    if (await more.getAttribute("aria-expanded") === "false") await more.click();
-    await expect(more).toHaveAttribute("aria-expanded", "true");
-  };
   const choose = async (value: string, custom?: string) => {
-    await page.goto(`${service.page}#/settings/chat`);
-    await revealSearchSettings();
+    await page.goto(`${service.page}#/plugins/browser`);
     await selectNative(page, "Search engine", value);
     if (custom !== undefined) await page.getByLabel("Search address", { exact: true }).fill(custom);
   };
@@ -77,9 +71,8 @@ test("each search engine and a custom address turn typed words into its search a
   expect(await search(WORDS)).toMatch(/^https:\/\/search\.example\.test\/find\?term=orbyn(\+|%20)search(\+|%20)test/);
 
   // The choice is kept across a reload of the page.
-  await page.goto(`${service.page}#/settings/chat`);
+  await page.goto(`${service.page}#/plugins/browser`);
   await page.reload();
-  await revealSearchSettings();
   await expect(page.getByLabel("Search engine", { exact: true })).toHaveText("Custom…");
   await expect(page.getByLabel("Search address", { exact: true })).toHaveValue("https://search.example.test/find?term=%s");
 
