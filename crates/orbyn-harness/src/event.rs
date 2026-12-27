@@ -142,6 +142,15 @@ impl TurnImage {
         })
     }
 
+    pub(crate) fn encoded(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(self.bytes.as_ref())
+    }
+
+    pub(crate) fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type, self.encoded())
+    }
+
     pub fn media_type(&self) -> &'static str {
         self.media_type
     }

@@ -330,3 +330,63 @@ fn usage_reconciliation_and_private_stream_reasoning_capture() {
     assert_eq!(parser.take_reasoning_content(), None);
     assert_eq!(parser.usage().and_then(|u| u.cached_read_tokens), Some(60));
 }
+
+#[test]
+fn images_stay_on_the_user_message_across_tool_continuations() {
+    use crate::TurnImage;
+    use crate::responses::{ResponsesRequestOptions, build_responses_request};
+    let chat = ds_plan(
+        ProviderProtocol::OpenAiChatCompletions,
+        DEEPSEEK_CHAT_ROUTE,
+        "deepseek-flash",
+    );
+    let messages = ds_plan(
+        ProviderProtocol::AnthropicMessages,
+        DEEPSEEK_MESSAGES_ROUTE,
+        "deepseek-flash",
+    );
+    let mut responses = chat.clone();
+    responses.protocol = ProviderProtocol::OpenAiResponses;
+    for continued in [false, true] {
+        let mut turn = input(continued);
+        turn.images = vec![
+            TurnImage::from_bytes(b"GIF89aONE".to_vec()).unwrap(),
+            TurnImage::from_bytes(b"GIF89aTWO".to_vec()).unwrap(),
+        ];
+        let chat_body = build_deepseek_chat_request(
+            &chat,
+            &turn,
+            &[tool()],
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let messages_body =
+            build_deepseek_messages_request(&messages, &turn, &[tool()], &Default::default())
+                .unwrap();
+        let responses_body =
+            build_responses_request(&responses, &turn, &[], &ResponsesRequestOptions::default())
+                .unwrap();
+        for (body, path) in [
+            (&chat_body, "/messages/1/content"),
+            (&messages_body, "/messages/0/content"),
+            (&responses_body, "/input/1/content"),
+        ] {
+            let parts = body.pointer(path).unwrap().as_array().unwrap();
+            assert_eq!(parts.len(), 3);
+            assert_eq!(parts[0]["text"], turn.user_prompt);
+            for (index, marker) in [(1, "R0lGODlhT05F"), (2, "R0lGODlhVFdP")] {
+                assert_eq!(body.to_string().matches(marker).count(), 1);
+                let url = format!("data:image/gif;base64,{marker}");
+                let expected = match path {
+                    "/messages/1/content" => json!({"type":"image_url","image_url":{"url":url}}),
+                    "/messages/0/content" => {
+                        json!({"type":"image","source":{"type":"base64","media_type":"image/gif","data":marker}})
+                    }
+                    _ => json!({"type":"input_image","image_url":url}),
+                };
+                assert_eq!(parts[index], expected);
+            }
+        }
+    }
+}

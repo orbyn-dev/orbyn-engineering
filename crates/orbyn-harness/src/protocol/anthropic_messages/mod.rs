@@ -146,7 +146,14 @@ pub fn build_anthropic_request(
         body.insert("system".into(), Value::Array(vec![sys]));
     }
 
-    let mut messages = vec![json!({"role": "user", "content": input.user_prompt})];
+    let user_content = if input.images.is_empty() {
+        Value::String(input.user_prompt.clone())
+    } else {
+        let mut parts = vec![json!({"type":"text","text":input.user_prompt})];
+        parts.extend(input.images.iter().map(|image| json!({"type":"image","source":{"type":"base64","media_type":image.media_type(),"data":image.encoded()}})));
+        Value::Array(parts)
+    };
+    let mut messages = vec![json!({"role": "user", "content": user_content})];
     if !input.tool_results.is_empty() {
         let mut assistant_content: Vec<Value> = opts
             .signed_continuation

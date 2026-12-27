@@ -32,6 +32,9 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 Harness turn images are ephemeral ordered bytes. Core owns authorization,
 decoding and limits before admission. Turn serialization excludes image bytes,
 and a resumed turn must reauthorize its original attachment references.
+Each stateless request keeps the prompt and ordered images together in one
+user message before tool continuations. Chat and Responses carry inline data
+URLs. Messages carries base64 image blocks. Text-only wire shapes stay stable.
 
 ## Hard product rules
 
