@@ -115,8 +115,18 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
   // worktree rather than in the primary checkout. It has no outside editor route of its own. The primary
   // repository's file opens as its own tab when a tab is what is wanted (a binary file's Open), which names
   // it and reads as the thread's own; its Open in editor still opens the outside editor, as it always has.
+  // A resolved path can open a global tab or launch an editor. Retire pending reads
+  // when this view leaves its checkout, even if the user returns to the same file.
+  const openScope = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const scope = new AbortController();
+    openScope.current = scope;
+    return () => { scope.abort(); };
+  }, [threadId, cwd, file.path, repoId, primaryRepoId]);
   const open = async (as: "code" | "editor" | "tab") => {
-    await openChanged(threadId, cwd, file.path, as, repoId, as === "tab" ? primaryRepoId : undefined);
+    const signal = openScope.current?.signal;
+    if (!signal || signal.aborted) return;
+    await openChanged(threadId, cwd, file.path, as, repoId, as === "tab" ? primaryRepoId : undefined, signal);
   };
   // A deleted or conflicted file has no lines to write back to; in Staged scope, hunks can still be unstaged.
   const actions: PatchActions | undefined = staged && !conflict

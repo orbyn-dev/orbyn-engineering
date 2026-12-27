@@ -199,7 +199,7 @@ it.each([["Open in External Editor"], ["Actions for auth/redirect.ts"]])("%s on 
   expect(JSON.stringify(useUi.getState())).not.toContain("isn't available yet");
   // The open path resolves the file in the repository it belongs to: the request names that repo_id,
   // so the path is never looked for in the primary checkout.
-  await waitFor(() => expect(resolve).toHaveBeenCalledWith("t", expect.objectContaining({ path: "auth/redirect.ts", basis: "repository", repo_id: "planner" }), undefined));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("t", expect.objectContaining({ path: "auth/redirect.ts", basis: "repository", repo_id: "planner" }), expect.any(AbortSignal)));
 });
 
 // A file the repository's working tree does not hold (deleted there, say) still opens as its tab: the
@@ -399,7 +399,7 @@ it("opens a file of the primary repository as its own named tab, resolving it as
   const id = fileTabId({ kind: "thread", path: "logo.png", repoId: "p", primary: true });
   await waitFor(() => expect(useUi.getState().panelTab).toBe(id));
   // The path resolves in the primary repository because none is named, as the thread's own file does.
-  await waitFor(() => expect(resolve).toHaveBeenCalledWith("t", expect.objectContaining({ path: "logo.png", basis: "repository" }), undefined));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("t", expect.objectContaining({ path: "logo.png", basis: "repository" }), expect.any(AbortSignal)));
   expect(resolve.mock.calls.at(-1)![1]).not.toHaveProperty("repo_id");
 });
 
