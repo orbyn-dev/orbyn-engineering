@@ -24,7 +24,9 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Codex");
 
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    const trigger = await screen.findByRole("button", { name: "Open send feedback" });
+    expect(trigger).toHaveTextContent("Open");
+    await user.click(trigger);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/goes to OpenAI through Codex/)).toBeVisible();
     const logs = within(dialog).getByRole("switch", { name: "Include Codex logs" });
@@ -51,7 +53,7 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Codex");
 
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    await user.click(await screen.findByRole("button", { name: "Open send feedback" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Send feedback" }));
 
@@ -65,7 +67,7 @@ describe("codex feedback", () => {
     const slow = holdFetch("POST", "/api/engines/codex/feedback");
     render(<ProvidersSection />);
     await openProvider("Codex");
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    await user.click(await screen.findByRole("button", { name: "Open send feedback" }));
     const dialog = await screen.findByRole("dialog");
     const send = within(dialog).getByRole("button", { name: "Send feedback" });
     await user.click(send);
@@ -86,7 +88,7 @@ describe("codex feedback", () => {
     await openProvider("Claude");
 
     expect(await screen.findByRole("heading", { name: /^Claude/ })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Send feedback" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open send feedback" })).toBeNull();
   });
 });
 

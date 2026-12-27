@@ -184,7 +184,7 @@ it("folds the current branch into the Git button while preserving its accessible
   const user = userEvent.setup();
   vi.spyOn(api, "branches").mockResolvedValue([{ name: "feat/topbar", current: true, remote: false }] as never);
   render(<GitActions thread={thread} branch="feat/topbar" />);
-  const trigger = screen.getByRole("button", { name: "Git" });
+  const trigger = screen.getByRole("button", { name: "Git: feat/topbar" });
   expect(trigger).toHaveTextContent("feat/topbar");
   expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/topbar");
   expect(trigger).toHaveAttribute("title", "Git · feat/topbar");
@@ -207,7 +207,7 @@ it("folds the current branch and updates .git-trigger when switching repositorie
     }),
   );
   render(<GitActions thread={thread} branch="feat/primary" />);
-  const trigger = screen.getByRole("button", { name: "Git" });
+  const trigger = screen.getByRole("button", { name: "Git: feat/primary" });
   await waitFor(() => expect(trigger).toHaveTextContent("feat/primary"));
   expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/primary");
 
@@ -215,6 +215,7 @@ it("folds the current branch and updates .git-trigger when switching repositorie
   await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
 
   await waitFor(() => expect(trigger).toHaveTextContent("feat/planner"));
+  expect(trigger).toHaveAccessibleName("Git: feat/planner");
   expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/planner");
   expect(trigger).toHaveAttribute("title", "Git · feat/planner");
 });

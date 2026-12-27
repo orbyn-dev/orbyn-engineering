@@ -232,7 +232,7 @@ export function UsagePage() {
             type="button"
             className="usage-picker usage-env"
             aria-haspopup="menu"
-            aria-label="Environment"
+            aria-label={`Environment: ${envLabel}`}
             aria-expanded={envMenu !== null}
             title={envLabel}
             onClick={(event) => {

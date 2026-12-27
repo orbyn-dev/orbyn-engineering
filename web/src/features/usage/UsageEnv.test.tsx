@@ -70,7 +70,7 @@ beforeEach(() => {
 it("usage-env-filter: the environment filter comes first, offers This computer and names No other computers synced with Relay ready when alone", async () => {
   render(<UsagePage />);
   await screen.findByRole("button", { name: "Scan again" });
-  const picker = screen.getByRole("button", { name: "Environment" });
+  const picker = screen.getByRole("button", { name: "Environment: This computer" });
   expect(picker).toHaveTextContent("This computer");
   const first = picker.parentElement!.firstElementChild;
   expect(first).toBe(picker);
@@ -145,7 +145,7 @@ it("usage-env-filter: multi-PC relay shows All computers, switches Environment t
     render(<UsagePage />);
     const line = await screen.findByRole("group", { name: "Scan status" });
     expect(line).toHaveTextContent(/All 2 computers · Scanned this computer at .* · 412 files read/);
-    const picker = screen.getByRole("button", { name: "Environment" });
+    const picker = screen.getByRole("button", { name: "Environment: All computers" });
     expect(picker).toHaveTextContent("All computers");
 
     await userEvent.click(picker);
@@ -156,7 +156,7 @@ it("usage-env-filter: multi-PC relay shows All computers, switches Environment t
 
     expect(api.usage).toHaveBeenCalledWith(30, expect.any(AbortSignal), peerId);
     expect(await screen.findByRole("row", { name: /peer-opus/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Studio Workstation");
+    expect(screen.getByRole("button", { name: "Environment: Studio Workstation" })).toHaveTextContent("Studio Workstation");
     expect(screen.getByRole("group", { name: "Scan status" })).toHaveTextContent(
       "Synced from Studio Workstation (10m ago) · 5 files read",
     );

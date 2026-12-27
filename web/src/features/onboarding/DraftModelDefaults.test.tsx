@@ -96,12 +96,12 @@ it("offers the repository dialog on the new-thread screen only when the service 
   setReposApi(createReposMock({ repositories: [one] }));
   const first = render(<DraftView projectId="p-app" />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
-  expect(screen.queryByRole("button", { name: /^Repositories/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /repositories$/i })).toBeNull();
   first.unmount();
   setReposApi(createReposMock());
   try {
     render(<DraftView projectId="p-app" />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Repositories: 4" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "4 repositories" }));
     const dialog = await screen.findByRole("dialog", { name: /New thread in Fixture/ });
     expect(within(dialog).getByText("Model")).toBeVisible();
     expect(within(dialog).getByText("Permission")).toBeVisible();

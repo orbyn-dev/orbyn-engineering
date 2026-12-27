@@ -64,7 +64,11 @@ describe("AcpRegistryView: Update and Sign in / Auth panel", () => {
     const user = userEvent.setup();
     render(<AcpRegistryView onBack={() => undefined} />);
 
-    await user.click(await screen.findByRole("button", { name: "Sign in options for Gemini CLI" }));
+    const signInBtn = await screen.findByRole("button", { name: "Sign in for Gemini CLI" });
+    expect(signInBtn).toHaveTextContent("Sign in");
+    await user.click(signInBtn);
+    expect(signInBtn).toHaveAccessibleName("Hide sign in for Gemini CLI");
+    expect(signInBtn).toHaveTextContent("Hide sign in");
     const panel = await screen.findByLabelText("Sign in for Gemini CLI");
 
     const input = await within(panel).findByLabelText("gemini API key");
@@ -96,7 +100,11 @@ describe("AcpRegistryView: Update and Sign in / Auth panel", () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     render(<AcpRegistryView onBack={() => undefined} />);
 
-    await user.click(await screen.findByRole("button", { name: "Sign in options for Gemini CLI" }));
+    const signInBtn = await screen.findByRole("button", { name: "Sign in for Gemini CLI" });
+    expect(signInBtn).toHaveTextContent("Sign in");
+    await user.click(signInBtn);
+    expect(signInBtn).toHaveAccessibleName("Hide sign in for Gemini CLI");
+    expect(signInBtn).toHaveTextContent("Hide sign in");
     const panel = await screen.findByLabelText("Sign in for Gemini CLI");
 
     // Terminal method resolves command + args via POST /auth/login with type: "terminal".

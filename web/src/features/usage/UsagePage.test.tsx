@@ -669,7 +669,7 @@ it("renders Connected computers and switches device when clicking a peer PC row"
     await userEvent.click(peerBtn);
     expect(server.usageCalls).toContainEqual(expect.objectContaining({ days: 30, device: peerId }));
     expect(await screen.findByRole("row", { name: /win-model/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Windows Rig");
+    expect(screen.getByRole("button", { name: "Environment: Windows Rig" })).toHaveTextContent("Windows Rig");
   } finally {
     localStorage.removeItem("orbyn.usage.v1");
   }
