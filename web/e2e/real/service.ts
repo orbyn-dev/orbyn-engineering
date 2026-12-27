@@ -220,6 +220,7 @@ export interface Service {
   repo: string;
   api<T>(method: string, path: string, body?: unknown): Promise<T>;
   stop(): Promise<void>;
+  restart(): Promise<void>;
   /** This launch's person key, only when a shell owns the service (`parentStdin`). */
   personKey?: string;
   /** Writes one JSON line to the service as the desktop shell would (`parentStdin` only). */
@@ -395,12 +396,14 @@ async function launchService(options: ServiceOptions, bin: string, runtime: Serv
         ...(options.engineHost.acp !== undefined ? { ORBYN_ENGINE_HOST_ACP: options.engineHost.acp ? "1" : "0" } : {}),
       }
     : {};
-  const service = spawn(bin, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", makeLibrary(dir), ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
+  const library = makeLibrary(dir);
+  const launch = () => spawn(bin, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", library, ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
     // A home of its own, so no real engine history or login is read.
     env: { ...inherited, ...profile, ...engines, ...(options.crewPreview === false ? { ORBYN_CREW_PREVIEW: "0" } : options.crewPreview === true ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.devBackgroundWatchIntervalMs ? { ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS: String(options.devBackgroundWatchIntervalMs) } : {}), ...(options.watchWindowSecs ? { ORBYN_CREW_WATCH_WINDOW_SECS: String(options.watchWindowSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.seedMerges ? { ORBYN_DEV_SEED_MERGES: "1" } : {}), ...(options.keychainUnavailable ? { ORBYN_E2E_KEYCHAIN_UNAVAILABLE: "1" } : {}), ...(options.issues === false ? { ORBYN_ISSUES: "0" } : options.issues === true ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo === false ? { ORBYN_MULTI_REPO: "0" } : options.multiRepo === true ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineUrl !== undefined ? { ORBYN_ENGINE_URL: options.engineUrl } : {}), ...engineHostEnv, ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const ready = parseReady(await runtime.ready(service, "orbynd", options.parentStdin));
+  let service = launch();
+  let ready = parseReady(await runtime.ready(service, "orbynd", options.parentStdin));
   const port = ui ? null : await freePort();
   const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock"], {
     cwd: WEB,
@@ -426,14 +429,14 @@ async function launchService(options: ServiceOptions, bin: string, runtime: Serv
   }
   await runtime.checkRunning();
   return {
-    url: ready.url,
+    get url() { return ready.url; },
     dataDir: join(dir, "data"),
     binDir: join(dir, "bin"),
     folder,
     repo,
     remote: join(dir, "github.com/o/r.git"),
     fakeEngine: fake,
-    personKey: ready.person_key,
+    get personKey() { return ready.person_key; },
     shell: (message) => {
       if (!options.parentStdin || !service.stdin) throw new Error("shell() needs a service started with parentStdin.");
       service.stdin.write(`${JSON.stringify(message)}\n`);
@@ -450,7 +453,13 @@ async function launchService(options: ServiceOptions, bin: string, runtime: Serv
             .filter(Boolean)
             .map((line) => JSON.parse(line) as string[])
         : [],
-    page: ui ? `${ready.url}/?token=${ready.token}` : `http://localhost:${port}/?token=${ready.token}`,
+    get page() { return ui ? `${ready.url}/?token=${ready.token}` : `http://localhost:${port}/?token=${ready.token}`; },
+    async restart() {
+      if (!ui || !options.parentStdin || !options.fakeEngines) throw new Error("Restart requires built UI, parent stdin and fake engines");
+      const next = await runtime.restart(service, launch);
+      service = next.replacement;
+      ready = next.ready;
+    },
     async api<T>(method: string, path: string, body?: unknown) {
       const response = await fetch(`${ready.url}${path}`, {
         method,

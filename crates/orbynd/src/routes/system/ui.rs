@@ -1,5 +1,6 @@
 //! Static UI with SPA fallback and a strict content security policy.
 //! Remote raster images use the authenticated proxy, never a direct CSP grant.
+//! Sent images and their previews use local blob URLs after an authenticated read.
 
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -14,7 +15,7 @@ use crate::http::{ApiFailure, AppState, etag};
 use super::precompressed;
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-    img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; \
+    img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; \
     base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 const SERVICE_PREFIXES: &[&str] = &["/api", "/agui", "/ws", "/mcp", "/auth"];

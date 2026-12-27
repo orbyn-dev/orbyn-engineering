@@ -37,7 +37,7 @@ async fn static_ui_has_csp_and_spa_fallback() {
             .find(|value| value.starts_with(&format!("{name} ")))
             .unwrap()
     };
-    assert_eq!(directive("img-src"), "img-src 'self' data:");
+    assert_eq!(directive("img-src"), "img-src 'self' data: blob:");
     assert_eq!(directive("connect-src"), "connect-src 'self'");
     assert_eq!(directive("script-src"), "script-src 'self'");
     assert_eq!(page.headers()["referrer-policy"], "no-referrer");

@@ -74,7 +74,8 @@ async function stopChild(child: ChildProcess, parentStdin: boolean, startup: boo
 export class ServiceRuntime {
   readonly dir: string;
   private readonly children = new Map<ChildProcess, boolean>();
-  private readonly startup = new AbortController();
+  private startup = new AbortController();
+  private restarting?: "draining" | "starting";
   private stopping?: Promise<void>;
 
   constructor(dir: string) {
@@ -83,8 +84,9 @@ export class ServiceRuntime {
 
   async ready(child: ChildProcess, name: string, parentStdin = false, accepts = (_line: string) => true) {
     this.children.set(child, parentStdin);
-    const { signal } = this.startup;
-    const fail = (error: Error) => this.startup.abort(error);
+    const startup = this.startup;
+    const { signal } = startup;
+    const fail = (error: Error) => startup.abort(error);
     child.on("error", fail);
     child.once("exit", (code, reason) => fail(new Error(`${name} exited with ${reason ?? code}`)));
     child.stdin?.on("error", fail);
@@ -117,8 +119,39 @@ export class ServiceRuntime {
     this.startup.signal.throwIfAborted();
   }
 
+  /** Replace only the owned, pipe-controlled daemon. The profile remains owned until stop(). */
+  async restart<T extends ChildProcess>(child: T, launch: () => T) {
+    if (this.stopping || this.restarting || this.children.size !== 1 || !this.children.get(child)) {
+      throw new Error("Restart requires one running parent-controlled service");
+    }
+    this.restarting = "draining";
+    try {
+      this.startup.signal.throwIfAborted();
+      await stopChild(child, true, false);
+      if (this.stopping) throw new Error("Service stopped during restart");
+      if (child.exitCode !== 0 || child.signalCode !== null) throw new Error("Service did not exit cleanly before restart");
+      this.children.delete(child);
+      this.restarting = "starting";
+      this.startup = new AbortController();
+      const replacement = launch();
+      const ready = parseReady(await this.ready(replacement, "orbynd", true));
+      await this.checkRunning();
+      if (this.stopping) throw new Error("Service stopped during restart");
+      return { replacement, ready };
+    } catch (error) {
+      try {
+        await this.stop("startup");
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], "Service restart and cleanup failed", { cause: cleanup });
+      }
+      throw error;
+    } finally {
+      this.restarting = undefined;
+    }
+  }
+
   stop(phase: "startup" | "normal" = "normal") {
-    return this.stopping ??= this.cleanup(phase === "startup");
+    return this.stopping ??= this.cleanup(phase === "startup" || this.restarting === "starting");
   }
 
   private async cleanup(startup: boolean) {

@@ -111,7 +111,7 @@ cargo build --release --locked -p orbynd --bin orbynd --bin orbyn
 
 `crates/orbynd/src/routes/system/ui.rs` and `precompressed.rs` negotiate `.br`/`.gz` siblings from `Accept-Encoding` and emit:
 
-- `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
+- `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
 - `Cache-Control: public, max-age=31536000, immutable` for `/assets/*` and `no-cache` for `index.html` and other root files
 - `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`
 
