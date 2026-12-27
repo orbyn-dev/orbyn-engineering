@@ -150,6 +150,10 @@
 .oh-set-default-btn:hover:not(:disabled) { color: var(--color-text); background: var(--color-hover); }
 .oh-set-default-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 
+.oh-model-choice-head { min-height: var(--hit); }
+.oh-model-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); column-gap: 8px; }
+.oh-model-choices span { min-width: 0; overflow-wrap: anywhere; }
+.oh-model-choices input { flex: none; margin: 0; }
 .oh-advanced { border-top: 1px solid var(--color-divider); padding-top: 8px; }
 .oh-headers-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .oh-headers-list { display: flex; flex-direction: column; gap: 8px; }
