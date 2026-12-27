@@ -80,6 +80,14 @@ describe("createHarnessMock", () => {
     });
     expect(dup?.status).toBe(409);
 
+    for (const stale of [{ revision: 2 }, { probe_generation: "another" }, { capability_version: 2 }]) {
+      const rejected = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
+        expected: { revision: 1, probe_generation: "", capability_version: 1, ...stale },
+        allow_metered_tool_probe: true,
+      });
+      expect(rejected?.status).toBe(400);
+    }
+
     // Tool probe sets status & verification to tools_verified + tools_permitted: true and syncs dynamic catalog.
     const probed = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
       allow_metered_tool_probe: true,
@@ -93,7 +101,17 @@ describe("createHarnessMock", () => {
     expect(latestCatalog).not.toBeNull();
     expect(latestCatalog!.models.map((m) => m.id)).toEqual(["openai:gpt-5.2", "openai:o4-mini"]);
 
-    // Trailing-slash / model-only edit preserves revision, verification, and credential (normalized route unchanged).
+    expect(latestCatalog!.models.map((m) => m.supports_tools)).toEqual([true, false]);
+    expect(mock.handle("POST", "/api/harness/profiles/openai/test", q(), { model_id: "missing" })?.status).toBe(400);
+    const second = mock.handle("POST", "/api/harness/profiles/openai/test", q(), {
+      model_id: "o4-mini", allow_metered_text_probe: true,
+    });
+    expect(second?.body).toMatchObject({
+      model_id: "o4-mini", verification: "text_verified", capabilities: { observed_tools: null },
+      profile: { verification: "tools_verified", model_evidence: { "o4-mini": { verification: "text_verified" } } },
+    });
+
+    // Changing the primary model retains the credential but never inherits coding tool access.
     const modelEdit = mock.handle("POST", "/api/harness/profiles", q(), {
       profile_id: "openai",
       name: "OpenAI",
@@ -107,8 +125,8 @@ describe("createHarnessMock", () => {
     });
     expect(modelEdit?.body).toMatchObject({
       revision: 1,
-      verification: "tools_verified",
-      tools_permitted: true,
+      verification: "configured",
+      tools_permitted: false,
       has_credential: true,
     });
 

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, X } from "lucide-react";
 import {
-  discoverHarnessModels,
+  type DiscoverHarnessModelsPayload,
   type AuthMode,
   type EndpointUrlMode,
   type ManagedProviderProfile,
@@ -11,6 +11,8 @@ import {
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { HarnessAdvancedFields, type HeaderPair } from "./HarnessAdvancedFields";
+import { ModelDetailsEditor, applyModelEdits, type ModelEdits } from "./HarnessModelDetails";
+import { useHarnessDiscovery } from "./useHarnessDiscovery";
 import { HarnessModelChecklist } from "./HarnessModelChecklist";
 import {
   formatHarnessError,
@@ -89,15 +91,14 @@ export function HarnessSetupForm({
     if (initial) return getProfileModels(initial);
     return preset?.defaultModelId ? [preset.defaultModelId] : [];
   });
+  const [detailModel, setDetailModel] = useState("");
+  const [edits, setEdits] = useState<ModelEdits>(() => new Map());
+  const enabledModels = [...new Set([modelId.trim(), ...allowedModels].filter(Boolean))];
   const [extraHeaders, setExtraHeaders] = useState<HeaderPair[]>(() => pairsFromRecord(initial?.extra_headers));
   const [maxContextTokens, setMaxContextTokens] = useState(
     initial?.capabilities.max_context_tokens != null ? String(initial.capabilities.max_context_tokens) : "",
   );
 
-  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
-  const [discovering, setDiscovering] = useState(false);
-  const [discoverError, setDiscoverError] = useState<string | null>(null);
-  const [discoverUrl, setDiscoverUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -123,46 +124,21 @@ export function HarnessSetupForm({
       authMode !== initial.auth_mode ||
       explicitLocalTrust !== initial.explicit_local_trust);
 
-  const handleFetchModels = async () => {
-    setDiscoverError(null);
-    const trimmedUrl = endpointUrl.trim();
-    if (!trimmedUrl) {
-      setDiscoverError("Enter an endpoint URL before fetching models.");
-      return;
-    }
-    setDiscovering(true);
-    try {
-      const trimmedKey = apiKey.trim();
-      const trimmedRef = credentialRef.trim();
-      const result = await discoverHarnessModels({
-        protocol,
-        url_mode: urlMode,
-        endpoint_url: trimmedUrl,
-        auth_mode: authMode,
-        ...(trimmedKey ? { api_key: trimmedKey } : {}),
-        ...(initial ? { profile_id: initial.profile_id } : {}),
-        ...(trimmedRef ? { credential_ref: trimmedRef } : {}),
-        explicit_local_trust: explicitLocalTrust,
-        extra_headers: recordFromPairs(extraHeaders),
-      });
-      setDiscoverUrl(result.models_probe_url);
-      if (result.error) {
-        setDiscoverError(result.error);
-        setDiscoveredModels([]);
-      } else {
-        setDiscoveredModels(result.discovered_models);
-        if (result.discovered_models.length > 0 && !modelId.trim()) {
-          const first = result.discovered_models[0]!;
-          setModelId(first);
-          setAllowedModels((prev) => (prev.includes(first) ? prev : [first, ...prev]));
-        }
-      }
-    } catch (failure) {
-      setDiscoverError(formatHarnessError(failure));
-    } finally {
-      setDiscovering(false);
-    }
-  };
+  const route = useMemo<DiscoverHarnessModelsPayload>(() => ({
+    protocol,
+    url_mode: urlMode,
+    endpoint_url: endpointUrl.trim(),
+    auth_mode: authMode,
+    ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+    ...(initial ? { profile_id: initial.profile_id } : {}),
+    ...(credentialRef.trim() ? { credential_ref: credentialRef.trim() } : {}),
+    explicit_local_trust: explicitLocalTrust,
+    extra_headers: recordFromPairs(extraHeaders),
+  }), [protocol, urlMode, endpointUrl, authMode, apiKey, initial, credentialRef, explicitLocalTrust, extraHeaders]);
+  const { checklist, settingsFor, invalidateCredential } = useHarnessDiscovery(
+    route, modelId, allowedModels, initial?.model_settings,
+    initial ? `${initial.revision}:${initial.capabilities.version}:${initial.credential_revoked}:${initial.has_credential}` : "",
+  );
 
   const handleReplaceSecretNow = async () => {
     if (saving || savingSecret || offline || isBusy || endpointBindingChanged) return;
@@ -177,6 +153,7 @@ export function HarnessSetupForm({
     setSecretNote(null);
     try {
       await onReplaceSecret(initial.profile_id, trimmedKey);
+      invalidateCredential();
       setApiKey("");
       setReplacingKey(false);
       setSecretNote("API key saved to OS Keychain.");
@@ -193,6 +170,7 @@ export function HarnessSetupForm({
     setSecretNote(null);
     try {
       await onRevokeKey(initial);
+      invalidateCredential();
     } catch (failure) {
       setError(formatHarnessError(failure));
     }
@@ -226,7 +204,12 @@ export function HarnessSetupForm({
       parsedContext = null;
     }
 
-    const enabledModels = [...new Set([trimmedModel, ...allowedModels.map((m) => m.trim()).filter(Boolean)])];
+    let settings;
+    try {
+      settings = applyModelEdits(enabledModels, settingsFor(enabledModels), edits, route);
+    } catch (failure) {
+      return setError(formatHarnessError(failure));
+    }
     const spec: UpsertProfileSpec = {
       profile_id: initial ? initial.profile_id : uniqueProfileId(trimmedName, existingProfileIds),
       name: trimmedName,
@@ -238,6 +221,8 @@ export function HarnessSetupForm({
       ...(needsApiKey && trimmedKey ? { api_key: trimmedKey } : {}),
       model_id: trimmedModel,
       allowed_models: enabledModels,
+      model_settings: settings,
+      ...(parsedContext === null && initial?.capabilities.max_context_tokens != null ? { clear_context_limit: true } : {}),
       explicit_local_trust: explicitLocalTrust,
       extra_headers: recordFromPairs(extraHeaders),
       ...(parsedContext !== undefined ? { max_context_tokens: parsedContext } : {}),
@@ -423,15 +408,16 @@ export function HarnessSetupForm({
       <HarnessModelChecklist
         modelId={modelId}
         allowedModels={allowedModels}
-        discoveredModels={discoveredModels}
-        discovering={discovering}
-        discoverError={discoverError}
-        discoverUrl={discoverUrl}
+        {...checklist}
         offline={offline || actionLocked}
+        onManualAdd={setDetailModel}
         onModelIdChange={setModelId}
         onAllowedModelsChange={setAllowedModels}
-        onFetchModels={handleFetchModels}
       />
+
+      <ModelDetailsEditor selected={detailModel} setSelected={setDetailModel} route={route}
+        ids={enabledModels} settings={settingsFor(enabledModels)} edits={edits} onChange={setEdits}
+        disabled={offline || actionLocked} context={maxContextTokens} />
 
       <HarnessAdvancedFields
         idPrefix={idPrefix}

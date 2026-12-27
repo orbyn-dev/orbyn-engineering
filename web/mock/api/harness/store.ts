@@ -3,6 +3,7 @@ import type {
   EffectiveModelSelection,
   EffectiveScope,
   ManagedProviderProfile,
+  HarnessModelSettings,
   ProfileConnectionTestResult,
 } from "../../../src/api/endpoints/harness.ts";
 import type { EngineModels, ModelInfo } from "../../../src/api/types.ts";
@@ -35,6 +36,17 @@ interface HarnessMockDeps {
   onCatalogChanged?(models: EngineModels): void;
 }
 
+function proof(profile: ManagedProviderProfile, id: string) {
+  if (id === profile.model_id) return profile;
+  const entry = profile.model_evidence?.[id];
+  const verification = profile.credential_revoked ? "restricted" : entry?.verification ?? "configured";
+  return {
+    verification,
+    tools_permitted: verification === "tools_verified" && entry?.capabilities.observed_tools === true,
+    capabilities: entry?.capabilities ?? { ...profile.capabilities, observed_tools: null, observed_streaming: null },
+  };
+}
+
 /** Deterministic stateful mock matching PR 1A's `/api/harness/*` wire contract. */
 export function createHarnessMock(deps: HarnessMockDeps) {
   const profiles = new Map<string, ManagedProviderProfile>();
@@ -49,6 +61,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       if (!isProfileUsable(profile)) continue;
       const listed = profile.allowed_models.length > 0 ? profile.allowed_models : [profile.model_id];
       for (const modelId of listed) {
+        const tools = proof(profile, modelId).tools_permitted;
         const isDefault = globalSel
           ? globalSel.profile_id === profile.profile_id && (globalSel.model_override ?? profile.model_id) === modelId
           : !hasDefault && modelId === profile.model_id;
@@ -56,13 +69,13 @@ export function createHarnessMock(deps: HarnessMockDeps) {
         models.push({
           id: `${profile.profile_id}:${modelId}`,
           label: `${profile.name} · ${modelId}`,
-          description: profile.tools_permitted
+          description: tools
             ? `${profile.name} (coding tools verified)`
             : `${profile.name} (text-only — verify coding tools)`,
           is_default: isDefault,
           custom: false,
           options: [],
-          supports_tools: profile.tools_permitted,
+          supports_tools: tools,
         });
       }
     }
@@ -91,6 +104,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       if (!saved) continue;
       const profile = profiles.get(saved.profile_id);
       if (!profile) continue;
+      const evidence = proof(profile, saved.model_override ?? profile.model_id);
       return {
         source_scope: candidate,
         profile_id: profile.profile_id,
@@ -99,9 +113,9 @@ export function createHarnessMock(deps: HarnessMockDeps) {
         normalized_route: profile.normalized_route,
         model_id: saved.model_override ?? profile.model_id,
         revision: profile.revision,
-        verification: profile.verification,
-        tools_permitted: profile.tools_permitted,
-        capabilities: structuredClone(profile.capabilities),
+        verification: evidence.verification,
+        tools_permitted: evidence.tools_permitted,
+        capabilities: structuredClone(evidence.capabilities),
       };
     }
     return null;
@@ -177,9 +191,14 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       credentialRef = explicitCredRef ?? `harness:${profileId}/API_KEY`;
     }
 
-    const resetVerification = !prev || endpointChanged || (apiKey !== null && prev.credential_revoked);
+    const settings = (body.model_settings ?? prev?.model_settings ?? {}) as Record<string, HarnessModelSettings>;
+    const reset = !prev || endpointChanged || apiKey !== null || prev.model_id !== modelId ||
+      JSON.stringify(prev.extra_headers) !== JSON.stringify(extraHeaders);
+    const unchanged = (id: string) => JSON.stringify(prev?.model_settings?.[id]) === JSON.stringify(settings[id]);
+    const resetVerification = reset || !unchanged(modelId);
     const next: ManagedProviderProfile = {
       profile_id: profileId,
+      probe_generation: prev?.probe_generation ?? "",
       name,
       protocol,
       url_mode: urlMode,
@@ -193,6 +212,9 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       has_credential: hasCredential,
       model_id: modelId,
       allowed_models: allowedModels,
+      model_settings: settings,
+      model_evidence: reset ? {} : Object.fromEntries(Object.entries(prev.model_evidence ?? {})
+        .filter(([id]) => allowedModels.includes(id) && unchanged(id))),
       extra_headers: extraHeaders,
       verification: resetVerification ? "configured" : prev.verification,
       capabilities: resetVerification
@@ -227,19 +249,16 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const apiKey = asNonEmptyString(body.api_key);
     if (!apiKey) return err(400, "invalid_input", "Enter an API key.");
 
-    const wasRestricted = prev.verification === "restricted";
     const updated: ManagedProviderProfile = {
       ...prev,
       credential_ref: prev.credential_ref ?? `harness:${id}/API_KEY`,
       credential_revoked: false,
       has_credential: true,
-      verification: wasRestricted ? "configured" : prev.verification,
-      capabilities: wasRestricted
-        ? { ...prev.capabilities, observed_tools: null, version: prev.capabilities.version + 1 }
-        : prev.capabilities,
-      endpoint_capabilities: wasRestricted
-        ? { ...prev.endpoint_capabilities, tools: "unverified" }
-        : prev.endpoint_capabilities,
+      verification: "configured",
+      tools_permitted: false,
+      model_evidence: {},
+      capabilities: { ...prev.capabilities, observed_tools: null, observed_streaming: null, version: prev.capabilities.version + 1 },
+      endpoint_capabilities: { streaming: "unverified", tools: "unverified", model_listing: "unverified" },
     };
     profiles.set(id, updated);
     syncCatalog();
@@ -254,6 +273,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
       credential_revoked: true,
       has_credential: false,
       verification: "restricted",
+      model_evidence: {},
       tools_permitted: false,
       capabilities: { ...prev.capabilities, observed_tools: false },
       endpoint_capabilities: { ...prev.endpoint_capabilities, tools: "unsupported" },
@@ -278,48 +298,31 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     if (!prev) return err(404, "not_found", `Harness profile '${id}' not found.`);
     const opts = isRecord(body) ? body : {};
     const { modelsProbeUrl: probeUrl } = resolveEndpointUrls(prev.protocol, prev.url_mode, prev.endpoint_url);
-    if (opts.cancel === true) {
-      const cancelled: ProfileConnectionTestResult = {
-        profile: structuredClone(prev),
-        status: "cancelled",
-        error: "Connection probe cancelled.",
-        final_request_url: prev.normalized_route,
-        models_probe_url: probeUrl,
-        metered_tokens_sent: false,
-        discovered_models: [],
-        manual_model_fallback: false,
-        verification: prev.verification,
-        capabilities: structuredClone(prev.capabilities),
-      };
-      return { status: 200, body: cancelled };
+    const expected = opts.expected;
+    if (expected !== undefined && (!isRecord(expected) || expected.revision !== prev.revision ||
+      expected.probe_generation !== (prev.probe_generation ?? "") || expected.capability_version !== prev.capabilities.version)) {
+      return err(400, "invalid_input", "Connection changed. Refresh and test again.");
     }
-    if (prev.credential_revoked) {
-      const revokedResult: ProfileConnectionTestResult = {
-        profile: structuredClone(prev),
-        status: "failed",
-        error: "credential has been revoked",
-        final_request_url: prev.normalized_route,
-        models_probe_url: null,
-        metered_tokens_sent: false,
-        discovered_models: [],
-        manual_model_fallback: true,
-        verification: prev.verification,
-        capabilities: structuredClone(prev.capabilities),
-      };
-      return { status: 200, body: revokedResult };
+    const model = opts.model_id === undefined ? prev.model_id : opts.model_id;
+    if (typeof model !== "string" || (model !== prev.model_id && !prev.allowed_models.includes(model))) {
+      return err(400, "invalid_input", "Model is not enabled.");
     }
-    if (prev.auth_mode !== "none_local_trusted" && prev.has_credential !== true) {
+    const prior = proof(prev, model);
+    const cancelled = opts.cancel === true;
+    if (cancelled || !isProfileUsable(prev)) {
       const failed: ProfileConnectionTestResult = {
+        model_id: model,
         profile: structuredClone(prev),
-        status: "failed",
-        error: "No API key is saved for this profile. Save an API key before testing.",
+        status: cancelled ? "cancelled" : "failed",
+        error: cancelled ? "Connection probe cancelled." : prev.credential_revoked
+          ? "credential has been revoked" : "No API key is saved for this profile. Save an API key before testing.",
         final_request_url: prev.normalized_route,
-        models_probe_url: probeUrl,
+        models_probe_url: prev.credential_revoked ? null : probeUrl,
         metered_tokens_sent: false,
         discovered_models: [],
-        manual_model_fallback: true,
-        verification: prev.verification,
-        capabilities: structuredClone(prev.capabilities),
+        manual_model_fallback: !cancelled,
+        verification: prior.verification,
+        capabilities: structuredClone(prior.capabilities),
       };
       return { status: 200, body: failed };
     }
@@ -327,9 +330,9 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const allowTool = Boolean(opts.allow_metered_tool_probe);
     const allowText = Boolean(opts.allow_metered_text_probe);
     const discovered = discoverPresetModels(prev.endpoint_url, prev.protocol, prev.auth_mode);
-    let nextVerification = prev.verification;
-    let toolsPermitted = prev.tools_permitted;
-    const nextCaps = { ...prev.capabilities };
+    let nextVerification = prior.verification;
+    let toolsPermitted = prior.tools_permitted;
+    const nextCaps = { ...prior.capabilities, version: prev.capabilities.version + 1 };
     const nextEndpointCaps = { ...prev.endpoint_capabilities, model_listing: "verified" as const };
 
     if (allowTool) {
@@ -352,25 +355,29 @@ export function createHarnessMock(deps: HarnessMockDeps) {
 
     const updated: ManagedProviderProfile = {
       ...prev,
-      verification: nextVerification,
-      tools_permitted: toolsPermitted,
-      capabilities: nextCaps,
-      endpoint_capabilities: nextEndpointCaps,
+      ...(model === prev.model_id
+        ? { verification: nextVerification, tools_permitted: toolsPermitted, capabilities: nextCaps, endpoint_capabilities: nextEndpointCaps }
+        : { capabilities: { ...prev.capabilities, version: nextCaps.version } }),
+      model_evidence: {
+        ...prev.model_evidence,
+        [model]: { revision: prev.revision, tested_at_ms: Date.parse(deps.now()), verification: nextVerification, capabilities: nextCaps },
+      },
     };
     profiles.set(id, updated);
     syncCatalog();
 
     const result: ProfileConnectionTestResult = {
       profile: structuredClone(updated),
-      status: updated.verification,
+      model_id: model,
+      status: nextVerification,
       error: null,
       final_request_url: updated.normalized_route,
       models_probe_url: probeUrl,
       metered_tokens_sent: allowTool || allowText,
       discovered_models: discovered,
       manual_model_fallback: discovered.length === 0,
-      verification: updated.verification,
-      capabilities: structuredClone(updated.capabilities),
+      verification: nextVerification,
+      capabilities: structuredClone(nextCaps),
     };
     return { status: 200, body: result };
   }

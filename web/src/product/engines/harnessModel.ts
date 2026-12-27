@@ -1,3 +1,4 @@
+import type { ManagedProviderProfile, VerificationState } from "../../api/endpoints/harness";
 import type { ModelInfo } from "../../api/types";
 import { resolveProviderBrand, type ProviderBrand } from "../ui/ProviderLogo";
 
@@ -98,4 +99,20 @@ export function splitHarnessModelRef(
     }
   }
   return { profileId: null, modelId: trimmed };
+}
+
+export function harnessModelProof(profile: ManagedProviderProfile, model: string): { verification: VerificationState; tools: boolean; unsupported: boolean } {
+  const usable = !profile.credential_revoked && profile.verification !== "restricted" &&
+    (profile.auth_mode === "none_local_trusted" || profile.has_credential === true);
+  const enabled = model === profile.model_id || profile.allowed_models.includes(model);
+  const entry = profile.model_evidence?.[model];
+  const evidence = entry?.revision === profile.revision ? entry : undefined;
+  const state = profile.credential_revoked || profile.verification === "restricted" ? "restricted"
+    : !usable || !enabled ? "configured" : model === profile.model_id ? profile.verification : evidence?.verification ?? "configured";
+  const settings = profile.model_settings?.[model];
+  const unsupported = settings?.detected?.supports_tools === false || settings?.overrides?.supports_tools === false;
+  const tools = usable && !unsupported && state === "tools_verified" &&
+    (model === profile.model_id ? profile.tools_permitted : evidence?.capabilities.observed_tools === true);
+  const verification = state === "tools_verified" && !tools ? "text_verified" : state;
+  return { verification, tools, unsupported };
 }
