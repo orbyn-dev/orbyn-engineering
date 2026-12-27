@@ -81,7 +81,14 @@
 .plugins-search-wrap .native-search-pill { display: flex; width: 100%; box-sizing: border-box; }
 .plugins-search-wrap .native-search-input { height: 26px; min-height: 26px; }
 
-.plugins-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px 32px 32px; }
+.plugins-scroll {
+  /* Contain absolutely positioned loading announcements inside the scrolling pane. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 32px 32px;
+}
 .plugins-stack { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: none; }
 .plugins-section { display: flex; flex-direction: column; gap: 10px; }
 .plugins-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
