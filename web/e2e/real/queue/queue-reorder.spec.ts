@@ -6,7 +6,8 @@ import { startProject } from "../service";
 
 test("moving the eighth prompt to second survives reconnect and a stale reorder after dequeue", async ({ request }) => {
   test.setTimeout(120_000);
-  const { service, projectId } = await startProject({ fakeEngines: true });
+  // The attachment on item eight reserves 4,096 tokens, beyond the fake engine's default 1,000.
+  const { service, projectId } = await startProject({ fakeEngines: true, env: { ORBYN_FAKE_LARGE_CONTEXT: "1" } });
   try {
     const { id } = await service.api<Thread>("POST", "/api/threads", {
       project_id: projectId, engine: "codex", title: "Queue order",
