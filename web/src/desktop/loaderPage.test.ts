@@ -143,15 +143,82 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
   });
 
   it.each([
-    ["log", "show_core_log"],
-    ["retry", "restart_core"],
-    ["quit", "quit_core"],
-  ])("%s button is enabled again after the call is rejected", async (id) => {
-    const page = load(`?state=${state}`, () => Promise.reject(new Error("no")));
+    ["log", "show_core_log", "Couldn’t open the log. Try again."],
+    ["retry", "restart_core", "Couldn’t restart the service. Try again."],
+    ["quit", "quit_core", "Couldn’t quit Orbyn. Try again or close the window."],
+  ])("%s button is enabled again and announces a safe alert after %s rejects", async (id, _name, expectedMessage) => {
+    const query = state === "failed"
+      ? `?state=failed&reason=${encodeURIComponent("port 5391 is in use")}`
+      : `?state=${state}`;
+    const rawError = new Error("ENOENT: /Users/private/secret.log\n    at reveal (file:///app/core.js:42:9)");
+    const page = load(query, () => Promise.reject(rawError));
+    const alert = page.el("command-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.getAttribute("aria-live")).toBe("assertive");
+    expect(alert.hidden).toBe(true);
+
     page.button(id).click();
     expect(page.button(id).disabled).toBe(true);
     await page.flush();
+
     expect(page.button(id).disabled).toBe(false);
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe(expectedMessage);
+    expect(alert.textContent).not.toContain("/Users/private");
+    expect(alert.textContent).not.toContain("file:///");
+    expect(alert.textContent).not.toContain("ENOENT");
+
+    if (state === "failed") {
+      expect(page.el("detail").textContent).toBe("The service didn’t start.");
+      expect(page.el("detail").nextElementSibling?.textContent).toBe("port 5391 is in use");
+    } else {
+      expect(page.el("detail").textContent).toBe("The service keeps stopping, so Orbyn can’t open.");
+    }
+  });
+
+  it("starting a new command attempt clears the previous command error", async () => {
+    let calls = 0;
+    const page = load(`?state=${state}`, () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error("boom")) : new Promise(() => {});
+    });
+    const alert = page.el("command-error");
+
+    page.button("retry").click();
+    await page.flush();
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Couldn’t restart the service. Try again.");
+
+    page.button("log").click();
+    expect(alert.hidden).toBe(true);
+    expect(alert.textContent).toBe("");
+  });
+
+  it("Show log clears a stale command error when it succeeds and stays repeatable", async () => {
+    let calls = 0;
+    const page = load(`?state=${state}`, () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error("boom")) : Promise.resolve();
+    });
+    const alert = page.el("command-error");
+
+    page.button("log").click();
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Couldn’t open the log. Try again.");
+
+    page.button("log").click();
+    expect(alert.hidden).toBe(true);
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(alert.hidden).toBe(true);
+    expect(alert.textContent).toBe("");
+
+    page.button("log").click();
+    await page.flush();
+    expect(page.button("log").disabled).toBe(false);
+    expect(page.invoke).toHaveBeenCalledTimes(3);
   });
 
   it("Show log is enabled again after it resolves, while Try again and Quit stay disabled", async () => {
