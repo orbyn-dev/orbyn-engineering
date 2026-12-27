@@ -134,7 +134,7 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
               <Button
                 small
                 icon={<MessageSquare size={14} aria-hidden />}
-                aria-label={`Ask about ${stop.title}`}
+                aria-label={`Ask about this stop: ${stop.title}`}
                 onClick={() => void ask(index)}
               >
                 Ask about this stop

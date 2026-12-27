@@ -207,7 +207,7 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
                 <span className="add-project-row-control">
                   {icon ? <ProjectIconVisual icon={icon} size={16} /> : null}
                   <span className="add-project-icon-name">{icon ? iconLabel(icon) : "Automatic"}</span>
-                  <NativeButton size="sm" disabled={busy} aria-label="Choose a project icon" onClick={() => setPicker(true)}>
+                  <NativeButton size="sm" disabled={busy} aria-label={icon ? "Change project icon" : "Choose project icon"} onClick={() => setPicker(true)}>
                     {icon ? "Change" : "Choose"}
                   </NativeButton>
                 </span>

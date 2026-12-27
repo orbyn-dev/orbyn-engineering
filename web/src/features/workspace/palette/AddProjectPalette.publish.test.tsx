@@ -29,7 +29,9 @@ afterEach(() => {
 const publishBox = "Publish to GitHub as a private repository";
 
 async function chooseRocket(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
-  await user.click(within(dialog).getByRole("button", { name: "Choose a project icon" }));
+  const chooseBtn = within(dialog).getByRole("button", { name: "Choose project icon" });
+  expect(chooseBtn).toHaveTextContent("Choose");
+  await user.click(chooseBtn);
   const picker = await screen.findByRole("dialog", { name: "Choose project icon" });
   await user.click(within(picker).getByRole("button", { name: "Emoji" }));
   await user.click(within(picker).getByRole("button", { name: "Rocket" }));
@@ -47,6 +49,7 @@ it("draws the Icon row as Automatic and writes the chosen icon after the project
   const { user, dialog } = await openNew();
   expect(within(dialog).getByText("Automatic")).toBeVisible();
   await chooseRocket(user, dialog);
+  expect(within(dialog).getByRole("button", { name: "Change project icon" })).toHaveTextContent("Change");
   expect(within(dialog).queryByText("Automatic")).toBeNull();
   await user.type(within(dialog).getByLabelText("Name"), "icon-choice");
   await user.click(within(dialog).getByRole("button", { name: "Create project" }));

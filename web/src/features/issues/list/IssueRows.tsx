@@ -35,7 +35,7 @@ function Overflow({ kind, items }: { kind: "labels" | "assignees"; items: ReactN
       {expanded ? items : items.slice(0, 3)}
       {extra > 0 ? (
         <button type="button" className="iss-clear" aria-expanded={expanded}
-          aria-label={expanded ? `Show fewer ${kind}` : `Show ${extra} more ${noun}`} onClick={() => setExpanded(!expanded)}>
+          aria-label={expanded ? `Show less (${kind})` : `+${extra} more ${noun}`} onClick={() => setExpanded(!expanded)}>
           {expanded ? "Show less" : `+${extra}`}
         </button>
       ) : null}

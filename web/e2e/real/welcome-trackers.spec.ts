@@ -54,7 +54,7 @@ test("the section lists the five trackers with the service's state and never ask
     const row = trackerRow(page, name);
     await expect(row).toContainText("Not connected");
     // The control's accessible name is its aria-label; its text is Add token….
-    await expect(row.getByRole("button", { name: `Add a token for ${name}` })).toBeVisible();
+    await expect(row.getByRole("button", { name: `Add token for ${name}` })).toBeVisible();
   }
   await expect(list.getByRole("button", { name: /^Replace/ })).toHaveCount(0);
 
@@ -70,7 +70,7 @@ test("Add token… on a not-connected tracker goes to Settings › Source contro
   await expect(list).toBeVisible({ timeout: 30_000 });
   const forgejo = trackerRow(page, "Forgejo");
   await expect(forgejo).toContainText("Not connected");
-  await forgejo.getByRole("button", { name: "Add a token for Forgejo" }).click();
+  await forgejo.getByRole("button", { name: "Add token for Forgejo" }).click();
 
   // The button is navigation only: the one token dialog lives in Settings, and it is not opened on the way there.
   await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);

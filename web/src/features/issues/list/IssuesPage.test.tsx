@@ -488,10 +488,16 @@ it("expands overflow and opens linked work without navigating to the issue", asy
   render(<IssuesPage />);
   expect(await screen.findByRole("link", { name: "Open thread" })).toHaveAttribute("href", "#/threads/thread-1");
   expect(screen.queryByText("five")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Show 2 more labels" }));
+  const moreLabels = screen.getByRole("button", { name: "+2 more labels" });
+  expect(moreLabels).toHaveTextContent("+2");
+  await user.click(moreLabels);
   expect(screen.getByText("five")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Show 1 more assignee" }));
+  expect(screen.getByRole("button", { name: "Show less (labels)" })).toHaveTextContent("Show less");
+  const moreAssignees = screen.getByRole("button", { name: "+1 more assignee" });
+  expect(moreAssignees).toHaveTextContent("+1");
+  await user.click(moreAssignees);
   expect(screen.getByTitle("devon")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show less (assignees)" })).toHaveTextContent("Show less");
   expect(window.location.hash).toBe("#/issues");
 });
 
