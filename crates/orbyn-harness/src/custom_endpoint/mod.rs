@@ -261,6 +261,13 @@ pub fn resolve_custom_endpoint(
     let (origin, path, query) = split_canonical_url(&normalized_input)?;
 
     let (final_path, models_path) = match spec.url_mode {
+        EndpointUrlMode::BaseUrl
+            if spec.protocol == ProviderProtocol::OpenAiResponses
+                && origin == "https://api.deepseek.com"
+                && path.trim_end_matches('/').is_empty() =>
+        {
+            ("/responses".into(), Some("/models".into()))
+        }
         EndpointUrlMode::BaseUrl => resolve_base_url_paths(spec.protocol, path),
         EndpointUrlMode::FullRoute => (path.to_owned(), None),
     };

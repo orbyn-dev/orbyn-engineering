@@ -130,7 +130,7 @@ impl RoutedTransport {
             tools,
             raw_url,
             effort,
-            is_deepseek_route(plan.protocol, &plan.normalized_route),
+            super::resolution::is_deepseek_origin(&plan.normalized_route),
         )
     }
 
@@ -165,6 +165,16 @@ impl RoutedTransport {
                 TransportKind::OpenAiChat(t)
             }
             ProviderProtocol::OpenAiResponses => {
+                if direct_deepseek
+                    && !matches!(
+                        effort.map(str::trim),
+                        None | Some("" | "default" | "auto" | "none" | "low" | "high" | "max")
+                    )
+                {
+                    return Err(CoreError::Invalid(
+                        "Choose a supported DeepSeek Responses effort.".into(),
+                    ));
+                }
                 let resp_tools = tools
                     .into_iter()
                     .map(|t| ResponsesToolDef {
@@ -579,10 +589,4 @@ pub(crate) fn scrub_endpoint_text(text: &str, normalized_route: &str, raw_url: &
     } else {
         cleaned.replace(trimmed, "[local-endpoint]")
     }
-}
-
-/// Shared by the picker and both native adapters. A compatible gateway may
-/// expose a DeepSeek model name without implementing DeepSeek's wire format.
-pub(super) fn is_deepseek_route(protocol: ProviderProtocol, route: &str) -> bool {
-    protocol != ProviderProtocol::OpenAiResponses && super::resolution::is_deepseek_origin(route)
 }
