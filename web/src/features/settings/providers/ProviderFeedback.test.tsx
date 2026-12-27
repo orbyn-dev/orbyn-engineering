@@ -137,12 +137,12 @@ describe("update all", () => {
     expect(within(dialog).getByText("Skipped: Gemini CLI has no installer Orbyn recognises.")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Update 2 engines" }));
 
-    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await user.click(await screen.findByRole("button", { name: "Try again for Claude" }));
     expect(engineWrites()).toEqual([
       { method: "POST", path: "/api/engines/update-all" },
       { method: "POST", path: "/api/engines/claude/update" },
     ]);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again for Claude" })).toBeNull());
     expect(screen.queryByText("1 of 2 engines couldn’t be updated.")).toBeNull();
   });
 

@@ -374,7 +374,7 @@ describe("models, behavior and connections", () => {
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
 
     // Test connection calls POST .../test: one empty GET plus the shared readiness probe, no prompt.
-    const test = screen.getAllByRole("button", { name: "Test connection" })[0]!;
+    const test = screen.getByRole("button", { name: "Test connection for OpenCode · Work" });
     expect(test).toBeEnabled();
     await user.click(test);
     expect(await screen.findByText(/Passed · models · .*Signed in and models are listed/)).toBeVisible();
@@ -440,16 +440,16 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText(/stored for this account but is not bound to elsewhere\.example\.com/)).toBeVisible();
 
     // Test refuses with the service's binding error; nothing is sent to the endpoint.
-    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Test connection for OpenCode · Work" }));
     expect(await screen.findByText(/Rebind every saved credential before Orbyn uses it/)).toBeVisible();
     expect(wireWrites().some((call) => call.path.endsWith("/test"))).toBe(true);
 
     // Explicit rebind binds every saved alias to the current endpoint; the test then runs.
-    await user.click(screen.getAllByRole("button", { name: "Rebind saved credentials" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: "Rebind saved credentials for OpenCode · Work" })[0]!);
     await waitFor(() => expect(screen.getByText("Bound to elsewhere.example.com · OPENAI_API_KEY")).toBeVisible());
     const rebind = wireWrites().find((call) => call.method === "POST" && call.path === "/api/settings/provider-instances/opencode_work/rebind");
     expect(rebind?.body).toMatchObject({ credential_aliases: ["OPENAI_API_KEY"] });
-    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Test connection for OpenCode · Work" }));
     expect(await screen.findByText(/Passed · models/)).toBeVisible();
   });
 

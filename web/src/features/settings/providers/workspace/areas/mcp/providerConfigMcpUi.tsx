@@ -274,17 +274,20 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
         <div className="pw-box" data-mcp-pending="true">
           <b>Pending MCP changes</b> <TonePill tone="wait" label="Not written" />
           <ul className="pw-mcp-list" aria-label="Pending MCP changes">
-            {edits.map((edit, index) => (
+            {edits.map((edit, index) => {
+              const summary = actionText(edit);
+              return (
               <li key={`${edit.action}:${edit.name}:${index}`} data-mcp-pending-action={edit.action} data-mcp-pending-name={edit.name}>
-                <b>{actionText(edit)}</b>
-                <button ref={(el) => { discardBtnRefs.current[index] = el; }} type="button" className="pw-link-button" data-mcp-discard={edit.name} onClick={(event) => {
+                <b>{summary}</b>
+                <button ref={(el) => { discardBtnRefs.current[index] = el; }} type="button" className="pw-link-button" data-mcp-discard={edit.name} aria-label={`Discard ${summary}`} onClick={(event) => {
                   if (event.currentTarget.contains(document.activeElement)) {
                     pendingFocus.current = { kind: "discard", index, prevCount: edits.length };
                   }
                   onEdits(edits.filter((_, item) => item !== index));
                 }}>Discard</button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       ) : null}

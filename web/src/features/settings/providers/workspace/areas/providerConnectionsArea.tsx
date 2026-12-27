@@ -71,7 +71,8 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
 }
 
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
-function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
+function EndpointBinding({ accountName, endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
+  accountName: string;
   endpointKey: string;
   binding: ReturnType<typeof useInstanceBinding>;
   loading: boolean;
@@ -95,9 +96,9 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
       tone={unbound ? "alert" : "warn"}
       actions={<>
         {unbound ? (
-          <NativeButton size="sm" variant="primary" busy={rebinding} onClick={onRebind}>Rebind saved credentials</NativeButton>
+          <NativeButton size="sm" variant="primary" busy={rebinding} aria-label={`Rebind saved credentials for ${accountName}`} onClick={onRebind}>Rebind saved credentials</NativeButton>
         ) : null}
-        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
+        <NativeButton size="sm" variant={unbound ? "secondary" : "primary"} aria-label={`Change endpoint for ${accountName}`} onClick={onEdit}>Change endpoint</NativeButton>
       </>}
     >
       <p>
@@ -261,12 +262,12 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       {runningReason ? <p className="pw-muted">{runningReason}</p> : null}
       {instance ? (
         <div className="pw-row-actions">
-          <NativeButton size="sm" busy={testing} disabled={testing || bindingLoading} onClick={() => void runTest()}>Test connection</NativeButton>
+          <NativeButton size="sm" busy={testing} disabled={testing || bindingLoading} aria-label={`Test connection for ${account.name}`} onClick={() => void runTest()}>Test connection</NativeButton>
           {testError ? (
             <span className="pw-error" role="alert">
               {testError.message}
               {testError.code === "endpoint_binding_required" && savedAliases.length > 0 ? (
-                <> <NativeButton size="sm" busy={rebinding} onClick={() => void runRebind()}>Rebind saved credentials</NativeButton></>
+                <> <NativeButton size="sm" busy={rebinding} aria-label={`Rebind saved credentials for ${account.name}`} onClick={() => void runRebind()}>Rebind saved credentials</NativeButton></>
               ) : null}
             </span>
           ) : testResult ? (
@@ -280,6 +281,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
       ) : null}
       {instance ? (
         <EndpointBinding
+          accountName={account.name}
           endpointKey={endpointKey}
           binding={binding}
           loading={bindingLoading}

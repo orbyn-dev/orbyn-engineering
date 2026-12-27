@@ -132,7 +132,7 @@ export function ArchiveSection() {
                       <span role="cell" className="row-actions">
                         {group.removed ? (
                           <span title="Add the project back to unarchive">
-                            <NativeButton size="sm" disabled>Unarchive</NativeButton>
+                            <NativeButton size="sm" disabled aria-label={`Unarchive ${thread.title}`}>Unarchive</NativeButton>
                           </span>
                         ) : (
                           <NativeButton
@@ -140,6 +140,7 @@ export function ArchiveSection() {
                             size="sm"
                             disabled={!!restoring}
                             busy={restoring === thread.id}
+                            aria-label={`Unarchive ${thread.title}`}
                             onClick={(event) => void restore(thread, event.currentTarget)}
                           >
                             Unarchive
@@ -150,6 +151,7 @@ export function ArchiveSection() {
                           size="sm"
                           variant="danger"
                           disabled={restoring === thread.id}
+                          aria-label={`Delete ${thread.title}`}
                           onClick={() => setDeleting(thread)}
                         >
                           Delete

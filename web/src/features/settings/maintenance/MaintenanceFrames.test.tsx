@@ -53,7 +53,7 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   for (const [name, signal] of [["Traces", "traces"], ["Metrics", "metrics"], ["Logs", "logs"]] as const) {
     expect(screen.getByRole("textbox", { name: `${name} endpoint` })).toHaveAttribute("placeholder", `http://localhost:4318/v1/${signal}`);
   }
-  expect(screen.getAllByRole("button", { name: "Test" })).toHaveLength(3);
+  expect(screen.getAllByRole("button", { name: /^Test / })).toHaveLength(3);
   const discard = screen.getByRole("button", { name: "Discard" });
   const save = screen.getByRole("button", { name: "Save" });
   expect(discard).toBeDisabled();
@@ -63,7 +63,7 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   expect(discard).toBeEnabled();
   expect(save).toBeEnabled();
   const traces = screen.getByRole("textbox", { name: "Traces endpoint" }).closest(".setting-line") as HTMLElement;
-  await user.click(within(traces).getByRole("button", { name: "Test" }));
+  await user.click(within(traces).getByRole("button", { name: "Test Traces" }));
   expect(await within(traces).findByText("Reached, 200")).toBeVisible();
 });
 

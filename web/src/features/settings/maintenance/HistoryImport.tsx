@@ -79,19 +79,19 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
             description={`${ENGINE_NAMES[session.engine] ?? session.engine} · ${session.cwd} · ${fullTime(session.updated_at)}`}
           >
             {session.thread_id ? (
-              <Button small tone="quiet" onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>
+              <Button small tone="quiet" aria-label={`Open ${session.title}`} onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>
                 Open
               </Button>
             ) : session.importable ? (
-              <Button small disabled={busy !== null} onClick={() => void importSession(session)}>
+              <Button small disabled={busy !== null} aria-label={`${busy === key ? "Importing…" : "Import"} ${session.title}`} onClick={() => void importSession(session)}>
                 {busy === key ? "Importing…" : "Import"}
               </Button>
             ) : session.project_id ? (
-              <Button small tone="quiet" onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>
+              <Button small tone="quiet" aria-label={`Trust folder for ${session.title}`} onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>
                 Trust folder
               </Button>
             ) : (
-              <Button small tone="quiet" disabled={busy !== null} onClick={() => void addFolder(session)}>
+              <Button small tone="quiet" disabled={busy !== null} aria-label={`${busy === key ? "Adding…" : "Add folder"} for ${session.title}`} onClick={() => void addFolder(session)}>
                 {busy === key ? "Adding…" : "Add folder"}
               </Button>
             )}
