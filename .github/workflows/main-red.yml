@@ -5,9 +5,8 @@ name: Main red
 # before: E2E stayed red for 11 pushes unnoticed. The logic is scripts/main_red.py, which
 # reads the run by id (so a rerun that went green counts as green) and ignores any run that
 # is not on main or is a pull request run.
-# Two guards keep it quiet: a first attempt that failed on a macOS desktop job waits for the
-# rerun ci-retry.yml starts, and an older run that goes green does not close the issue while a
-# newer run on main is red.
+# Defer qualifying macOS failures only when ci-retry.yml is active.
+# An older green run cannot close the issue while a newer main run is red.
 # Prove it on a past run without writing anything: run this workflow by hand with a run_id
 # and dry_run left true; it prints the actions it would take.
 # workflow_run workflows run from the default branch, so this takes effect after merge.

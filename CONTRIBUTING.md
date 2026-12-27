@@ -269,22 +269,35 @@ change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after stagi
 `ci.yml` and `release.yml` until #3350; verify it locally with
 [desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
-On pull requests the automatic workflows include
-[UI screenshots](.github/workflows/pr-ui-evidence.yml),
-[Title](.github/workflows/pr-title.yml),
-[Commit trailers](.github/workflows/pr-commit-trailers.yml),
-[PR AI usage](.github/workflows/pr-ai-usage.yml),
-[Arch guardrails](.github/workflows/arch-guardrails.yml),
-[Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
-[Contributor licence agreement](.github/workflows/cla.yml).
+### Automatic pull request checks
 
-`real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
-`!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
-`main`, and caches Playwright's Chromium headless shell. Eight
-optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
-`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`, `opengrep.yml`, and
-`ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
-reverts it in the same working session. Never weaken a check or merge red.
+[Title](.github/workflows/pr-title.yml), [Commit trailers](.github/workflows/pr-commit-trailers.yml),
+[PR AI usage](.github/workflows/pr-ai-usage.yml), [Arch guardrails](.github/workflows/arch-guardrails.yml)
+and [UI screenshots](.github/workflows/pr-ui-evidence.yml) run on eligible pull request events.
+The [contributor licence agreement](.github/workflows/cla.yml) uses
+`pull_request_target` and issue comments. A workflow can fail at startup before
+it creates a job, leaving no result in `gh pr checks`. Check Actions separately
+and report any missing or failed run.
+
+From the checked-out pull request branch, use the published head to look
+up the matching CLA run. If there is no match, inspect the Actions history
+for the branch and event before reporting coverage.
+
+```bash
+gh pr checks
+gh run list --workflow cla.yml --event pull_request_target --commit "$(gh pr view --json headRefOid --jq .headRefOid)" --json conclusion,headSha,url
+gh workflow list --all
+gh api repos/orbyn-dev/orbyn-engineering/rules/branches/main
+```
+
+[Main red](.github/workflows/main-red.yml) watches completed CI runs on
+`main`. It cannot detect a regression on a revision where nobody dispatched CI.
+If a merge turns main red, the person who merged it fixes or reverts it in
+the same working session. Never weaken a check or merge red.
+
+[Real-spec smoke](.github/workflows/real-smoke.yml) and `E2E soak`
+are disabled on GitHub. Check live workflow state before relying on either.
+For browser coverage, see [Manual CI](#manual-ci).
 
 ### Manual CI
 
@@ -360,12 +373,9 @@ Optional Rust tools (none required; every command above works without them):
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- The UI screenshots check skips nonvisual work. On pull requests, `pr-title.yml`,
-  `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `arch-guardrails.yml`,
-  `real-smoke.yml` (informational), and `cla.yml` run automatically. `ci.yml` runs on
-  manual `workflow_dispatch` only, while the eight optional workflows (`ui-preview.yml`,
-  `labeler.yml`, `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`,
-  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub.
+- The required status check is `UI screenshots`. It skips nonvisual work.
+  See [automatic pull request checks](#automatic-pull-request-checks) and
+  [manual CI](#manual-ci) for the scope of each result.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

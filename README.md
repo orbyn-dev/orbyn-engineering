@@ -147,14 +147,11 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
-Six fast workflows run automatically on pull requests: `Arch guardrails`
-(`arch-guardrails.yml`), `Real-spec smoke` (`real-smoke.yml`, informational),
-`Title` (`pr-title.yml`), `Commit trailers` (`pr-commit-trailers.yml`),
-`PR AI usage` (`pr-ai-usage.yml`) and `Contributor licence agreement` (`cla.yml`).
-`CI` (`ci.yml`) and `Release` (`release.yml`) run on manual `workflow_dispatch`;
-`CodeQL` and `Dependabot` are also active, while eight optional workflows remain
-disabled on GitHub (`ui-preview.yml`, `ui-preview-cleanup.yml`, `account-e2e.yml`,
-`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`).
+[Automatic pull request checks](CONTRIBUTING.md#automatic-pull-request-checks)
+cover metadata, architecture and UI evidence. Check the CLA run separately.
+[Manual CI](CONTRIBUTING.md#manual-ci) covers builds and tests according to
+the selected scope. Maintainers dispatch [Release](.github/workflows/release.yml)
+separately.
 `main` takes changes only through pull requests with one code-owner approval. See
 [CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
 
