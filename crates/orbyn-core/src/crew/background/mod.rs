@@ -29,9 +29,11 @@ pub use orbyn_crew::background::triggers;
 pub(in crate::crew) mod watch;
 pub(in crate::crew) use orbyn_crew::background::wire_helpers;
 
+#[cfg(debug_assertions)]
+pub use wire_helpers::window_start_secs;
 pub use wire_helpers::{
     BackgroundEnd, EVERY_HOURS_MAX, MINUTES_MAX, NAME_MAX, SETTING_MAX, TURNS_MAX,
-    WATCH_COMMAND_MAX, window_start, window_start_secs,
+    WATCH_COMMAND_MAX, window_start,
 };
 pub(in crate::crew) use wire_helpers::{
     DAILY_RUNS_MAX, DAILY_TURNS_MAX, OFFSET_MINUTES_MAX, invisible, is_daily_budget_run,

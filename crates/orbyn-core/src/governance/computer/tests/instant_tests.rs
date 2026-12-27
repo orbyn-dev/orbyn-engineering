@@ -160,7 +160,8 @@ fn shortcuts_use_platform_appropriate_macos_vs_non_macos_modifiers() {
     let mem = InstantScrollMemory::new();
     let now = Instant::now();
 
-    let cases: &[(&str, (&str, &[&str]), (&str, &[&str]))] = &[
+    type Shortcut = (&'static str, &'static [&'static str]);
+    let cases: &[(&str, Shortcut, Shortcut)] = &[
         ("next tab", ("]", &["cmd", "shift"]), ("tab", &["ctrl"])),
         (
             "previous tab",
