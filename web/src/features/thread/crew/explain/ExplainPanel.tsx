@@ -270,6 +270,10 @@ export function ExplainPanel({
     [sessionContext, rawContext],
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
+  const committedCompactions = useMemo(
+    () => compactions.filter((entry) => entry.status === "committed").length,
+    [compactions],
+  );
   const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const skillInventory = useMemo(
     () => threadSkillInventory ?? skillInventoryOfEvents(evidenceEvents, workerThreadId),
@@ -287,7 +291,7 @@ export function ExplainPanel({
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
-    compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
+    committedCompactions > 0 ? committedCompactions + " checkpoint" + (committedCompactions === 1 ? "" : "s") : null,
   ].filter(Boolean).join(" · ");
   return (
     <section className="crew-explain" aria-label="Explain execution">

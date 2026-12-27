@@ -221,3 +221,14 @@ it("preserves focus when opening/closing Add custom role and removing a custom r
   expect(document.activeElement).not.toBe(document.body);
   expect(screen.getByRole("table", { name: "Default team template" }).contains(document.activeElement)).toBe(true);
 });
+
+it("shows Skill proposal in the breadcrumb for skill-proposal routes without exposing the raw slug", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/settings/crew/lessons/proposal?id=prop-1&repo=p-web";
+  render(<CrewSettingsSection />);
+  const nav = screen.getByRole("navigation", { name: "Crew settings navigation" });
+  expect(within(nav).getByText("Skill proposal")).toBeVisible();
+  expect(within(nav).queryByText("skill-proposal")).toBeNull();
+  await user.click(within(nav).getByRole("link", { name: "Crew & Bots" }));
+  expect(window.location.hash).toBe("#/settings/crew?repo=p-web");
+});

@@ -18,7 +18,7 @@ import { Button, Field, IconButton, Pill } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { futuresApi } from "./api";
-import { behaviors, choices, events, explanations, fixtures, modes, statuses } from "./labels";
+import { behaviors, choices, events, explanations, fixtures, modes, previewExplanations, statuses } from "./labels";
 import { CopyBrief } from "./CopyBrief";
 import {
   ProjectDecisions,
@@ -468,9 +468,11 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
         {record.model && <ModelSummary model={record.model} />}
         {record.status === "stale" && <p>The original inputs changed. Create a new preview to continue.</p>}
         {record.status === "proposed" && !running && <section className="futures-note">
-          <p>{explanations[record.operation.kind]}</p>
-          {record.operation.kind === "combine" &&
-            <ul>{record.operation.behaviors.map((id) => <li key={id}>{behaviors[id]}</li>)}</ul>}
+          <p>{previewExplanations[record.operation.kind]}</p>
+          {record.operation.kind === "combine" && <>
+            <strong>Selected requirements</strong>
+            <ul aria-label="Selected requirements">{record.operation.behaviors.map((id) => <li key={id}>{behaviors[id]}</li>)}</ul>
+          </>}
           <p>Up to 60 seconds. You can stop the replay.</p>
         </section>}
         <Report record={record} key={`report-${record.id}`} />
@@ -531,7 +533,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
             {(record.status === "proposed" || canDecide) &&
               <Button small tone="quiet" disabled={busy} onClick={() => void perform("cancel", () => api.cancel(record.id), update)}>Cancel experiment</Button>}
             {record.status !== "proposed" &&
-              <Button small disabled={busy} onClick={() => void perform("preview", () => api.preview({operation: record.operation, threadId, ...(record.model ? {model: record.model} : {})}), update)}>New replay</Button>}
+              <Button small disabled={busy} onClick={() => void perform("preview", () => api.preview({operation: record.operation, threadId, ...(record.model ? {model: record.model} : {})}), update)}>Create new preview</Button>}
           </>}
         </div>}
       </>}

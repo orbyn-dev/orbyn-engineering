@@ -437,4 +437,48 @@ describe("ExplainPanel", () => {
     expect(tabs[0]).toHaveFocus();
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
   });
+
+  it("counts only committed checkpoints in the Explain execution header across running, failed, cancelled, and mixed attempts", () => {
+    const cases: Array<{ label: string; events: WireThreadEvent[]; expected: string | null }> = [
+      { label: "running only", events: [custom(1, "context.compacting", {}, at(10, 0))], expected: null },
+      {
+        label: "failed only",
+        events: [custom(1, "context.compacting", {}, at(10, 0)), custom(2, "context.compaction_failed", { cancelled: false, message: "boom" }, at(10, 1))],
+        expected: null,
+      },
+      {
+        label: "cancelled only",
+        events: [custom(1, "context.compacting", {}, at(10, 0)), custom(2, "context.compaction_failed", { cancelled: true }, at(10, 1))],
+        expected: null,
+      },
+      {
+        label: "mixed committed + failed + running",
+        events: [
+          custom(1, "context.compacting", {}, at(10, 0)),
+          custom(2, "context.compacted", { beforeTokens: 1000, afterTokens: 500 }, at(10, 1)),
+          custom(3, "context.compacting", {}, at(10, 2)),
+          custom(4, "context.compaction_failed", { cancelled: false }, at(10, 3)),
+          custom(5, "context.compacting", {}, at(10, 4)),
+        ],
+        expected: "1 checkpoint",
+      },
+      {
+        label: "two committed",
+        events: [
+          custom(1, "context.compacting", {}, at(10, 0)),
+          custom(2, "context.compacted", { beforeTokens: 1000, afterTokens: 500 }, at(10, 1)),
+          custom(3, "context.compacting", {}, at(10, 2)),
+          custom(4, "context.compacted", { beforeTokens: 900, afterTokens: 400 }, at(10, 3)),
+        ],
+        expected: "2 checkpoints",
+      },
+    ];
+    for (const c of cases) {
+      const view = setup({ evidenceEvents: c.events });
+      const toggle = screen.getByRole("button", { name: /Explain execution/ });
+      if (c.expected) expect(toggle, c.label).toHaveTextContent(c.expected);
+      else expect(toggle.textContent, c.label).not.toMatch(/checkpoint/);
+      view.unmount();
+    }
+  });
 });
