@@ -330,7 +330,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
         <UtilityModelRow />
       </section>
       {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
-      <div className="pw-index-head">
+      <div id="providers-index-head" tabIndex={-1} className="pw-index-head">
         <div>
           <h2 className="pw-card-title">Providers</h2>
           <p className="pw-subtitle">Connect accounts, API keys, or local executables inline.</p>

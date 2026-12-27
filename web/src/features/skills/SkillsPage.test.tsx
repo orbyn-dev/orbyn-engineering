@@ -44,6 +44,7 @@ beforeEach(() => {
   window.location.hash = "#/skills";
   // The card that opened a skill rides with the history entry, so each test starts on an entry of its own.
   window.history.replaceState(null, "");
+  useUi.setState({ toasts: [] });
   useUi.getState().setDraft(DRAFT_KEY, "");
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -324,4 +325,22 @@ it("keeps floating titlebar clearance and clean narrow wrapping on skill detail 
   expect(css).not.toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*padding-right:\s*32px;/);
   expect(css).toMatch(/\.skills-actions\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
   expect(css).toMatch(/@media \(max-width: 599px\)[\s\S]*?\.skills-heading-detail\s+\.skills-actions\s*\{\s*margin-left:\s*0;\s*flex:\s*1 1 100%;\s*\}/s);
+});
+
+it("announces a stale skill bookmark once via toast while repairing the URL and leaves valid bookmarks quiet (UX-258)", async () => {
+  window.history.replaceState(null, "", "#/skills/retired-skill");
+  const replace = vi.spyOn(window.history, "replaceState");
+  const first = render(<SkillsPage skill="retired-skill" />);
+  await waitFor(() => expect(window.location.hash).toBe("#/skills"));
+  expect(replace).toHaveBeenCalledWith(null, "", "#/skills");
+  expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
+    "Skill “retired-skill” wasn’t found. Showing all skills.",
+  ]);
+  first.unmount();
+
+  useUi.setState({ toasts: [] });
+  window.history.replaceState(null, "", "#/skills/architect");
+  render(<SkillsPage skill="architect" />);
+  await screen.findByRole("heading", { name: "architect" });
+  expect(useUi.getState().toasts).toEqual([]);
 });

@@ -22,15 +22,23 @@ export interface ModelsAreaProps {
   onOpenBehavior(): void;
 }
 
-function effortText(model: ModelInfo | null): { values: string; note: string; advertised: string | null } {
-  if (!model) return { values: "Unknown", note: "Not declared", advertised: null };
+function effortText(model: ModelInfo | null): {
+  values: string;
+  note: string;
+  advertised: string | null;
+  optionLabel: string;
+  defaultValue: string | null;
+} {
+  if (!model) return { values: "Unknown", note: "Not declared", advertised: null, optionLabel: "Effort", defaultValue: null };
   const option = effortOption(model);
-  if (!option || option.values.length === 0) return { values: "Unknown", note: "Not declared", advertised: null };
+  if (!option || option.values.length === 0) return { values: "Unknown", note: "Not declared", advertised: null, optionLabel: "Effort", defaultValue: null };
   const advertised = option.values.find((value) => value.default) ?? null;
   return {
     values: ["Default", ...option.values.map((value) => value.label)].join(", "),
     note: advertised ? `Default: ${advertised.label}` : "No default",
     advertised: advertised ? `${option.label} ${advertised.label}` : null,
+    optionLabel: option.label,
+    defaultValue: advertised ? advertised.label : null,
   };
 }
 
@@ -237,7 +245,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       <SummaryStrip>
         <span>Account <b>{accountName}{account.account ? ` · ${account.account}` : ""}</b></span>
         <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
-        <span>Default effort <b>{note.advertised ?? "—"}</b></span>
+        <span>Default {note.optionLabel.toLowerCase()} <b>{note.defaultValue ?? "—"}</b></span>
       </SummaryStrip>
       {favouriteError && !favouriteErrorInRows ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError.message}</p> : null}
       {visibility.error ? <p className="pw-error" role="alert">{visibility.error} {visibility.retry ? <NativeButton size="sm" onClick={visibility.retry}>Retry</NativeButton> : null}</p> : null}
