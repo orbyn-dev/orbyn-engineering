@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { FROM, LINES, startUpdateFixture, TO, type UpdateFixture } from "./engine-update-fixture";
+import { LINES, openUpdateDialog, startUpdateFixture, TO, type UpdateFixture } from "./engine-update-fixture";
 
 /**
  * Updating an engine from the providers page, against a real `orbynd`: the service runs the installer that owns the binary and the page
@@ -26,19 +26,8 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => fixture?.stop());
 
-const service = () => fixture.service;
-const claudeStatus = () => fixture.status();
-
 test("Update runs the owning installer, the dialog shows its lines as they print, and the engine reports the new version", async ({ page }) => {
-  await expect.poll(async () => (await claudeStatus())?.version, { timeout: 30_000 }).toBe(FROM);
-  expect((await claudeStatus())?.update_command).toContain("@anthropic-ai/claude-code");
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${service().page}#/settings/providers`);
-  // The shared Claude row opens engine details for both runtime paths.
-  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Open Claude Code", exact: true }).click();
-  await page.getByRole("button", { name: "Update", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Update Claude Code?" });
-  await expect(dialog).toBeVisible();
+  const dialog = await openUpdateDialog(page, fixture);
   await expect(dialog).toContainText("Orbyn runs the installer that owns this binary:");
 
   const updates: string[] = [];
@@ -53,6 +42,6 @@ test("Update runs the owning installer, the dialog shows its lines as they print
   const response = await answered;
   expect(response.status()).toBe(200);
   expect(await response.json()).toMatchObject({ id: "claude", version: TO });
-  await expect.poll(async () => (await claudeStatus())?.version, { timeout: 20_000 }).toBe(TO);
+  await expect.poll(async () => (await fixture.status())?.version, { timeout: 20_000 }).toBe(TO);
   expect(updates).toHaveLength(1);
 });
