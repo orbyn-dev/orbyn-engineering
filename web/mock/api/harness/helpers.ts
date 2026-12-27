@@ -113,8 +113,9 @@ export function resolveEndpointUrls(
         ? "/responses"
         : "/chat/completions";
 
-  if (!trimmedPath && origin === "https://api.deepseek.com" && protocol === "open_ai_responses") {
-    return { normalizedRoute: origin + "/responses", modelsProbeUrl: origin + "/models" };
+  if (!trimmedPath && origin === "https://api.deepseek.com" && protocol !== "open_ai_chat_completions") {
+    const path = protocol === "anthropic_messages" ? "/anthropic/v1/messages" : "/responses";
+    return { normalizedRoute: origin + path + search, modelsProbeUrl: origin + "/models" + search };
   }
   if (trimmedPath.endsWith(terminal)) {
     const prefix = trimmedPath.slice(0, -terminal.length);

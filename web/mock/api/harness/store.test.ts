@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../src/api/types.ts";
 import { createMockApi } from "../../api.ts";
 import { ORBYN_HARNESS_SETUP_PROBLEM } from "../../fixtures/core.ts";
+import { resolveEndpointUrls } from "./helpers.ts";
 import { createHarnessMock } from "./store.ts";
 
 describe("createHarnessMock", () => {
@@ -375,4 +376,24 @@ it("preserves sibling model settings and context until explicitly cleared", () =
   const cleared = save({ clear_context_limit: true, model_settings: {} });
   expect(cleared).toHaveProperty("model_settings", {});
   expect(cleared).toHaveProperty("capabilities.max_context_tokens", null);
+});
+it("previews DeepSeek Messages on the official root and discovers models outside the Anthropic prefix", () => {
+  const base = "https://api.deepseek.com";
+  expect(resolveEndpointUrls("anthropic_messages", "base_url", base + "/")).toEqual({
+    normalizedRoute: base + "/anthropic/v1/messages", modelsProbeUrl: base + "/models",
+  });
+  for (const custom of [base + ".example", base + "/custom"]) {
+    expect(resolveEndpointUrls("anthropic_messages", "base_url", custom)).toEqual({
+      normalizedRoute: custom + "/v1/messages", modelsProbeUrl: custom + "/v1/models",
+    });
+  }
+  expect(resolveEndpointUrls("anthropic_messages", "full_route", base + "/v1/messages")).toEqual({
+    normalizedRoute: base + "/v1/messages", modelsProbeUrl: null,
+  });
+  const mock = createHarnessMock({ now: () => "2026-12-24T10:00:00Z", onCatalogChanged: () => {} });
+  const result = mock.handle("POST", "/api/harness/discover-models", new URLSearchParams(), {
+    protocol: "anthropic_messages", url_mode: "base_url", endpoint_url: base,
+    auth_mode: "anthropic_api_key", api_key: "fixture", explicit_local_trust: false,
+  });
+  expect(result?.body).toMatchObject({ models_probe_url: base + "/models", error: null });
 });
