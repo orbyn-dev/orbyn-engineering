@@ -248,9 +248,11 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
       <div className="field">
         <span className="lib-label">Variables · {names.length}</span>
         <ul className="lib-keys" aria-label="Variables">
-          {names.map((key) => (
+          {names.map((key) => {
+            const keyLabel = plain(key.name, 128);
+            return (
             <li key={key.name} className="lib-key">
-              <code>{plain(key.name, 128)}</code>
+              <code>{keyLabel}</code>
               {repo ? <span className="field-hint">Name only</span> : key.present ? <span className="lib-masked" aria-label="A value is set">{MASK}</span> : <span className="field-hint">No value on this computer</span>}
               {!repo && stored && set.status === "stored" ? (
                 <span className="lib-key-actions">
@@ -262,6 +264,7 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
                     size="sm"
                     variant="ghost"
                     disabled={adding !== null || removing !== null}
+                    aria-label={`${key.present ? "Replace value" : "Add value"} for ${keyLabel}`}
                     onClick={() => setAdding(key.name)}
                   >
                     {key.present ? "Replace value" : "Add value"}
@@ -272,6 +275,7 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
                       variant="ghost"
                       busy={removing === key.name}
                       disabled={adding !== null || removing !== null}
+                      aria-label={`Remove value for ${keyLabel}`}
                       onClick={() => void remove(key.name)}
                     >
                       Remove value
@@ -280,7 +284,8 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
                 </span>
               ) : null}
             </li>
-          ))}
+            );
+          })}
         </ul>
         {adding !== null && stored ? (
           <ValueForm

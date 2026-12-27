@@ -371,6 +371,7 @@ export function SemDiffView({
                           type="button"
                           className={isOpen ? "sem-caller is-open" : "sem-caller"}
                           aria-expanded={isOpen}
+                          aria-label={`${callerLabel} for ${change.entity_name}`}
                           onClick={() => toggleCallers(change, rowKey)}
                         >
                           {callerLabel}

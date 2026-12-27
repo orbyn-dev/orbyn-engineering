@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLibraryMock, libraryFixtures } from "../../../mock/library";
+import { ItemForm } from "./ItemForm";
 import { EnvSetPage } from "./Pages";
 import { ValueForm } from "./ValueForm";
 import { setLibraryApi } from "./api";
@@ -193,14 +194,14 @@ function mountEnvSetPage(envSet: EnvSet = libraryFixtures().envSets[0]!) {
 describe("EnvSetPage inline value editor focus", () => {
   it("moves focus immediately to the value input on Add value and restores focus to Add value on Cancel", async () => {
     const { user } = mountEnvSetPage();
-    const addButton = screen.getByRole("button", { name: "Add value" });
+    const addButton = screen.getByRole("button", { name: "Add value for API_TOKEN" });
     addButton.focus();
     await user.keyboard("{Enter}");
 
     const input = screen.getByLabelText("Value for API_TOKEN");
     expect(document.activeElement).toBe(input);
     expect(document.activeElement).not.toBe(document.body);
-    expect(screen.getByRole("button", { name: "Remove value" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove value for API_BASE" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
@@ -209,8 +210,8 @@ describe("EnvSetPage inline value editor focus", () => {
 
   it("moves focus immediately to the value input on Replace value, keeps Remove value out of the focus path, and restores focus on Cancel", async () => {
     const { user } = mountEnvSetPage();
-    const replaceButton = screen.getByRole("button", { name: "Replace value" });
-    const removeButton = screen.getByRole("button", { name: "Remove value" });
+    const replaceButton = screen.getByRole("button", { name: "Replace value for API_BASE" });
+    const removeButton = screen.getByRole("button", { name: "Remove value for API_BASE" });
 
     replaceButton.focus();
     await user.keyboard("{Enter}");
@@ -240,7 +241,7 @@ describe("EnvSetPage inline value editor focus", () => {
     setLibraryApi(mock);
     const { user } = mountEnvSetPage();
 
-    const addButton = screen.getByRole("button", { name: "Add value" });
+    const addButton = screen.getByRole("button", { name: "Add value for API_TOKEN" });
     await user.click(addButton);
     expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
 
@@ -248,7 +249,7 @@ describe("EnvSetPage inline value editor focus", () => {
     expect(screen.queryByLabelText("Value for API_TOKEN")).toBeNull();
     expect(document.activeElement).toBe(addButton);
 
-    const replaceButton = screen.getByRole("button", { name: "Replace value" });
+    const replaceButton = screen.getByRole("button", { name: "Replace value for API_BASE" });
     await user.click(replaceButton);
     expect(document.activeElement).toBe(screen.getByLabelText("New value for API_BASE"));
 
@@ -263,7 +264,7 @@ describe("EnvSetPage inline value editor focus", () => {
     setLibraryApi(mock);
     const { user, onChanged } = mountEnvSetPage();
 
-    const addButton = screen.getByRole("button", { name: "Add value" });
+    const addButton = screen.getByRole("button", { name: "Add value for API_TOKEN" });
     await user.click(addButton);
     expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
 
@@ -281,7 +282,7 @@ describe("EnvSetPage inline value editor focus", () => {
     setLibraryApi(mock);
     const { user, onChanged } = mountEnvSetPage();
 
-    await user.click(screen.getByRole("button", { name: "Add value" }));
+    await user.click(screen.getByRole("button", { name: "Add value for API_TOKEN" }));
     await user.keyboard("secret-value-123{Enter}");
 
     const outsideSearch = screen.getByLabelText("Outside search");
@@ -300,7 +301,7 @@ describe("EnvSetPage inline value editor focus", () => {
     setLibraryApi(mock);
     const { user, onChanged } = mountEnvSetPage();
 
-    const addButton = screen.getByRole("button", { name: "Add value" });
+    const addButton = screen.getByRole("button", { name: "Add value for API_TOKEN" });
     await user.click(addButton);
     await user.keyboard("secret-value-123{Enter}");
 
@@ -314,7 +315,7 @@ describe("EnvSetPage inline value editor focus", () => {
     const envSet = libraryFixtures().envSets[0]!;
     const { user, rerender, onChanged, onEdit, onDelete, onCopy } = mountEnvSetPage(envSet);
 
-    await user.click(screen.getByRole("button", { name: "Add value" }));
+    await user.click(screen.getByRole("button", { name: "Add value for API_TOKEN" }));
     expect(document.activeElement).toBe(screen.getByLabelText("Value for API_TOKEN"));
 
     // Remove API_TOKEN while its editor is open; API_BASE remains.
@@ -337,11 +338,11 @@ describe("EnvSetPage inline value editor focus", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Replace value" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Replace value for API_BASE" }));
     expect(document.activeElement).not.toBe(document.body);
 
     // Now open Replace value for API_BASE, remove all keys, and cancel -> falls back to heading.
-    await user.click(screen.getByRole("button", { name: "Replace value" }));
+    await user.click(screen.getByRole("button", { name: "Replace value for API_BASE" }));
     const withoutAnyKeys: EnvSet = { ...envSet, keys: [] };
     rerender(
       <div>
@@ -363,5 +364,39 @@ describe("EnvSetPage inline value editor focus", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "work-laptop" }));
     expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe("ItemForm parameter row labels and remove focus", () => {
+  it("qualifies Required switches per parameter and restores focus when removing parameters", async () => {
+    const user = userEvent.setup();
+    const summary = (await createLibraryMock().summary())!;
+    render(
+      <ItemForm
+        kind="workflow"
+        item={null}
+        library={{ summary, ...libraryFixtures() }}
+        onSaved={vi.fn()}
+        onReload={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const addParam = screen.getByRole("button", { name: "Add parameter" });
+    await user.click(addParam);
+    await user.click(addParam);
+
+    expect(screen.getByRole("switch", { name: "Required for parameter 1" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Required for parameter 2" })).toBeInTheDocument();
+
+    const remove1 = screen.getByRole("button", { name: "Remove parameter 1" });
+    remove1.focus();
+    await user.click(remove1);
+
+    const remainingRemove = screen.getByRole("button", { name: "Remove parameter 1" });
+    expect(document.activeElement).toBe(remainingRemove);
+
+    await user.click(remainingRemove);
+    expect(document.activeElement).toBe(addParam);
   });
 });
