@@ -130,10 +130,13 @@ export async function openThreadFileInCode(
       ...(options.repoId ? { repo_id: options.repoId } : {}),
     });
     const checkoutPath = resolved.checkout_path;
+    if (!checkoutPath) {
+      useUi.getState().pushToast("File unavailable in this checkout.");
+      return;
+    }
     if (
       resolved.cwd !== effectiveCwd ||
       (options.repoId && resolved.repo_id !== undefined && resolved.repo_id !== options.repoId) ||
-      !checkoutPath ||
       ABSOLUTE_PATH.test(checkoutPath) ||
       checkoutPath.split(/[\\/]/).includes("..")
     ) {

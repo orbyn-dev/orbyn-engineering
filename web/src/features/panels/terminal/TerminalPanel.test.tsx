@@ -521,8 +521,14 @@ describe("what the terminal controls do", () => {
     expect(preview).not.toHaveBeenCalled();
     expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "src/main.ts", line: 12, column: 4, worktreePath: "/repo", switch_to_ide: true }));
 
-    resolve.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
     render(<Toasts />);
+    resolve.mockResolvedValueOnce({ cwd: "/repo", checkout_path: null, repository_path: null });
+    await act(async () => links[1]!.activate());
+    expect(await screen.findByText("File unavailable in this checkout.")).toBeVisible();
+    expect(openCode).toHaveBeenCalledTimes(1);
+    expect(preview).not.toHaveBeenCalled();
+
+    resolve.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
     await act(async () => links[1]!.activate());
     expect(await screen.findByText("Couldn't open it. The file is gone.")).toBeVisible();
   });
