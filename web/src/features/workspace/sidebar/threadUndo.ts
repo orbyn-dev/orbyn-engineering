@@ -6,6 +6,12 @@ export const UNDO_MS = 5000;
 
 interface UndoEntry {
   action: UndoAction;
+  snooze?: {
+    threadId: string;
+    before: string | null | undefined;
+    until: string;
+    isCurrent: () => boolean;
+  };
   undo: () => Promise<unknown>;
 }
 
@@ -28,9 +34,16 @@ const clear = () => {
 };
 
 /** Adjacent actions of one kind undo together, as one notice. */
-export function pushUndo(action: UndoAction, undo: () => Promise<unknown>): void {
+export function pushUndo(action: UndoAction, undo: () => Promise<unknown>, snooze?: UndoEntry["snooze"]): void {
   if (entries.at(-1)?.action !== action) entries = [];
-  entries = [...entries, { action, undo }];
+  const previous = snooze && entries.find((entry) => entry.snooze?.threadId === snooze.threadId);
+  if (previous && snooze) {
+    // Preserve the first deadline only across consecutive changes, never across a wake.
+    if (previous.snooze?.until !== snooze.before) previous.undo = undo;
+    previous.snooze = snooze;
+  } else {
+    entries = [...entries, { action, undo, snooze }];
+  }
   shortcutClaimed = true;
   useUndoNotice.setState({ notice: { action, count: entries.length } });
   clearTimeout(expiry);
@@ -40,7 +53,7 @@ export function pushUndo(action: UndoAction, undo: () => Promise<unknown>): void
 export async function undoLatest(): Promise<void> {
   const taken = entries;
   clear();
-  await Promise.all(taken.map((entry) => entry.undo()));
+  await Promise.all(taken.filter((entry) => !entry.snooze || entry.snooze.isCurrent()).map((entry) => entry.undo()));
 }
 
 export function undoHasShortcut(): boolean {
