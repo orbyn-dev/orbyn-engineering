@@ -1,4 +1,4 @@
-import type { FormEvent, JSX } from "react";
+import { useEffect, useRef, type FormEvent, type JSX } from "react";
 import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { FeatureHealthState } from "../../../generated/FeatureHealthState";
@@ -43,8 +43,24 @@ export function FeatureHealthCard({
 }: FeatureHealthCardProps): JSX.Element {
   const pausedFeatures = state.features.filter((feature) => !feature.watcherEnabled);
   const allPaused = state.features.length > 0 && pausedFeatures.length === state.features.length;
+  const pauseAllRef = useRef<HTMLInputElement>(null);
+  const pendingPauseAllFocus = useRef(false);
+  const pauseAllDisabled = disabled || (!onToggleWatcher && !onToggleAllWatchers);
   const totalDecisions = state.features.reduce((sum, feature) => sum + feature.boundDecisionIds.length, 0);
   const totalChecks = state.features.reduce((sum, feature) => sum + feature.boundCheckIds.length, 0);
+
+  useEffect(() => {
+    pendingPauseAllFocus.current = false;
+  }, [state.projectId]);
+
+  useEffect(() => {
+    if (pauseAllDisabled || !pendingPauseAllFocus.current) return;
+    pendingPauseAllFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      pauseAllRef.current?.focus({ preventScroll: true });
+    }
+  }, [pauseAllDisabled, allPaused]);
 
   const toggleAll = (pause: boolean) => {
     if (onToggleAllWatchers) {
@@ -81,10 +97,14 @@ export function FeatureHealthCard({
           {state.features.length > 0 ? (
             <label className="cng-toggle-row">
               <input
+                ref={pauseAllRef}
                 type="checkbox"
                 checked={allPaused}
-                disabled={disabled || (!onToggleWatcher && !onToggleAllWatchers)}
-                onChange={(event) => toggleAll(event.target.checked)}
+                disabled={pauseAllDisabled}
+                onChange={(event) => {
+                  pendingPauseAllFocus.current = document.activeElement === event.currentTarget;
+                  toggleAll(event.target.checked);
+                }}
               />
               Pause watcher
             </label>

@@ -422,13 +422,13 @@ describe("long output", () => {
 
   it("shows the last lines, says how many there are, and Show all opens it in place", async () => {
     install([block({ command: "npm run build" })], { b1: page(long) });
-    const user = userEvent.setup();
     mount();
     expect(await screen.findByText("Showing the last 6 of 20 lines")).toBeInTheDocument();
-    expect(screen.getByText(/line 20/)).toBeInTheDocument();
     expect(document.querySelector(".cb-out")?.textContent).toBe(long.split("\n").slice(-6).join("\n"));
-    await user.click(screen.getByRole("button", { name: "Show all" }));
+    screen.getByRole("button", { name: "Show all" }).focus();
+    await userEvent.keyboard("{Enter}");
     expect(document.querySelector(".cb-out")?.textContent).toBe(long);
+    expect(document.querySelector(".cb-out")).toHaveFocus();
     expect(screen.queryByText(/Showing the last/)).not.toBeInTheDocument();
   });
 
