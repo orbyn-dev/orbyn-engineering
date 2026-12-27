@@ -100,7 +100,7 @@ test("the repositories group lists the project's folders with branch and trust, 
   await expect(second.getByText("Not trusted", { exact: true })).toBeVisible();
 
   // Trust is its own write, one folder at a time.
-  await second.getByRole("button", { name: "Trust…" }).click();
+  await second.getByRole("button", { name: "Trust… second-repo" }).click();
   const trust = page.getByRole("dialog", { name: "Trust second-repo?" });
   await expect(trust).toContainText("Agents can run and edit here. Trust folders you know.");
   await trust.getByRole("button", { name: "Trust folder" }).click();

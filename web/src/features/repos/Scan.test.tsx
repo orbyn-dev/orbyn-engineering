@@ -212,7 +212,7 @@ it("shows why an add failed on partial batch failure, marks succeeded rows, and 
 
   const docsRow = within(results).getByRole("checkbox", { name: /orbyn-docs/ }).closest("li") as HTMLElement;
   expect(within(docsRow).getByText("Added, not trusted")).toBeVisible();
-  expect(within(docsRow).getByRole("button", { name: "Trust…" })).toBeEnabled();
+  expect(within(docsRow).getByRole("button", { name: "Trust… orbyn-docs" })).toBeEnabled();
 
   expect(within(dialog).getByRole("button", { name: "Add 1 repository" })).toBeEnabled();
   await user.click(within(dialog).getByRole("button", { name: "Add 1 repository" }));

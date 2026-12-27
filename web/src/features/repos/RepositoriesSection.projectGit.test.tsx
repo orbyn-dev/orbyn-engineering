@@ -62,7 +62,7 @@ it("draws the project's folder with Not a Git repository and Set up Git when the
   expect(within(row).getByText("~/Documents/Github/orbyn-notes")).toBeVisible();
   expect(within(row).getByText("Not a Git repository")).toBeVisible();
   expect(within(row).getByText("Folder")).toBeVisible();
-  expect(within(row).getByRole("button", { name: "Set up Git" })).toBeVisible();
+  expect(within(row).getByRole("button", { name: "Set up Git for orbyn-notes" })).toBeVisible();
   // Nothing but the one repository read, and no write offered by drawing.
   await waitFor(() => expect(fetching).toHaveBeenCalledTimes(1));
   expect(writes).toEqual([]);
@@ -82,7 +82,7 @@ it("draws nothing for a folder that is already a repository, or one that is not 
   await waitFor(() => expect(fetching).toHaveBeenCalledTimes(2));
   await act(async () => { await Promise.resolve(); });
   expect(untrusted.container).toBeEmptyDOMElement();
-  expect(screen.queryByRole("button", { name: "Set up Git" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Set up Git/ })).toBeNull();
   expect(writes).toEqual([]);
 });
 
@@ -100,7 +100,7 @@ it("sets up Git through the project route, once, after the dialog's confirmation
   service(writes);
   show(project());
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Set up Git" }));
+  await user.click(await screen.findByRole("button", { name: "Set up Git for orbyn-notes" }));
   const dialog = await screen.findByRole("dialog", { name: "Set up Git in orbyn-notes?" });
   expect(within(dialog).getByText("~/Documents/Github/orbyn-notes")).toBeVisible();
   expect(writes).toEqual([]);
@@ -116,7 +116,7 @@ it("writing nothing on Cancel, and nothing when the dialog is opened", async () 
   service(writes);
   show(project());
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Set up Git" }));
+  await user.click(await screen.findByRole("button", { name: "Set up Git for orbyn-notes" }));
   const dialog = await screen.findByRole("dialog", { name: "Set up Git in orbyn-notes?" });
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -133,7 +133,7 @@ it("keeps the dialog open and says the service's refusal in its own words, and o
   );
   show(project());
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Set up Git" }));
+  await user.click(await screen.findByRole("button", { name: "Set up Git for orbyn-notes" }));
   const dialog = await screen.findByRole("dialog", { name: "Set up Git in orbyn-notes?" });
   await user.click(within(dialog).getByRole("button", { name: "Set up Git" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("This project is already a Git repository.");
@@ -162,6 +162,6 @@ it("drops a previous project's cached ReposView when projectId changes to a 404 
 
   view.rerender(<RepositoriesSection projectId="p2" projectName="orbyn-notes" />);
   expect(await screen.findByText("orbyn-notes")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Set up Git" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Set up Git for orbyn-notes" })).toBeVisible();
   expect(screen.queryByText("alpha")).toBeNull();
 });
