@@ -105,7 +105,8 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(count("computer_preview_acquire")).toBe(1);
     const hint = "Grant Screen Recording to Orbyn Engineering to enable live preview.";
     act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: hint, captured_at_ms: 98 }));
-    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent(hint);
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText(hint)).toHaveLength(1);
     expect(screen.queryByText("Live preview ready")).toBeNull();
     act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 108, awake: true, masked: false, app_name: "Safari", captured_at_ms: 99 }));
     expect(screen.queryByTestId("bots-computer-unavailable")).toBeNull();
@@ -226,5 +227,35 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(card).toHaveAttribute("data-computer-state", "asleep");
     expect(screen.getByTestId("bots-computer-unsupported")).toHaveTextContent(/isn’t supported on this device/i);
     expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+  });
+
+  it("UX-413: deduplicates preview unavailable copy across generic, specific, masked, and returning states without leaking protected apps", () => {
+    const { container } = render(<BotsComputerCard desktopSupported enabled accessibilityGranted screenRecordingGranted />);
+    act(() => {
+      const s = useComputerControlStore.getState();
+      s.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+      s.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+      s.applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: "Preview unavailable", captured_at_ms: 1 });
+    });
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText("Preview unavailable")).toHaveLength(1);
+    const detail = container.querySelector(".bots-computer-detail");
+    expect(detail).toHaveTextContent(/temporarily unavailable/i);
+    expect(detail?.textContent).not.toBe("Preview unavailable");
+
+    const specific = "Screen capture permission needs a quick restart of Orbyn.";
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: false, unavailable_reason: specific, captured_at_ms: 2 }));
+    expect(screen.getByTestId("bots-computer-unavailable")).toHaveTextContent("Preview unavailable");
+    expect(screen.getAllByText(specific)).toHaveLength(1);
+
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: null, width: 192, height: 120, awake: true, masked: true, masked_reason: "Protected app active — preview masked", app_name: "1Password", captured_at_ms: 3 }));
+    expect(screen.getByTestId("bots-computer-masked")).toHaveTextContent("Protected app active — preview masked");
+    expect(detail).toHaveTextContent("Screen preview paused while a protected app is frontmost.");
+    expect(container.textContent).not.toContain("1Password");
+
+    act(() => useComputerControlStore.getState().applyPreviewThumbnail({ data_url: "data:image/jpeg;base64,/9j/2wBDAA==", width: 192, height: 120, awake: true, masked: false, app_name: "Safari", captured_at_ms: 4 }));
+    expect(screen.queryByTestId("bots-computer-unavailable")).toBeNull();
+    expect(screen.getByTestId("bots-computer-live-img")).toBeVisible();
+    expect(detail).toHaveTextContent("Active in Safari · Privacy-safe preview.");
   });
 });

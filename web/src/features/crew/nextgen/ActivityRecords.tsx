@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
@@ -20,7 +20,7 @@ import { fetchOutcomeDigest } from "../brief/outcomeDigestApi";
 import { futuresApi } from "../futures/api";
 import { ProjectDecisions } from "../futures/Decisions";
 import "../futures/futures.css";
-import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
+import { hasBriefingContent, ProjectReturnBriefing, subscribeBriefingChanged } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
 import "./nextgen.css";
@@ -62,7 +62,7 @@ function useRecord<T extends { projectId: string }>(projectId: string, load: (pr
     return action().then(() => { setWriteError(null); setVersion((count) => count + 1); return true; }, () => { setWriteError(errorMessage); return false; })
       .finally(() => { setPending((count) => count - 1); });
   };
-  const retry = () => { setError(false); setWriteError(null); setVersion((count) => count + 1); };
+  const retry = useCallback(() => { setError(false); setWriteError(null); setVersion((count) => count + 1); }, []);
   return { data: data && data.projectId === projectId ? data : null, error, writeError, busy: pending > 0, write, retry };
 }
 
@@ -130,6 +130,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const briefing = useRecord<CrewReturnBriefing>(projectId, getBriefing);
+  useEffect(() => subscribeBriefingChanged(projectId, briefing.retry), [projectId, briefing.retry]);
   const continuity = useRecord<ContinuityRecord>(projectId, loadContinuity);
   const workspace = useRecord<CrewWorkspacesState>(projectId, workspaces);
   const always = useRecord<AlwaysOnState>(projectId, alwaysOn);
@@ -296,8 +297,8 @@ function BoundDecisionView({
   );
 }
 
-export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack }: {
-  projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void;
+export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack, onBriefingChanged }: {
+  projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void; onBriefingChanged?: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const title = DESTINATION_TITLES[destination];
@@ -374,6 +375,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           proofRows={proofRows}
           runRows={runRows}
           outcomeDigestFetcher={fetchOutcomeDigest}
+          onBriefingChanged={onBriefingChanged}
         />
       )
         : destination === "continuity" ? (
