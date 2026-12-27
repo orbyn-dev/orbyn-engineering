@@ -331,6 +331,7 @@ it("refines new-chat speech without creating a thread", async () => {
   }));
   const create = vi.spyOn(api, "createThread");
   render(<DraftView projectId="a" />);
+  act(() => useDictationStore.setState({ threadId: DRAFT_KEY, active: true }));
   act(() => useDictationStore.setState({
     threadId: DRAFT_KEY, active: false, error: "Recognition failed", interimText: "um check login",
   }));

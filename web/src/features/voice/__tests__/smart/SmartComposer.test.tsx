@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
 import { useVoiceStore } from "../../state/voiceStore";
+import { installFakeSpeechRec } from "../test-support";
 import { mockSmartCapability, profile } from "./smartFixture";
 import { useUi } from "../../../../product/state/ui";
 import { useDictationStore } from "../../state/dictationStore";
@@ -11,18 +12,34 @@ import { useSmartDictation } from "../../ui/composer/useSmartDictation";
 
 const ok = { outcome: "refined" as const, text: "Check login.", elapsed_ms: 1 };
 const raw = "um check login";
-function Editor({ id = "chat" }: { id?: string }) {
+function Editor({ id = "chat", engine = "orbyn-harness", model = "local:editor" }: {
+  id?: string; engine?: string; model?: string;
+}) {
   const field = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
   const value = useUi(state => state.drafts[id] ?? "");
   const { insertDictatedTranscript, speechReview } = useSmartDictation({
-    id, field, caret, project: "p", engine: "orbyn-harness", model: "local:editor",
+    id, field, caret, project: "p", engine, model,
   });
   return <>
     <textarea ref={field} value={value} onChange={e => useUi.getState().setDraft(id, e.target.value)} />
     <button onClick={() => insertDictatedTranscript(raw)}>Insert</button>
+    <button onClick={() => useDictationStore.getState().stopDictation(insertDictatedTranscript)}>Finish</button>
     {speechReview}
   </>;
+}
+
+function moveCaretToEnd() {
+  const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+function renderRecordedEditor() {
+  const view = render(<Editor />);
+  moveCaretToEnd();
+  act(() => useDictationStore.setState({ active: true, threadId: "chat" }));
+  act(() => useDictationStore.setState({ active: false, threadId: null }));
+  return view;
 }
 
 function activateReview(label: string) {
@@ -45,6 +62,7 @@ afterEach(() => {
   cleanup();
   useVoiceStore.getState().reset();
   useDictationStore.getState().reset();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -60,7 +78,7 @@ it.each([2999, 3000, 3013])("checks the whole deadline before applying a ready r
     now += elapsed - 800;
     return ok;
   });
-  render(<Editor />);
+  renderRecordedEditor();
   await act(async () => { fireEvent.click(screen.getByText("Insert")); });
   expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + (elapsed < 3000 ? ok.text : raw));
   if (elapsed >= 3000) {
@@ -76,7 +94,7 @@ it.each(["legacy", "disabled", "offline"])("keeps a plain draft when %s without 
   });
   if (mode === "offline") vi.mocked(api.voiceStatus).mockRejectedValue(new Error("offline"));
   if (mode === "disabled") useVoiceStore.setState({ voiceEnabled: false });
-  render(<Editor />);
+  renderRecordedEditor();
   await act(async () => { fireEvent.click(screen.getByText("Insert")); });
   expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + raw);
   expect(screen.queryByLabelText("Smart Dictation")).toBeNull();
@@ -97,6 +115,50 @@ it.each(["opt-in", "off-on", "model"])("keeps the recording raw after a mid-capt
   expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + raw);
   expect(api.listHarnessProfiles).not.toHaveBeenCalled();
   expect(refine).not.toHaveBeenCalled();
+});
+
+it.each(["engine", "model", "away and back", "final recognition", "remount"])(
+  "keeps raw speech without consulting profiles after inherited route change or missing start: %s", async change => {
+    const refine = vi.spyOn(api, "voiceRefine").mockResolvedValue(ok);
+    const effective = vi.spyOn(api, "getEffectiveHarnessModel").mockRejectedValue(new Error("unexpected lookup"));
+    const view = render(<Editor />);
+    moveCaretToEnd();
+    if (change === "remount") view.unmount();
+    vi.stubGlobal("SpeechRecognition", undefined);
+    const recs = installFakeSpeechRec({ delayed: true });
+    useVoiceStore.setState({ modelReady: false });
+    act(() => useDictationStore.getState().startDictation("chat"));
+    if (change === "remount") render(<Editor />);
+    const finish = () => fireEvent.click(screen.getByText("Finish"));
+    if (change === "final recognition") finish();
+    if (change === "engine") view.rerender(<Editor engine="other" />);
+    else if (change !== "remount") view.rerender(<Editor model="local:other" />);
+    if (change === "away and back") view.rerender(<Editor />);
+    if (change !== "final recognition") finish();
+    expect(recs[0]!.stop).toHaveBeenCalledOnce();
+    await act(async () => {
+      recs[0]!.onresult?.({ results: [{ 0: { transcript: raw } }] });
+      recs[0]!.onend?.();
+    });
+    expect(api.listHarnessProfiles).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("Keep old text " + raw);
+    expect(effective).not.toHaveBeenCalled();
+    expect(refine).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the explicitly selected correction model when the chat route changes", async () => {
+  saveSmartPrefs("p", { ...readSmartPrefs("p"), model: { profileId: "local", modelId: "editor" } });
+  const refine = vi.spyOn(api, "voiceRefine").mockResolvedValue(ok);
+  const view = render(<Editor />);
+  moveCaretToEnd();
+  act(() => useDictationStore.setState({ active: true, threadId: "chat" }));
+  view.rerender(<Editor model="local:other" />);
+  act(() => useDictationStore.setState({ active: false, threadId: null }));
+  await act(async () => { fireEvent.click(screen.getByText("Insert")); });
+  expect(refine).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    profile_id: "local", model_id: "editor", text: raw,
+  }), expect.any(AbortSignal));
 });
 
 it("corrects a selection, compares and restores without touching surrounding text", async () => {
@@ -123,7 +185,7 @@ it("corrects a selection, compares and restores without touching surrounding tex
 it("returns focus when correction removes Stop and announces only the result", async () => {
   let finish!: (value: typeof ok) => void;
   vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  render(<Editor />);
+  renderRecordedEditor();
   fireEvent.click(screen.getByText("Insert"));
   const stop = await screen.findByText("Stop correction");
   stop.focus();
@@ -153,7 +215,7 @@ it("drops a stale selection when the user edits during capture", async () => {
 it.each(["edit", "stop", "switch", "clear"])("does not apply stale results after %s", async action => {
   let finish!: (value: typeof ok) => void;
   const request = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  const view = render(<Editor />);
+  const view = renderRecordedEditor();
   fireEvent.click(screen.getByText("Insert"));
   await waitFor(() => expect(request).toHaveBeenCalledOnce());
   if (action === "edit") fireEvent.change(screen.getByRole("textbox"), { target: { value: "new" } });
@@ -174,7 +236,7 @@ it.each(["edit", "stop", "switch", "clear"])("does not apply stale results after
 
 it("retries an unavailable correction without reinserting the transcript", async () => {
   vi.spyOn(api, "voiceRefine").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(ok);
-  render(<Editor />);
+  renderRecordedEditor();
   fireEvent.click(screen.getByText("Insert"));
   await screen.findByText("Try again");
   activateReview("Try again");
@@ -194,7 +256,7 @@ it.each(["disable", "off-on", "remote consent", "storage", "delayed event", "cle
       }] });
       saveSmartPrefs("p", { ...prefs, consent: JSON.stringify(["local", 2, "editor", route]) });
     }
-    render(<Editor />);
+    renderRecordedEditor();
     fireEvent.click(screen.getByText("Insert"));
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     const key = "orbyn.voice.smart.v1.p";
@@ -232,7 +294,7 @@ it.each(["disable", "off-on", "remote consent", "storage", "delayed event", "cle
 it("keeps the current correction when another project's settings change", async () => {
   let finish!: (value: typeof ok) => void;
   const request = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  render(<Editor />);
+  renderRecordedEditor();
   fireEvent.click(screen.getByText("Insert"));
   await waitFor(() => expect(request).toHaveBeenCalledOnce());
   saveSmartPrefs("other", { ...readSmartPrefs("p"), enabled: false });

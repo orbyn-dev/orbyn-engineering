@@ -42,7 +42,7 @@ export function useSmartDictation(owner: Owner) {
   const inflight = useRef<AbortController | null>(null);
   const writing = useRef(false);
   const changed = useRef(false);
-  const capturePrefsCurrent = useRef<(() => boolean) | null>(null);
+  const capture = useRef<{ prefsCurrent: () => boolean; inheritsChat: boolean } | null>(null);
   const selection = useRef<{ start: number; end: number } | null>(null);
   const active = useRef(false);
 
@@ -51,7 +51,10 @@ export function useSmartDictation(owner: Owner) {
     const stop = useDictationStore.subscribe((next, prior) => {
       if (!next.active || prior.active || next.threadId !== id) return;
       // A later opt-in or provider change applies only to the next recording.
-      capturePrefsCurrent.current = project ? captureSmartPrefsRevision(project) : null;
+      capture.current = project ? {
+        prefsCurrent: captureSmartPrefsRevision(project),
+        inheritsChat: readSmartPrefs(project).model === null,
+      } : null;
       inflight.current?.abort();
       setReview(null);
       const el = field.current;
@@ -72,10 +75,16 @@ export function useSmartDictation(owner: Owner) {
       stop();
       watch();
       inflight.current?.abort();
-      capturePrefsCurrent.current = null;
+      capture.current = null;
       selection.current = null;
     };
   }, [id, project, field]);
+
+  // Final recognition can still hold the previous render's insert callback.
+  // Invalidate the shared recording even when the chat switches away and back.
+  useLayoutEffect(() => {
+    if (capture.current?.inheritsChat) capture.current = null;
+  }, [engine, model]);
 
   useLayoutEffect(() => {
     setReview(null);
@@ -161,9 +170,9 @@ export function useSmartDictation(owner: Owner) {
 
   const insert = (text: string) => {
     if (!active.current || !text.trim()) return;
-    const currentCapture = capturePrefsCurrent.current;
-    capturePrefsCurrent.current = null;
-    const prefs = project && (!currentCapture || currentCapture()) ? readSmartPrefs(project) : null;
+    const recording = capture.current;
+    capture.current = null;
+    const prefs = project && recording?.prefsCurrent() ? readSmartPrefs(project) : null;
     if (!useVoiceStore.getState().voiceEnabled || !prefs?.enabled) {
       if (plain) return plain(text);
       const existing = current().trimEnd();
