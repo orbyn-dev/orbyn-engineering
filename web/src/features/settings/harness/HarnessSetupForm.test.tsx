@@ -79,7 +79,12 @@ it("edits sparse model facts and saves preferred effort without granting tools",
   const { user, save } = setup();
   await user.click(screen.getByText("Model details"));
   await user.type(screen.getByLabelText("Display name"), "Local");
-  for (const [group, values] of [["Input types", ["text", "image"]], ["Output types", ["text"]], ["Effort levels", ["low", "high"]]] as const) {
+  for (const group of ["Input types", "Output types"]) {
+    const text = within(screen.getByRole("group", { name: group })).getByLabelText("Text");
+    expect(text).toBeChecked();
+    expect(text).toBeDisabled();
+  }
+  for (const [group, values] of [["Input types", ["image"]], ["Effort levels", ["low", "high"]]] as const) {
     const choices = within(screen.getByRole("group", { name: group }));
     for (const value of values) await user.click(choices.getByRole("checkbox", { name: new RegExp("^" + value + "$", "i") }));
   }
@@ -92,7 +97,7 @@ it("edits sparse model facts and saves preferred effort without granting tools",
   expect(save.mock.calls[0]?.[0].model_settings).toEqual({
     [id]: {
       overrides: {
-        id, name: "Local", input_modalities: ["text", "image"], output_modalities: ["text"],
+        id, name: "Local", input_modalities: ["text", "image"],
         context_window: 32000, max_output_tokens: 4096, effort_levels: ["low", "high"],
       },
       preferred_effort: "high",
@@ -147,4 +152,38 @@ it("limits direct DeepSeek preferences to supported choices and clears a deselec
   await user.click(screen.getByRole("option", { name: "Max" }));
   await user.click(screen.getByLabelText("Max"));
   expect(preferred).toHaveTextContent("Provider default");
+});
+
+it("discards discovered facts after replacing a key or invalidating the saved credential", async () => {
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue(result);
+  const route: api.DiscoverHarnessModelsPayload = {
+    endpoint_url: "https://example.com", auth_mode: "bearer_key", protocol: "open_ai_chat_completions",
+    url_mode: "base_url", explicit_local_trust: false,
+  };
+  const enabled = [facts.id];
+  const saved = { [facts.id]: { detected: facts } };
+  const hook = renderHook(({ endpoint, revision }) => useHarnessDiscovery(endpoint, facts.id, enabled, saved, revision),
+    { initialProps: { endpoint: route, revision: "1" } });
+  hook.rerender({ endpoint: { ...route, api_key: "test" }, revision: "1" });
+  await act(() => hook.result.current.checklist.onFetchModels());
+  expect(hook.result.current.checklist.discoveredModels).toEqual(result.discovered_models);
+  act(() => hook.result.current.invalidateCredential());
+  hook.rerender({ endpoint: route, revision: "1" });
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
+  await act(() => hook.result.current.checklist.onFetchModels());
+  hook.rerender({ endpoint: route, revision: "2" });
+  expect(hook.result.current.checklist.discoveredModels).toEqual([]);
+  expect(hook.result.current.settingsFor(enabled)[facts.id]?.detected).toBeUndefined();
+});
+
+it("refuses a default without text output", async () => {
+  const id = "qwen2.5-coder:14b";
+  vi.spyOn(api, "discoverHarnessModels").mockResolvedValue({
+    ...result, discovered_models: [id], model_details: [{ id, output_modalities: ["image"] }],
+  });
+  const { user, save } = setup();
+  await user.click(screen.getByRole("button", { name: "Fetch models" }));
+  await user.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("accepts and returns text");
 });

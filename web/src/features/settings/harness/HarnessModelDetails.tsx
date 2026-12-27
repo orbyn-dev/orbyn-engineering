@@ -87,6 +87,14 @@ export function applyModelEdits(ids: string[], current: Record<string, HarnessMo
     if (!known && !manual && !preferred) saved.delete(id);
     else saved.set(id, { ...previous, overrides: manual, preferred_effort: preferred });
   }
+  const first = ids[0];
+  const primary = first ? saved.get(first) : undefined;
+  for (const field of ["input_modalities", "output_modalities"] as const) {
+    const types = primary?.overrides?.[field] ?? primary?.detected?.[field];
+    if (types && !types.includes("text")) {
+      throw new Error("Choose a default model that accepts and returns text.");
+    }
+  }
   return Object.fromEntries(saved);
 }
 
@@ -115,7 +123,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
     const detected = known?.[key];
     const manual = draft[key];
     const available = [...new Set([...(detected ?? defaults), ...(manual ?? [])])];
-    const selectedValues = manual ?? detected ?? (deepSeek && key === "effort_levels" ? offered : []);
+    const selectedValues = manual ?? detected ?? (key === "effort_levels" ? (deepSeek ? offered : []) : ["text"]);
     const change = (next?: string[]) => {
       const keep = next ?? (deepSeek || detected ? offered : []);
       const reset = key === "effort_levels" && draft.preferred_effort &&
@@ -135,7 +143,7 @@ export function ModelDetailsEditor({ ids, settings, edits, onChange, disabled, c
             return (
               <label key={value} className="oh-field-label oh-checklist-label">
                 <input type="checkbox" checked={checked}
-                  disabled={disabled || (key === "effort_levels" ? !offered.includes(value) : !checked && !!detected && !detected.includes(value))}
+                  disabled={disabled || (value === "text" && checked && key !== "effort_levels") || (key === "effort_levels" ? !offered.includes(value) : !checked && !!detected && !detected.includes(value))}
                   onChange={() => change(checked ? selectedValues.filter((v) => v !== value) : [...selectedValues, value])} />
                 <span>{choiceLabel(value)}</span>
               </label>

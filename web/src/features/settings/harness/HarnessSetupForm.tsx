@@ -135,7 +135,10 @@ export function HarnessSetupForm({
     explicit_local_trust: explicitLocalTrust,
     extra_headers: recordFromPairs(extraHeaders),
   }), [protocol, urlMode, endpointUrl, authMode, apiKey, initial, credentialRef, explicitLocalTrust, extraHeaders]);
-  const { checklist, settingsFor } = useHarnessDiscovery(route, modelId, allowedModels, initial?.model_settings);
+  const { checklist, settingsFor, invalidateCredential } = useHarnessDiscovery(
+    route, modelId, allowedModels, initial?.model_settings,
+    initial ? `${initial.revision}:${initial.capabilities.version}:${initial.credential_revoked}:${initial.has_credential}` : "",
+  );
 
   const handleReplaceSecretNow = async () => {
     if (saving || savingSecret || offline || isBusy || endpointBindingChanged) return;
@@ -150,6 +153,7 @@ export function HarnessSetupForm({
     setSecretNote(null);
     try {
       await onReplaceSecret(initial.profile_id, trimmedKey);
+      invalidateCredential();
       setApiKey("");
       setReplacingKey(false);
       setSecretNote("API key saved to OS Keychain.");
@@ -166,6 +170,7 @@ export function HarnessSetupForm({
     setSecretNote(null);
     try {
       await onRevokeKey(initial);
+      invalidateCredential();
     } catch (failure) {
       setError(formatHarnessError(failure));
     }
