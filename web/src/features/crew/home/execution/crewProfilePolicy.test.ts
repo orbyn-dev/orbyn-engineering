@@ -74,6 +74,16 @@ describe("Crew continuous-only execution policy and wake ceiling codec", () => {
     expect(toWireProjectProfile(parsed, GLOBAL).chief_wake_ceiling).toBe(40);
   });
 
+  it.each(["finite", "continuous"])("keeps global inheritance for a legacy bare %s policy", (mode) => {
+    const wire = legacyWire();
+    // Older records predate the versioned wire type.
+    wire.execution_policy = mode as unknown as CrewExecutionPolicy;
+    const parsed = fromWireProjectProfile(wire, GLOBAL);
+    expect(parsed.useGlobalDefaults).toBe(true);
+    expect(parsed.executionPolicy).toEqual(continuousExecutionPolicy());
+    expect(toWireProjectProfile(parsed, GLOBAL).chief_wake_ceiling).toBe(20);
+  });
+
   it("preserves an unknown future policy verbatim on read and omits it on other saves", () => {
     const wire = baseWire({ execution_policy: UNKNOWN_POLICY, chief_wake_ceiling: 31, turn_budget: 40 });
     const parsed = fromWireProjectProfile(wire, GLOBAL);
