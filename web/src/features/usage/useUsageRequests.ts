@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UsageRequestPage } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
 import { api, type ApiFailure } from "./api";
@@ -20,6 +20,14 @@ interface RequestsState {
 export function useUsageRequests(active: boolean, days: UsageDays, usagePending: boolean) {
   const [state, setState] = useState<RequestsState>({ days: null, data: null, pending: false, loadingMore: false, error: null });
   const generation = useRef(0);
+  const cursorOwner = useRef<RequestsState | null>(null);
+
+  // Only the committed page can issue a request. A revisited period can have a different cursor.
+  useLayoutEffect(() => {
+    if (!active || usagePending || state.pending || state.loadingMore || state.days !== days) return;
+    cursorOwner.current = state;
+    return () => { cursorOwner.current = null; };
+  }, [active, days, state, usagePending]);
 
   useEffect(() => {
     if (!active || usagePending) return;
@@ -54,10 +62,12 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
   }, [active, days, usagePending]);
 
   const loadMore = useCallback(async () => {
-    if (!active || state.loadingMore || state.data === null || state.data.next_before === null) return;
+    if (cursorOwner.current !== state || state.data === null || state.data.next_before === null) return;
+    // Claim synchronously, before React renders the loading state.
+    cursorOwner.current = null;
     const id = generation.current;
     const before = state.data.next_before;
-    setState((previous) => ({ ...previous, loadingMore: true }));
+    setState((previous) => ({ ...previous, loadingMore: true, error: null }));
     try {
       const page = await api.usageRequests(days, before);
       if (generation.current !== id) return;
@@ -79,7 +89,7 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
       if (generation.current !== id) return;
       setState((previous) => ({ ...previous, loadingMore: false, error: toFailure(failure) }));
     }
-  }, [active, days, state.data, state.loadingMore]);
+  }, [days, state]);
 
   const current =
     active && state.days === days

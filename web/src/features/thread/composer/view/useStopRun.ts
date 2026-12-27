@@ -34,7 +34,7 @@ export function useStopRun(thread: Thread, setError: (message: string | null) =>
       ticket.complete();
       void refreshAll();
     } catch (failure) {
-      ticket.fail();
+      if (!ticket.fail()) return;
       if (
         epochRef.current === epoch &&
         currentRef.current.threadId === threadId &&

@@ -47,6 +47,9 @@ const rememberClosed = (layoutKey: string, tabs: RightTab[]) => {
   closedTabs.set(layoutKey, kept.slice(-CLOSED_TABS_KEPT));
 };
 
+/** Shell requests can precede the route change that mounts their destination panel. */
+type PreviewRequest = string | { tabId: string; threadId?: string };
+
 interface UiState extends Prefs {
   /** True while the integrated web IDE workspace owns the file editor and terminal panes. Never persisted. */
   ideIntegrated: boolean;
@@ -107,8 +110,9 @@ interface UiState extends Prefs {
   /** The default order. Which tabs are open stays as it is. */
   resetPanelTabs(): void;
   /** A URL to open, or an existing tab to reveal in the Browser panel. */
-  previewRequest: string | { tabId: string } | null;
-  showInBrowser(url: string | { tabId: string } | null): void;
+  previewRequest: PreviewRequest | null;
+  showInBrowser(url: PreviewRequest | null): void;
+  consumePreview(threadId: string, request: PreviewRequest): boolean;
   closePanel(): void;
   setPanelOpen(open: boolean): void;
   /** On a phone-width window the panel starts closed and what happens there is not remembered. */
@@ -265,6 +269,12 @@ export const useUi = create<UiState>((set, get) => {
       set((state) => state.fileReveal?.nonce === nonce ? { fileReveal: null } : state);
     },
     previewRequest: null,
+    consumePreview(threadId, request) {
+      if (get().previewRequest !== request) return false;
+      if (typeof request === "object" && request.threadId !== undefined && request.threadId !== threadId) return false;
+      set({ previewRequest: null });
+      return true;
+    },
     showInBrowser(url) {
       if (url === null) {
         set({ previewRequest: null });

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useUi } from "../../../product/state/ui";
 import { readShellStatus } from "../../../api/shell";
 import type { PreviewTab } from "../../../api/types";
 import { BrowserView, BrowserPanel } from "./BrowserPanel";
@@ -41,6 +42,24 @@ function serve(attached = false) {
   });
   return { calls, tabs };
 }
+
+it("leaves an incoming preview for its destination while the outgoing thread is still mounted", async () => {
+  serve();
+  const view = render(<BrowserPanel threadId="old" />);
+  await screen.findByRole("tab", { name: "first", selected: true });
+  const request = { threadId: "t", tabId: "second" };
+  try {
+    // The shell publishes the request before the native hashchange remounts the panel.
+    act(() => useUi.getState().showInBrowser(request));
+    expect(useUi.getState().previewRequest).toBe(request);
+    expect(screen.getByRole("tab", { name: "first", selected: true })).toBeVisible();
+    view.rerender(<BrowserPanel key="t" threadId="t" />);
+    expect(await screen.findByRole("tab", { name: "second", selected: true })).toBeVisible();
+    expect(useUi.getState().previewRequest).toBeNull();
+  } finally {
+    act(() => useUi.getState().showInBrowser(null));
+  }
+});
 
 it("preview-more-moved: moves the selected live tab between two panels without opening or deleting a browser", async () => {
   const { calls } = serve();

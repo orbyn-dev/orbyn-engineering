@@ -42,6 +42,37 @@ function ShellHarness({ showInbox, hiddenView = false }: { showInbox: boolean; h
 }
 
 describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
+  it("keeps a newer scroll when the return frame runs after opening a question thread", async () => {
+    mock.reset("crew-inbox-question");
+    const user = userEvent.setup();
+    const view = render(<ShellHarness showInbox />);
+    await user.click(await screen.findByRole("button", { name: "Questions 2" }));
+    const scroller = view.container.querySelector<HTMLElement>(".ch-body-flush")!;
+    scroller.scrollTop = 240;
+    await user.click(screen.getByRole("button", { name: /Open thread: Asked you a question/ }));
+    expect(window.location.hash).toBe("#/threads/t-question-thread");
+    view.rerender(<ShellHarness showInbox={false} />);
+
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.mocked(window.requestAnimationFrame).mockImplementation((cb) => {
+      frames.set(++id, cb);
+      return id;
+    });
+    vi.mocked(window.cancelAnimationFrame).mockImplementation((key) => { frames.delete(key); });
+    window.location.hash = "#/crew/inbox";
+    scroller.scrollTop = 0;
+    view.rerender(<ShellHarness showInbox />);
+    expect(await screen.findByRole("button", { name: "Questions 2" })).toHaveAttribute("aria-pressed", "true");
+    expect(scroller.scrollTop).toBe(240);
+    scroller.scrollTop = 95;
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+      for (const frame of [...frames.values()]) frame(0);
+    });
+    expect(scroller.scrollTop).toBe(95);
+  });
+
   it("preserves active filter and scroll position across unmount and remount per project scope", async () => {
     const user = userEvent.setup();
     const view = render(<ShellHarness showInbox />);

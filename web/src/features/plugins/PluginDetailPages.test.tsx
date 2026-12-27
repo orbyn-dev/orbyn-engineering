@@ -56,6 +56,10 @@ describe("Plugin detail pages", () => {
 
   it("configures Streaming Voice engine, validates shortcut, and updates toggles", async () => {
     const user = userEvent.setup();
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: false, engine: "builtin_sherpa", model_installed: false, listening: false,
+      model_name: "sherpa-onnx-streaming-zipformer-en", capabilities: ["tts_replies"],
+    });
     render(<PluginsPage plugin="streaming_voice" />);
 
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
@@ -84,7 +88,7 @@ describe("Plugin detail pages", () => {
 
     await user.click(screen.getByRole("switch", { name: "Floating Voice Pill" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.floating_pill).toBe(false));
-    await user.click(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" }));
+    await user.click(screen.getByRole("switch", { name: "Spoken replies" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.tts_replies).toBe(true));
     await user.click(screen.getByRole("switch", { name: "Include active window by default" }));
     await waitFor(() => expect(usePluginsStore.getState().overview?.voice.include_active_window_default).toBe(true));

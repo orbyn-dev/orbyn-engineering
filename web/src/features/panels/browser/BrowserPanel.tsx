@@ -297,8 +297,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
     openWaiting.current = go;
   });
   useEffect(() => {
-    if (waiting === null || onlyTabId) return;
-    useUi.getState().showInBrowser(null);
+    if (waiting === null || onlyTabId || !useUi.getState().consumePreview(threadId, waiting)) return;
     // An empty request only brings the panel forward, for a tab already made.
     if (typeof waiting === "object") {
       setActiveId(waiting.tabId);
@@ -306,7 +305,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
       reload();
     } else if (waiting) openWaiting.current(waiting);
     else reload();
-  }, [waiting, reload, onlyTabId]);
+  }, [waiting, reload, onlyTabId, threadId]);
   const onPicked = (picked: PickedElement) => {
     useComposerChips.getState().add(threadId, {
       id: chipId(),

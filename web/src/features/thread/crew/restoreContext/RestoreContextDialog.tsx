@@ -83,6 +83,8 @@ export function RestoreContextDialog({
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const stateHeadingRef = useRef<HTMLHeadingElement>(null);
+  const cancelSelectionRef = useRef<HTMLButtonElement>(null);
+  const cancellingRef = useRef<RestoreSummary | null>(null);
   const loadErrorRef = useRef<HTMLDivElement>(null);
   const candidatesRef = useRef<HTMLDivElement>(null);
   const pendingStateFocusRef = useRef(false);
@@ -134,6 +136,19 @@ export function RestoreContextDialog({
       stateHeadingRef.current?.focus();
     }
   }, [current, choosing]);
+
+  // A worker can consume the selection while this dialog stays open. Only advance
+  // the matching pending selection, never roll back a local confirmation or cancellation.
+  useEffect(() => {
+    if (current?.state !== "requested" || !initialRestore || initialRestore.state === "requested") return;
+    if (initialRestore.episode !== current.episode || initialRestore.selectionId !== current.selectionId) return;
+    pendingStateFocusRef.current = document.activeElement === cancelSelectionRef.current || cancellingRef.current === current;
+    cancellingRef.current = null;
+    setBusy(false);
+    setCurrent(initialRestore);
+    setError(null);
+    setErrorCode(null);
+  }, [current, initialRestore]);
 
   // Retry unmounts its button: put focus back in the dialog on the error alert or the loaded list.
   useEffect(() => {
@@ -200,21 +215,25 @@ export function RestoreContextDialog({
 
   const cancelPending = async () => {
     if (!current || busy || current.state !== "requested") return;
+    cancellingRef.current = current;
     setBusy(true);
     setError(null);
     setErrorCode(null);
     try {
       const result = await cancelRestore(threadId, { workerThreadId, episode: current.episode, selectionId: current.selectionId });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || cancellingRef.current !== current) return;
       pendingStateFocusRef.current = true;
       setCurrent(result);
       onChanged?.();
     } catch (failure: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || cancellingRef.current !== current) return;
       setErrorCode(failure instanceof ApiFailure ? failure.code : null);
       setError(failureCopy(failure, "Couldn't cancel the pending selection. It may still apply to the next run; check the state before retrying."));
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && cancellingRef.current === current) {
+        cancellingRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -272,7 +291,7 @@ export function RestoreContextDialog({
     current.state === "requested" ? (
       <>
         <Button disabled={busy} onClick={close}>Close</Button>
-        <Button tone="primary" busy={busy} onClick={() => void cancelPending()}>Cancel selection</Button>
+        <Button ref={cancelSelectionRef} tone="primary" busy={busy} onClick={() => void cancelPending()}>Cancel selection</Button>
       </>
     ) : current.state === "cancelled" ? (
       <>

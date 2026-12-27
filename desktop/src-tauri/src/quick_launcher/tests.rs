@@ -393,6 +393,31 @@ fn repeated_hides_keep_the_first_instant_and_forget_all_drops_clocks() {
 }
 
 #[test]
+fn eviction_retries_failed_visibility_and_destroy_without_destroying_visible_windows() {
+    use super::overlays::evict_if_hidden;
+
+    assert_eq!(
+        evict_if_hidden(Err("visibility"), || panic!("unknown visibility")),
+        Err("visibility")
+    );
+    assert_eq!(
+        evict_if_hidden(Ok(true), || -> Result<(), &str> { panic!("visible") }),
+        Ok(())
+    );
+    assert_eq!(
+        evict_if_hidden(Ok(false), || Err("destroy")),
+        Err("destroy")
+    );
+    let mut destroyed = false;
+    evict_if_hidden(Ok(false), || {
+        destroyed = true;
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert!(destroyed);
+}
+
+#[test]
 fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
     let source = |path: &str| {
         std::fs::read_to_string(format!("{}/src/{path}", env!("CARGO_MANIFEST_DIR")))
@@ -413,15 +438,22 @@ fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
         "visible windows are preserved before destroy"
     );
     assert!(sweep.contains("take_due("));
+    assert!(sweep.contains("mark_hidden("));
     let launcher = source("quick_launcher/mod.rs");
-    for label in ["MENUBAR_WINDOW", "LAUNCHER_WINDOW"] {
-        let call = format!("overlays::note_active(app, {label})");
-        assert_eq!(
-            launcher.matches(&call).count(),
-            2,
-            "both show paths mark {label} active"
-        );
-    }
+    assert_eq!(
+        launcher
+            .matches("overlays::show_window(app, &window)")
+            .count(),
+        4
+    );
+    let show = overlays
+        .split_once("fn show_window(")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("all overlay opens share one show path");
+    assert!(show.contains("window.show().is_err()"));
+    assert!(show.contains("mark_hidden("));
+    assert!(show.contains("mark_active("));
     let main = source("main.rs");
     let hide = "quick_launcher::hide_window(window.app_handle(), window.label())";
     assert_eq!(

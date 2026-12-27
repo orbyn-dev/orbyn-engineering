@@ -17,6 +17,7 @@ orbyn-util = { path = "../orbyn-util" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 zeroize.workspace = true

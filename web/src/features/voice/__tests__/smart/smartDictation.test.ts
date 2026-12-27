@@ -110,6 +110,25 @@ describe("Smart Dictation", () => {
     expect((await refineSpeech(raw, allowed, model, signal)).text).toBe(raw);
   });
 
+  it.each([
+    [2999, false, "refined"],
+    [3000, false, "timeout"],
+    [3013, false, "timeout"],
+    [3013, true, "unavailable"],
+  ] as const)("checks ready responses before the timer fires at %i ms (cancelled: %s)", async (elapsed, cancelled, outcome) => {
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const owner = new AbortController();
+    vi.spyOn(api, "voiceRefine").mockImplementation(async () => {
+      now += elapsed;
+      if (cancelled) owner.abort();
+      return refined;
+    });
+    expect(await refineSpeech(raw, allowed, model, owner.signal)).toEqual({
+      outcome, text: outcome === "refined" ? refined.text : raw,
+    });
+  });
+
   it.each(["timeout", "cancel"])("aborts on %s even if the transport ignores cancellation", async reason => {
     vi.useFakeTimers();
     const call = vi.spyOn(api, "voiceRefine").mockImplementation(() => new Promise(() => {}));

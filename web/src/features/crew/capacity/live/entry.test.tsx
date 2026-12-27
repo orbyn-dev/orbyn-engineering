@@ -27,7 +27,7 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     useConnection.setState({ crewPreview: true });
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, budgets/ }));
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /review capacity/i }));
     expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(crewReads()).toHaveLength(0);
   });
@@ -44,14 +44,14 @@ describe("Settings › Crew › Review capacity, reached from the app", () => {
     expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).includes("/api/crew")).map(([url]) => String(url))).toEqual([]);
   });
 
-  it("with Crew Preview off, nothing shows and no capacity route is read", async () => {
+  it("with Crew Preview off, Crew & Bots stays selected but no capacity data is shown or read", async () => {
     mock.reset("crew-capacity");
     window.location.hash = "#/settings/crew/capacity";
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "Crew & Bots", current: "page" })).toHaveAttribute("href", "#/settings/crew");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
-    expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Crew settings navigation" })).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Crew settings navigation" })).toHaveTextContent("Crew & Bots/Review capacity");
+    expect(screen.queryByText("8 changes")).toBeNull();
     expect(crewReads()).toHaveLength(0);
   });
 });

@@ -38,24 +38,26 @@ fn unavailable_live_recognizers_never_start_capture() {
     let reason = sherpa_status.error.expect("expected missing-model error");
     assert!(reason.contains("missing required files"));
     assert!(!reason.contains("unavailable in this build"));
-    assert!(
-        matches!(service.start(&sherpa_cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(m)) if m == reason)
-    );
+    let start = service.start(&sherpa_cfg, VoiceStartRequest::default(), None);
+    assert!(matches!(start, Err(CoreError::Invalid(m)) if m == reason));
     assert!(!service.status(&sherpa_cfg).listening);
 
     let os_cfg = VoiceConfig {
-        enabled: true,
         engine: VoiceEngineKind::OsNative,
-        ..VoiceConfig::default()
+        ..sherpa_cfg
     };
     let os_status = service.status(&os_cfg);
     #[cfg(not(target_os = "macos"))]
     {
-        let os_reason = os_status.error.expect("expected platform error");
-        assert!(!os_status.ready && os_reason.contains("not supported on this platform"));
-        assert!(
-            matches!(service.start(&os_cfg, VoiceStartRequest::default(), None), Err(CoreError::Invalid(m)) if m == os_reason)
-        );
+        assert!(!os_status.ready && !os_status.model_installed);
+        let reason = os_status.error.expect("expected native recognizer error");
+        #[cfg(windows)]
+        let expected = "Windows SpeechRecognizer WinRT bridge is not yet enabled in this build";
+        #[cfg(not(windows))]
+        let expected = "not supported on this platform";
+        assert!(reason.contains(expected));
+        let start = service.start(&os_cfg, VoiceStartRequest::default(), None);
+        assert!(matches!(start, Err(CoreError::Invalid(m)) if m == reason));
         assert!(!service.status(&os_cfg).listening);
     }
     #[cfg(target_os = "macos")]

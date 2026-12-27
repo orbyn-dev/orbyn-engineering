@@ -346,7 +346,7 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
               <span className="activity-summary-inline">
                 <b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
                 {summary.span ? <> · <b>{summary.span}</b></> : null}
-                {range ? <> · <span className="activity-range">{range}</span></> : null}
+                {range ? <> · <span>{range}</span></> : null}
               </span>
               {overview && failures > 0 ? <>
                 <span className="activity-failure-text">{failureText}</span>

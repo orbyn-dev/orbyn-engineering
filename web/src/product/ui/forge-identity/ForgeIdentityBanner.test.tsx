@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
@@ -125,6 +125,46 @@ describe("ForgeIdentityBanner", () => {
     expect(await screen.findByText("github.com/team/a · @red · repository rule")).toBeVisible();
     expect(onBlockedChange).toHaveBeenLastCalledWith(false);
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { switchBy: "project", stale: READY_IDENTITY, current: BLOCKED_UNAVAILABLE },
+    { switchBy: "repository", stale: new ApiFailure("unsupported", "Unsupported.", 422), current: BLOCKED_UNAVAILABLE },
+    { switchBy: "repository", stale: new ApiFailure("bad_gateway", "Old failure.", 502), current: READY_IDENTITY },
+  ])("keeps the latest write guard after switching $switchBy away and back (case %#)", async ({ switchBy, stale, current }) => {
+    const onBlockedChange = vi.fn();
+    // Ignore abort like a transport whose reply is already queued.
+    let finishFirst!: () => void;
+    const first = new Promise<ResolvedForgeIdentity>((resolve, reject) => {
+      finishFirst = () => stale instanceof ApiFailure ? reject(stale) : resolve(stale);
+    });
+    let finishOther!: (identity: ResolvedForgeIdentity) => void;
+    const other = new Promise<ResolvedForgeIdentity>((resolve) => { finishOther = resolve; });
+    const fetchIdentity = vi.spyOn(api, "projectForgeIdentity")
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(other)
+      .mockResolvedValueOnce(current);
+    const banner = (projectId: string, repoId: string) => (
+      <ForgeIdentityBanner projectId={projectId} repoId={repoId} onBlockedChange={onBlockedChange} />
+    );
+    const { rerender } = render(banner("p-1", "repo-a"));
+    const next = switchBy === "project" ? banner("p-2", "repo-a") : banner("p-1", "repo-b");
+    rerender(next);
+    rerender(banner("p-1", "repo-a"));
+    expect(fetchIdentity.mock.calls.map(([project, repo]) => [project, repo])).toEqual([
+      ["p-1", "repo-a"],
+      switchBy === "project" ? ["p-2", "repo-a"] : ["p-1", "repo-b"],
+      ["p-1", "repo-a"],
+    ]);
+    const blocked = current.status !== "ready";
+    const line = blocked ? BLOCKED_UNAVAILABLE.problem! : "github.com/team/a · @red · repository rule";
+    expect(await screen.findByText(line)).toBeVisible();
+    expect(onBlockedChange).toHaveBeenLastCalledWith(blocked);
+    onBlockedChange.mockClear();
+    await act(async () => { finishOther(blocked ? READY_IDENTITY : BLOCKED_UNAVAILABLE); });
+    await act(async () => { finishFirst(); });
+    expect(screen.getByText(line)).toBeVisible();
+    expect(onBlockedChange).not.toHaveBeenCalled();
   });
 
   it("does not block when scoped forge identities are unsupported (e.g. Bitbucket or no origin)", async () => {

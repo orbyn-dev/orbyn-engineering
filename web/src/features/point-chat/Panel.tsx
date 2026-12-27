@@ -10,9 +10,11 @@ export function Panel({ view, act }: Props) {
   const [sheet, setSheet] = useState<Sheet>(null);
   const panel = useRef<HTMLElement>(null);
   const [pending, setPending] = useState(false);
+  const retryingSelection = useRef(false);
   const { phase, picks, destinations, selected } = view;
   const busy = view.busy || pending;
   function submit(action: PointChatAction) {
+    if (action.kind === "add" && phase === "edit" && !picks.length) retryingSelection.current = true;
     setPending(true);
     act(action);
   }
@@ -35,6 +37,15 @@ export function Panel({ view, act }: Props) {
       node?.querySelector<HTMLElement>("button:enabled");
     (focus ?? node)?.focus();
   }, [sheet, phase, view.collapsed]);
+
+  // A native retry hides the window and WebKit can drop focus from the disabled retry button.
+  useEffect(() => {
+    if (busy || !retryingSelection.current) return;
+    retryingSelection.current = false;
+    if (document.activeElement === document.body || document.activeElement === panel.current) {
+      panel.current?.querySelector<HTMLElement>("textarea, [data-selection-retry]")?.focus();
+    }
+  }, [busy]);
 
   function dismiss() {
     if (sheet !== null) return setSheet(null);
@@ -67,10 +78,10 @@ export function Panel({ view, act }: Props) {
       <h3>{destinations.length ? "Selection unavailable" : "Choose a project"}</h3>
       <p role="alert">{view.error}</p>
       <footer>
-        <button onClick={() => act({ kind: "discard" })}>Cancel</button>
+        <button onClick={dismiss}>Cancel</button>
         {destinations.length ? <>
           <button onClick={() => act({ kind: "open_settings" })}>Set up Point and Chat</button>
-          <button className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Try again</button>
+          <button data-selection-retry className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Try again</button>
         </> : <button className="pc-primary" onClick={() => act({ kind: "open_thread" })}>Open in Orbyn</button>}
       </footer>
     </>;

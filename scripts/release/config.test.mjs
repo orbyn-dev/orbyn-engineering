@@ -47,6 +47,18 @@ const AZURE_VALUES = {
   AZURE_CLIENT_SECRET: "secrets",
 };
 
+test("release bundles and the updater fixture build with the same exact Node 22", () => {
+  const header = workflow.split("\njobs:")[0];
+  assert.match(header, /^env:\n  ORBYN_RELEASE_NODE: "22\.\d+\.\d+"$/m);
+  for (const job of ["package-macos", "package-windows", "updater-e2e"]) {
+    const versions = jobBlock(workflow, job)
+      .split("\n")
+      .filter((line) => line.trimStart().startsWith("node-version:"))
+      .map((line) => line.trim());
+    assert.deepEqual(versions, ["node-version: ${{ env.ORBYN_RELEASE_NODE }}"], job);
+  }
+});
+
 test("both release bundle jobs require verified voice models", () => {
   for (const job of ["package-macos", "package-windows"]) {
     const block = jobBlock(workflow, job);

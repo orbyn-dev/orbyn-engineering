@@ -365,7 +365,7 @@ function BootedApp({ auxiliary }: { auxiliary: boolean }) {
       return (
         <>
           <BootWindowChrome />
-          <main className="standalone service-boot-failed">
+          <main className="standalone">
             <div className="standalone-card">
               <span className="standalone-brand">
                 <Logo size={28} />

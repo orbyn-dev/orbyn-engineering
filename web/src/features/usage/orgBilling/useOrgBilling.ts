@@ -90,18 +90,27 @@ export function useOrgBilling(): OrgBillingController {
 
   const load = useCallback(async () => {
     const read = ++overviewRead.current;
+    const atStart = new Map(bindings.current);
     setLoading(true);
     setFailure(null);
     try {
       const next = await api.orgBilling();
       if (!mounted.current || read !== overviewRead.current) return;
-      const nextBindings = new Map(next.connections.map((entry) => [entry.provider, entry]));
+      const connections = next.connections.map((entry) => {
+        // Another provider's retry can return an older connected status after
+        // reconciliation reported a revoked or blocked key. Keep genuine rebindings.
+        const previous = atStart.get(entry.provider);
+        const latest = bindings.current.get(entry.provider);
+        return previous && latest && previous !== latest && binding(previous) === binding(entry)
+          ? latest : entry;
+      });
+      const nextBindings = new Map(connections.map((entry) => [entry.provider, entry]));
       for (const [provider, previous] of bindings.current) {
         const updated = nextBindings.get(provider);
         if (!updated || binding(updated) !== binding(previous)) invalidate(provider);
       }
       bindings.current = nextBindings;
-      setOverview(next);
+      setOverview({ ...next, connections });
     } catch (caught) {
       if (!mounted.current || read !== overviewRead.current) return;
       setFailure(toFailure(caught));
@@ -140,18 +149,16 @@ export function useOrgBilling(): OrgBillingController {
     } catch (caught) {
       if (!ownsRequest()) return;
       const issue = toFailure(caught);
-      if (issue.code === "not_connected") {
+      if (issue.code === "not_connected" || issue.code in ATTENTION_ON_RECONCILE) {
+        const replacement = issue.code === "not_connected" ? disconnected(provider) : {
+          ...bindings.current.get(provider), provider,
+          status: ATTENTION_ON_RECONCILE[issue.code] ?? issue.code, message: issue.message,
+        };
+        bindings.current.set(provider, replacement);
         setReports((current) => without(current, provider));
         setOverview((current) => current ? {
           ...current,
-          connections: current.connections.map((entry) => (entry.provider === provider ? disconnected(provider) : entry)),
-        } : current);
-      } else if (issue.code in ATTENTION_ON_RECONCILE) {
-        const status = ATTENTION_ON_RECONCILE[issue.code] ?? issue.code;
-        setReports((current) => without(current, provider));
-        setOverview((current) => current ? {
-          ...current,
-          connections: current.connections.map((entry) => (entry.provider === provider ? { ...entry, status, message: issue.message } : entry)),
+          connections: current.connections.map((entry) => (entry.provider === provider ? replacement : entry)),
         } : current);
       } else {
         setReconcileErrors((current) => ({ ...current, [provider]: { code: issue.code, message: issue.message } }));

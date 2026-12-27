@@ -504,8 +504,10 @@ fn build_failure_output(
     family: &str,
     driver_sign_in: Option<&str>,
 ) -> (String, Option<Value>) {
-    let bundled = diagnostics::is_bundled_engine(engine) || diagnostics::is_bundled_engine(family);
-    let sign_in = if bundled { None } else { driver_sign_in };
+    // DeepSeek uses connection settings for recovery, but dsh runs externally.
+    let settings_auth =
+        diagnostics::is_bundled_engine(engine) || diagnostics::is_bundled_engine(family);
+    let sign_in = if settings_auth { None } else { driver_sign_in };
     let sign_in_required = diagnostics::is_sign_in_failure(message);
     let failure_note = if code.is_some() || sign_in_required {
         let mut note = serde_json::Map::new();
@@ -515,13 +517,13 @@ fn build_failure_output(
         if sign_in_required {
             note.insert("command".into(), json!(sign_in));
             note.insert("engine".into(), json!(engine));
-            note.insert("bundled".into(), json!(bundled));
+            note.insert("bundled".into(), json!(false));
         }
         Some(Value::Object(note))
     } else {
         None
     };
-    let engine_hint = if bundled {
+    let engine_hint = if settings_auth {
         Some("deepseek")
     } else {
         Some(engine)
@@ -541,26 +543,28 @@ mod failure_note_tests {
     use serde_json::json;
 
     #[test]
-    fn bundled_deepseek_sign_in_note_carries_engine_and_bundled_without_cli_command() {
-        let (msg, note) = build_failure_output(
-            "401 Unauthorized",
-            None,
-            "deepseek",
-            "deepseek",
-            Some("dsh login"),
-        );
-        assert_eq!(
-            msg,
-            crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE
-        );
-        assert_eq!(
-            note,
-            Some(json!({
-                "command": null,
-                "engine": "deepseek",
-                "bundled": true,
-            }))
-        );
+    fn external_deepseek_sign_in_uses_settings_without_claiming_a_bundled_runtime() {
+        for engine in ["deepseek", "deepseek:work"] {
+            let (msg, note) = build_failure_output(
+                "401 Unauthorized",
+                None,
+                engine,
+                "deepseek",
+                Some("dsh login"),
+            );
+            assert_eq!(
+                msg,
+                crate::agents::driver::diagnostics::BUNDLED_DEEPSEEK_AUTH_MESSAGE
+            );
+            assert_eq!(
+                note,
+                Some(json!({
+                    "command": null,
+                    "engine": engine,
+                    "bundled": false,
+                }))
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 /** Chief plan dock workflow affordances: save the current plan (as a Chief request) and open the project list. */
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -26,6 +26,18 @@ export function WorkflowPlanActions({ threadId, projectId, plan, showingLiveStep
   const [useTarget, setUseTarget] = useState<WorkflowView | null>(null);
   const [pendingSave, setPendingSave] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // Switching between the list and Use replaces the dialog and loses its original opener.
+  const listTrigger = useRef<HTMLButtonElement | null>(null);
+  const listOpener = useRef<HTMLButtonElement | null>(null);
+  const showList = (event: React.MouseEvent<HTMLButtonElement>) => {
+    listOpener.current = event.currentTarget;
+    setOpen("list");
+  };
+  useLayoutEffect(() => {
+    if (open !== "none" || useTarget || !listOpener.current) return;
+    (listOpener.current.isConnected ? listOpener.current : listTrigger.current)?.focus();
+    listOpener.current = null;
+  }, [open, useTarget]);
   const placeInstruction = (instruction: string) => {
     const state = useUi.getState();
     const existing = state.drafts[threadId] ?? "";
@@ -52,13 +64,13 @@ export function WorkflowPlanActions({ threadId, projectId, plan, showingLiveStep
         <button type="button" className="crew-workflow-link" onClick={() => setOpen("save")}>
           {showingLiveSteps ? "Save attached plan as workflow" : "Save as workflow"}
         </button>
-        <button type="button" className="crew-workflow-link" onClick={() => setOpen("list")}>Workflows</button>
+        <button ref={listTrigger} type="button" className="crew-workflow-link" onClick={showList}>Workflows</button>
       </div>
       {notice ? (
         <div className={notice.kind === "saved" ? "crew-workflow-plan-notice is-saved" : "crew-workflow-plan-notice"} role="status">
           <span>{notice.text}</span>
           {notice.kind === "pending" ? (
-            <Button small tone="quiet" onClick={() => setOpen("list")}>View workflows</Button>
+            <Button small tone="quiet" onClick={showList}>View workflows</Button>
           ) : null}
         </div>
       ) : null}

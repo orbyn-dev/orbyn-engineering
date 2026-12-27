@@ -603,7 +603,7 @@ describe("App against the mock API", () => {
     for (const thread of mock.threads) if (thread.project_id === "p-site") thread.active_run = null;
     await user.click(confirm);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /Remove.*marketing-site/ })).toBeNull());
-    expect(await screen.findByText("Choose a project to manage its name, icon, checkouts and actions.")).toBeInTheDocument();
+    expect(await screen.findByText("Choose Manage to change a project’s name, icon, checkouts or actions.")).toBeInTheDocument();
   });
 
   it("shows the selected branch in the thread row's details", async () => {
@@ -797,7 +797,8 @@ describe("App against the mock API", () => {
     expect(await within(context).findByRole("button", { name: "Activity scope" })).toBeInTheDocument();
     expect(within(context).getByText("Latest run · Awaiting approval")).toBeInTheDocument();
     expect(within(context).queryByText("Commit")).toBeNull();
-    expect(within(document.querySelector<HTMLElement>(".topbar")!).getByText("approval-timeout")).toBeInTheDocument();
+    expect(document.querySelector(".topbar-branch-group")).toBeEmptyDOMElement();
+    expect(screen.getByRole("link", { name: /Add approval timeout/ })).toHaveAccessibleDescription(/approval-timeout/);
   });
 
   it("opens the command palette and goes to a result", async () => {
@@ -920,20 +921,23 @@ describe("App against the mock API", () => {
     search.mockRestore();
   });
 
-  it("settles a thread from its menu", async () => {
-    const user = userEvent.setup();
+  const doneThread = { name: /Explain how the event log resumes/ };
+  async function renderDoneThreadRow() {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
-    const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a");
-    fireEvent.contextMenu(row as HTMLElement);
+    return within(nav).findByRole("link", doneThread);
+  }
+
+  it("settles a thread from its menu", async () => {
+    const user = userEvent.setup();
+    const row = await renderDoneThreadRow();
+    fireEvent.contextMenu(row);
     await user.click(await screen.findByRole("menuitem", { name: "Settle chat" }));
     await waitFor(() => expect(mock.threads.find((t) => t.id === "t-done")?.lifecycle?.settled_at).not.toBeNull());
   });
 
   it("opens the row's context menu on a long touch press, and not on a short tap or a drag", async () => {
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Workspace" });
-    const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
+    const row = await renderDoneThreadRow();
     const touch = (type: string, over: Record<string, number> = {}) =>
       fireEvent(row, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 40, clientY: 60, ...over }), { pointerType: "touch" }));
     vi.useFakeTimers();
@@ -953,31 +957,27 @@ describe("App against the mock API", () => {
   });
 
   it("shows a hover card for a row after the delay", async () => {
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Workspace" });
-    const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
+    const row = await renderDoneThreadRow();
     fireEvent.pointerEnter(row, { pointerType: "mouse" });
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    const card = await screen.findByRole("tooltip");
+    expect(screen.queryByRole("tooltip", doneThread)).toBeNull();
+    const card = await screen.findByRole("tooltip", doneThread);
     expect(card).toHaveTextContent("Claude Code, claude-opus-5-5");
     fireEvent.pointerLeave(row);
-    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tooltip", doneThread)).toBeNull());
   });
 
   it("closes the hover card on a right-click and does not bring it back over the menu", async () => {
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Workspace" });
-    const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
+    const row = await renderDoneThreadRow();
     fireEvent.pointerEnter(row, { pointerType: "mouse" });
-    await screen.findByRole("tooltip");
+    await screen.findByRole("tooltip", doneThread);
     fireEvent.contextMenu(row);
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(screen.queryByRole("tooltip", doneThread)).toBeNull();
     expect(await screen.findByRole("menu")).toBeInTheDocument();
     // The right-click focuses the row afterwards; that must not start the card again.
     vi.useFakeTimers();
     row.focus();
     await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(screen.queryByRole("tooltip", doneThread)).toBeNull();
   });
 
   it.each([1100, 1700, 2400])("does not open the panel by itself when a thread opens at %i px", async (width) => {

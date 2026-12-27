@@ -404,7 +404,6 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
             <Button
               small
               tone="quiet"
-              className="trail-show-earlier"
               data-find-expand="true"
               onClick={(event) => {
                 const next = (run.items.length - startIndex) + TRAIL_STEP_WINDOW;

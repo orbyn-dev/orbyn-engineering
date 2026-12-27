@@ -185,17 +185,17 @@ it("renders background task rows with stop controls only for stoppable running t
   expect(stoppableRow).toHaveTextContent("Running");
   expect(stoppableRow).toHaveTextContent("/workspace/orbyn");
   expect(stoppableRow).toHaveTextContent("running 8 tests...");
-  const stopButton = within(stoppableRow).getByRole("button", { name: "Stop" });
+  const stopButton = within(stoppableRow).getByRole("button", { name: "Stop cargo test -p orbyn-core crew::" });
 
   const nonStoppableRow = rows.find((row) => row.textContent?.includes("Reviewer"))!;
   expect(nonStoppableRow).toHaveTextContent("Agent");
-  expect(within(nonStoppableRow).queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(within(nonStoppableRow).queryByRole("button", { name: /^Stop\b/ })).toBeNull();
 
   const failedRow = rows.find((row) => row.textContent?.includes("gh pr checks 3258 --watch"))!;
   expect(failedRow).toHaveTextContent("Failed");
   expect(failedRow).toHaveTextContent("Terminated without result");
   expect(failedRow).toHaveTextContent("30s");
-  expect(within(failedRow).queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(within(failedRow).queryByRole("button", { name: /^Stop\b/ })).toBeNull();
 
   await user.click(stopButton);
   const stopCall = fetchMock.mock.calls.find(([input]) =>

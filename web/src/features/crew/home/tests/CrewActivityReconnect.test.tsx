@@ -46,6 +46,42 @@ it("refreshes stale Activity after reconnect without repeating Stop", async () =
   expect(writes).toBe(1);
 });
 
+it("keeps a late worker-stop warning when Activity reconnects before Stop answers", async () => {
+  const user = userEvent.setup();
+  installMockFetch().reset("crew");
+  const original = globalThis.fetch;
+  const warning = "The task is cancelled, but its worker could not be stopped. Try again.";
+  let answer!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { answer = resolve; });
+  let writes = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/task-redirect/cancel")) {
+      writes++;
+      return pending;
+    }
+    if (String(input).includes("/crew/flow/tasks?") && writes) {
+      const page = await (await original(input, init)).json();
+      // The task can be cancelled before the service's final worker-stop check answers.
+      for (const task of page.tasks) if (task.id === "task-redirect") task.state = "cancelled";
+      return Response.json(page);
+    }
+    return original(input, init);
+  });
+
+  render(<CrewActivityTab project={null} bgRead={null} />);
+  const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
+  await user.click(card.getByRole("button", { name: "Stop" }));
+  expect(card.getByRole("button", { name: "Stop" })).toBeDisabled();
+  act(() => useConnection.getState().setOffline(true));
+  act(() => useConnection.getState().setOffline(false));
+  await waitFor(() => expect(card.getByText("Cancelled")).toBeVisible());
+
+  answer(Response.json({ code: "engine_unavailable", message: warning }, { status: 502 }));
+  expect(await card.findByRole("alert")).toHaveTextContent(warning);
+  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(writes).toBe(1);
+});
+
 it("disables Stop during serviceDown and refreshes Activity when the service returns without repeating Stop", async () => {
   const user = userEvent.setup();
   installMockFetch().reset("crew");

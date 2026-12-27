@@ -164,6 +164,37 @@ describe("organization billing request ownership", () => {
     await act(async () => { pending.resolve(report()); });
   });
 
+  it.each([
+    ["not_connected", "disconnected"],
+    ["keychain_blocked", "keychain_blocked"],
+  ])("keeps a newer %s result when another provider refreshes the overview", async (code, status) => {
+    const other = connected({ provider: "anthropic" });
+    server.setOrgBilling(overview([connected(), { ...other, status: "keychain_blocked" }]));
+    server.onOrgBillingReconcile((provider) => ({ ...report(), provider }));
+    const { result } = renderHook(() => useOrgBilling());
+    await waitFor(() => expect(result.current.reports.openai).toBeDefined());
+
+    const old = deferredResponse<OrgBillingOverview>();
+    server.onOrgBilling(() => old.promise);
+    let refresh!: Promise<void>;
+    act(() => { refresh = result.current.load(); });
+    server.onOrgBillingReconcile(() => apiError(code, "connection unavailable", 409));
+    await act(async () => { await result.current.reconcile("openai"); });
+    expect(result.current.connections[0]?.status).toBe(status);
+
+    server.onOrgBillingReconcile((provider) => ({ ...report(), provider }));
+    await act(async () => { old.resolve(overview([connected(), other])); await refresh; });
+    await waitFor(() => expect(result.current.reports.anthropic).toBeDefined());
+    expect(result.current.connections[0]?.status).toBe(status);
+    expect(result.current.reports.openai).toBeUndefined();
+    expect(server.orgReconcileCalls).toHaveLength(3);
+
+    server.onOrgBilling(() => overview([connected(), other]));
+    await act(async () => { await result.current.load(); });
+    await waitFor(() => expect(result.current.reports.openai).toBeDefined());
+    expect(server.orgReconcileCalls).toHaveLength(4);
+  });
+
   it("does not restore an old overview after updating the key on the same account", async () => {
     const old = deferredResponse<OrgBillingOverview>();
     const updated = connected({ connected_at: "2026-12-19T12:00:00Z" });

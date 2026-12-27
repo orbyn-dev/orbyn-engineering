@@ -198,6 +198,30 @@ async fn stopping_or_disabling_mid_session_suppresses_stale_routing_and_broadcas
 }
 
 #[test]
+fn spoken_replies_follow_the_playback_engine_independently_of_capture() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let available =
+        super::VoiceService::new_with_tts(&data, Arc::new(orbyn_voice::tts::FakeTtsEngine::new()));
+    let unavailable = super::VoiceService::new_with_tts(
+        &data,
+        Arc::new(orbyn_voice::tts::OsNativeTts::new(false)),
+    );
+    for enabled in [false, true] {
+        let config = VoiceConfig {
+            enabled,
+            tts_replies: false,
+            ..VoiceConfig::default()
+        };
+        for (service, expected) in [(&available, true), (&unavailable, false)] {
+            let capabilities = service.status(&config).capabilities.unwrap();
+            assert_eq!(capabilities.iter().any(|c| c == "tts_replies"), expected);
+            assert_eq!(capabilities.iter().any(|c| c == "smart_dictation"), enabled);
+        }
+    }
+}
+
+#[test]
 fn voice_service_tts_speaks_only_when_enabled_and_stops_cleanly() {
     let dir = TempDir::new();
     let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
