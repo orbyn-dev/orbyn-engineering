@@ -462,19 +462,12 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let app = tray.app_handle().clone();
-                let _ = tray.app_handle().run_on_main_thread(move || {
-                    quick_launcher::toggle_menubar_popover(&app, Some(rect));
-                });
+                quick_launcher::dispatch_toggle_menubar(tray.app_handle(), Some(rect));
             }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => reveal(app),
-            "open-quick-launcher" => {
-                let handle = app.clone();
-                let _ =
-                    app.run_on_main_thread(move || quick_launcher::open_quick_launcher(&handle));
-            }
+            "open-quick-launcher" => quick_launcher::dispatch_open_launcher(app),
             "quit" => app.exit(0),
             _ => {}
         });
