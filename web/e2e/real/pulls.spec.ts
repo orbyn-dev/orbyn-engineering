@@ -1,10 +1,9 @@
 import { keepReviewEdit, reviewSwitch } from "./workspace/reviewSwitch";
-import { fixtures } from "./workspace/reviewFixtures";
+import { fixtures, startReviewProject, withLocalReviewBranch } from "./workspace/reviewFixtures";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDetails, startProject, threadIdOf, type Service } from "./service";
+import { openDetails, threadIdOf, type Service } from "./service";
 
 /** The pull request surface through the real service and a stand-in `gh` that keeps state. */
 
@@ -45,9 +44,9 @@ test.beforeAll(async () => {
       writeFileSync(join(ambientBin, program), `#!/usr/bin/env node\n${script}`, { mode: 0o755 });
     }
   }
-  ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures, path: [ambientBin] }));
+  ({ service, projectId } = await startReviewProject(fixtures, [ambientBin]));
 });
-test.afterAll(() => service.stop());
+test.afterAll(() => service?.stop());
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 1000 }));
 
 test("the GitHub fixture keeps unselected ambient forge CLIs out of discovery", async () => {
@@ -481,21 +480,22 @@ test("the chip lists this thread's pull request, and a thread without one has no
 });
 
 test("Work on this opens a thread on the pull request's branch", async ({ page }) => {
-  execFileSync("git", ["push", "-q", "origin", "main:refs/heads/feat-one"], { cwd: service.repo });
-  const article = await openPull(page, "First layer");
-  await moreAction(page, article, "Check out in a worktree");
-  await expect(page.getByText("This checkout is not on the pull request's latest commit.")).toBeVisible();
-  await moreAction(page, article, "Work on this");
-  await expect(page).toHaveURL(/#\/threads\//);
-  const thread = threadIdOf(page);
-  const current = await service.api<{ title: string; worktree: { branch: string } | null }>("GET", `/api/threads/${thread}`);
-  expect(current.title).toBe("First layer");
-  expect(current.worktree?.branch).toBe("feat-one");
-  await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/pulls`)).map((pull) => pull.number)).toEqual([1]);
-  expect(projectId).not.toBe("");
-  // A fresh scan can rediscover this worktree's own open pull request.
-  await service.api("DELETE", `/api/threads/${thread}/pulls/1`);
-  expect(await service.api("POST", `/api/threads/${thread}/pulls/refresh`)).toMatchObject([{ number: 1, head: "feat-one" }]);
+  await withLocalReviewBranch(service, async () => {
+    const article = await openPull(page, "First layer");
+    await moreAction(page, article, "Check out in a worktree");
+    await expect(page.getByText("This checkout is not on the pull request's latest commit.")).toBeVisible();
+    await moreAction(page, article, "Work on this");
+    await expect(page).toHaveURL(/#\/threads\//);
+    const thread = threadIdOf(page);
+    const current = await service.api<{ title: string; worktree: { branch: string } | null }>("GET", `/api/threads/${thread}`);
+    expect(current.title).toBe("First layer");
+    expect(current.worktree?.branch).toBe("feat-one");
+    await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/pulls`)).map((pull) => pull.number)).toEqual([1]);
+    expect(projectId).not.toBe("");
+    // A fresh scan can rediscover this worktree's own open pull request.
+    await service.api("DELETE", `/api/threads/${thread}/pulls/1`);
+    expect(await service.api("POST", `/api/threads/${thread}/pulls/refresh`)).toMatchObject([{ number: 1, head: "feat-one" }]);
+  });
 });
 
 // Kept apart from Work on this above: creating a worktree is forge work, and sharing one 30 s test budget
