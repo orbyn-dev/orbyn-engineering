@@ -357,6 +357,59 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     let _ = live.stop(&service.inner.tts).await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn local_hybrid_drops_muted_and_superseded_announcements_before_playback() {
+    use orbyn_voice::live::{FakeLiveTalkerBackend, LiveTalkerProvider};
+    let dir = TempDir::new();
+    let service = super::VoiceService::new_with_tts(
+        dir.path(),
+        Arc::new(orbyn_voice::tts::FakeTtsEngine::new()),
+    );
+    let live = &service.inner.live;
+    let (backend, handle) = FakeLiveTalkerBackend::new(LiveTalkerProvider::LocalHybrid);
+    live.start_with_io(
+        Box::new(backend),
+        Default::default(),
+        false,
+        None,
+        None,
+        None,
+        service.inner.events_tx.clone(),
+        Arc::clone(&service.inner.tts),
+        true,
+        None,
+        Arc::new(orbyn_voice::NoopAudioOutputSink),
+    )
+    .await
+    .unwrap();
+    let announce = |text: &str| {
+        service.announce_live_event(
+            None,
+            super::LiveAnnouncement::RunCompleted {
+                thread_id: "thread".into(),
+                run_id: "run".into(),
+                summary: text.into(),
+            },
+        )
+    };
+    let slot = live.active_session_snapshot().unwrap().backend.unwrap();
+    let guard = slot.lock().await;
+    announce("before mute");
+    tokio::task::yield_now().await;
+    service.set_tts_muted(true);
+    announce("during mute");
+    service.set_tts_muted(false);
+    announce("after mute");
+    let mut activity = handle.subscribe_activity();
+    drop(guard);
+    tokio::time::timeout(Duration::from_secs(2), activity.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(handle.sent_texts(), ["after mute"]);
+    let _ = live.stop(&service.inner.tts).await;
+}
+
 #[test]
 fn delayed_mute_stop_cannot_cancel_new_speech_after_immediate_unmute() {
     let runtime = tokio::runtime::Builder::new_current_thread()
