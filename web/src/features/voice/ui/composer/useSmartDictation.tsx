@@ -25,14 +25,42 @@ interface Review {
   suggestion?: string;
 }
 
-async function resolveModel(owner: Owner, prefs: SmartPrefs, signal: AbortSignal) {
-  const profiles = (await api.listHarnessProfiles(signal)).profiles;
-  if (prefs.model) return resolveSmartModel(profiles, prefs, null);
-  if (!owner.project || !isOrbynHarnessEngine(owner.engine)) return null;
-  const explicit = resolveSmartChat(profiles, owner.model);
-  if (explicit) return resolveSmartModel(profiles, prefs, explicit);
-  const { effective } = await api.getEffectiveHarnessModel({ project_id: owner.project }, signal);
-  return resolveSmartModel(profiles, prefs, resolveSmartChat(profiles, owner.model, effective));
+interface Recording {
+  prefsCurrent: () => boolean;
+  inheritsChat: boolean;
+  lookup: AbortController;
+  initial?: Awaited<ReturnType<typeof readRoute>>;
+}
+
+// A colon can be part of an Ollama tag. Only a known profile prefix selects a profile.
+async function readRoute(
+  project: string, model: Owner["model"], prefs: SmartPrefs, signal: AbortSignal, atCapture: boolean,
+) {
+  // Start both metadata reads before a slow profile list can shift the default snapshot.
+  const readDefault = () => api.getEffectiveHarnessModel({ project_id: project }, signal)
+    .then(response => response.effective).catch(() => null);
+  const snapshot = atCapture && !prefs.model ? readDefault() : null;
+  const { profiles } = await api.listHarnessProfiles(signal);
+  if (signal.aborted) return null;
+  const raw = model?.trim() ?? "";
+  if (!prefs.model && profiles.filter(p => raw.startsWith(p.profile_id + ":")).length > 1) return null;
+  const explicit = prefs.model ? null : resolveSmartChat(profiles, model);
+  const effective = prefs.model || explicit ? null : await (snapshot ?? readDefault());
+  const chat = prefs.model ? null : explicit ?? resolveSmartChat(profiles, model, effective);
+  const resolved = resolveSmartModel(profiles, prefs, chat);
+  if (!resolved || profiles.filter(p => p.profile_id === resolved.profileId).length !== 1) return null;
+  return { resolved, defaultModel: effective?.model_id ?? null };
+}
+
+function captureRoute(project: string, engine: Owner["engine"], model: Owner["model"]): Recording | null {
+  const prefs = readSmartPrefs(project);
+  if (!prefs.enabled || !useVoiceStore.getState().voiceEnabled || (!prefs.model && !isOrbynHarnessEngine(engine))) return null;
+  const lookup = new AbortController();
+  const recording: Recording = { prefsCurrent: captureSmartPrefsRevision(project), inheritsChat: !prefs.model, lookup };
+  void readRoute(project, model, prefs, lookup.signal, true).then(route => {
+    if (!lookup.signal.aborted) recording.initial = route;
+  }).catch(() => { /* Without a capture-time binding the recording stays raw. */ });
+  return recording;
 }
 
 export function useSmartDictation(owner: Owner) {
@@ -42,24 +70,27 @@ export function useSmartDictation(owner: Owner) {
   const inflight = useRef<AbortController | null>(null);
   const writing = useRef(false);
   const changed = useRef(false);
-  const capture = useRef<{ prefsCurrent: () => boolean; inheritsChat: boolean } | null>(null);
+  const capture = useRef<Recording | null>(null);
+  const retry = useRef<Recording | null>(null);
   const selection = useRef<{ start: number; end: number } | null>(null);
   const active = useRef(false);
 
   useLayoutEffect(() => {
-    active.current = true;
-    const stop = useDictationStore.subscribe((next, prior) => {
+    return useDictationStore.subscribe((next, prior) => {
       if (!next.active || prior.active || next.threadId !== id) return;
       // A later opt-in or provider change applies only to the next recording.
-      capture.current = project ? {
-        prefsCurrent: captureSmartPrefsRevision(project),
-        inheritsChat: readSmartPrefs(project).model === null,
-      } : null;
+      capture.current?.lookup.abort();
+      capture.current = project ? captureRoute(project, engine, model) : null;
+      retry.current = null;
       inflight.current?.abort();
       setReview(null);
       const el = field.current;
       selection.current = el ? { start: el.selectionStart, end: el.selectionEnd } : null;
     });
+  }, [id, project, field, engine, model]);
+
+  useLayoutEffect(() => {
+    active.current = true;
     const watch = useUi.subscribe((next, prior) => {
       if (writing.current || next.drafts[id] === prior.drafts[id]) return;
       changed.current = true;
@@ -72,9 +103,9 @@ export function useSmartDictation(owner: Owner) {
       active.current = false;
       const recording = useDictationStore.getState();
       if (recording.threadId === id && (recording.active || recording.error)) recording.cancelDictation();
-      stop();
       watch();
       inflight.current?.abort();
+      capture.current?.lookup.abort();
       capture.current = null;
       selection.current = null;
     };
@@ -83,7 +114,10 @@ export function useSmartDictation(owner: Owner) {
   // Final recognition can still hold the previous render's insert callback.
   // Invalidate the shared recording even when the chat switches away and back.
   useLayoutEffect(() => {
-    if (capture.current?.inheritsChat) capture.current = null;
+    if (capture.current?.inheritsChat) {
+      capture.current.lookup.abort();
+      capture.current = null;
+    }
   }, [engine, model]);
 
   useLayoutEffect(() => {
@@ -102,7 +136,7 @@ export function useSmartDictation(owner: Owner) {
     }
   };
 
-  const run = async (span: Review["span"], prefs: SmartPrefs) => {
+  const run = async (span: Review["span"], prefs: SmartPrefs, recording: Recording) => {
     const expiresAt = performance.now() + SMART_DICTATION_TIMEOUT_MS;
     inflight.current?.abort();
     if (!project || !prefs.enabled) return;
@@ -138,7 +172,10 @@ export function useSmartDictation(owner: Owner) {
       if (finished() || !supportsVoiceFeature(status, "smart_dictation")) return;
       supported = true;
       setReview({ span, phase: "pending" });
-      const resolved = await resolveModel(owner, prefs, job.signal);
+      const route = await readRoute(project, model, prefs, job.signal, false);
+      const initial = recording.initial;
+      const resolved = route && initial && route.defaultModel === initial.defaultModel &&
+        route.resolved.consentKey === initial.resolved.consentKey ? route.resolved : null;
       if (finished()) return;
       if (JSON.stringify(readSmartPrefs(project)) !== JSON.stringify(prefs)) {
         setReview(null);
@@ -171,9 +208,10 @@ export function useSmartDictation(owner: Owner) {
   const insert = (text: string) => {
     if (!active.current || !text.trim()) return;
     const recording = capture.current;
+    recording?.lookup.abort();
     capture.current = null;
     const prefs = project && recording?.prefsCurrent() ? readSmartPrefs(project) : null;
-    if (!useVoiceStore.getState().voiceEnabled || !prefs?.enabled) {
+    if (!recording?.initial || !useVoiceStore.getState().voiceEnabled || !prefs?.enabled) {
       if (plain) return plain(text);
       const existing = current().trimEnd();
       const next = existing ? existing + " " + text.trim() : text.trim();
@@ -188,7 +226,8 @@ export function useSmartDictation(owner: Owner) {
     changed.current = false;
     write(span);
     field.current?.focus();
-    void run(span, prefs);
+    retry.current = recording;
+    void run(span, prefs, recording);
   };
 
   const act = (action: "undo" | "discard" | "stop" | "dismiss" | "retry") => {
@@ -197,7 +236,7 @@ export function useSmartDictation(owner: Owner) {
     setReview(null);
     if (action === "dismiss" || changed.current) return;
     if (action === "retry") {
-      if (project) void run(review.span, readSmartPrefs(project));
+      if (project && retry.current?.prefsCurrent()) void run(review.span, readSmartPrefs(project), retry.current);
       return;
     }
     if (action === "stop") {
