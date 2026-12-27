@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -7,7 +7,7 @@ import { accountApi } from "./api";
 import { clearConnectRequest, requestConnect, takeConnectRequest } from "./changes";
 import { AccountSection } from "./AccountSection";
 import { ConnectChoice } from "./ConnectDialogs";
-import { SyncTitleButton, useSignedInAccount } from "./SyncLine";
+import { SyncFooter, SyncTitleButton, useSignedInAccount } from "./SyncLine";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -59,6 +59,43 @@ describe("an ask to connect settings that nobody took", () => {
     clearConnectRequest();
     expect(takeConnectRequest()).toBe(false);
   });
+});
+
+it("keeps Sync open when the sidebar finishes entering but closes it on a later resize", async () => {
+  mock.reset("account");
+  await fetch("/api/account/sign-in", { method: "POST", body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery" }) });
+  const user = userEvent.setup();
+  const view = await accountApi.view();
+  render(<nav className="sidebar"><SyncFooter view={view} settingsCurrent={false} reload={vi.fn()} /></nav>);
+  const trigger = screen.getByRole("button", { name: "Account and sync: Synced" });
+  let rect = new DOMRect(12.775, 674, 166, 32);
+  vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => rect);
+  const settle = () => { rect = new DOMRect(14, 674, 166, 32); };
+  const unrelated = vi.fn();
+  Object.defineProperty(screen.getByRole("navigation"), "getAnimations", { value: () => [
+    { transitionProperty: "translate", finish: settle },
+    { transitionProperty: "opacity", finish: unrelated },
+  ] });
+  let notify!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { notify = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    await user.click(trigger);
+    // The first observer delivery can see the resting position after an earlier click.
+    settle();
+    act(notify);
+    expect(screen.getByRole("dialog", { name: "Sync" })).toHaveStyle({ left: "14px" });
+    expect(unrelated).not.toHaveBeenCalled();
+    rect = new DOMRect(14, 674, 192, 32);
+    act(notify);
+    expect(screen.queryByRole("dialog", { name: "Sync" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("the sync icon in the title bar", () => {
