@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiFailure } from "../../api/client";
 import { NativeButton } from "../../ui/native";
 import { libraryApi } from "./api";
@@ -25,12 +25,16 @@ const OWN_TEXT = new Map<string, string>([
  * - the answer is `{name, present}` and nothing about the value is shown back: no length, no first or last characters.
  * One click, one write: a second Enter or click while the write is in flight does nothing.
  */
-export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCancel }: { setId: string; keyName: string; replacing: boolean; onDone(): void; /** The service has no keychain here: the set is Planned, with the service’s message. Not an error. */ onPlanned(message: string): void; onCancel(): void }) {
+export function ValueForm({ setId, keyName, replacing, formRef, onDone, onPlanned, onCancel }: { setId: string; keyName: string; replacing: boolean; formRef?: RefObject<HTMLFormElement | null>; onDone(): void; /** The service has no keychain here: the set is Planned, with the service’s message. Not an error. */ onPlanned(message: string): void; onCancel(): void }) {
   const field = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
   const [hasText, setHasText] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    field.current?.focus();
+  }, [keyName]);
 
   const submit = async () => {
     const element = field.current;
@@ -62,7 +66,20 @@ export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCanc
   };
 
   return (
-    <form className="lib-value" autoComplete="off" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    <form
+      ref={formRef}
+      className="lib-value"
+      autoComplete="off"
+      onSubmit={(event) => { event.preventDefault(); void submit(); }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+        if (event.key === "Escape" && !busy) {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
       <label className="lib-value-label">
         <span>{replacing ? `New value for ${plain(keyName, 60)}` : `Value for ${plain(keyName, 60)}`}</span>
         <input
