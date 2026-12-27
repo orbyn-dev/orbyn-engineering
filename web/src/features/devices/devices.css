@@ -102,6 +102,7 @@
 .dev-float-dock:hover { color: var(--color-text); }
 .dev-float-stage { display: flex; align-items: center; justify-content: center; min-height: 240px; padding: 16px; background: var(--color-sunken); }
 .dev-float-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; }
+.dev-float .dev-float-resize:focus-visible { outline-offset: -2px; }
 .dev-float-resize::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border-right: 1px solid var(--color-muted); border-bottom: 1px solid var(--color-muted); }
 
 /* The dev-only preview page (#/preview/devices). */

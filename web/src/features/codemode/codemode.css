@@ -107,6 +107,12 @@
   flex-direction: column;
   min-width: 0;
 }
+.cm-sec:focus-visible,
+.cm-sec[tabindex]:focus-visible,
+.cm-c:focus-visible,
+.cm-c[tabindex]:focus-visible {
+  outline-offset: -2px;
+}
 .cm-h {
   padding: 6px 12px 2px;
   color: var(--color-textSoft);
