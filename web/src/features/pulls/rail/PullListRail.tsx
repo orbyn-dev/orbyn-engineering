@@ -5,6 +5,7 @@ import { Menu } from "../../../ui/Menu";
 import { IconButton } from "../../../ui/controls";
 import { compactAge } from "../../../lib/format";
 import { SearchPill } from "../../../ui/native";
+import { tabKeys } from "../../../ui/tabKeys";
 import { detailsKey, type PullFilters, type PullRowEntry } from "../model/pullModel";
 
 export interface PullListRailProps {
@@ -109,7 +110,7 @@ export function PullListRail({
       event.preventDefault();
       const prev = Math.max(current - 1, 0);
       items[prev]?.focus();
-    } else if (event.key === "Enter" && focusedIndex >= 0) {
+    } else if ((event.key === "Enter" || event.key === " ") && focusedIndex >= 0) {
       event.preventDefault();
       const entry = visible[focusedIndex];
       if (entry) onSelect(entry);
@@ -119,14 +120,20 @@ export function PullListRail({
   return (
     <aside className="pulls-rail" role="region" aria-label="Pull requests list">
       <div className="pulls-rail-head">
-        <div className="pulls-rail-sections" role="tablist" aria-label="Reviews sections">
-          <button type="button" role="tab" aria-selected={true} className="pulls-rail-section-tab">
+        <div
+          className="pulls-rail-sections"
+          role="tablist"
+          aria-label="Reviews sections"
+          onKeyDown={(event) => tabKeys(event, (index) => { if (index === 1) navigate({ name: "pulls", tab: "gate" }); })}
+        >
+          <button type="button" role="tab" aria-selected={true} tabIndex={0} className="pulls-rail-section-tab">
             Pull requests
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={false}
+            tabIndex={-1}
             className="pulls-rail-section-tab"
             onClick={() => navigate({ name: "pulls", tab: "gate" })}
           >

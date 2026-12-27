@@ -100,8 +100,8 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
 
     expect(putSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Role name for Lead Chief" })).toHaveValue("Lead Chief");
-    expect(screen.getByRole("button", { name: "Lead Chief model" })).toHaveAttribute("data-provider", "Codex");
-    expect(screen.getByRole("button", { name: "Lead Chief model" })).toHaveAttribute("data-model", "gpt-5");
+    expect(screen.getByRole("button", { name: /^Lead Chief model:/ })).toHaveAttribute("data-provider", "Codex");
+    expect(screen.getByRole("button", { name: /^Lead Chief model:/ })).toHaveAttribute("data-model", "gpt-5");
     expect(screen.getByLabelText("Lead Chief effort")).toHaveTextContent("High");
     expect(screen.getByLabelText("Enable Lead Chief")).toBeChecked();
 
@@ -220,8 +220,8 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
     await user.click(screen.getByRole("button", { name: "+ Add role" }));
 
     expect(putSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Claude SDK");
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "default");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-provider", "Claude SDK");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-model", "default");
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
     expect(screen.getByLabelText("Enable Chief of Staff")).toBeChecked();
 
@@ -260,8 +260,8 @@ describe("CrewProjectSetup Chief of Staff restoration", () => {
     await user.click(screen.getByRole("button", { name: "+ Add role" }));
 
     expect(putSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Gemini CLI");
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "gemini-2.5-pro");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-provider", "Gemini CLI");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-model", "gemini-2.5-pro");
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Low");
 
     await user.click(screen.getByRole("button", { name: "Save team setup" }));

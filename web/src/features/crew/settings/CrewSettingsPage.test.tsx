@@ -26,7 +26,7 @@ async function pickModel(
   provider: string,
   optionLabel = "Provider default",
 ) {
-  await user.click(screen.getByRole("button", { name: triggerLabel }));
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${triggerLabel}:`) }));
   const group = within(screen.getByRole("dialog", { name: triggerLabel })).getByRole("group", { name: provider });
   await user.click(within(group).getByRole("option", { name: optionLabel }));
 }
@@ -324,7 +324,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     render(<CrewSettingsPage />);
 
-    const chiefTrigger = screen.getByRole("button", { name: "Model for Chief of Staff" });
+    const chiefTrigger = screen.getByRole("button", { name: /^Model for Chief of Staff:/ });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-display-name");
     await user.click(chiefTrigger);
     const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude Code" });
@@ -332,7 +332,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    expect(screen.getByRole("button", { name: "Model for Builder" })).toHaveAttribute("data-model", "default");
+    expect(screen.getByRole("button", { name: /^Model for Builder:/ })).toHaveAttribute("data-model", "default");
 
     await pickModel(user, "Model for Builder", "Claude Code", "Claude Sonnet 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({

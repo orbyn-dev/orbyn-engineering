@@ -289,7 +289,7 @@ test("appearance: dark presets, typography, contrast and settings search", async
   await font.fill("Consolas");
   await font.press("Enter");
   await expect.poll(() => token("--font-mono")).toBe("Consolas");
-  await page.getByRole("button", { name: "Reset Code font to default" }).click();
+  await page.getByRole("button", { name: "Reset to default: Code font" }).click();
   await expect.poll(() => token("--font-mono")).toBe(defaultFont);
   await choose("Dark theme", "Orbyn Dark");
   await expect(root).not.toHaveAttribute("data-preset", /.*/);

@@ -1,5 +1,5 @@
 import { CircleDot, Eye } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { ThreadLinkSuggestion } from "../../../generated/ThreadLinkSuggestion";
 import { useConnectionKind } from "../../../product/state/connection";
@@ -43,6 +43,7 @@ function IssueLine({
   thread,
   issue,
   watching,
+  rowRef,
   onToggleWatch,
   onOpen,
   onUnlinked,
@@ -50,9 +51,10 @@ function IssueLine({
   thread: Thread;
   issue: IssueRef;
   watching: boolean;
+  rowRef?: (node: HTMLDivElement | null) => void;
   onToggleWatch(): Promise<void>;
   onOpen(): void;
-  onUnlinked(): Promise<void>;
+  onUnlinked(hadFocus: boolean): Promise<void>;
 }) {
   const pushToast = useUi((state) => state.pushToast);
   const offline = useConnectionKind() === "offline";
@@ -61,13 +63,16 @@ function IssueLine({
   // One click, one write: a second press while the first is in flight is not a second write, even before a render.
   const pending = useRef(false);
   const watchPending = useRef(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const unlink = async () => {
     if (pending.current) return;
     pending.current = true;
+    const active = document.activeElement;
+    const hadFocus = !active || active === document.body || active === document.documentElement || Boolean(rootRef.current?.contains(active));
     setBusy(true);
     try {
       await issuesApi().unlink(thread.id, issue);
-      await onUnlinked();
+      await onUnlinked(hadFocus);
     } catch (failure) {
       pending.current = false;
       setBusy(false);
@@ -88,7 +93,7 @@ function IssueLine({
     }
   };
   return (
-    <div className="iss-ditem">
+    <div className="iss-ditem" ref={(node) => { rootRef.current = node; rowRef?.(node); }}>
       <div className="iss-ditem-top">
         <button
           type="button"
@@ -142,6 +147,27 @@ export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): v
   const openFileTab = useUi((state) => state.openFileTab);
   const pushToast = useUi((state) => state.pushToast);
   const [linking, setLinking] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const linkButtonRef = useRef<HTMLButtonElement>(null);
+  const activeThreadIdRef = useRef(thread.id);
+  activeThreadIdRef.current = thread.id;
+  const pendingUnlinkRef = useRef<{ removedKey: string; fallbackKey: string | null } | null>(null);
+
+  useLayoutEffect(() => { pendingUnlinkRef.current = null; }, [thread.id]);
+
+  useLayoutEffect(() => {
+    const pending = pendingUnlinkRef.current;
+    if (!pending || issues.some((issue) => refKey(issue) === pending.removedKey)) return;
+    pendingUnlinkRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const fallbackRow = pending.fallbackKey ? rowRefs.current.get(pending.fallbackKey) : undefined;
+    const target =
+      fallbackRow?.querySelector<HTMLElement>("button.iss-dunlink:not(:disabled)") ??
+      fallbackRow?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      linkButtonRef.current;
+    target?.focus({ preventScroll: true });
+  }, [issues]);
 
   const linkedKeys = new Set(issues.map((issue) => `${issue.scope}#${issue.key}`.toLowerCase()));
   const issueSuggestions = suggestions.filter(
@@ -175,7 +201,7 @@ export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): v
   };
 
   const icon = <CircleDot size={16} aria-hidden />;
-  const link = <button type="button" className="iss-dlink" aria-haspopup="dialog" onClick={() => setLinking("")}>Link an issue…</button>;
+  const link = <button ref={linkButtonRef} type="button" className="iss-dlink" aria-haspopup="dialog" onClick={() => setLinking("")}>Link an issue…</button>;
   return (
     <>
       {issues.length === 0 ? (
@@ -184,17 +210,31 @@ export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): v
         <>
           <DRow icon={icon} label="Issues" value={issues.length > 1 ? link : undefined} />
           <div className="iss-dlist">
-            {issues.map((issue) => (
-              <IssueLine
-                key={refKey(issue)}
-                thread={thread}
-                issue={issue}
-                watching={isWatching(issue)}
-                onToggleWatch={() => setWatching(issue, !isWatching(issue))}
-                onUnlinked={async () => { unlinked(issue); await reloadWatches(); }}
-                onOpen={() => { openFileTab({ kind: "issue", tracker: issue.tracker, scope: issue.scope, key: issue.key }); onOpened?.(); }}
-              />
-            ))}
+            {issues.map((issue, index) => {
+              const key = refKey(issue);
+              return (
+                <IssueLine
+                  key={key}
+                  thread={thread}
+                  issue={issue}
+                  watching={isWatching(issue)}
+                  rowRef={(node) => {
+                    if (node) rowRefs.current.set(key, node);
+                    else rowRefs.current.delete(key);
+                  }}
+                  onToggleWatch={() => setWatching(issue, !isWatching(issue))}
+                  onUnlinked={async (hadFocus) => {
+                    if (hadFocus && activeThreadIdRef.current === thread.id) {
+                      const sibling = issues[index + 1] ?? issues[index - 1] ?? null;
+                      pendingUnlinkRef.current = { removedKey: key, fallbackKey: sibling ? refKey(sibling) : null };
+                    }
+                    unlinked(issue);
+                    await reloadWatches();
+                  }}
+                  onOpen={() => { openFileTab({ kind: "issue", tracker: issue.tracker, scope: issue.scope, key: issue.key }); onOpened?.(); }}
+                />
+              );
+            })}
           </div>
         </>
       )}

@@ -1,5 +1,5 @@
 import { Archive, RefreshCw } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Thread } from "../../../api/types";
 import type { PullChangeBreakdown } from "../../../generated/PullChangeBreakdown";
 import { compactAge } from "../../../lib/format";
@@ -134,8 +134,9 @@ export function LinkedThreadsCard({
   shared?: ReturnType<typeof useLinkedThreads>;
 }) {
   const repoId = usePullRepo(), api = pullsIn(repoId);
+  const pullKey = `pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`;
   const own = useAsync(
-    `pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`,
+    pullKey,
     (signal) => api.linkedThreads(projectId, number, signal),
     { enabled: !shared, keep: true, refreshOn: pullChanged(projectId, number) },
   );
@@ -143,20 +144,45 @@ export function LinkedThreadsCard({
   const engines = useWorkspace((state) => state.engines.data);
   const pushToast = useUi((state) => state.pushToast);
   const [archiving, setArchiving] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const headingRef = useRef<HTMLElement>(null);
+  const activeKeyRef = useRef(pullKey);
+  activeKeyRef.current = pullKey;
+  const pendingArchiveRef = useRef<{ removedId: string; fallbackId: string | null } | null>(null);
   const waited = useWaited(read.status === "loading");
   const data = read.data;
   const visible = data === null ? null : data.filter((entry) => !entry.lifecycle?.archived_at);
+  useLayoutEffect(() => { pendingArchiveRef.current = null; }, [pullKey]);
+  useLayoutEffect(() => {
+    const pending = pendingArchiveRef.current;
+    if (!pending || visible?.some((entry) => entry.id === pending.removedId)) return;
+    pendingArchiveRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const fallbackRow = pending.fallbackId ? rowRefs.current.get(pending.fallbackId) : undefined;
+    const target =
+      fallbackRow?.querySelector<HTMLElement>('button[aria-label="Archive thread"]:not(:disabled)') ??
+      fallbackRow?.querySelector<HTMLElement>('[role="link"], button:not(:disabled)') ??
+      headingRef.current;
+    target?.focus({ preventScroll: true });
+  }, [visible]);
   const open = (thread: Thread) => navigate({ name: "thread", id: thread.id });
   const key = (event: KeyboardEvent, thread: Thread) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     open(thread);
   };
-  const archive = async (thread: Thread) => {
+  const archive = async (thread: Thread, index: number) => {
+    const requestKey = pullKey;
+    const active = document.activeElement;
+    const row = rowRefs.current.get(thread.id);
+    const hadFocus = !active || active === document.body || active === document.documentElement || Boolean(row?.contains(active));
+    const fallbackId = visible?.[index + 1]?.id ?? visible?.[index - 1]?.id ?? null;
     setArchiving(thread.id);
     try {
       const next = await threadApi.patchThread(thread.id, { archived: true });
       useWorkspace.getState().putThread(next);
+      if (hadFocus && activeKeyRef.current === requestKey) pendingArchiveRef.current = { removedId: thread.id, fallbackId };
       read.setData((data ?? []).filter((entry) => entry.id !== thread.id));
       pushToast("Thread archived", "done", {
         label: "Undo",
@@ -179,7 +205,7 @@ export function LinkedThreadsCard({
   const title = visible && visible.length > 0 ? `Linked threads · ${visible.length}` : "Linked threads";
   return (
     <div className="pull-card pull-linked">
-      <b>{title}</b>
+      <b ref={headingRef} tabIndex={-1}>{title}</b>
       {read.status === "error" && !visible ? (
         <Failed text="Can’t load the linked threads. Nothing is changed." onRetry={read.reload} />
       ) : visible === null ? (
@@ -189,12 +215,19 @@ export function LinkedThreadsCard({
       ) : visible.length === 0 ? (
         <span className="muted">No thread is linked to this pull request.</span>
       ) : (
-        visible.map((thread) => {
+        visible.map((thread, index) => {
           const where = stand(thread);
           const engine = engines?.find((entry) => entry.id === thread.engine)?.name ?? thread.engine;
           const busy = thread.active_run !== null || archiving === thread.id;
           return (
-            <div key={thread.id} className="pull-linked-item">
+            <div
+              key={thread.id}
+              ref={(node) => {
+                if (node) rowRefs.current.set(thread.id, node);
+                else rowRefs.current.delete(thread.id);
+              }}
+              className="pull-linked-item"
+            >
               <div className="pull-linked-row" role="link" tabIndex={0} onClick={() => open(thread)} onKeyDown={(event) => key(event, thread)}>
                 <span className="pull-linked-top">
                   <b>{thread.title}</b>
@@ -205,7 +238,7 @@ export function LinkedThreadsCard({
                   {thread.worktree?.branch ? <> {"·"} <span className="pull-mono">{thread.worktree.branch}</span></> : null}
                 </span>
               </div>
-              <IconButton label="Archive thread" title="Archive thread" disabled={busy} onClick={() => void archive(thread)}>
+              <IconButton label="Archive thread" title="Archive thread" disabled={busy} onClick={() => void archive(thread, index)}>
                 <Archive size={13} aria-hidden />
               </IconButton>
             </div>

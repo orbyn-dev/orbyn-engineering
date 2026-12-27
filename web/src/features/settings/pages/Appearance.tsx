@@ -182,7 +182,7 @@ function FontRow({ title, label, value, save }: { title: string; label: string; 
           if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); commit(); }
           else if (event.key === "Escape") setDraft(value);
         }} />
-      {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset ${label} to default`} onClick={() => { setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
+      {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset to default: ${label}`} onClick={() => { setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
     </SettingRow>
   );
 }

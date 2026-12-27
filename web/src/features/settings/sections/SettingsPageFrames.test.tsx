@@ -67,11 +67,13 @@ it("s-appearance: Theme, Readability and the two font fields read cleanly, and A
   const code = screen.getByRole("textbox", { name: "Code font" });
   expect(code).toHaveAttribute("placeholder", "Any installed font");
   // An empty field draws no button; once a font is set, Reset to default returns to the app font.
-  expect(screen.queryByRole("button", { name: "Reset Interface font to default" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reset to default: Interface font" })).toBeNull();
   const ui = screen.getByRole("textbox", { name: "Interface font" });
   await user.type(ui, "Geist");
   await user.tab();
-  await user.click(await screen.findByRole("button", { name: "Reset Interface font to default" }));
+  const reset = await screen.findByRole("button", { name: "Reset to default: Interface font" });
+  expect(reset.getAttribute("aria-label")?.startsWith(reset.textContent?.trim() ?? "")).toBe(true);
+  await user.click(reset);
   expect(useUi.getState().typography.uiFont).toBe("");
 
   // Accent colour has no app setting yet, so it stays hidden until it does.
