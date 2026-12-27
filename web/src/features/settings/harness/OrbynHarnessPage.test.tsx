@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as harnessApi from "../../../api/endpoints/harness";
 import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import { ORBYN_HARNESS_ENGINE_ID } from "../../../product/engines/harnessModel";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -141,9 +142,17 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     expect(document.body.textContent).not.toContain("sk-ant-test-secret-value");
     expect(screen.getByText("Text-only · Verify coding tools")).toBeVisible();
 
+    const probe = vi.spyOn(harnessApi, "testHarnessProfile");
     // 3. Explicit Verify coding tools upgrades readiness to Ready · Coding tools enabled.
     await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
+    expect(probe.mock.calls[0]?.[1]).toMatchObject({
+      model_id: "claude-sonnet-4-6",
+      expected: { revision: 1, capability_version: 1, probe_generation: "" },
+      allow_metered_tool_probe: true,
+    });
+    probe.mockRestore();
     expect(within(card).getByText("Tools verified")).toBeVisible();
     expect(within(card).getByText(/3 models listed/)).toBeVisible();
     expect(card.textContent).not.toContain("model(s)");
@@ -158,7 +167,24 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     const catalogRes = await fetch("/api/engines/orbyn-harness/models");
     const catalog = (await catalogRes.json()) as { models: { id: string; supports_tools: boolean }[] };
     expect(catalog.models.map((m) => m.id)).toContain("anthropic:claude-opus-4-6");
-    expect(catalog.models.every((m) => m.supports_tools === true)).toBe(true);
+    expect(catalog.models.filter((m) => m.supports_tools).map((m) => m.id)).toEqual(["anthropic:claude-sonnet-4-6"]);
+    expect(screen.getByText("Text-only · Verify coding tools")).toBeVisible();
+    const testModel = within(card).getByRole("button", { name: "Test model" });
+    await user.click(testModel);
+    await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "claude-opus-4-6" }));
+    expect(within(card).getByText("Not tested")).toBeVisible();
+    expect(within(card).queryByText(/3 models listed/)).toBeNull();
+    await user.click(within(card).getByRole("button", { name: "Verify text" }));
+    expect(screen.getByText(/may charge/)).toHaveTextContent("claude-opus-4-6");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(within(card).getByText("Not tested")).toBeVisible();
+    await user.click(within(card).getByRole("button", { name: "Verify text" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
+    expect(await within(card).findByText("Text only")).toBeVisible();
+    await user.click(testModel);
+    await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "claude-sonnet-4-6" }));
+    expect(within(card).getByText("Tools verified")).toBeVisible();
+    expect(defaultSelect).toHaveValue("anthropic:claude-opus-4-6");
 
     // Switch scope to a project via ScopeSentence, override model, then Reset to All projects.
     await user.click(await screen.findByRole("button", { name: "Project scope: All projects" }));
@@ -316,6 +342,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(screen.getByRole("button", { name: "Save provider" }));
     const anthropicCard = await screen.findByRole("article", { name: "API provider Anthropic" });
     await user.click(within(anthropicCard).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(screen.getByText("Ready · Coding tools enabled")).toBeVisible());
     await user.selectOptions(screen.getByRole("combobox", { name: "Default model for this scope" }), "anthropic:claude-sonnet-4-6");
 
@@ -325,6 +352,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(screen.getByRole("button", { name: "Save provider" }));
     const ollamaCard = await screen.findByRole("article", { name: "API provider Ollama Local" });
     await user.click(within(ollamaCard).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => expect(within(ollamaCard).getByText("Tools verified")).toBeVisible());
 
     // Revoke Anthropic (still the selected effective default) -> status MUST NOT stay "Ready · Coding tools enabled".
@@ -403,6 +431,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
 
     // 2. Verify coding tools -> store reflects supports_tools: true immediately.
     await user.click(within(card).getByRole("button", { name: "Verify coding tools" }));
+    await user.click(screen.getByRole("button", { name: "Run verification" }));
     await waitFor(() => {
       const model = useModelStore.getState().byEngine[ORBYN_HARNESS_ENGINE_ID]?.models.find(
         (m) => m.id === "anthropic:claude-sonnet-4-6",

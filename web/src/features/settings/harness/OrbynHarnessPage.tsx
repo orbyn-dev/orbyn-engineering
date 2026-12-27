@@ -25,13 +25,13 @@ import { NativeButton } from "../../../ui/native";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { HarnessPresetGrid } from "./HarnessPresetGrid";
-import { HarnessProfileCard, type ProbeFeedback } from "./HarnessProfileCard";
+import { HarnessProfileCard, type ProbeFeedback, type ProbeKind } from "./HarnessProfileCard";
 import { HarnessSetupForm } from "./HarnessSetupForm";
 import { HarnessStatusCard } from "./HarnessStatusCard";
 import { VERIFICATION_STATUS, formatHarnessError, type HarnessPreset } from "./harnessPresets";
 import "./orbynHarness.css";
 
-function summarizeProbe(result: ProfileConnectionTestResult, toolProbe: boolean): ProbeFeedback {
+function summarizeProbe(result: ProfileConnectionTestResult, kind: ProbeKind): ProbeFeedback {
   if (result.status === "cancelled") {
     return {
       tone: "info",
@@ -48,7 +48,7 @@ function summarizeProbe(result: ProfileConnectionTestResult, toolProbe: boolean)
   }
   const parts = [
     `Status: ${VERIFICATION_STATUS[result.verification].label}`,
-    toolProbe ? "coding tool call verified" : "free reachability probe (0 tokens)",
+    kind === "connection" ? "free reachability probe (0 tokens)" : "verification complete",
   ];
   if (result.discovered_models.length > 0) {
     const count = result.discovered_models.length;
@@ -94,7 +94,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   const [savingScope, setSavingScope] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
-  const [probeFeedback, setProbeFeedback] = useState<Record<string, ProbeFeedback>>({});
+  const [probeFeedback, setProbeFeedback] = useState<Record<string, ProbeFeedback & { profile: ManagedProviderProfile; model: string }>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [pendingDelete, setPendingDelete] = useState<ManagedProviderProfile | null>(null);
 
@@ -109,7 +109,10 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     };
   }, []);
 
+  const effectiveVersion = useRef(0);
   const loadAll = useCallback(async (signal?: AbortSignal) => {
+    probeControllerRef.current?.abort();
+    const version = ++effectiveVersion.current;
     setLoading(true);
     setLoadError(null);
     try {
@@ -119,7 +122,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
       ]);
       if (signal?.aborted || !mountedRef.current) return;
       setProfiles(listRes.profiles);
-      setEffective(effRes.effective);
+      if (version === effectiveVersion.current) setEffective(effRes.effective);
     } catch (failure) {
       if (signal?.aborted || !mountedRef.current) return;
       setLoadError(formatHarnessError(failure));
@@ -141,9 +144,10 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   }, []);
 
   const refreshEffective = useCallback(async () => {
+    const version = ++effectiveVersion.current;
     try {
       const effRes = await getEffectiveHarnessModel(projectId ? { project_id: projectId } : {});
-      if (mountedRef.current) setEffective(effRes.effective);
+      if (mountedRef.current && version === effectiveVersion.current) setEffective(effRes.effective);
     } catch {
       // Keep last known effective model; profile action already succeeded.
     }
@@ -192,7 +196,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     await refreshEffective();
   };
 
-  const runProbe = async (profile: ManagedProviderProfile, toolProbe: boolean) => {
+  const runProbe = async (profile: ManagedProviderProfile, model: string, kind: ProbeKind) => {
     probeControllerRef.current?.abort();
     const controller = new AbortController();
     probeControllerRef.current = controller;
@@ -201,20 +205,33 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
     try {
       const result = await testHarnessProfile(
         profile.profile_id,
-        toolProbe ? { allow_metered_tool_probe: true } : { allow_metered_text_probe: false },
+        {
+          model_id: model,
+          expected: {
+            revision: profile.revision,
+            probe_generation: profile.probe_generation ?? "",
+            capability_version: profile.capabilities.version,
+          },
+          allow_metered_tool_probe: kind === "tools",
+          allow_metered_text_probe: kind === "text",
+        },
         controller.signal,
       );
+      if (!mountedRef.current || controller.signal.aborted || probeControllerRef.current !== controller) return;
+      if (result.profile.profile_id !== profile.profile_id || result.model_id !== model || result.profile.revision !== profile.revision || result.profile.probe_generation !== profile.probe_generation) {
+        throw new Error("The model changed. Refresh and try again.");
+      }
       if (result.status !== "cancelled") syncHarnessStores();
-      if (!mountedRef.current) return;
-      setProfiles((prev) => prev.map((p) => (p.profile_id === result.profile.profile_id ? result.profile : p)));
-      setProbeFeedback((prev) => ({ ...prev, [profile.profile_id]: summarizeProbe(result, toolProbe) }));
+      setProfiles((prev) => prev.map((p) => (p === profile ? result.profile : p)));
+      setProbeFeedback((prev) => ({ ...prev, [profile.profile_id]: { ...summarizeProbe(result, kind), profile: result.profile, model } }));
       await refreshEffective();
     } catch (failure) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || probeControllerRef.current !== controller) return;
       const cancelled = failure instanceof DOMException && failure.name === "AbortError";
       setProbeFeedback((prev) => ({
         ...prev,
         [profile.profile_id]: {
+          profile, model,
           tone: cancelled ? "info" : "err",
           summary: formatHarnessError(failure),
         },
@@ -285,6 +302,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
   };
 
   const handleSelectDefaultModel = async (profileId: string, modelId: string) => {
+    const version = ++effectiveVersion.current;
     setSavingScope(true);
     setActionError(null);
     try {
@@ -294,7 +312,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
         model_override: modelId,
       });
       syncHarnessStores();
-      if (mountedRef.current) setEffective(response.effective);
+      if (mountedRef.current && version === effectiveVersion.current) setEffective(response.effective);
     } catch (failure) {
       if (mountedRef.current) setActionError(formatHarnessError(failure));
     } finally {
@@ -304,6 +322,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
 
   const handleResetProjectOverride = async () => {
     if (!projectId) return;
+    const version = ++effectiveVersion.current;
     setSavingScope(true);
     setActionError(null);
     try {
@@ -313,7 +332,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
         model_override: null,
       });
       syncHarnessStores();
-      if (mountedRef.current) setEffective(response.effective);
+      if (mountedRef.current && version === effectiveVersion.current) setEffective(response.effective);
     } catch (failure) {
       if (mountedRef.current) setActionError(formatHarnessError(failure));
     } finally {
@@ -349,7 +368,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
         projectId={projectId}
         scopeLabel={scopeLabel}
         loading={loading}
-        savingScope={savingScope}
+        savingScope={savingScope || probingId !== null}
         offline={offline}
         hideDefaultModel={embedded}
         onSelectDefaultModel={handleSelectDefaultModel}
@@ -429,7 +448,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
                 isEditing={editingId === profile.profile_id}
                 isProbing={probingId === profile.profile_id}
                 anyProbing={probingId !== null}
-                isBusy={busyId === profile.profile_id}
+                isBusy={busyId === profile.profile_id || savingScope}
                 saving={saving}
                 offline={offline}
                 feedback={probeFeedback[profile.profile_id]}
@@ -443,8 +462,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
                 onCancelEdit={() => setEditingId(null)}
                 onSaveEdit={handleSaveEdit}
                 onReplaceSecret={handleReplaceSecret}
-                onTestConnection={(target) => runProbe(target, false)}
-                onVerifyTools={(target) => runProbe(target, true)}
+                onProbe={runProbe}
                 onStopProbe={() => probeControllerRef.current?.abort()}
                 onRevokeKey={(target) => revokeProfileKey(target, false)}
                 onInlineRevokeKey={(target) => revokeProfileKey(target, true)}

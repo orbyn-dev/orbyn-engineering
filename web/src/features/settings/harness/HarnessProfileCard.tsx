@@ -1,15 +1,19 @@
+import { useState } from "react";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { KeyRound, Pencil, ShieldAlert, Trash2, Wrench, Zap } from "lucide-react";
 import type { ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { NativeButton, StatusPill } from "../../../ui/native";
+import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { HarnessSetupForm } from "./HarnessSetupForm";
 import {
   PROTOCOL_LABELS,
-  VERIFICATION_STATUS,
   getProfileModels,
   isProfileUsable,
+  modelProof,
   resolveHarnessProfileBrand,
 } from "./harnessPresets";
+
+export type ProbeKind = "connection" | "text" | "tools";
 
 export interface ProbeFeedback {
   tone: "ok" | "info" | "err";
@@ -26,14 +30,13 @@ export interface HarnessProfileCardProps {
   isBusy: boolean;
   saving: boolean;
   offline: boolean;
-  feedback?: ProbeFeedback;
+  feedback?: ProbeFeedback & { profile: ManagedProviderProfile; model: string };
   cardError?: string | null;
   onStartEdit(): void;
   onCancelEdit(): void;
   onSaveEdit(spec: UpsertProfileSpec): Promise<void>;
   onReplaceSecret(profileId: string, apiKey: string): Promise<void>;
-  onTestConnection(profile: ManagedProviderProfile): Promise<void>;
-  onVerifyTools(profile: ManagedProviderProfile): Promise<void>;
+  onProbe(profile: ManagedProviderProfile, model: string, kind: ProbeKind): Promise<void>;
   onStopProbe(): void;
   onRevokeKey(profile: ManagedProviderProfile): Promise<void>;
   onInlineRevokeKey(profile: ManagedProviderProfile): Promise<void>;
@@ -68,18 +71,21 @@ export function HarnessProfileCard({
   onCancelEdit,
   onSaveEdit,
   onReplaceSecret,
-  onTestConnection,
-  onVerifyTools,
+  onProbe,
   onStopProbe,
   onRevokeKey,
   onInlineRevokeKey,
   onRequestDelete,
 }: HarnessProfileCardProps) {
   const brand = resolveHarnessProfileBrand(profile);
-  const verification = VERIFICATION_STATUS[profile.verification];
   const keyState = keyBadge(profile);
   const models = getProfileModels(profile);
   const usable = isProfileUsable(profile);
+  const [selection, setSelection] = useState(profile.model_id);
+  const [pending, setPending] = useState<{ profile: ManagedProviderProfile; model: string; kind: "tools" | "text" }>();
+  const model = models.includes(selection) ? selection : profile.model_id;
+  const { verification, tools, unsupported } = modelProof(profile, model);
+  const disabled = offline || isBusy || anyProbing || isEditing || !usable || saving;
   const canRevoke = profile.auth_mode !== "none_local_trusted" && profile.has_credential === true && !profile.credential_revoked;
 
   return (
@@ -108,10 +114,24 @@ export function HarnessProfileCard({
             </div>
           </div>
         </div>
+      </div>
+      <div className="oh-action-cluster">
+        {models.length > 1 && (
+          <label className="oh-field-label oh-probe-model">
+            Test model
+            <NativeSelect
+              ariaLabel="Test model"
+              value={model}
+              options={models.map((value) => ({ value, label: value }))}
+              onChange={setSelection}
+              disabled={disabled}
+            />
+          </label>
+        )}
         <StatusPill tone={verification.tone} label={verification.label} />
       </div>
 
-      {!profile.tools_permitted ? (
+      {!tools ? (
         <p className="oh-tools-callout" data-tone={profile.credential_revoked ? "err" : "warn"} role="note">
           {profile.credential_revoked || profile.verification === "restricted" ? (
             <>
@@ -127,7 +147,7 @@ export function HarnessProfileCard({
             <>
               <Wrench size={14} aria-hidden />
               <span>
-                Text-only until verified. Run Verify coding tools (1 minimal tool-call ping) to enable file edits and shell commands.
+                {unsupported ? "Coding tools are unavailable for this model." : "Verify this model before using coding tools."}
               </span>
             </>
           )}
@@ -136,7 +156,7 @@ export function HarnessProfileCard({
 
       {cardError ? <p className="field-error" role="alert">{cardError}</p> : null}
 
-      {feedback ? (
+      {feedback?.profile === profile && feedback.model === model ? (
         <div className="oh-probe-banner" data-tone={feedback.tone} role={feedback.tone === "err" ? "alert" : "status"}>
           <span>{feedback.summary}</span>
           {feedback.detail ? <code className="oh-mono">{feedback.detail}</code> : null}
@@ -154,19 +174,22 @@ export function HarnessProfileCard({
               <NativeButton
                 size="sm"
                 type="button"
-                disabled={offline || isBusy || anyProbing || isEditing || !usable}
+                disabled={disabled}
                 icon={<Zap size={13} aria-hidden />}
-                onClick={() => void onTestConnection(profile)}
+                onClick={() => void onProbe(profile, model, "connection")}
               >
                 Test connection
               </NativeButton>
+              <NativeButton size="sm" type="button" disabled={disabled} onClick={() => setPending({ profile, model, kind: "text" })}>
+                Verify text
+              </NativeButton>
               <NativeButton
                 size="sm"
-                variant={usable && !profile.tools_permitted ? "primary" : "secondary"}
+                variant={usable && !tools ? "primary" : "secondary"}
                 type="button"
-                disabled={offline || isBusy || anyProbing || isEditing || !usable}
+                disabled={disabled || unsupported}
                 icon={<Wrench size={13} aria-hidden />}
-                onClick={() => void onVerifyTools(profile)}
+                onClick={() => setPending({ profile, model, kind: "tools" })}
               >
                 Verify coding tools
               </NativeButton>
@@ -210,6 +233,21 @@ export function HarnessProfileCard({
         </div>
       </div>
 
+      {pending?.profile === profile && pending.model === model && (
+        <ConfirmDialog
+          title={pending.kind === "tools" ? "Verify coding tools?" : "Verify text?"}
+          confirmLabel="Run verification"
+          confirmDisabled={disabled}
+          onClose={() => setPending(undefined)}
+          onConfirm={async () => {
+            setPending(undefined);
+            await onProbe(profile, model, pending.kind);
+          }}
+        >
+          {profile.name} may charge for this {pending.kind === "tools" ? "tool call" : "text request"} to{" "}
+          <code className="oh-models-summary">{model}</code>.
+        </ConfirmDialog>
+      )}
       {isEditing ? (
         <div className="oh-inline-edit-wrap">
           <HarnessSetupForm

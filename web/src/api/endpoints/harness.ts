@@ -65,7 +65,16 @@ export interface UpsertProfileSpec {
   max_context_tokens?: number | null;
 }
 
+export interface ModelEvidence {
+  verification: VerificationState;
+  capabilities: CapabilitySnapshot;
+  revision: number;
+  tested_at_ms: number;
+}
+
 export interface ManagedProviderProfile {
+  probe_generation?: string;
+  model_evidence?: Record<string, ModelEvidence>;
   profile_id: string;
   name: string;
   protocol: ProviderProtocol;
@@ -115,6 +124,7 @@ export interface EffectiveHarnessModelResponse {
 }
 
 export interface ProfileConnectionTestResult {
+  model_id: string;
   profile: ManagedProviderProfile;
   status: string;
   error: string | null;
@@ -159,6 +169,8 @@ export interface DiscoverHarnessModelsResult {
 }
 
 export interface TestHarnessProfileOptions {
+  expected?: { revision: number; probe_generation: string; capability_version: number };
+  model_id?: string;
   allow_metered_text_probe?: boolean;
   allow_metered_tool_probe?: boolean;
   cancel?: boolean;
@@ -199,6 +211,8 @@ export const testHarnessProfile = (
     "POST",
     `/api/harness/profiles/${q(id)}/test`,
     {
+      ...(options.expected && { expected: options.expected }),
+      ...(options.model_id !== undefined ? { model_id: options.model_id } : {}),
       allow_metered_text_probe: Boolean(options.allow_metered_text_probe),
       ...(options.allow_metered_tool_probe ? { allow_metered_tool_probe: true } : {}),
       ...(options.cancel ? { cancel: true } : {}),
