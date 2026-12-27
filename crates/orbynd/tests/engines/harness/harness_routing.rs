@@ -307,6 +307,9 @@ async fn routes_all_six_provider_protocols_with_tools_and_usage() {
             usage["total_tokens"], expected_tokens,
             "usage {profile_id}: {usage}"
         );
+        if profile_id == "p-oai-chat" {
+            assert_eq!(usage["raw"]["context_used_tokens"], 55);
+        }
         if profile_id == "p-ds-chat" {
             assert_eq!(usage["raw"]["cached_read_tokens"], 90);
         }
