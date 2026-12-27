@@ -170,6 +170,9 @@ function startBrowserRec(seq: number): void {
       const s = useDictationStore.getState();
       if (pending) { pending.complete(sawAbort ? INTERRUPTED_CAPTURE : undefined); return; }
       if (!s.active || s.paused || s.error) return;
+      // The recognizer can end before the user releases the shortcut. An aborted
+      // segment must not become a committed prefix on the next automatic restart.
+      if (sawAbort && runText) { failBrowserRec(INTERRUPTED_CAPTURE); return; }
       if (runText) {
         const committed = joinDictationText(s.committedPrefix, runText);
         nonProgressRestarts = 0;
