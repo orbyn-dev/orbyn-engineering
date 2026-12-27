@@ -242,13 +242,13 @@ impl QuickLauncher {
         settings: QuickLauncherSettings,
     ) -> Result<QuickLauncherState, &'static str> {
         settings.validate()?;
-        match self.settings.lock() {
-            Ok(mut stored) => *stored = settings,
-            Err(_) => return Err(UNAVAILABLE),
-        }
+        *self.settings.lock().map_err(|_| UNAVAILABLE)? = settings;
         self.apply_shortcut(app);
         if let Some(snap) = app.try_state::<crate::snapshot::SnapShot>() {
             snap.retry_if_unregistered(app);
+        }
+        if let Some(voice) = app.try_state::<crate::voice::DesktopVoiceState>() {
+            voice.retry_if_unregistered(app);
         }
         let state = self.state();
         emit_state_changed(app);
