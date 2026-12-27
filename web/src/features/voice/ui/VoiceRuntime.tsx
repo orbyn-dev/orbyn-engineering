@@ -14,6 +14,8 @@ import {
   isNativeVoiceHotkeyRegistered,
   setNativeVoiceHotkeyRegistered,
   useVoiceStore,
+  voiceCaptureRevision,
+  voiceStopPending,
 } from "../state/voiceStore";
 
 export interface VoiceRuntimeProps {
@@ -133,22 +135,58 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
       void bootstrap(threadIdRef.current);
       void useLiveVoiceCallStore.getState().refreshLiveStatus();
     };
+    let hold: { key: string; revision: number } | null = null;
+    const finishHold = (send: boolean) => {
+      const held = hold;
+      hold = null;
+      const state = useVoiceStore.getState();
+      if (!held || held.revision !== voiceCaptureRevision() || state.phase !== "listening" || !state.autoDeliver) return;
+      const deliver = send && canSendPersonKey() && !useDictationStore.getState().active;
+      void state.stopListening(deliver ? { send: true } : { cancel: true });
+    };
+    const cancelHold = () => finishHold(false);
+    const onVisibility = () => { if (document.hidden) cancelHold(); };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (hold && (event.code || event.key.toLowerCase()) === hold.key) finishHold(true);
+    };
+    const stopTracking = useVoiceStore.subscribe((state, previous) => {
+      if (!hold) return;
+      if (hold.revision !== voiceCaptureRevision() || state.phase !== "listening" || !state.autoDeliver) hold = null;
+      else if (state.activeThreadId !== previous.activeThreadId || state.voiceMode !== "push_to_talk" ||
+        state.hotkey !== previous.hotkey || !state.voiceEnabled) cancelHold();
+    });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || nativeHotkeyRegisteredRef.current) return;
       const state = useVoiceStore.getState();
       if (useDictationStore.getState().active || !state.autoDeliver || !state.voiceEnabled || !state.modelReady || !canSendPersonKey()) return;
       if (!matchesVoiceHotkey(event, state.hotkey || DEFAULT_VOICE_HOTKEY)) return;
       event.preventDefault();
+      if (state.voiceMode === "push_to_talk") {
+        if (hold || state.phase === "listening" || voiceStopPending()) return;
+        void state.startListening(threadIdRef.current, { manualStop: true });
+        if (useVoiceStore.getState().phase === "listening") {
+          hold = { key: event.code || event.key.toLowerCase(), revision: voiceCaptureRevision() };
+        }
+        return;
+      }
       void state.togglePill(threadIdRef.current);
     };
 
     window.addEventListener("focus", onFocus);
     window.addEventListener("orbyn:plugins-updated", onPluginsUpdated);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", cancelHold);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("orbyn:plugins-updated", onPluginsUpdated);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", cancelHold);
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopTracking();
+      cancelHold();
       stopNativeHotkey();
       stopStream();
     };

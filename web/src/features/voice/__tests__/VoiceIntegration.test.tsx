@@ -262,6 +262,140 @@ describe("Voice shell & composer integration", () => {
     expect(transport.requestsFor("POST", /\/(runs|queue|steer|tools)(\/|$)/)).toEqual([]);
   });
 
+  describe("focused push-to-talk fallback", () => {
+    const shortcut = { code: "Space", key: " ", altKey: true, shiftKey: true };
+
+    function mountHold() {
+      vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+      vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+      vi.spyOn(useVoiceStore.getState(), "bootstrap").mockResolvedValue();
+      vi.spyOn(bridge, "configureNativeVoiceHotkey").mockResolvedValue(false);
+      const start = vi.spyOn(api, "voiceStart").mockResolvedValue({
+        session_id: "held", listening: true, engine: "os_native", ready: true,
+      });
+      const stop = vi.spyOn(api, "voiceStop").mockResolvedValue({
+        session_id: "held", stopped: true, last_transcript: "Review the draft",
+      });
+      const deliver = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+      useVoiceStore.setState({ voiceMode: "push_to_talk" });
+      const view = render(<><VoiceRuntime threadId={thread.id} /><GlobalKeysHarness /></>);
+      return { start, stop, deliver, view };
+    }
+
+    it("sends only on release of the held key, even after modifiers are lifted", async () => {
+      const { start, stop, deliver } = mountHold();
+      await act(async () => {
+        fireEvent.keyDown(document, shortcut);
+        fireEvent.keyDown(document, { ...shortcut, repeat: true });
+        fireEvent.keyUp(document, { code: "KeyA", key: "a" });
+      });
+      expect(start).toHaveBeenCalledExactlyOnceWith({ thread_id: thread.id, manual_stop: true });
+      expect(stop).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.keyUp(document, { code: "Space", key: " " });
+        fireEvent.keyUp(document, shortcut);
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "Review the draft", []);
+      expect(useVoiceStore.getState().phase).toBe("idle");
+    });
+
+    it.each(["blur", "unmount", "thread"])("discards a held recording on %s", async (reason) => {
+      const { stop, deliver, view } = mountHold();
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => {
+        if (reason === "blur") fireEvent.blur(window);
+        if (reason === "unmount") view.unmount();
+        if (reason === "thread") useVoiceStore.getState().setActiveThreadId("other");
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
+      fireEvent.keyUp(document, shortcut);
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("stops once when the key is released before the microphone answers", async () => {
+      const { start, stop, deliver } = mountHold();
+      let ready!: () => void;
+      start.mockImplementationOnce(() => new Promise((resolve) => {
+        ready = () => resolve({ session_id: "held", listening: true, engine: "os_native", ready: true });
+      }));
+      await act(async () => {
+        fireEvent.keyDown(document, shortcut);
+        fireEvent.keyUp(document, shortcut);
+        ready();
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "Review the draft", []);
+    });
+
+    it("does not send into another chat when a stop reply arrives late", async () => {
+      const { stop, deliver } = mountHold();
+      let finish!: () => void;
+      stop.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ session_id: "held", stopped: true, last_transcript: "Review the draft" });
+      }));
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => {
+        fireEvent.keyUp(document, shortcut);
+        useVoiceStore.getState().setActiveThreadId("other");
+        useVoiceStore.getState().handleTranscriptEvent({
+          session_id: "held", source: "native", text: "Review the draft", is_final: true, vad_active: false,
+        });
+        finish();
+      });
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("does not stop the next recording on a stale release", async () => {
+      const { stop } = mountHold();
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => {
+        await useVoiceStore.getState().stopListening({ cancel: true });
+        await useVoiceStore.getState().startListening(thread.id);
+        fireEvent.keyUp(document, shortcut);
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
+      expect(useVoiceStore.getState().phase).toBe("listening");
+    });
+
+    it("does not queue a new microphone start behind delivery of the previous hold", async () => {
+      const { start, deliver } = mountHold();
+      let finish!: () => void;
+      deliver.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({} as never);
+      }));
+      await act(async () => { fireEvent.keyDown(document, shortcut); });
+      await act(async () => { fireEvent.keyUp(document, shortcut); });
+      expect(useVoiceStore.getState().phase).toBe("thinking");
+      await act(async () => {
+        fireEvent.keyDown(document, shortcut);
+        fireEvent.keyUp(document, shortcut);
+        finish();
+      });
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(useVoiceStore.getState().phase).toBe("idle");
+    });
+
+    it("keeps a custom voice binding ahead of the shell panel fallback", async () => {
+      const { start, stop } = mountHold();
+      act(() => { useVoiceStore.setState({ hotkey: "Alt+2" }); });
+      await act(async () => { fireEvent.keyDown(document, { altKey: true, code: "Digit2", key: "2" }); });
+      await act(async () => { fireEvent.keyUp(document, { code: "Digit2", key: "2" }); });
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+    });
+
+    it("leaves a recording started elsewhere alone", async () => {
+      const { stop } = mountHold();
+      await act(async () => { await useVoiceStore.getState().startListening(thread.id); });
+      await act(async () => {
+        fireEvent.keyDown(document, shortcut);
+        fireEvent.keyUp(document, shortcut);
+      });
+      expect(stop).not.toHaveBeenCalled();
+    });
+  });
+
   it("prevents useGlobalKeys from double-toggling the voice pill when Tauri native hotkey is registered", async () => {
     vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);

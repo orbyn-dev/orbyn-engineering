@@ -79,6 +79,9 @@ function teardownStream(): void {
   closeActiveStream();
 }
 
+// Starts and stops change this even before the microphone returns a session ID.
+export const voiceCaptureRevision = (): number => startSeq;
+export const voiceStopPending = (): boolean => inFlightStopPromise !== null;
 let nativeHotkeyRegistered = false;
 export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
 export const setNativeVoiceHotkeyRegistered = (next: boolean): void => { nativeHotkeyRegistered = next; };
@@ -515,6 +518,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     },
 
     setActiveThreadId(activeThreadId) {
+      // A late native final or stop response must never target the newly opened chat.
+      if (inFlightStopPromise && get().autoDeliver && activeThreadId !== get().activeThreadId) stopIntent ??= "discard";
       set({ activeThreadId });
     },
 

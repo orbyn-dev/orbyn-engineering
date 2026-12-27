@@ -263,6 +263,8 @@ export function useGlobalKeys(route: Route) {
         canSendPersonKey() &&
         matchesVoiceHotkey(event, voiceState.hotkey || DEFAULT_VOICE_HOTKEY)
       ) {
+        // Let VoiceRuntime handle the press and release before shell fallbacks.
+        if (voiceState.voiceMode === "push_to_talk") return;
         event.preventDefault();
         void voiceState.togglePill(route.name === "thread" ? route.id : undefined);
         return;
