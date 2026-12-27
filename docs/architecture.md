@@ -80,6 +80,11 @@ combined base64, 8192 pixels per side and 16 megapixels each. It never injects
 these paths into generated context or silently resends earlier turns’ images.
 Missing, unsupported and invalid files stop the turn before provider dispatch.
 
+Switching Harness models clears inherited effort at validation and in the
+thread write transaction, including queued promotion. Explicit effort takes
+precedence over legacy `config:reasoning_effort` and must match the selected
+model. A project model override never borrows the global model’s effort.
+
 Managed voice and smart dictation resolve an enabled text model with the
 same effort and token limits as chat. A Chief turn honors the thread's
 explicit effort. A managed Fast Companion needs tool verification on the

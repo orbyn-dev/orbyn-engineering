@@ -114,6 +114,16 @@ fn resolve_new_thread_selection(
     } else {
         carried.map(|last| last.options).unwrap_or_default()
     };
+    if request.engine == crate::agents::selection::HARNESS {
+        let alias = crate::agents::selection::LEGACY_EFFORT;
+        let mut options = options;
+        if request.effort.is_some() {
+            options.remove(alias);
+        } else if request.options.contains_key(alias) {
+            return (model, None, options);
+        }
+        return (model, effort, options);
+    }
     (model, effort, options)
 }
 

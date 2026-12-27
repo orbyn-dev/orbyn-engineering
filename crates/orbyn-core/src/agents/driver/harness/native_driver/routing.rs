@@ -305,7 +305,11 @@ pub(crate) fn resolve_admitted_route(
         )?
     {
         super::media::check(spec, Some((&managed, &model)))?;
-        let (profile, policy) = super::managed_turn(&managed, &model, spec.effort.as_deref())?;
+        let (profile, policy) = super::managed_turn(
+            &managed,
+            &model,
+            crate::agents::selection::harness_effort(spec.effort.as_deref(), &spec.options),
+        )?;
         return admit_profile(
             &profile,
             &model,
@@ -336,7 +340,11 @@ pub(crate) fn resolve_admitted_route(
             verification_profiles,
             crew_delegation_enabled,
             TurnPolicy {
-                effort: spec.effort.clone(),
+                effort: crate::agents::selection::harness_effort(
+                    spec.effort.as_deref(),
+                    &spec.options,
+                )
+                .map(str::to_owned),
                 ..Default::default()
             },
         );

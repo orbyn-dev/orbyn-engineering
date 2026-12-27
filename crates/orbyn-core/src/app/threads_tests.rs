@@ -224,3 +224,19 @@ fn explicit_default_model_and_empty_or_default_effort_clear_to_none() {
     assert_eq!(model, None);
     assert_eq!(effort, None);
 }
+
+#[test]
+fn harness_creation_keeps_explicit_legacy_effort_and_clears_it_on_reset() {
+    use crate::agents::selection::{HARNESS, LEGACY_EFFORT};
+    let mut req = request(Some("a"), None, &[(LEGACY_EFFORT, "high")]);
+    req.engine = HARNESS.into();
+    let (_, effort, options) =
+        resolve_new_thread_selection(&req, None, None, selection("a", Some("low"), &[]));
+    assert_eq!(effort, None);
+    assert_eq!(options[LEGACY_EFFORT], "high");
+    req.effort = Some("default".into());
+    let (_, effort, options) =
+        resolve_new_thread_selection(&req, None, None, selection("a", Some("low"), &[]));
+    assert_eq!(effort, None);
+    assert!(!options.contains_key(LEGACY_EFFORT));
+}

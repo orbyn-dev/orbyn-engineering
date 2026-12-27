@@ -342,7 +342,7 @@ fn chief_chat_profile(core: &Core, tid: &str) -> Option<(ProviderProfile, String
         &thread.project_id,
         thread.model.as_deref(),
         resume.as_deref(),
-        thread.effort.as_deref(),
+        crate::agents::selection::harness_effort(thread.effort.as_deref(), &thread.options),
     )
 }
 

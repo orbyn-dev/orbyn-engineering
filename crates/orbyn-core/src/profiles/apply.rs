@@ -137,7 +137,8 @@ impl Core {
         let switches = engine != thread.engine;
         // A different engine takes what was asked and what it last used, never the old engine's values.
         let switch = if switches {
-            let chosen = crate::agents::selection::merged(
+            let chosen = crate::agents::selection::merged_for(
+                engine,
                 &self.store.remembered_selection(engine)?,
                 &ModelSelection {
                     model: model.clone(),
