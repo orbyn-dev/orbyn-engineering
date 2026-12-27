@@ -55,7 +55,7 @@ function FolderRow({ folder, added, checked, disabled, onToggle, onTrust }: {
           <>
             <StatusPill tone={added.trusted ? "done" : "waiting"} label={added.trusted ? "Added, trusted" : "Added, not trusted"} />
             {!added.trusted ? (
-              <NativeButton size="sm" disabled={disabled} onClick={() => onTrust(added)}>Trust…</NativeButton>
+              <NativeButton size="sm" disabled={disabled} aria-label={`Trust… ${plain(added.name)}`} onClick={() => onTrust(added)}>Trust…</NativeButton>
             ) : null}
           </>
         ) : folder.refused ? (

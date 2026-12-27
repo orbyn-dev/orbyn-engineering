@@ -134,7 +134,7 @@ it("draws a proposal waiting for the person as a Proposed card, and Review opens
   expect(within(card).getByText("Proposed")).toBeInTheDocument();
   expect(within(card).getByText("From 3 lessons · Personal")).toBeInTheDocument();
   expect(screen.getByText(PROPOSED_GROUP_NOTE)).toBeInTheDocument();
-  await user.click(within(card).getByRole("button", { name: "Review" }));
+  await user.click(within(card).getByRole("button", { name: "Review: redirect-checks" }));
   expect(window.location.hash).toBe("#/settings/crew/lessons/proposal?repo=p-app&id=prop-redirect-checks");
 });
 
@@ -303,4 +303,20 @@ it("draws no added-skill line while a proposal waits", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Proposed/ })).toBeInTheDocument();
   expect(screen.queryByText(/Skills you approve from Crew lessons/)).toBeNull();
+});
+
+it("gives each proposed skill's Review button a distinct accessible name", async () => {
+  const secondText = SKILL_TEXT.replace("name: redirect-checks", "name: safe-headers");
+  answers.proposals = {
+    status: 200,
+    body: {
+      proposals: [
+        proposal({ id: "prop-1", text: SKILL_TEXT }),
+        proposal({ id: "prop-2", text: secondText }),
+      ],
+    },
+  };
+  render(<SkillsPage />);
+  expect(await screen.findByRole("button", { name: "Review: redirect-checks" })).toHaveTextContent("Review");
+  expect(screen.getByRole("button", { name: "Review: safe-headers" })).toHaveTextContent("Review");
 });

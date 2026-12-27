@@ -1,5 +1,5 @@
 import { Brain, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
 import type { MemoryStatus } from "../../generated/MemoryStatus";
 import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
@@ -8,7 +8,6 @@ import { toFailure } from "../../lib/useAsync";
 import { navigate } from "../../product/state/route";
 import { Field, IconButton } from "../../ui/controls";
 import { NativeButton, StatusPill, type StatusPillTone } from "../../ui/native";
-import { useEscapeClose } from "../../ui/useEscapeClose";
 
 export const statusLabel: Record<MemoryStatus, string> = {
   approved: "Approved",
@@ -27,6 +26,22 @@ export function formatStamp(iso: string | null | undefined): string {
   const rel = relativeTime(iso);
   return rel || iso;
 }
+
+const hasOpenModal = () => Boolean(document.querySelector("dialog[open], [aria-modal='true']"));
+
+const hasBlockingOverlay = () => {
+  const live = ":not([data-closing]):not([inert])";
+  return Boolean(
+    document.querySelector(`dialog[open], [aria-modal='true'], [data-menu-root]${live}, [data-popover-root]${live}`),
+  );
+};
+
+const restoreOpenerElement = (opener: HTMLElement | null) => {
+  if (hasOpenModal()) return;
+  if (opener && opener.isConnected && !opener.matches(":disabled")) {
+    opener.focus({ preventScroll: true });
+  }
+};
 
 export function MemoryDrawer({
   entry,
@@ -55,6 +70,18 @@ export function MemoryDrawer({
   const [why, setWhy] = useState(entry.why);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const focusInsideRef = useRef(false);
+  const restoreEditFocusRef = useRef(false);
+
+  const focusLostOrInside = () => {
+    const active = document.activeElement;
+    return !active || active === document.body || Boolean(drawerRef.current?.contains(active));
+  };
 
   useEffect(() => {
     setEditing(false);
@@ -64,9 +91,63 @@ export function MemoryDrawer({
     setError(null);
   }, [entry.id, entry.title, entry.lesson, entry.why]);
 
-  useEscapeClose(!inline, () => {
-    if (!busy) onClose();
-  }, () => null);
+  useEffect(() => {
+    restoreEditFocusRef.current = false;
+    if (hasOpenModal()) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && !drawerRef.current?.contains(active)) {
+      openerRef.current = active;
+    }
+    const closeButton = closeButtonRef.current;
+    if (closeButton && closeButton.isConnected && !closeButton.disabled) {
+      closeButton.focus({ preventScroll: true });
+    }
+  }, [entry.id]);
+
+  useEffect(() => {
+    if (editing) {
+      if (!hasOpenModal() && focusLostOrInside()) {
+        titleInputRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!restoreEditFocusRef.current) return;
+    restoreEditFocusRef.current = false;
+    if (hasOpenModal() || !focusLostOrInside()) return;
+    const editButton = editButtonRef.current;
+    if (editButton && editButton.isConnected && !editButton.disabled) {
+      editButton.focus({ preventScroll: true });
+    } else {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [editing]);
+
+  useEffect(() => () => {
+    if (!focusInsideRef.current) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      restoreOpenerElement(openerRef.current);
+    }
+  }, []);
+
+  const handleClose = () => {
+    if (focusLostOrInside()) restoreOpenerElement(openerRef.current);
+    onClose();
+  };
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  useEffect(() => {
+    if (inline || busy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (hasBlockingOverlay()) return;
+      event.preventDefault();
+      handleCloseRef.current();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [inline, busy]);
 
   const saveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -81,6 +162,7 @@ export function MemoryDrawer({
     }
     setBusy(true);
     setError(null);
+    restoreEditFocusRef.current = true;
     try {
       await onUpdate(entry.id, {
         title: title.trim(),
@@ -89,6 +171,7 @@ export function MemoryDrawer({
       });
       setEditing(false);
     } catch (failure) {
+      restoreEditFocusRef.current = false;
       setError(toFailure(failure).message);
     } finally {
       setBusy(false);
@@ -117,13 +200,24 @@ export function MemoryDrawer({
   ].filter(({ before, after }) => before !== after);
 
   return (
-    <aside className="mem-drawer" data-inline={inline || undefined} aria-label={entry.title}>
+    <aside
+      ref={drawerRef}
+      className="mem-drawer"
+      data-inline={inline || undefined}
+      aria-label={entry.title}
+      onFocusCapture={() => { focusInsideRef.current = true; }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          focusInsideRef.current = false;
+        }
+      }}
+    >
       <header className="mem-drawer-head">
         <div className="mem-drawer-title-wrap">
           <h2 className="mem-drawer-title">{entry.title}</h2>
           <StatusPill tone={statusTone[entry.status]} label={statusLabel[entry.status]} />
         </div>
-        <IconButton label="Close memory details" onClick={onClose} disabled={busy}>
+        <IconButton ref={closeButtonRef} label="Close memory details" onClick={handleClose} disabled={busy}>
           <X size={16} strokeWidth={1.5} aria-hidden />
         </IconButton>
       </header>
@@ -136,6 +230,7 @@ export function MemoryDrawer({
               {(props) => (
                 <input
                   {...props}
+                  ref={titleInputRef}
                   type="text"
                   maxLength={200}
                   value={title}
@@ -185,7 +280,19 @@ export function MemoryDrawer({
               </p>
             ) : null}
             <div className="mem-drawer-actions">
-              <NativeButton size="sm" variant="secondary" onClick={() => { setTitle(entry.title); setLesson(entry.lesson); setWhy(entry.why); setError(null); setEditing(false); }} disabled={busy}>
+              <NativeButton
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setTitle(entry.title);
+                  setLesson(entry.lesson);
+                  setWhy(entry.why);
+                  setError(null);
+                  restoreEditFocusRef.current = true;
+                  setEditing(false);
+                }}
+                disabled={busy}
+              >
                 Cancel
               </NativeButton>
               <NativeButton size="sm" type="submit" variant="primary" busy={busy} disabled={readOnly}>
@@ -251,7 +358,7 @@ export function MemoryDrawer({
           ) : (
             <>
               {onUpdate ? (
-                <NativeButton size="sm" variant="secondary" onClick={() => setEditing(true)} disabled={busy}>
+                <NativeButton ref={editButtonRef} size="sm" variant="secondary" onClick={() => setEditing(true)} disabled={busy}>
                   Edit
                 </NativeButton>
               ) : null}

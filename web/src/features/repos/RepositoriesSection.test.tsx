@@ -30,14 +30,14 @@ it("lists each repository with its folder, branch and trust state, and the actio
   expect(within(engineering).getByText("~/Documents/Github/orbyn-engineering")).toBeVisible();
   expect(within(engineering).getByText("main")).toBeVisible();
   expect(within(engineering).getByText("Trusted")).toBeVisible();
-  expect(within(engineering).queryByRole("button", { name: "Trust…" })).toBeNull();
+  expect(within(engineering).queryByRole("button", { name: /^Trust…/ })).toBeNull();
   const engine = await rowOf("orbyn-engine");
   expect(within(engine).getByText("Not trusted")).toBeVisible();
-  expect(within(engine).getByRole("button", { name: "Trust…" })).toBeVisible();
+  expect(within(engine).getByRole("button", { name: "Trust… orbyn-engine" })).toBeVisible();
   const notes = await rowOf("orbyn-notes");
   expect(within(notes).getByText("Folder")).toBeVisible();
   expect(within(notes).getByText("Not a Git repository")).toBeVisible();
-  expect(within(notes).getByRole("button", { name: "Set up Git" })).toBeVisible();
+  expect(within(notes).getByRole("button", { name: "Set up Git for orbyn-notes" })).toBeVisible();
   expect(screen.queryByText("Beta")).toBeNull();
 });
 
@@ -81,7 +81,7 @@ it("removes a repository only after the dialog's Remove, once, and says the file
 it("cancelling a dialog writes nothing", async () => {
   const mock = show();
   const user = userEvent.setup();
-  await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust…" }));
+  await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust… orbyn-engine" }));
   const dialog = await screen.findByRole("dialog", { name: "Trust orbyn-engine?" });
   expect(within(dialog).getByText("Agents can run and edit here. Trust folders you know.")).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Don’t trust" }));
@@ -92,7 +92,7 @@ it("cancelling a dialog writes nothing", async () => {
 it("trusts the one folder and no other", async () => {
   const mock = show();
   const user = userEvent.setup();
-  await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust…" }));
+  await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust… orbyn-engine" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Trust folder" }));
   await waitFor(() => expect(within(screen.getByText("orbyn-engine").closest("li") as HTMLElement).getByText("Trusted")).toBeVisible());
   expect(mock.writes).toEqual(["trust:orbyn-engine"]);
@@ -102,7 +102,7 @@ it("trusts the one folder and no other", async () => {
 it("sets up Git after a confirmation", async () => {
   const mock = show();
   const user = userEvent.setup();
-  await user.click(within(await rowOf("orbyn-notes")).getByRole("button", { name: "Set up Git" }));
+  await user.click(within(await rowOf("orbyn-notes")).getByRole("button", { name: "Set up Git for orbyn-notes" }));
   expect(mock.writes).toEqual([]);
   await user.click(within(await screen.findByRole("dialog", { name: "Set up Git in orbyn-notes?" })).getByRole("button", { name: "Set up Git" }));
   await waitFor(() => expect(mock.writes).toEqual(["git:orbyn-notes"]));
@@ -132,7 +132,7 @@ it("clones from a Git URL, naming the project it joins, and never from text Git 
   expect(within(added).getByText("Cloning")).toBeVisible();
   expect(within(added).queryByText(/%/)).toBeNull();
   expect(within(added).queryByRole("progressbar")).toBeNull();
-  expect(within(added).queryByRole("button", { name: "Trust…" })).toBeNull();
+  expect(within(added).queryByRole("button", { name: /^Trust…/ })).toBeNull();
 });
 
 it("creates a new folder by a safe name only, and cancels a running clone after a confirm", async () => {
@@ -151,7 +151,7 @@ it("creates a new folder by a safe name only, and cancels a running clone after 
   await user.type(field, "orbyn-docs");
   await user.dblClick(within(dialog).getByRole("button", { name: "Create" }));
   await waitFor(() => expect(mock.writes).toEqual(["create:orbyn-docs"]));
-  await user.click(within(await rowOf("big")).getByRole("button", { name: "Cancel" }));
+  await user.click(within(await rowOf("big")).getByRole("button", { name: "Cancel cloning big" }));
   expect(mock.writes).toEqual(["create:orbyn-docs"]);
   await user.click(within(await screen.findByRole("dialog", { name: "Cancel cloning big?" })).getByRole("button", { name: "Cancel clone" }));
   await waitFor(() => expect(mock.writes).toEqual(["create:orbyn-docs", "cancel-clone:big"]));
@@ -209,18 +209,18 @@ it("a running clone draws no percentage or bar even when the answer carries a fi
   expect(within(big).getByText("Cloning")).toBeVisible();
   expect(big.textContent).not.toMatch(/%/);
   expect(within(big).queryByRole("progressbar")).toBeNull();
-  expect(within(big).queryByRole("button", { name: "Trust…" })).toBeNull();
+  expect(within(big).queryByRole("button", { name: /^Trust…/ })).toBeNull();
 });
 
 it("a cancelled clone stays listed as failed, with no Trust offered for it, and Remove clears it", async () => {
   const mock = show(createReposMock({ repositories: [...repoFixtures(), { ...repoFixtures()[0]!, id: "big", name: "big", primary: false, trusted: false, clone: { state: "cloning" } }] }));
   const user = userEvent.setup();
-  await user.click(within(await rowOf("big")).getByRole("button", { name: "Cancel" }));
+  await user.click(within(await rowOf("big")).getByRole("button", { name: "Cancel cloning big" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel clone" }));
   await waitFor(() => expect(within(screen.getByText("big").closest("li") as HTMLElement).getByText("Clone failed. Cancelled.")).toBeVisible());
   expect(mock.writes).toEqual(["cancel-clone:big"]);
   const big = screen.getByText("big").closest("li") as HTMLElement;
-  expect(within(big).queryByRole("button", { name: "Trust…" })).toBeNull();
+  expect(within(big).queryByRole("button", { name: /^Trust…/ })).toBeNull();
   await user.click(within(big).getByRole("button", { name: "Actions for big" }));
   expect(screen.queryByRole("menuitem", { name: "Trust this folder…" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Remove from project…" })).toBeVisible();
@@ -238,7 +238,7 @@ it("offers the trust prompt for untrusted rows only: a folder or clone added unt
   await user.click(within(create).getByRole("button", { name: "Create" }));
   const made = await rowOf("made");
   expect(within(made).getByText("Trusted")).toBeVisible();
-  expect(within(made).queryByRole("button", { name: "Trust…" })).toBeNull();
+  expect(within(made).queryByRole("button", { name: /^Trust…/ })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Add repository" }));
   await user.click(await screen.findByRole("menuitem", { name: "Add a folder…" }));
   const add = await screen.findByRole("dialog", { name: "Add a folder" });
@@ -247,7 +247,7 @@ it("offers the trust prompt for untrusted rows only: a folder or clone added unt
   await user.click(within(add).getByRole("button", { name: "Add" }));
   const added = await rowOf("added");
   expect(within(added).getByText("Not trusted")).toBeVisible();
-  expect(within(added).getByRole("button", { name: "Trust…" })).toBeVisible();
+  expect(within(added).getByRole("button", { name: "Trust… added" })).toBeVisible();
   expect(mock.writes).toEqual(["create:made", "add:/work/added"]);
 });
 
@@ -255,8 +255,8 @@ it("an untrusted folder with no Git is trusted first: Trust is offered and Set u
   show(createReposMock({ repositories: [repoFixtures()[0]!, { ...repoFixtures()[3]!, trusted: false }] }));
   const notes = await rowOf("orbyn-notes");
   expect(within(notes).getByText("Not trusted")).toBeVisible();
-  expect(within(notes).getByRole("button", { name: "Trust…" })).toBeVisible();
-  expect(within(notes).queryByRole("button", { name: "Set up Git" })).toBeNull();
+  expect(within(notes).getByRole("button", { name: "Trust… orbyn-notes" })).toBeVisible();
+  expect(within(notes).queryByRole("button", { name: /^Set up Git/ })).toBeNull();
 });
 
 it("opens the unified scan dialog from Add repository, batch-adds selected folders, and runs the trust prompt", async () => {
@@ -281,4 +281,24 @@ it("opens the unified scan dialog from Add repository, batch-adds selected folde
   expect(mock.writes).toEqual(["add:/work/orbyn-docs", "trust:orbyn-docs"]);
   const added = await rowOf("orbyn-docs");
   expect(within(added).getByText("Trusted")).toBeVisible();
+});
+
+it("gives repeated Trust…, Cancel, and Set up Git row buttons distinct WCAG 2.5.3 accessible names", async () => {
+  const base = repoFixtures()[0]!;
+  show(createReposMock({
+    repositories: [
+      { ...base, id: "u1", name: "alpha-untrusted", primary: false, trusted: false, is_git: true, clone: null },
+      { ...base, id: "u2", name: "beta-untrusted", primary: false, trusted: false, is_git: true, clone: null },
+      { ...base, id: "g1", name: "alpha-nogit", primary: false, trusted: true, is_git: false, clone: null },
+      { ...base, id: "g2", name: "beta-nogit", primary: false, trusted: true, is_git: false, clone: null },
+      { ...base, id: "c1", name: "alpha-clone", primary: false, trusted: false, is_git: true, clone: { state: "cloning" } },
+      { ...base, id: "c2", name: "beta-clone", primary: false, trusted: false, is_git: true, clone: { state: "cloning" } },
+    ],
+  }));
+  expect(await screen.findByRole("button", { name: "Trust… alpha-untrusted" })).toHaveTextContent("Trust…");
+  expect(screen.getByRole("button", { name: "Trust… beta-untrusted" })).toHaveTextContent("Trust…");
+  expect(screen.getByRole("button", { name: "Set up Git for alpha-nogit" })).toHaveTextContent("Set up Git");
+  expect(screen.getByRole("button", { name: "Set up Git for beta-nogit" })).toHaveTextContent("Set up Git");
+  expect(screen.getByRole("button", { name: "Cancel cloning alpha-clone" })).toHaveTextContent("Cancel");
+  expect(screen.getByRole("button", { name: "Cancel cloning beta-clone" })).toHaveTextContent("Cancel");
 });
