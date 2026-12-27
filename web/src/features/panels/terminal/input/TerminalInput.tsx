@@ -9,7 +9,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { controlsOf } from "../terminalControls";
 import { takeReportedCommands, useReportedCommands } from "../shellOutcomes";
-import { completeAt, applyCompletion, resolveDir } from "./completions";
+import { completeAt, applyCompletion, completionPath } from "./completions";
 import { HistoryPop, type HistoryScope } from "./HistoryPop";
 import { historyAcross, recordCommand, recordExitCode, suggestion, useHistory } from "./history";
 import { tokenize } from "./highlight";
@@ -82,12 +82,12 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
 
   const word = useMemo(() => line.slice(0, cursor).split(/\s/).pop() ?? "", [line, cursor]);
   // Relative paths start from the folder the shell is in, when it has said (OSC 7) and it is inside the worktree.
-  const cwd = useShellDir(threadId, keyOf);
-  const wantDir = resolveDir(cwd, word.includes("/") ? word.slice(0, word.lastIndexOf("/") + 1) : "");
+  const { cwd, windows } = useShellDir(threadId, keyOf);
+  const { dir: wantDir } = completionPath(word, cwd, windows);
   const { listDir, state: listing } = usePathListing(threadId, wantDir);
   const completion = useMemo(
-    () => (held !== null || searching !== null || dismissed || route.target === "engine" ? null : completeAt(line, cursor, { history: history.map((entry) => entry.command), listDir, cwd }, explicit)),
-    [line, cursor, held, searching, dismissed, route.target, history, listDir, cwd, explicit],
+    () => (held !== null || searching !== null || dismissed || route.target === "engine" ? null : completeAt(line, cursor, { history: history.map((entry) => entry.command), listDir, cwd, windows }, explicit)),
+    [line, cursor, held, searching, dismissed, route.target, history, listDir, cwd, windows, explicit],
   );
   const ghost = mode !== "engine" && cursor === line.length && held === null ? suggestion(history, line) : "";
   const projectIds = useMemo(() => {
