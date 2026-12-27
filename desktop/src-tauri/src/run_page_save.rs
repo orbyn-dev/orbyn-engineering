@@ -14,7 +14,7 @@ use std::sync::{Mutex, mpsc};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 /// The most text one run page may hold: 8 MiB.
 pub const MAX_CONTENTS: usize = 8 * 1024 * 1024;
@@ -175,6 +175,21 @@ fn with_default_extension(mut path: PathBuf) -> PathBuf {
     path
 }
 
+/// Converts a save-dialog answer into an optional path, preserving `None` for cancel
+/// and returning `Err(UNAVAILABLE)` when a chosen handle cannot be converted to a path.
+fn resolve_chosen_path(chosen: Option<FilePath>) -> Result<Option<PathBuf>, SaveRunPageError> {
+    chosen
+        .map(|file| {
+            file.into_path().map_err(|_| {
+                SaveRunPageError::new(
+                    UNAVAILABLE,
+                    "The chosen location cannot be saved to directly.",
+                )
+            })
+        })
+        .transpose()
+}
+
 /// Opens the save dialog, writes `contents` where the person chose and returns that path, or `None` on cancel.
 #[tauri::command]
 pub async fn save_run_page(
@@ -196,16 +211,17 @@ pub async fn save_run_page(
     app.dialog()
         .file()
         .set_title("Save run page")
+        .set_parent(&window)
         .add_filter("HTML page", &["html"])
         .set_file_name(suggested_file_name(&name))
         .save_file(move |file| {
-            let _ = answer.send(file.and_then(|file| file.into_path().ok()));
+            let _ = answer.send(resolve_chosen_path(file));
         });
     let unavailable = || SaveRunPageError::new(UNAVAILABLE, "The save dialog could not open.");
     let chosen = tauri::async_runtime::spawn_blocking(move || reply.recv())
         .await
         .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
+        .map_err(|_| unavailable())??;
     let Some(path) = chosen.map(with_default_extension) else {
         return Ok(None);
     };
@@ -243,6 +259,21 @@ pub async fn reveal_saved_run_page(
 mod tests {
     use super::*;
     use crate::testing::TempDir;
+
+    #[test]
+    fn resolve_chosen_path_distinguishes_cancel_from_conversion_error() {
+        assert!(matches!(resolve_chosen_path(None), Ok(None)));
+        let path = std::env::temp_dir().join("run-page.html");
+        assert!(matches!(
+            resolve_chosen_path(Some(FilePath::Path(path.clone()))),
+            Ok(Some(resolved)) if resolved == path
+        ));
+        let non_file_url =
+            tauri::Url::parse("content://provider/run-page.html").expect("valid URL");
+        let err = resolve_chosen_path(Some(FilePath::Url(non_file_url)))
+            .expect_err("non-file URL must not look like cancel");
+        assert_eq!(err.code, UNAVAILABLE);
+    }
 
     #[test]
     fn the_suggested_name_is_a_plain_file_name_ending_in_html() {

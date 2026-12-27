@@ -78,13 +78,24 @@ impl DesktopDrawingOverlay {
     }
 
     /// Immediately clears all annotations and hides the overlay window.
+    ///
+    /// Recovers from a poisoned mutex so panic-stop (`clear_and_hide`) can never
+    /// fail to clear the model and hide the overlay window.
     pub fn clear(&self, app: &AppHandle) -> Result<OverlayStateSnapshot, &'static str> {
-        let snapshot = {
-            let mut model = self.model.lock().map_err(|_| UNAVAILABLE)?;
-            model.clear()
-        };
+        let snapshot = self.clear_model();
         window::hide_and_emit_clear(app, snapshot.mode);
         Ok(snapshot)
+    }
+
+    fn clear_model(&self) -> OverlayStateSnapshot {
+        let mut model = self
+            .model
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let snapshot = model.clear();
+        drop(model);
+        self.model.clear_poison();
+        snapshot
     }
 
     /// Updates the overlay operating mode (`guide_only` or `controlled`) and emits `"computer:overlay_mode"`.
@@ -212,6 +223,8 @@ pub fn computer_overlay_state(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn overlay_requests_are_read_exactly_as_the_service_writes_them() {
         use crate::core_process::ServiceMessage;
@@ -221,5 +234,49 @@ mod tests {
         for line in [dispatch, mode] {
             serde_json::from_str::<ServiceMessage>(line).expect("an overlay request");
         }
+    }
+
+    #[test]
+    fn clear_model_recovers_from_poisoned_mutex() {
+        let overlay = DesktopDrawingOverlay::default();
+        {
+            let mut model = overlay.model.lock().expect("unpoisoned lock");
+            model.set_mode(OverlayMode::Controlled);
+            model
+                .apply_on_display_scaled(
+                    DesktopOverlayCommand::Mark {
+                        rect: types::OverlayRect {
+                            x: 10.0,
+                            y: 20.0,
+                            width: 100.0,
+                            height: 40.0,
+                        },
+                        label: Some("target".to_owned()),
+                    },
+                    None,
+                    1.0,
+                )
+                .expect("mark should apply");
+        }
+
+        let _ = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = overlay.model.lock().expect("lock before panic");
+                    panic!("simulated overlay panic");
+                })
+                .join()
+        });
+        assert!(overlay.model.is_poisoned(), "mutex should be poisoned");
+
+        let snapshot = overlay.clear_model();
+        assert_eq!(snapshot.mode, OverlayMode::Controlled);
+        assert!(!snapshot.visible);
+        assert!(snapshot.active_commands.is_empty());
+        assert!(
+            !overlay.model.is_poisoned(),
+            "clear_model should clear poison after resetting state"
+        );
+        assert_eq!(overlay.state(), Ok(snapshot));
     }
 }
