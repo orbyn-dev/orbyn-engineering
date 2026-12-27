@@ -68,3 +68,51 @@ for (const width of [320, 1440]) {
     await expect(page.getByRole("button", { name: "Composer actions" })).toBeFocused();
   });
 }
+
+test("a long Harness profile wraps without squeezing the model name at phone width", async ({ page }) => {
+  const profile = "ResearchAndDevelopment".repeat(3);
+  const model = "gpt-5.4-mini";
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(({ profile, model }) => {
+    const original = window.fetch;
+    window.fetch = async (input, init) => {
+      const response = await original(input, init);
+      const path = new URL(response.url, location.href).pathname;
+      if (path === "/api/engines") {
+        const engines = await response.json();
+        for (const engine of engines) {
+          if (engine.id === "orbyn-harness") Object.assign(engine, { auth: "logged_in", problem: null });
+        }
+        return Response.json(engines);
+      }
+      if (path === "/api/engines/orbyn-harness/models") {
+        const catalog = await response.json();
+        catalog.models = [{ id: "research:" + model, label: profile + " · " + model, is_default: true, options: [] }];
+        return Response.json(catalog);
+      }
+      return response;
+    };
+  }, { profile, model });
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.getByRole("menuitem", { name: /^Model/ }).click();
+  const picker = page.getByRole("dialog", { name: "Choose a model" });
+  await picker.getByRole("combobox", { name: "Search models" }).fill(model);
+  const option = picker.getByRole("option", { name: model + " " + profile, exact: true });
+  await expect(option).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const size = await option.evaluate((row) => {
+    const name = row.querySelector("b")!;
+    const range = document.createRange();
+    range.selectNodeContents(name);
+    const pill = row.querySelector<HTMLElement>(".model-via-pill")!;
+    return {
+      lines: range.getClientRects().length,
+      nextLine: pill.getBoundingClientRect().top >= name.getBoundingClientRect().bottom,
+      overflow: row.scrollWidth - row.clientWidth,
+    };
+  });
+  expect(size.lines).toBe(1);
+  expect(size.nextLine).toBe(true);
+  expect(size.overflow).toBeLessThanOrEqual(1);
+});

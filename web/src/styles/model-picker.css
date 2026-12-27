@@ -308,6 +308,18 @@ button.composer-control:hover:not(:disabled) {
   gap: 6px;
   min-width: 0;
 }
+.model-option-top:has(> .model-profile-logo) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.model-profile-logo ~ .model-via-pill {
+  max-width: 100%;
+  min-height: 18px;
+  height: auto;
+  border-radius: 9px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .model-profile-logo {
   flex: none;
 }
