@@ -256,7 +256,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       event.preventDefault();
       if (picked >= 0 && completion) insert(picked);
       else submit();
-    } else if (event.key === "Tab" && !event.shiftKey) {
+    } else if (event.key === "Tab" && !event.shiftKey && (completion || line.trim() !== "")) {
       event.preventDefault();
       if (completion) insert(Math.max(picked, 0));
       else {

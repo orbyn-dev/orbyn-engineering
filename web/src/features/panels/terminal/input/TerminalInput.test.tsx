@@ -260,4 +260,44 @@ describe("terminal input", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
     }
   });
+  it("lets Tab advance focus past an empty terminal input instead of trapping keyboard navigation", async () => {
+    useWorkspace.setState({
+      threads: { [THREAD]: { id: THREAD, project_id: "p-app", engine: "claude", model: "Sonnet", active_run: null } },
+      engines: { data: [{ id: "claude", name: "Claude", installed: true, auth: "logged_in" }] },
+    } as never);
+    const user = userEvent.setup();
+    render(
+      <>
+        <TerminalInput threadId={THREAD} keyOf={KEY} />
+        <button type="button">After terminal input</button>
+      </>,
+    );
+    const field = screen.getByLabelText("Terminal input") as HTMLTextAreaElement;
+    const after = screen.getByRole("button", { name: "After terminal input" });
+
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    await user.tab();
+    expect(document.activeElement).toBe(after);
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(field);
+  });
+  it("picks a clicked history item and restores focus to the terminal input on click or scope-button Escape", async () => {
+    recordCommand(KEY, "git diff --stat");
+    const { field, user } = setup();
+
+    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByText("git diff --stat"));
+    expect(field.value).toBe("git diff --stat");
+    expect(screen.queryByRole("dialog", { name: "Search history" })).toBeNull();
+    expect(document.activeElement).toBe(field);
+
+    await user.click(screen.getByRole("button", { name: /History/ }));
+    const scopeButton = screen.getByRole("button", { name: "This shell, widen to this project" });
+    scopeButton.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Search history" })).toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
 });
