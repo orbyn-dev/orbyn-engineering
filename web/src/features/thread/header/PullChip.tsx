@@ -236,18 +236,48 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
   const watches = useStepWatches(thread.project_id, thread.id, repos);
   const loaded = entry.pulls !== null;
   const multi = entry.repos !== null;
+  const firstFailed = !multi && entry.pulls === null && entry.failed;
+  const hasRetry = firstFailed || (multi && entry.failedRepos.length > 0);
   // Leaving the form (Cancel, or a pull request linked) puts focus back on "Link a pull request…".
   const wasLinking = useRef(false);
+  const didFocus = useRef(false);
+  const autoFocused = useRef<HTMLElement | null>(null);
+  const awaitingPrimary = useRef(false);
   useEffect(() => {
     if (linking) wasLinking.current = true;
     else if (wasLinking.current) {
       wasLinking.current = false;
+      awaitingPrimary.current = false;
       root.current?.querySelector<HTMLElement>(".pr-link")?.focus();
     }
   }, [linking]);
   useEffect(() => {
-    if (focusFirst) root.current?.querySelector<HTMLElement>(".pr-open, .pr-retry, .pr-link")?.focus();
-  }, [focusFirst, loaded]);
+    if (!focusFirst || linking) return;
+    const container = root.current;
+    if (!container) return;
+    const active = document.activeElement;
+    const panel = container.closest<HTMLElement>(".pulls-pop") ?? container;
+    const focusDropped =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      (active instanceof Element && active.matches(":disabled"));
+    const focusInPanel = !!active && panel.contains(active);
+    if (didFocus.current && !focusDropped && !focusInPanel) return;
+    const shouldFocus =
+      !didFocus.current ||
+      focusDropped ||
+      (awaitingPrimary.current && active === autoFocused.current);
+    if (!shouldFocus) return;
+    const target = container.querySelector<HTMLElement>(
+      ".pr-open:not(:disabled), .pr-retry:not(:disabled), .pr-link:not(:disabled)",
+    );
+    if (!target) return;
+    didFocus.current = true;
+    if (active !== target) target.focus();
+    autoFocused.current = target;
+    awaitingPrimary.current = target.classList.contains("pr-link") && (entry.busy || !loaded);
+  }, [focusFirst, linking, loaded, entry.busy, rows.length, hasRetry]);
   // Opening the list reads it again, so what it shows is current.
   useEffect(() => {
     void load(thread);
@@ -268,7 +298,6 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWh
   const title = pulls.length === 1 ? null : pulls.length > 1 ? `${pulls.length} linked pull requests` : "Linked pull requests";
   const primary = entry.rows?.find((row) => row.repo.primary);
   const host = forgeName(primary?.pull.url ?? pulls[0]?.url);
-  const firstFailed = !multi && entry.pulls === null && entry.failed;
   if (linking) return <div className="pr-pop" ref={root} data-sheet={sheet || undefined}><LinkForm thread={thread} host={host} onDone={() => setLinking(false)} onCancel={() => setLinking(false)} /></div>;
   return (
     <div className="pr-pop" ref={root} data-sheet={sheet || undefined} onKeyDown={move}>
