@@ -90,6 +90,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     },
     [narrowRef],
   );
+  const retryScroll = useRef<(() => void) | null>(null);
   const restoredForScope = useRef<string | null>(null);
   const route = useRoute();
   const behindSettings = route.name === "settings";
@@ -116,13 +117,21 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
           if (main) main.scrollTop = saved.main;
           if (scroller) scroller.scrollTop = saved.scroller;
           // Retry after layout only where the initial scroll hasn't been superseded.
-          const initialMain = main?.scrollTop;
-          const initialScroller = scroller?.scrollTop;
-          raf = requestAnimationFrame(() => {
+          let initialMain = main?.scrollTop;
+          let initialScroller = scroller?.scrollTop;
+          const retry = () => {
             if (root.closest("[hidden]")) return;
-            if (main && main.scrollTop === initialMain) main.scrollTop = saved.main;
-            if (scroller && scroller.scrollTop === initialScroller) scroller.scrollTop = saved.scroller;
-          });
+            if (main && main.scrollTop === initialMain) {
+              main.scrollTop = saved.main;
+              initialMain = main.scrollTop;
+            }
+            if (scroller && scroller.scrollTop === initialScroller) {
+              scroller.scrollTop = saved.scroller;
+              initialScroller = scroller.scrollTop;
+            }
+          };
+          retryScroll.current = retry;
+          raf = requestAnimationFrame(retry);
         } else {
           if (main) main.scrollTop = 0;
           if (scroller) scroller.scrollTop = 0;
@@ -142,6 +151,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     main?.addEventListener("scroll", save, { passive: true });
     scroller?.addEventListener("scroll", save, { passive: true });
     return () => {
+      retryScroll.current = null;
       if (raf) cancelAnimationFrame(raf);
       save();
       main?.removeEventListener("scroll", save);
@@ -152,6 +162,13 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       restoredForScope.current = null;
     };
   }, [scopeKey, state.status, requestId, behindSettings]);
+  // The first rows can be too short to restore the offset, even after a frame.
+  const checking = state.status === "ready" && state.checking;
+  useLayoutEffect(() => {
+    if (checking) return;
+    retryScroll.current?.();
+    retryScroll.current = null;
+  }, [checking, scopeKey, state.status, requestId, behindSettings]);
   const [asking, setAsking] = useState<NeedsItem | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);

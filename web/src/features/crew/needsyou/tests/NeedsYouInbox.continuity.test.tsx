@@ -105,6 +105,38 @@ describe("NeedsYouInbox continuity across Inbox <-> Thread navigation", () => {
     expect(scroller.scrollTop).toBe(95);
   });
 
+  it.each([0, 45])("restores a clamped scroll after late rows arrive unless the reader moved to %i", async (moved) => {
+    function ReturningInbox({ phase }: { phase: "first" | "away" | "partial" | "complete" }) {
+      const state = useNeedsYou(null);
+      if (state.status !== "ready" || state.checking) return null;
+      const current = phase === "partial" ? { ...state, checking: true, items: state.items.slice(0, 1) } : state;
+      return (
+        <SharedNeedsContext.Provider value={{ project: null, inboxProject: null, state: current, setRequestId: vi.fn() }}>
+          <ShellHarness showInbox={phase !== "away"} />
+        </SharedNeedsContext.Provider>
+      );
+    }
+    const view = render(<ReturningInbox phase="first" />);
+    const main = await screen.findByRole("main");
+    main.scrollTop = 180;
+    view.rerender(<ReturningInbox phase="away" />);
+
+    // A short first response cannot scroll to the saved offset, even after the first frame.
+    let limit = 60;
+    let offset = 0;
+    Object.defineProperty(main, "scrollTop", {
+      get: () => offset,
+      set: (value: number) => { offset = Math.min(value, limit); },
+    });
+    view.rerender(<ReturningInbox phase="partial" />);
+    expect(main.scrollTop).toBe(60);
+    if (moved) main.scrollTop = moved;
+    act(() => { main.dispatchEvent(new Event("scroll")); });
+    limit = 300;
+    view.rerender(<ReturningInbox phase="complete" />);
+    expect(main.scrollTop).toBe(moved || 180);
+  });
+
   it("preserves active filter and scroll position across unmount and remount per project scope", async () => {
     const user = userEvent.setup();
     const view = render(<ShellHarness showInbox />);
