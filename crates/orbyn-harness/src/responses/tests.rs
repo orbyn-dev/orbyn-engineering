@@ -45,6 +45,7 @@ fn opaque_continuation_and_request_builder_enforce_all_invariants() {
     assert!(!item.is_valid_for(route, "gpt-4.1"));
 
     let input = TurnInput {
+        images: Vec::new(),
         run_id: "r1".into(),
         thread_id: "t1".into(),
         user_prompt: "summarize".into(),

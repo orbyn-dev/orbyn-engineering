@@ -157,6 +157,7 @@ fn mk_transport(route: &str, model: &str, tools: bool) -> OpenAiResponsesTranspo
 
 fn input(prompt: &str) -> TurnInput {
     TurnInput {
+        images: Vec::new(),
         run_id: "run-r".into(),
         thread_id: "thr-r".into(),
         user_prompt: prompt.into(),

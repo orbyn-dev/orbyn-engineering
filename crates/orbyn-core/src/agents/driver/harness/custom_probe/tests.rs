@@ -500,6 +500,7 @@ async fn text_only_endpoint_succeeds_on_chat_without_enabling_tools() {
         Arc::new(OpenAiChatTransport::new(plan, resolver, Vec::new()).expect("transport"));
     let (tx, mut rx) = mpsc::channel(16);
     let input = TurnInput {
+        images: Vec::new(),
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
         user_prompt: "Say hello".into(),

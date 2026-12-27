@@ -29,6 +29,10 @@ Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-u
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
+Harness turn images are ephemeral ordered bytes. Core owns authorization,
+decoding and limits before admission. Turn serialization excludes image bytes,
+and a resumed turn must reauthorize its original attachment references.
+
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status

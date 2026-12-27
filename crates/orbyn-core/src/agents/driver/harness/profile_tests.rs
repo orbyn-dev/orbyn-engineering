@@ -474,6 +474,7 @@ fn zero_secrets_appear_in_debug_display_serialization_or_errors() {
     );
 
     let turn_input = TurnInput {
+        images: Vec::new(),
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
         user_prompt: "hello".into(),
