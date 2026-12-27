@@ -72,43 +72,28 @@ test("a running turn shows its header and streams output; Stop folds it as stopp
   await expect(page.getByRole("button", { name: /^You stopped after/ })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a long live tool trace stays one group and keeps the whole newest group in view", async ({ page }) => {
+test("a long live trace reveals every command in order inside one group", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:trace-batch]");
   await expect(page).toHaveURL(/#\/threads\//);
-  await expect(page.getByRole("button", { name: /^Ran 43 commands/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /earlier activities/ })).toHaveCount(0);
-  // Only the rows near the view are mounted, so walk the thread top to bottom and collect what each
-  // window shows: every tool row under its group, and each group's label.
-  const walk = () =>
-    page.getByRole("log", { name: "Thread messages" }).evaluate(async (log) => {
-      const rows = new Set<string>();
-      const labels: string[] = [];
-      const seen = new Set<string>();
-      const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      log.scrollTop = 0;
-      for (let at = 0; ; at += Math.max(200, log.clientHeight - 200)) {
-        log.scrollTop = at;
-        await settle();
-        for (const section of log.querySelectorAll<HTMLElement>("section.steps.tc")) {
-          const row = section.closest<HTMLElement>("[data-entry]");
-          const sections = [...(row?.querySelectorAll("section.steps.tc") ?? [])];
-          const key = `${row?.dataset.entry ?? ""}/${sections.indexOf(section)}`;
-          section.querySelectorAll(".tk > .tcw").forEach((_, index) => rows.add(`${key}#${index}`));
-          const label = section.querySelector(".tg .tla")?.textContent ?? "";
-          if (!seen.has(key) && /^Ran \d+ commands?$/.test(label)) {
-            seen.add(key);
-            labels.push(label);
-          }
-        }
-        if (at >= log.scrollHeight - log.clientHeight) break;
-      }
-      return { rows: rows.size, labels };
-    });
-  // 43 commands form one group; the whole group stays in view, so nothing waits behind a fold.
-  const seen = await walk();
-  expect(seen.rows).toBe(43);
-  expect(seen.labels).toEqual(["Ran 43 commands"]);
+  const log = page.getByRole("log", { name: "Thread messages" });
+  const groups = log.getByRole("button", { name: /^Ran \d+ commands?\b/ });
+  const commands = log.locator(".tk button.tcr [data-command]");
+  const expected = Array.from({ length: 43 }, (_, index) => `echo trace${index}`);
+  await expect(groups).toHaveAccessibleName(/^Ran 43 commands\b/);
+  await expect(groups).toHaveAttribute("aria-expanded", "false");
+  await expect(commands).toHaveCount(0);
+  await expect(log.getByRole("button", { name: /earlier activities/ })).toHaveCount(0);
+
+  // The first expansion mounts only the newest 40 commands. Earlier steps stay in the same group.
+  await groups.click();
+  const earlier = log.getByRole("button", { name: "Show earlier 3 steps (3 hidden)", exact: true });
+  await expect(earlier).toBeVisible();
+  await expect(commands).toHaveText(expected.slice(3));
+  await earlier.click();
+  await expect(earlier).toHaveCount(0);
+  await expect(groups).toHaveCount(1);
+  await expect(commands).toHaveText(expected);
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await settled(service, threadIdOf(page));
 });
@@ -124,6 +109,9 @@ test("a failed non-command tool is excluded from completed action counts", async
   await expect(page.getByRole("button", { name: /^files.Write/ })).toBeVisible();
 });
 
+// A nonzero exit counts as a command that ran. The group and footer report its failure separately.
+const mixedSummary = /^Ran 2 commands \(1 failed\); 1 tool call with no result reported; 1 tool call with outcome unknown · /;
+
 test("the four outcomes count apart, and each row says its own outcome", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:tool-rows]");
@@ -133,7 +121,7 @@ test("the four outcomes count apart, and each row says its own outcome", async (
   // The turn's own line names the three outcomes its pass count does not vouch for, in that order.
   const fold = page
     .locator("button.work-summary")
-    .filter({ hasText: /^Ran 1 command; 1 tool call failed; 1 tool call with no result reported; 1 tool call with outcome unknown · / });
+    .filter({ hasText: mixedSummary });
   await expect(fold).toBeVisible();
   await fold.click();
 
@@ -176,7 +164,7 @@ test("the four outcomes count apart, and each row says its own outcome", async (
  */
 const THEMES = [
   ["light", { theme: "light" }, "light", null, "rgb(255, 255, 255)"],
-  ["dark", { theme: "dark", darkPreset: null }, "dark", null, "rgb(0, 0, 0)"],
+  ["dark", { theme: "dark", darkPreset: null }, "dark", null, "rgb(10, 10, 10)"],
   ["dim", { theme: "dark", darkPreset: "dim" }, "dark", "dim", "rgb(22, 22, 22)"],
 ] as const;
 
@@ -197,7 +185,7 @@ for (const [name, prefs, scheme, preset, background] of THEMES) {
 
     const fold = page
       .locator("button.work-summary")
-      .filter({ hasText: /^Ran 1 command; 1 tool call failed; 1 tool call with no result reported; 1 tool call with outcome unknown · / });
+      .filter({ hasText: mixedSummary });
     await expect(fold).toBeVisible();
     await fold.click();
 
@@ -330,10 +318,12 @@ test("rich Markdown renders: table, math, diagram, links, image and details", as
 
   await expect(page.locator(".md table th").nth(1)).toHaveCSS("text-align", "right");
   await expect(page.getByText("Inline math $e^{i\\pi} + 1 = 0$", { exact: false })).toBeVisible();
-  await page.goto(`${service.page}#/settings/chat`);
-  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
-  await page.getByRole("switch", { name: "Render maths" }).check();
-  await page.goBack();
+  // Chat settings retired this control. Existing saved preferences still apply on startup.
+  await page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}");
+    localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, mathRendering: true }));
+  });
+  await page.reload();
   await expect(page.locator(".katex").first()).toBeVisible();
   await expect(page.locator(".md-math .katex-display")).toBeVisible();
   await expect(page.getByText("costs $5 and $6 to print")).toBeVisible();
@@ -435,8 +425,8 @@ test("changed files list per turn and open the diff; a delegated thread runs on 
 
 test("a large turn opens Changes when asked to, and another thread's finish is announced", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
-  await page.goto(`${service.page}#/settings/chat`);
-  await page.getByRole("button", { name: "More chat & links", exact: true }).click();
+  await page.goto(`${service.page}#/settings/general`);
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   await page.getByRole("switch", { name: "Open Changes after large turns" }).check();
   await page.keyboard.press("Escape");
   await page.goto(`${service.page}#/new/${projectId}`);
