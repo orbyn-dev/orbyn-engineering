@@ -90,7 +90,7 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
         creds.clone(),
     ));
 
-    mgr.upsert_profile(upsert_spec(
+    let mut local = upsert_spec(
         "ollama",
         "Ollama Local",
         "http://127.0.0.1:11434/v1",
@@ -98,8 +98,44 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
         None,
         "qwen2.5-coder:7b",
         Some(vec!["qwen2.5-coder:7b".into(), "deepseek-r1:14b".into()]),
-    ))
-    .unwrap();
+    );
+    let id = "deepseek-r1:14b".to_owned();
+    let entry = crate::agents::driver::harness::connections::HarnessModelSettings {
+        detected: Some(orbyn_harness::HarnessModelDetails {
+            id: id.clone(),
+            context_window: Some(32000),
+            effort_levels: Some(vec!["low".into(), "high".into(), "unknown".into()]),
+            ..Default::default()
+        }),
+        preferred_effort: Some("high".into()),
+        overrides: None,
+    };
+    local.model_settings = Some(BTreeMap::from([(id.clone(), entry)]));
+    let mut saved = mgr.upsert_profile(local).unwrap();
+    saved.verification = VerificationState::ToolsVerified;
+    saved.capabilities.observed_tools = Some(true);
+    saved.tools_permitted = true;
+    assert!(super::resolution::resolve(&saved, &saved.model_id).tools);
+    let resolved = super::resolution::resolve(&saved, &id);
+    assert!(!resolved.tools);
+    assert_eq!(resolved.effort(None).unwrap().as_deref(), Some("high"));
+    assert_eq!(resolved.effort(Some("default")).unwrap(), None);
+    assert!(resolved.effort(Some("medium")).is_err());
+    let mut other = upsert_spec(
+        "other",
+        "Other",
+        "http://127.0.0.1:9999/v1",
+        AuthMode::NoneLocalTrusted,
+        None,
+        &id,
+        None,
+    );
+    other.max_context_tokens = Some(12345);
+    let second = mgr.upsert_profile(other).unwrap();
+    let independent = super::resolution::resolve(&second, &id);
+    assert!(independent.options().is_empty());
+    assert_eq!(independent.context, Some(12345));
+    mgr.delete_profile("other").unwrap();
     mgr.upsert_profile(upsert_spec(
         "revoked-one",
         "Revoked Profile",
@@ -126,13 +162,25 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
     // Without effective global selection, first model is default; revoked and keyless profiles are hidden.
     let cat1 = catalog_from_connections(Some(&mgr), None);
     assert_eq!(cat1.models.len(), 2);
+    assert!(cat1.models[0].options.is_empty());
+    assert_eq!(cat1.models[1].context_window, Some(32000));
+    assert_eq!(
+        cat1.models[1].options[0]
+            .values
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["default", "low", "high"]
+    );
     assert_eq!(cat1.models[0].id, "ollama:qwen2.5-coder:7b");
     assert_eq!(cat1.models[0].label, "Ollama Local · qwen2.5-coder:7b");
     assert_eq!(cat1.models[0].description.as_deref(), Some("Ollama Local"));
     assert!(cat1.models[0].is_default);
     assert_eq!(cat1.models[1].id, "ollama:deepseek-r1:14b");
     assert!(!cat1.models[1].is_default);
-    assert_eq!(cat1.models[1].options[0].values[1].id, "medium");
+    let values = &cat1.models[1].options[0].values;
+    assert_eq!(values.iter().filter(|value| value.default).count(), 1);
+    assert!(values[2].default, "the saved high effort must be selected");
 
     // Once a key is saved on the keyed profile, it becomes usable and appears in the catalog.
     mgr.save_profile_secret(
