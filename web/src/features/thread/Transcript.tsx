@@ -278,6 +278,9 @@ export function Transcript({
   );
   useEffect(() => registerTimelineScroll(threadId, scrollToRun), [threadId, scrollToRun]);
 
+  /** Last user toggle of a transcript disclosure (.work-summary / <details>) so ResizeObserver does not jump past its heading. */
+  const disclosureToggleAt = useRef(0);
+
   // Pinned means pinned: expanding content, late fonts and streaming all stay in view, and
   // so does the end when the view itself shrinks, as when the composer grows or a question docks.
   useEffect(() => {
@@ -286,6 +289,7 @@ export function Transcript({
     if (!element || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       layoutChangedAt.current = Date.now();
+      if (Date.now() - disclosureToggleAt.current < 400) return;
       if (pinned.current) stickToEnd();
     });
     observer.observe(content);
@@ -405,9 +409,22 @@ export function Transcript({
     const onClick = (event: Event) => {
       if (isLayoutTarget(event.target)) markLayout();
     };
+    const DISCLOSURE_TOGGLE = "button.work-summary, details > summary";
+    const onDisclosureClick = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const trigger = target.closest(DISCLOSURE_TOGGLE);
+      if (!trigger) return;
+      disclosureToggleAt.current = Date.now();
+      const expanding =
+        trigger.matches('button.work-summary[aria-expanded="false"]') ||
+        (trigger.matches("details > summary") && !trigger.parentElement?.hasAttribute("open"));
+      if (expanding && pinned.current) setPinned(false);
+    };
     element.addEventListener("wheel", markScroll, { passive: true });
     element.addEventListener("touchstart", markScroll, { passive: true });
     element.addEventListener("touchmove", markScroll, { passive: true });
+    element.addEventListener("click", onDisclosureClick, true);
     document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("mousedown", onPointer, true);
     document.addEventListener("click", onClick, true);
@@ -416,16 +433,18 @@ export function Transcript({
       element.removeEventListener("wheel", markScroll);
       element.removeEventListener("touchstart", markScroll);
       element.removeEventListener("touchmove", markScroll);
+      element.removeEventListener("click", onDisclosureClick, true);
       document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("mousedown", onPointer, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, []);
+  }, [setPinned]);
 
   const jump = () => {
     const element = scroller.current;
     if (!element) return;
+    disclosureToggleAt.current = 0;
     setPinned(true);
     stickToEnd(true);
   };
