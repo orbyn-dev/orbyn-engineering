@@ -121,7 +121,10 @@ async fn start_run(
         effort: body.effort.clone(),
         options: body.options.clone(),
     };
-    state.core.check_turn_for(&thread, &wanted).await?;
+    state
+        .core
+        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
         // Reauthorize after the await and bind that decision to the writer transaction.
         let expected = if let Some(mode) = body.permission_mode {
@@ -178,7 +181,11 @@ async fn send_without_approvals(
         effort: body.effort.clone(),
         options: body.options.clone(),
     };
-    state.core.check_turn(&id, &wanted).await?;
+    let thread = state.core.thread(&id)?;
+    state
+        .core
+        .check_turn_with_uploads(&thread, &wanted, &body.attachment_ids)
+        .await?;
     if !selection::is_empty(&wanted) {
         let patch = UpdateThread {
             model: wanted.model,

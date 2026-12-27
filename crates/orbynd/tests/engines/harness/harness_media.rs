@@ -106,8 +106,32 @@ async fn restarted_harness_delivers_marked_image_only_to_selected_visual_model()
             }),
         )
         .await;
-    assert_eq!(status, 202, "{run}");
-    assert_eq!(svc.finished(&plain).await, "failed");
+    assert_eq!(status, 400, "{run}");
+    let (status, error) = svc
+        .send(
+            &format!("/api/threads/{plain}/queue"),
+            json!({"prompt":"Keep this draft","model":"media:plain","attachment_ids":[other]}),
+        )
+        .await;
+    assert_eq!(status, 400, "{error}");
+    let mut corrupt = bytes.clone();
+    corrupt.truncate(corrupt.len() / 2);
+    let broken = upload(&svc, &plain, &corrupt).await;
+    let mut wide_png = Cursor::new(Vec::new());
+    image::DynamicImage::new_luma8(8193, 1)
+        .write_to(&mut wide_png, image::ImageFormat::Png)
+        .unwrap();
+    let wide = upload(&svc, &plain, wide_png.get_ref()).await;
+    for path in ["runs", "queue"] {
+        for attachment in [&broken, &id, &wide] {
+            let (status, error) = svc.send(
+                &format!("/api/threads/{plain}/{path}"),
+                json!({"prompt":"Keep this draft","model":"media:visual","attachment_ids":[attachment]}),
+            ).await;
+            assert_eq!(status, 400, "{error}");
+            assert!(!error.to_string().contains("private-marker-5642"));
+        }
+    }
     assert_eq!(server.post_requests().len(), 1);
     let (status, run) = svc
         .send(

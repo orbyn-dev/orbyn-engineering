@@ -78,7 +78,9 @@ against that thread’s stored uploads at execution, including queued turns, and
 decodes PNG, JPEG or WebP with limits of four images, 10 MiB each, 20 MiB
 combined base64, 8192 pixels per side and 16 megapixels each. It never injects
 these paths into generated context or silently resends earlier turns’ images.
-Missing, unsupported and invalid files stop the turn before provider dispatch.
+The HTTP send and queue routes verify uploaded bytes and current model access
+before changing the thread or acknowledging the draft. Execution repeats the
+checks because files and permissions may change while a message waits.
 
 A saved Orbyn Harness model pins its provider destination. If it disappears,
 the global fallback model cannot replace it, including on queued dispatch.

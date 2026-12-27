@@ -444,25 +444,29 @@ pub(crate) fn resolve_chat_profile(
     resume: Option<&str>,
     effort: Option<&str>,
 ) -> Option<(ProviderProfile, String, TurnPolicy)> {
+    let (managed, selected) = chat_selection(mgr, project_id, model, resume)?;
+    let (profile, policy) = super::managed_turn(&managed, &selected, effort).ok()?;
+    Some((profile, selected, policy))
+}
+
+pub(super) fn chat_selection(
+    mgr: &HarnessConnectionsManager,
+    project_id: &str,
+    model: Option<&str>,
+    resume: Option<&str>,
+) -> Option<(ManagedProviderProfile, String)> {
     let prior = match resume {
         Some(raw) => Some(decode_session_binding(raw)?),
         None => None,
     };
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let (managed, selected) = match explicit_profile(mgr, model, prior.as_ref()).ok()? {
-        Some(selection) => selection,
-        None => {
-            if !valid_scope_part(project_id) {
-                return None;
-            }
-            let scope = EffectiveScope::Project {
-                project_id: project_id.into(),
-            };
-            inherited_selection(mgr, &scope, model, prior.as_ref()).ok()??
-        }
+    if let Some(selection) = explicit_profile(mgr, model, prior.as_ref()).ok()? {
+        return Some(selection);
+    }
+    let scope = EffectiveScope::Project {
+        project_id: valid_scope_part(project_id).then(|| project_id.into())?,
     };
-    let (profile, policy) = super::managed_turn(&managed, &selected, effort).ok()?;
-    Some((profile, selected, policy))
+    inherited_selection(mgr, &scope, model, prior.as_ref()).ok()?
 }
 
 pub(super) fn resolve_managed_selection(
