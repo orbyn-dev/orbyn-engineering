@@ -91,9 +91,14 @@ pub(super) fn supersede_old_pending(
     );
 }
 
-fn fresh_state(core: &Core, worker: &str, latest_seq: i64) -> Result<SessionContextRestore> {
+fn fresh_state(
+    core: &Core,
+    worker: &str,
+    latest_seq: i64,
+    selection_id: &str,
+) -> Result<SessionContextRestore> {
     let events = core.store.thread_event_tail(worker, 5_000)?;
-    read_state_for_episode(&events, latest_seq, Some(latest_seq))
+    read_state_for_episode(&events, latest_seq, Some(latest_seq), Some(selection_id))
         .ok_or_else(|| CoreError::NotFound("context restore selection".into()))
 }
 
@@ -248,7 +253,7 @@ impl Core {
                     "Another context restore selection is pending for this compaction episode.",
                 ));
             }
-            return fresh_state(self, &target.worker.id, target.latest_seq);
+            return fresh_state(self, &target.worker.id, target.latest_seq, &selection_id);
         }
         if let Some(latest) = latest_for_episode(&events, target.latest_seq) {
             match state_of(latest) {
@@ -374,7 +379,7 @@ impl Core {
         });
         self.store
             .note_thread_event(&target.worker.id, EVENT, value)?;
-        fresh_state(self, &target.worker.id, target.latest_seq)
+        fresh_state(self, &target.worker.id, target.latest_seq, &selection_id)
     }
 
     /// `POST .../session/restore/cancel`: cancel the pending selection by `selection_id`; idempotent
@@ -462,6 +467,6 @@ impl Core {
             }
             _ => {}
         }
-        fresh_state(self, &target.worker.id, target.latest_seq)
+        fresh_state(self, &target.worker.id, target.latest_seq, &selection_id)
     }
 }

@@ -63,8 +63,8 @@ fn read_state_at(events: &[ThreadEvent], latest: i64) -> Option<SessionContextRe
         Some((episode, state))
             if episode != latest && matches!(state, "requested" | "superseded") =>
         {
-            read_state_for_episode(events, episode, Some(latest))
+            read_state_for_episode(events, episode, Some(latest), None)
         }
-        _ => read_state_for_episode(events, latest, Some(latest)),
+        _ => read_state_for_episode(events, latest, Some(latest), None),
     }
 }
