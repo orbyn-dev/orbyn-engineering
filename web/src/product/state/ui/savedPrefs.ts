@@ -58,10 +58,15 @@ function retainLegacyModelPrefs(raw: Partial<Prefs>): Partial<Prefs> {
   const order = modelKeys(record.modelOrder);
   if (hidden.length > 0 || order.length > 0) {
     const earlier = pendingLegacyModelPrefs();
-    writeJson(LEGACY_MODEL_PREFS_KEY, {
-      hidden: [...new Set([...(earlier?.hidden ?? []), ...hidden])],
-      order: earlier && earlier.order.length > 0 ? earlier.order : order,
-    });
+    try {
+      localStorage.setItem(LEGACY_MODEL_PREFS_KEY, JSON.stringify({
+        hidden: [...new Set([...(earlier?.hidden ?? []), ...hidden])],
+        order: earlier && earlier.order.length > 0 ? earlier.order : order,
+      }));
+    } catch {
+      // Keep the original fields until a later load can stage them for the service.
+      return raw;
+    }
   }
   delete record.modelHidden;
   delete record.modelOrder;
@@ -141,6 +146,9 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
   lastModel: state.lastModel,
+  // An unrelated save must not discard a failed model migration.
+  ...("modelHidden" in state && { modelHidden: state.modelHidden }),
+  ...("modelOrder" in state && { modelOrder: state.modelOrder }),
   draftProject: state.draftProject,
   pullLinksInApp: state.pullLinksInApp,
   detailsHidden: state.detailsHidden,

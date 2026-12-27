@@ -74,6 +74,30 @@ describe("saved-preference migration", () => {
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
+  it("preserves model choices through a failed migration, a settings change and reload", async () => {
+    const legacy = { modelHidden: ["codex:hidden"], modelOrder: ["codex:second", "codex:first"] };
+    put(legacy);
+    const key = "orbyn.prefs.legacyModelVisibility";
+    const write = Storage.prototype.setItem;
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+      if (name === key) throw new DOMException("full", "QuotaExceededError");
+      write.call(this, name, value);
+    });
+
+    const first = await load();
+    expect(saved()).toMatchObject(legacy);
+    first.getState().setPrefs({ sidebarCollapsed: true });
+    expect(saved()).toMatchObject({ ...legacy, sidebarCollapsed: true });
+    expect(localStorage.getItem(key)).toBeNull();
+
+    blocked.mockRestore();
+    const reloaded = await load();
+    expect(reloaded.getState().sidebarCollapsed).toBe(true);
+    expect(JSON.parse(localStorage.getItem(key) ?? "null")).toEqual({ hidden: legacy.modelHidden, order: legacy.modelOrder });
+    expect(saved()).not.toHaveProperty("modelHidden");
+    expect(saved()).not.toHaveProperty("modelOrder");
+  });
+
   it("does not record the migration or show the notice when the write fails", async () => {
     put({ sidebarWidth: 208, projectFolders: false });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
