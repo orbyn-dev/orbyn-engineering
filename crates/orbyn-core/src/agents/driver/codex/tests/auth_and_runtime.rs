@@ -1,13 +1,4 @@
-use std::sync::Arc;
-
-use flate2::{Compression, write::GzEncoder};
-use orbyn_contracts::{
-    CodexAuthMethod, CodexAuthPhase, CodexAuthStartRequest, CodexMcpOauthRequest,
-};
-use sha2::{Digest, Sha256};
-use tar::{Builder, EntryType, Header};
-use tokio::sync::Notify;
-
+#[cfg(unix)]
 use super::super::auth::CodexAuthDesk;
 use super::super::runtime::{
     codex_home_launch_args, current_release, install_managed_archive_bytes, managed_runtime_status,
@@ -15,6 +6,17 @@ use super::super::runtime::{
 };
 use crate::agents::driver::pipes::resolve_engine;
 use crate::testing::TempDir;
+use flate2::{Compression, write::GzEncoder};
+#[cfg(unix)]
+use orbyn_contracts::{
+    CodexAuthMethod, CodexAuthPhase, CodexAuthStartRequest, CodexMcpOauthRequest,
+};
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::sync::Arc;
+use tar::{Builder, EntryType, Header};
+#[cfg(unix)]
+use tokio::sync::Notify;
 
 #[cfg(unix)]
 fn write_fake_codex(

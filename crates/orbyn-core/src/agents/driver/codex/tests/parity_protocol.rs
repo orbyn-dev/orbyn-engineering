@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
+#[cfg(unix)]
 use std::path::Path;
 
 use orbyn_contracts::{AgUiEvent, ModelInfo, ModelOption, PermissionMode};
 use serde_json::{Value, json};
+#[cfg(unix)]
 use tokio::sync::mpsc;
 
+use super::super::EngineEvent;
 use super::super::audio::{
     CODEX_AUDIO_MAX_BYTES, build_turn_input, is_audio_mp4, is_audio_webm, is_mp3, is_ogg, is_wav,
 };
@@ -22,8 +25,10 @@ use super::super::sandbox::{
     parse_elicitation_form,
 };
 use super::super::turn::{thread_params, turn_params};
-use super::super::{CodexDriver, EngineDriver, EngineEvent, EngineOutcome, RunSpec};
+#[cfg(unix)]
+use super::super::{CodexDriver, EngineDriver, EngineOutcome, RunSpec};
 use super::protocol_and_sandbox::turn_spec;
+#[cfg(unix)]
 use crate::agents::driver::SteerMessage;
 use crate::agents::selection::{CYBER_ACCESS, SERVICE_TIER};
 use crate::conversation::questions::Answers;

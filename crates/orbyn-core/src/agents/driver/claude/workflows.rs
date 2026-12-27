@@ -87,7 +87,7 @@ pub(crate) fn stop_background_task(thread_id: &str, task_id: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn has_live_task_for_test(thread_id: &str, task_id: &str) -> bool {
     find_live_run(thread_id, task_id).is_some()
 }

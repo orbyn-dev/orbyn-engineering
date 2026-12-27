@@ -1,9 +1,14 @@
+#[cfg(unix)]
 use super::*;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use crate::credentials::{InstanceSecrets, MemoryBackend};
+#[cfg(unix)]
 use orbyn_contracts::ProviderInstance;
 
+#[cfg(unix)]
 pub(in crate::agents::driver) fn env_for(
     secrets: &InstanceSecrets,
     instance: &ProviderInstance,
@@ -22,6 +27,7 @@ pub(in crate::agents::driver) fn env_for(
     InstanceEnv { plain, secrets }
 }
 
+#[cfg(unix)]
 pub(in crate::agents::driver) fn wait_for(path: &std::path::Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

@@ -1,4 +1,6 @@
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Duration;
 
 use orbyn_contracts::{ModelAlias, ModelPrice};
@@ -9,7 +11,9 @@ use super::super::summarize::summarize;
 use super::super::{STANDARD_TIER, Tokens};
 use super::limits_parse::parse_usage_output;
 use super::{antigravity_rate_model, scan_antigravity_dirs};
+#[cfg(unix)]
 use crate::app::{Core, CoreConfig};
+#[cfg(unix)]
 use crate::error::CoreError;
 use crate::testing::TempDir;
 
