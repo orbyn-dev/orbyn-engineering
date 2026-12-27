@@ -210,7 +210,7 @@ define_class!(
                 let pinned = match super::region::pin(cg, &precision::inventory(shared), shared.self_pid,
                     &|id, name| orbyn_contracts::is_protected_app(id, name, &shared.excluded_apps)) {
                     Ok(pinned) => pinned,
-                    Err(blocked) => return finish_session(shared, blocked),
+                    Err(blocked) => return finish_session(shared, blocked.into()),
                 };
                 finish_session(
                     shared,

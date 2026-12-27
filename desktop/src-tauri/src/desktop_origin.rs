@@ -47,12 +47,6 @@ pub fn quick_launcher(service: &Url) -> Url {
     target
 }
 
-pub fn live_pill(service: &Url) -> Url {
-    let mut target = application(service);
-    target.set_fragment(Some("/live-pill"));
-    target
-}
-
 pub fn startup() -> Url {
     Url::parse(if cfg!(windows) {
         "http://orbyn-startup.localhost/index.html"
