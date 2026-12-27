@@ -199,6 +199,7 @@ impl HarnessConnectionsManager {
                     {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some("credential has been revoked".into()),
                         });
@@ -208,6 +209,7 @@ impl HarnessConnectionsManager {
                     {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some(CredentialError::BindingMismatch.to_string()),
                         });
@@ -220,6 +222,7 @@ impl HarnessConnectionsManager {
                         Err(err) => {
                             return Ok(DiscoverModelsResult {
                                 discovered_models: Vec::new(),
+                                model_details: Vec::new(),
                                 models_probe_url: preview.models_probe_url,
                                 error: Some(err.to_string()),
                             });
@@ -238,6 +241,7 @@ impl HarnessConnectionsManager {
                             None => {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some(CredentialError::Missing.to_string()),
                                 });
@@ -248,6 +252,7 @@ impl HarnessConnectionsManager {
                             {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some("credential has been revoked".into()),
                                 });
@@ -258,6 +263,7 @@ impl HarnessConnectionsManager {
                             {
                                 return Ok(DiscoverModelsResult {
                                     discovered_models: Vec::new(),
+                                    model_details: Vec::new(),
                                     models_probe_url: preview.models_probe_url,
                                     error: Some(CredentialError::BindingMismatch.to_string()),
                                 });
@@ -273,6 +279,7 @@ impl HarnessConnectionsManager {
                     }) {
                         return Ok(DiscoverModelsResult {
                             discovered_models: Vec::new(),
+                            model_details: Vec::new(),
                             models_probe_url: preview.models_probe_url,
                             error: Some("credential has been revoked".into()),
                         });
@@ -284,6 +291,7 @@ impl HarnessConnectionsManager {
                         Err(err) => {
                             return Ok(DiscoverModelsResult {
                                 discovered_models: Vec::new(),
+                                model_details: Vec::new(),
                                 models_probe_url: preview.models_probe_url,
                                 error: Some(err.to_string()),
                             });

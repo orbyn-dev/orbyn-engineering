@@ -182,7 +182,7 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
             200,
             json!({
                 "data": [
-                    { "id": "gemini-2.5-pro" },
+                    { "id": "gemini-2.5-pro","context_window":8192, "name": SECRET },
                     { "id": "gemini-2.5-flash" },
                     { "id": "gemini-2.5-pro" }
                 ]
@@ -218,6 +218,10 @@ async fn discover_models_is_free_rejects_unsafe_urls_redirects_and_scrubs_secret
         res.discovered_models,
         vec!["gemini-2.5-pro", "gemini-2.5-flash"]
     );
+    assert_eq!(res.model_details.len(), 2);
+    assert_eq!(res.model_details[0].context_window, Some(8192));
+    assert_eq!(res.model_details[0].name, None);
+    assert_eq!(res.model_details[1].context_window, None);
     let recorded = srv.recorded();
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].method, "GET");
