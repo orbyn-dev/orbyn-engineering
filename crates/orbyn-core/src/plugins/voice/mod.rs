@@ -92,6 +92,7 @@ pub(super) struct VoiceServiceInner {
     models_dir: PathBuf,
     app_resources_dir: Option<PathBuf>,
     tts: Arc<dyn TtsEngine>,
+    playback: Arc<MuteAwareTts>,
     tts_muted: Arc<AtomicBool>,
     tts_generation: Arc<AtomicU64>,
     pub(super) live: Arc<LiveTalkerController>,
@@ -143,7 +144,7 @@ impl VoiceService {
             .map(PathBuf::from);
         let tts_muted = Arc::new(AtomicBool::new(false));
         let tts_generation = Arc::new(AtomicU64::new(0));
-        let guarded_tts: Arc<dyn TtsEngine> = Arc::new(MuteAwareTts::new(
+        let guarded_tts = Arc::new(MuteAwareTts::new(
             tts,
             Arc::clone(&tts_muted),
             Arc::clone(&tts_generation),
@@ -152,7 +153,8 @@ impl VoiceService {
             inner: Arc::new(VoiceServiceInner {
                 models_dir: data_dir.join("models").join("voice"),
                 app_resources_dir,
-                tts: guarded_tts,
+                tts: guarded_tts.clone(),
+                playback: guarded_tts,
                 tts_muted,
                 tts_generation,
                 settings: Mutex::new(()),

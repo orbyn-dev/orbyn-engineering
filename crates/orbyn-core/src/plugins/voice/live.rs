@@ -479,6 +479,8 @@ impl LiveTalkerController {
         tts_muted: &Arc<AtomicBool>,
         tts_generation: &Arc<AtomicU64>,
     ) {
+        let expected_gen = tts_generation.load(Ordering::Acquire);
+        let initially_muted = tts_muted.load(Ordering::Acquire);
         let spoken = event.format_spoken();
         let (backend, provider) = {
             let mut guard = self
@@ -492,8 +494,9 @@ impl LiveTalkerController {
             (guard.backend.clone(), guard.provider)
         };
 
-        let speak_external_tts = provider != ContractLiveProvider::LocalHybrid
-            && !tts_muted.load(Ordering::Acquire)
+        let local = provider == ContractLiveProvider::LocalHybrid;
+        let speak_external_tts = !local
+            && !initially_muted
             && voice_cfg.is_some_and(|cfg| cfg.enabled && cfg.tts_replies);
         let locale_norm = voice_cfg
             .and_then(|cfg| cfg.locale.as_deref())
@@ -511,21 +514,27 @@ impl LiveTalkerController {
         let tts = Arc::clone(tts);
         let muted = Arc::clone(tts_muted);
         let gen_counter = Arc::clone(tts_generation);
-        let expected_gen = gen_counter.load(Ordering::Acquire);
+        let current = move || {
+            !initially_muted
+                && !muted.load(Ordering::Acquire)
+                && gen_counter.load(Ordering::Acquire) == expected_gen
+        };
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            if let Some(backend) = backend {
+            // LocalHybrid send_text itself speaks. Remote backends still receive text while muted.
+            if let Some(backend) = backend.filter(|_| !local || current()) {
+                let current = current.clone();
                 let text = spoken.clone();
                 handle.spawn(async move {
                     let locked = backend.lock().await;
-                    let _ = locked.send_text(&text).await;
+                    if !local || current() {
+                        let _ = locked.send_text(&text).await;
+                    }
                 });
             }
             if speak_external_tts {
                 handle.spawn_blocking(move || {
-                    if !muted.load(Ordering::Acquire)
-                        && gen_counter.load(Ordering::Acquire) == expected_gen
-                    {
+                    if current() {
                         let _ = tts.speak_with_options(
                             &spoken,
                             locale_hint.as_deref(),
@@ -535,10 +544,7 @@ impl LiveTalkerController {
                     }
                 });
             }
-        } else if speak_external_tts
-            && !muted.load(Ordering::Acquire)
-            && gen_counter.load(Ordering::Acquire) == expected_gen
-        {
+        } else if speak_external_tts && current() {
             let _ = tts.speak_with_options(
                 &spoken,
                 locale_hint.as_deref(),
