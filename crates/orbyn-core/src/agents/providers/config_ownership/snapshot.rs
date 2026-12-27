@@ -4,7 +4,7 @@
 //! changes outside Orbyn, or after a successful restore. Reads return metadata only; the
 //! prior bytes never leave this module except to be written back to the profile itself.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -162,7 +162,7 @@ fn write_previous(plan: &ProfilePlan, record: &PreviousFile) -> std::result::Res
         ));
     }
     #[cfg(unix)]
-    if let Ok(handle) = File::open(&dir) {
+    if let Ok(handle) = fs::File::open(&dir) {
         let _ = handle.sync_all();
     }
     Ok(())

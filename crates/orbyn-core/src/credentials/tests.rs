@@ -235,7 +235,7 @@ fn the_debug_memory_switch_off_is_the_system_store() {
 /// are `#[cfg(debug_assertions)]`), so the release tests below are the only ones in this binary that
 /// touch these variables and they all hold this one guard.
 #[cfg(not(debug_assertions))]
-static RELEASE_ENV: Mutex<()> = Mutex::new(());
+static RELEASE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A switch set to `1` for as long as this guard lives, with the process's own value put back on
 /// drop, including when the store call panics.

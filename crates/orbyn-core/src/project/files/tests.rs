@@ -378,7 +378,8 @@ fn macos_app_bundle_discovery_finds_known_editors() {
     let dir = crate::testing::TempDir::new();
     let apps = dir.path().join("Applications");
     std::fs::create_dir_all(apps.join("Visual Studio Code.app")).unwrap();
-    let found = super::editors::find_macos_app_in(&[apps.clone()], &["Visual Studio Code.app"]);
+    let found =
+        super::editors::find_macos_app_in(std::slice::from_ref(&apps), &["Visual Studio Code.app"]);
     assert_eq!(found, Some(apps.join("Visual Studio Code.app")));
     assert!(super::editors::find_macos_app_in(&[apps], &["Missing.app"]).is_none());
 }

@@ -247,16 +247,15 @@ fn is_executable_file(path: &Path, expected_bytes: Option<u64>) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() || is_symlink(path) || expected_bytes.is_some_and(|b| meta.len() != b) {
-        return false;
-    }
+    let valid =
+        meta.is_file() && !is_symlink(path) && expected_bytes.is_none_or(|b| meta.len() == b);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        (meta.permissions().mode() & 0o111) != 0
+        valid && (meta.permissions().mode() & 0o111) != 0
     }
     #[cfg(not(unix))]
-    true
+    valid
 }
 
 /// Resolves the active managed runtime under `<data_dir>/tools/antigravity-acp/<os>-<arch>/`.

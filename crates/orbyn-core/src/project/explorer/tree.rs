@@ -191,6 +191,40 @@ fn sort_entries(entries: &mut Vec<ExplorerEntry>) {
     *entries = keyed.into_iter().map(|(_, _, entry)| entry).collect();
 }
 
+impl Core {
+    pub(super) async fn list_tree(
+        &self,
+        target: &Target,
+        guard: Guard,
+        path: &str,
+        filter: &str,
+        refresh: bool,
+    ) -> Result<ExplorerTree> {
+        let wait = if refresh {
+            Duration::from_secs(30)
+        } else {
+            COLD_WAIT
+        };
+        let (snapshot, changes) = self.explorer_status(target, refresh, wait).await;
+        let (raw, filter) = (path.to_owned(), filter.to_owned());
+        let shown = snapshot.clone();
+        let level =
+            tokio::task::spawn_blocking(move || list(&guard, &raw, &filter, shown.as_deref()))
+                .await
+                .map_err(|_| CoreError::Internal("The read stopped.".into()))??;
+        Ok(ExplorerTree {
+            worktree_id: target.id.clone(),
+            path: super::guard::clean(path, cfg!(windows))?,
+            entries: level.entries,
+            truncated: level.truncated,
+            total: level.total,
+            total_at_least: level.total_at_least,
+            changes,
+            read_only: target.reason().is_some(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,39 +259,5 @@ mod tests {
                 "Assets", "assets", "zeta", "Alpha.rs", "alpha.rs", "beta.rs"
             ]
         );
-    }
-}
-
-impl Core {
-    pub(super) async fn list_tree(
-        &self,
-        target: &Target,
-        guard: Guard,
-        path: &str,
-        filter: &str,
-        refresh: bool,
-    ) -> Result<ExplorerTree> {
-        let wait = if refresh {
-            Duration::from_secs(30)
-        } else {
-            COLD_WAIT
-        };
-        let (snapshot, changes) = self.explorer_status(target, refresh, wait).await;
-        let (raw, filter) = (path.to_owned(), filter.to_owned());
-        let shown = snapshot.clone();
-        let level =
-            tokio::task::spawn_blocking(move || list(&guard, &raw, &filter, shown.as_deref()))
-                .await
-                .map_err(|_| CoreError::Internal("The read stopped.".into()))??;
-        Ok(ExplorerTree {
-            worktree_id: target.id.clone(),
-            path: super::guard::clean(path, cfg!(windows))?,
-            entries: level.entries,
-            truncated: level.truncated,
-            total: level.total,
-            total_at_least: level.total_at_least,
-            changes,
-            read_only: target.reason().is_some(),
-        })
     }
 }

@@ -244,12 +244,11 @@ pub struct PreparationCapture {
     pub selection: ModelSelection,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::testing::TempDir;
 
-    #[cfg(unix)]
     #[test]
     fn resolve_existing_and_write_scope_reject_symlink_parent_traversal() {
         let dir = TempDir::new();

@@ -6,7 +6,7 @@
 //! and accept a one-time code on stdin (never logged).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -133,7 +133,7 @@ fn create_temp_login_dir() -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn write_browser_helper(dir: &Path, captured_path: &Path) -> Result<PathBuf> {
+fn write_browser_helper(dir: &std::path::Path, captured_path: &std::path::Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let helper = dir.join("browser");
     let partial = dir.join("url.partial");
