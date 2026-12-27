@@ -12,6 +12,7 @@ import { useComposerCommands } from "./useComposerCommands";
 
 export function useComposerControls({
   side,
+  inheritedModel,
   thread,
   engine,
   busy,
@@ -34,6 +35,7 @@ export function useComposerControls({
   setError,
 }: {
   side: boolean;
+  inheritedModel?: string | null;
   thread: Thread;
   engine: EngineStatus | null;
   busy: boolean;
@@ -83,7 +85,7 @@ export function useComposerControls({
       (state.projects.data?.find((project) => project.id === thread.project_id)?.is_git ?? false),
   );
   const models = useEngineModels(thread.engine);
-  const model = resolveModel(models, thread.model);
+  const model = resolveModel(models, thread.model ?? inheritedModel ?? null);
   const effortLevel = effortSelectedValue(model, thread.effort ?? null, thread.options);
   const effortShown = !!effortOption(model)?.values.length;
   const canPickAccess = !busy && !unmanaged && !!thread.lifecycle && !accessView.locked;

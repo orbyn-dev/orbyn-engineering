@@ -19,6 +19,7 @@ import { localCommand, parseForkCommand, type RecallPosition } from "../input/co
 
 export function useComposerSend({
   thread,
+  inheritedModel,
   engine,
   side,
   draft,
@@ -48,6 +49,7 @@ export function useComposerSend({
   setLimitsOpen,
 }: {
   thread: Thread;
+  inheritedModel?: string | null;
   engine: EngineStatus | null;
   side: boolean;
   draft: string;
@@ -179,7 +181,7 @@ export function useComposerSend({
       return false;
     }
     if (runLocal(typed)) return false;
-    const mediaError = harnessMediaError(thread, attachments, transcripts.ids.length > 0);
+    const mediaError = harnessMediaError(thread, attachments, transcripts.ids.length > 0, inheritedModel);
     if (mediaError) {
       setError(mediaError);
       return false;

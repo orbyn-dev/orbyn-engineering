@@ -12,6 +12,7 @@ import {
   ORBYN_HARNESS_ENGINE_ID,
   splitHarnessModelRef,
 } from "../../../product/engines/harnessModel";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { StatusPillTone } from "../../../ui/native";
@@ -381,6 +382,7 @@ export function resolveHarnessStatus({
 
 export interface HarnessChatStatusResult {
   status: HarnessChatStatus;
+  inheritedModel: string | null;
   loading: boolean;
 }
 
@@ -396,6 +398,8 @@ export function useHarnessChatStatus(
   const isHarness = isOrbynHarnessEngine(thread.engine);
   const enginesLoaded = useWorkspace((state) => state.engines.data !== null);
   const logItems = useThreadLogs((state) => (isHarness ? state.logs[thread.id]?.items : undefined));
+  const catalog = useModelStore((state) => isHarness ? state.byEngine[thread.engine] : undefined);
+  const [resolved, setResolved] = useState<{ project: string; catalog: typeof catalog }>();
   const [effective, setEffective] = useState<EffectiveModelSelection | null>(null);
   const [profiles, setProfiles] = useState<ManagedProviderProfile[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
@@ -433,6 +437,7 @@ export function useHarnessChatStatus(
 
     void Promise.all([effectivePromise, profilesPromise]).then(([effectiveRes, profilesRes]) => {
       if (controller.signal.aborted) return;
+      setResolved({ project: thread.project_id, catalog });
       setEffective(effectiveRes?.effective ?? null);
       setProfiles(profilesRes?.profiles ?? []);
       setProfilesLoaded(profilesOk);
@@ -441,7 +446,7 @@ export function useHarnessChatStatus(
     });
 
     return () => controller.abort();
-  }, [isHarness, thread.project_id]);
+  }, [isHarness, thread.project_id, catalog]);
 
   const latestLogError = useMemo(() => {
     if (!logItems || logItems.length === 0) return null;
@@ -474,5 +479,9 @@ export function useHarnessChatStatus(
   );
 
   if (!isHarness || !status) return null;
-  return { status, loading };
+  const inheritedModel = !loading && !profilesFailed && effective && resolved?.project === thread.project_id && resolved.catalog === catalog &&
+    profiles.some((profile) => profile.profile_id === effective.profile_id && !profile.credential_revoked &&
+      profile.revision === effective.revision && profile.normalized_route === effective.normalized_route)
+    ? `${effective.profile_id}:${effective.model_id}` : null;
+  return { status, loading, inheritedModel };
 }

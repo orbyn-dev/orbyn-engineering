@@ -210,3 +210,26 @@ it("checks the exact account and model before sending media, including a refresh
   expect(harnessMediaError(thread, image, false)).toBeNull();
   expect(harnessMediaError(thread, [], true)).toMatch(/attached files/);
 });
+
+it("checks the resolved inherited profile and stored sizes, including per-image base64 padding", () => {
+  const engine = harnessCatalog.engine;
+  const thread = { engine, model: null };
+  const id = "project:vision";
+  const global = { ...harnessCatalog.models[0]!, input_modalities: ["text"] };
+  seedModels({ [engine]: { ...harnessCatalog, models: [global, { ...global, id, is_default: false, input_modalities: ["text", "image"] }] } });
+  const mib = 1024 * 1024;
+  const image = (size: number, mime = "image/jpeg") => ({
+    file: new File(["original"], "original.heic", { type: "image/heic" }), stored: { mime, size },
+  });
+  const check = (...files: ReturnType<typeof image>[]) => harnessMediaError(thread, files, false, id);
+  expect(harnessMediaError(thread, [image(1)], false)).toMatch(/Select/);
+  expect(harnessMediaError({ engine, model: global.id }, [image(1)], false, id)).toMatch(/remove/);
+  expect(check(image(1, "image/gif"))).toMatch(/PNG/);
+  expect(check(image(0))).toMatch(/nonempty/);
+  expect(check(image(10 * mib))).toBeNull();
+  expect(check(image(10 * mib + 1))).toMatch(/10 MiB/);
+  expect(check(image(9 * mib, "image/png"), image(6 * mib, "image/webp"))).toBeNull();
+  expect(check(image(9 * mib - 1), image(6 * mib + 1))).toMatch(/combined/);
+  expect(check(...Array(4).fill(image(1)))).toBeNull();
+  expect(check(...Array(5).fill(image(1)))).toMatch(/four/);
+});

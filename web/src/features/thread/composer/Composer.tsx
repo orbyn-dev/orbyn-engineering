@@ -244,6 +244,7 @@ export function Composer({
   });
 
   const { runLocal, send } = useComposerSend({
+    inheritedModel: harness?.inheritedModel,
     thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
     pendingHere, attachments, setAttachments, getAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
     snapshotMode: side || thread.scratch || !thread.project_id ? undefined : crew.crewEnabled ? crew.mode : "solo",
@@ -374,6 +375,7 @@ export function Composer({
   }, []);
 
   const controls = useComposerControls({
+    inheritedModel: harness?.inheritedModel,
     side: inSidePanel,
     thread,
     engine,
