@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { ApiFailure } from "../../../api/client";
 import {
@@ -100,6 +100,27 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
 
   const mountedRef = useRef(true);
   const probeControllerRef = useRef<AbortController | null>(null);
+  const addProviderBtnRef = useRef<HTMLButtonElement | null>(null);
+  const addFormOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const prevSelectedPresetRef = useRef<HarnessPreset | null>(null);
+
+  useLayoutEffect(() => {
+    const wasOpen = prevSelectedPresetRef.current !== null;
+    prevSelectedPresetRef.current = selectedPreset;
+    if (!wasOpen || selectedPreset !== null || editingId !== null) return;
+    const active = document.activeElement;
+    const droppedToBody = !active || active === document.body || active === document.documentElement;
+    const opener = addFormOpenerRef.current;
+    addFormOpenerRef.current = null;
+    if (!droppedToBody) return;
+    const target =
+      opener && opener.isConnected && !opener.disabled
+        ? opener
+        : addProviderBtnRef.current && addProviderBtnRef.current.isConnected && !addProviderBtnRef.current.disabled
+          ? addProviderBtnRef.current
+          : null;
+    target?.focus();
+  }, [selectedPreset, editingId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -390,6 +411,7 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
           </div>
           {profiles.length > 0 ? (
             <NativeButton
+              ref={addProviderBtnRef}
               size="sm"
               variant={addingOpen ? "ghost" : "primary"}
               type="button"
@@ -414,7 +436,8 @@ export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = 
             <HarnessPresetGrid
               selectedId={selectedPreset?.id ?? null}
               disabled={offline || saving}
-              onSelect={(preset) => {
+              onSelect={(preset, trigger) => {
+                addFormOpenerRef.current = trigger ?? null;
                 setSelectedPreset(preset);
                 setEditingId(null);
                 setActionError(null);
