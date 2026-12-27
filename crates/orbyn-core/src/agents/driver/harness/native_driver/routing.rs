@@ -339,14 +339,10 @@ pub(crate) fn resolve_admitted_route(
             coding_policy,
             verification_profiles,
             crew_delegation_enabled,
-            TurnPolicy {
-                effort: crate::agents::selection::harness_effort(
-                    spec.effort.as_deref(),
-                    &spec.options,
-                )
-                .map(str::to_owned),
-                ..Default::default()
-            },
+            super::resolution::local_policy(crate::agents::selection::harness_effort(
+                spec.effort.as_deref(),
+                &spec.options,
+            ))?,
         );
     }
 
@@ -468,7 +464,7 @@ pub(crate) fn resolve_chat_profile(
     Some((profile, selected, policy))
 }
 
-fn resolve_managed_selection(
+pub(super) fn resolve_managed_selection(
     mgr: &HarnessConnectionsManager,
     spec: &RunSpec,
     project_id: Option<&str>,

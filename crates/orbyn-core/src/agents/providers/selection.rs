@@ -101,10 +101,12 @@ pub fn is_empty(selection: &ModelSelection) -> bool {
     selection.model.is_none() && selection.effort.is_none() && selection.options.is_empty()
 }
 
-/// The model a selection means: the one named, or the engine's default.
+/// Harness defaults depend on the project, Crew preset and session binding.
+/// Only native admission knows those. Never fill or check against another scope.
 fn chosen<'a>(catalog: &'a EngineModels, selection: &ModelSelection) -> Option<&'a ModelInfo> {
     match explicit_model(selection.model.as_deref()) {
         Some(id) => catalog.models.iter().find(|model| model.id == id),
+        None if catalog.engine == HARNESS => None,
         None => catalog.models.iter().find(|model| model.is_default),
     }
 }
@@ -157,7 +159,7 @@ pub fn check(catalog: &EngineModels, selection: &ModelSelection) -> Result<()> {
     if let Some(effort) = effort.filter(|v| !harness || !matches!(*v, "" | "default" | "auto")) {
         match find(EFFORT) {
             Some(option) => check_value(option, name, effort)?,
-            None if unknown_model || !listed_any => {}
+            None if (harness && model.is_none()) || unknown_model || !listed_any => {}
             None => {
                 return Err(CoreError::UnsupportedOption(format!(
                     "{name} has no effort setting."
@@ -480,6 +482,24 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(invalid.code(), "unsupported_option");
+    }
+
+    #[test]
+    fn inherited_harness_effort_waits_for_native_scope_resolution() {
+        let mut c = catalog();
+        c.engine = HARNESS.into();
+        for inherited in [
+            pick(None, Some("max"), &[]),
+            pick(None, None, &[(LEGACY_EFFORT, "max")]),
+            pick(None, None, &[]),
+        ] {
+            check(&c, &inherited).unwrap();
+            assert_eq!(with_defaults(&c, &inherited), inherited);
+            let mut explicit = inherited.clone();
+            explicit.model = Some("big".into());
+            assert_eq!(check(&c, &explicit).is_ok(), is_empty(&inherited));
+        }
+        assert!(check(&c, &pick(None, None, &[("invalid", "yes")])).is_err());
     }
 
     #[test]
