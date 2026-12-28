@@ -7,7 +7,7 @@ import { navigate } from "../../../product/state/route";
 import { PullsToolbar } from "./PullsToolbar";
 import { defaultSort, noFilters } from "../model/pullModel";
 
-function Harness({ phone = true }: { phone?: boolean }) {
+function Harness({ phone = true, authors = [] }: { phone?: boolean; authors?: string[] }) {
   const [filters, setFilters] = useState(noFilters);
   const [text, setText] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
@@ -26,7 +26,7 @@ function Harness({ phone = true }: { phone?: boolean }) {
       onSubmit={() => undefined}
       projects={[]}
       allCount={0}
-      authors={[]}
+      authors={authors}
       labels={[{ name: "bug", count: 3 }]}
       shown={2}
       phone={phone}
@@ -265,5 +265,40 @@ describe("phone filter sheet", () => {
     const block = css.match(/\.pulls-sheet-body\s*\{[^}]*\}/)?.[0] ?? "";
     expect(block).toMatch(/padding:\s*4px 16px 12px;/);
     expect(block).toMatch(/scroll-padding-block:\s*12px;/);
+  });
+
+  it("UX-269: scrolls phone sheet body to reveal author matches and no-match feedback above the sticky footer while keeping input focus", () => {
+    render(<Harness authors={["ada", "grace"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const sheet = screen.getByRole("dialog", { name: "Filters" });
+    const body = sheet.querySelector<HTMLElement>(".pulls-sheet-body")!;
+    const input = within(sheet).getByRole("combobox", { name: "Search people" });
+    const inputWrap = input.closest<HTMLElement>(".pulls-msub")!;
+    body.scrollTop = 100;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const scrolled = body.scrollTop - 100;
+      if (this === body) return new DOMRect(0, 180, 390, 592);
+      if (this === inputWrap) return new DOMRect(16, 720 - scrolled, 358, 36);
+      if (this.id === "pulls-author-list" || this.id === "pulls-author-grace") return new DOMRect(16, 772 - scrolled, 358, 30);
+      if (this.classList.contains("pulls-none")) return new DOMRect(16, 772 - scrolled, 358, 24);
+      return origRect.call(this);
+    });
+    try {
+      input.focus();
+      fireEvent.change(input, { target: { value: "gr" } });
+      expect(input).toHaveFocus();
+      expect(within(sheet).getByRole("option", { name: /grace/ })).toBeInTheDocument();
+      expect(body.scrollTop).toBe(142);
+      body.scrollTop = 100;
+      fireEvent.change(input, { target: { value: "zzz" } });
+      expect(input).toHaveFocus();
+      expect(within(sheet).getByText("No one matches “zzz”")).toBeInTheDocument();
+      expect(body.scrollTop).toBe(136);
+    } finally { rectSpy.mockRestore(); }
+    const css = readFileSync(join(__dirname, "../pullsToolbar.css"), "utf8");
+    expect(css).toMatch(/\.pulls-people\s*\{[^}]*flex:\s*none;/s);
+    expect(css).toMatch(/\.pulls-prs\s*\{[^}]*flex:\s*none;/s);
+    expect(css).toMatch(/\.pulls-none\s*\{[^}]*flex:\s*none;/s);
   });
 });

@@ -90,6 +90,23 @@ describe("pull requests toolbar", () => {
     expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
   });
 
+  it("UX-557: restores focus to Filters when Clear all unmounts the chip row without stealing deliberate focus", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness initial={{ ...noFilters, review: ["approved"], checks: ["failing"] }} />);
+    const clearAll = screen.getByRole("button", { name: "Clear all" });
+    clearAll.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+    unmount();
+
+    // Pointer click while focus is deliberately on search does not steal focus.
+    render(<Harness initial={{ ...noFilters, checks: ["failing"] }} />);
+    field().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(field()).toHaveFocus();
+  });
+
   it("focuses the search on / and clears it on Escape", async () => {
     const user = userEvent.setup();
     render(<Harness />);

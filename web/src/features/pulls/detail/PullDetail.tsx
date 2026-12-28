@@ -66,11 +66,13 @@ interface PullDetailProps {
   topNotice?: ReactNode;
   /** In the panel: back to the thread's linked pull requests. */
   onClose?(): void;
+  /** On a standalone/addressed page: returns to the pull requests list. */
+  onBack?(): void;
   /** Moves to another pull request in the same stack. */
   onOpen?(number: number): void;
 }
 
-function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onOpen }: PullDetailProps) {
+function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onBack, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   // Quiet refreshes normally preserve the previous result, even on error. Keep the page
@@ -220,7 +222,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, topNo
     />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead, topNotice });
-  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
+  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onBack, onRetry: () => {
     void detail.reloadNow();
     void extras.reloadNow();
   } });

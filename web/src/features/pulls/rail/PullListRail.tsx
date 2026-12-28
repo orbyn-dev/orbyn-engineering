@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Check, Clock, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import { navigate } from "../../../product/state/route";
 import { Menu } from "../../../ui/Menu";
@@ -20,9 +20,11 @@ export interface PullListRailProps {
   onFilters(next: PullFilters): void;
   openCount: number | null;
   draftCount: number | null;
+  countsUnavailable?: boolean;
   loading: boolean;
   emptyLabel?: string;
   onRetry?(): void;
+  moreOptionsRef?: RefObject<HTMLButtonElement | null>;
   projectName(id: string): string;
   onSelect(entry: PullRowEntry): void;
 }
@@ -72,15 +74,17 @@ export function PullListRail({
   onFilters,
   openCount,
   draftCount,
+  countsUnavailable = false,
   loading,
   emptyLabel = "No matching pull requests",
   onRetry,
+  moreOptionsRef,
   projectName,
   onSelect,
 }: PullListRailProps) {
   const [local, setLocal] = useState("");
   const needle = controlled ?? local;
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   const visible = useMemo(() => {
@@ -162,25 +166,29 @@ export function PullListRail({
           className="pulls-rail-search"
         />
         {onRefresh && <IconButton label="Refresh reviews" aria-busy={refreshing || loading} onClick={onRefresh}><RefreshCw size={14} aria-hidden /></IconButton>}
-        {onTable && <IconButton label="More review options" aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+        {onTable && <IconButton ref={moreOptionsRef} label="More review options" aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          setMenu({ x: rect.left, y: rect.bottom + 4 });
+          setMenu({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
         }}><MoreHorizontal size={14} aria-hidden /></IconButton>}
-        {menu && onTable && <Menu {...menu} label="Review options" items={[{ label: "Table view", onSelect: onTable }]} onClose={() => setMenu(null)} />}
+        {menu && onTable && <Menu x={menu.x} y={menu.y} trigger={menu.trigger} label="Review options" items={[{ label: "Table view", onSelect: onTable }]} onClose={() => setMenu(null)} />}
         </div>
         <div className="pulls-rail-filters" role="group" aria-label="Pull request state">
           {RAIL_STATES.map((item) => {
+            const isCounted = item.id === "open" || item.id === "draft";
             const count = item.id === "open" ? openCount : item.id === "draft" ? draftCount : null;
+            const showUnavailable = isCounted && countsUnavailable && count === null && !loading;
             return (
               <button
                 key={item.id}
                 type="button"
                 className="pulls-rail-pill"
+                aria-label={showUnavailable ? `${item.label}, count unavailable` : undefined}
                 aria-pressed={isStateActive(item.id)}
                 onClick={() => applyState(item.id)}
               >
                 {item.label}
                 {count !== null && !loading ? <span className="pulls-rail-pill-count">{count}</span> : null}
+                {showUnavailable ? <span className="pulls-rail-pill-count" aria-hidden="true">{"\u2014"}</span> : null}
               </button>
             );
           })}
