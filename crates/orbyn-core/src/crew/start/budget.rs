@@ -11,7 +11,8 @@ use crate::settings::preferences::CREW_TURN_BUDGET;
 
 /// What a person and the lead read when the crew-wide turn budget is spent. Code-owned text: no
 /// frame draws a start refusal, and the owner's ruling asks for a plain reason (2026-11-20).
-const CREW_TURNS_SPENT: &str = "The crew has spent its turn budget, so no new task can start.";
+const CREW_TURNS_SPENT: &str =
+    "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.";
 
 /// What a person and the lead read when the crew-wide turn budget itself cannot be read. The same
 /// code-owned text as the spend refusal, for the same reason: a refusal with no frame that draws it.

@@ -371,9 +371,9 @@ retries with the reason. The same failure twice means one change of approach, an
     one still passes. With Autopilot engine approvers each approval reserves one of the brief's turns (`reserve_crew_approval`):
     with the default 30 turns a task gets about 14 two-key actions (two reservations each), and every later action is denied.
   - **A crew-wide turn budget** (owner ruling, 2026-11-20) is a device-local number of turns
-    (`crew_turn_budget`; unset or 0 is no crew budget), set in Settings › General (`Crew turn budget`). A crew's spend is the same per-task tally summed over its
+    (`crew_turn_budget`; unset or 0 is no crew budget), set in Settings › Crew & Bots › Advanced (`Crew turn budget`). A crew's spend is the same per-task tally summed over its
     tasks, so the crew's budget and a task's own cannot disagree. Once the crew's turns are spent, a new task is
-    refused with `not_authorized` and "The crew has spent its turn budget, so no new task can start."; nothing is
+    refused with `not_authorized` and "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."; nothing is
     stored, routed or sent. **It fails closed:** a budget or a spend that cannot be read refuses the start too
     (`not_authorized`, with a sentence saying the read failed), because the budget is what allows a start, so an
     unknown one is never read as no budget. The background crews' daily budget answers a failed read the same way.
