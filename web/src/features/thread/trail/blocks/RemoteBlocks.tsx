@@ -1,3 +1,4 @@
+import { WorkerTranscript } from "./WorkerTranscript";
 import { Globe, GitFork, Link2, Plug } from "lucide-react";
 import { DROPPED_OUTPUT_LABEL, argEntries, callLabel, isDroppedOutputNotice, plain, pluralize, subagentEffort, subagentModel, subagentTask, isWebAddress, hostOf } from "../../tools/toolCalls";
 import { BlockHead, Kvs } from "./BlockParts";
@@ -68,7 +69,7 @@ export function mcpBlock({ item, cwd, out, timing }: BlockContext) {
 }
 
 /** A subagent's model, task, result, tool count and nested activity (tc-subagent). */
-export function subagentBlock({ item, cwd, body, out, duration, timing, subagent }: BlockContext) {
+export function subagentBlock({ item, origin, cwd, body, out, duration, timing, subagent }: BlockContext) {
   const name = callLabel(item, cwd).object ?? "Subagent";
   const model = subagent?.model ?? subagentModel(body);
   const effort = subagent?.effort ?? subagentEffort(body);
@@ -88,7 +89,6 @@ export function subagentBlock({ item, cwd, body, out, duration, timing, subagent
     rows.push(["Tools", subagent.recentTools.join(", ")]);
   }
   if (subagent?.recentText) rows.push(["Activity", subagent.recentText]);
-  if (subagent?.transcriptPath) rows.push(["Transcript", subagent.transcriptPath]);
   return (
     <div className="cb">
       <BlockHead lead={<GitFork size={14} />}>
@@ -103,6 +103,7 @@ export function subagentBlock({ item, cwd, body, out, duration, timing, subagent
       ) : null}
       <div className="cf">
         {timing()}
+        <WorkerTranscript parentId={origin.threadId} callId={item.callId} agent={subagent} task={task} />
         <InspectItem item={item} />
       </div>
     </div>
