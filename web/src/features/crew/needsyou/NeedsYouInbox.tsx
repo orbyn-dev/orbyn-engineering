@@ -10,7 +10,7 @@ import { useWatchFocus } from "../autopilot/approvals/watchFocus";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { HELD } from "../autopilot/approvals/copy";
-import { runWrite, useWrites } from "../writes/store";
+import { CHECK_THE_TASK, runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
@@ -183,6 +183,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     if (retry && ready?.checking) return "Checking for requests…";
     if (disconnected) return "Reconnect to continue";
     if (remote) return "Not available from another computer";
+    if (ready?.refusedStale || ready?.sharedStale) return CHECK_THE_TASK;
     const op = ops[item.ref];
     if (op?.phase === "busy") return "Waiting for the answer";
     return retry && op?.kind === "retry" && op.phase === "failed" && op.code === "task_busy" ? op.message : null;
@@ -286,6 +287,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       if (item.kind === "could_not_stop") {
         if (action.key !== "stop-again") return null;
         if (remote) return "Not available from another computer";
+        if (state.sharedStale) return CHECK_THE_TASK;
         return ops[item.ref]?.phase === "busy" ? "Waiting for the answer" : null;
       }
       if (item.kind === "approval" && action.key === "approve") {

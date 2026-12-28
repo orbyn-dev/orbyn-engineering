@@ -87,7 +87,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 export type NeedsState =
   | { status: "loading" }
   | { status: "error"; failure: ApiFailure; checkedAt?: number; retry(): void }
-  | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+  | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; refusedStale?: boolean; sharedStale?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 const NO_HOLD = () => null;
 const NO_ANSWER = async () => false;
@@ -503,7 +503,12 @@ export function useNeedsYou(project: string | null): NeedsState {
   let next: NeedsState;
   if (checking && !items.length && !failed.length) next = { status: "loading" };
   else if (failed.length === readCount && !items.length) next = { status: "error", failure: failed[0]!.error as ApiFailure, checkedAt, retry };
-  else next = { status: "ready", checkedAt, checking, items, globalCount, hold, partial, noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? NO_AREA_ROWS };
+  else next = {
+    status: "ready", checkedAt, checking, items, globalCount, hold, partial,
+    // Failed reads retain the previous rows for context, but cannot authorize another worker write.
+    refusedStale: refused.status === "error", sharedStale: shared.status === "error",
+    noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? NO_AREA_ROWS,
+  };
   const latest = useRef<NeedsState>(next);
   if (!sameFields(latest.current, next)) latest.current = next;
   return latest.current;

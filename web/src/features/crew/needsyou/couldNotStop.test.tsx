@@ -73,6 +73,25 @@ describe("a task whose worker could not be stopped (kc2-close-lead-could-not-sto
     expect(within(list).getByRole("button", { name: `Stop again: ${TITLE}` })).toBeEnabled();
   });
 
+  it("leaves Open task available but blocks another stop after the status read fails", async () => {
+    const { user, row } = await open("crew-could-not-stop");
+    const stop = () => within(row).getByRole("button", { name: `Stop again: ${TITLE}` });
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") throw new TypeError("Connection lost");
+      return real(input, init);
+    });
+    mock.fail("/api/crew/needs-you", 1, 403, "forbidden");
+    await user.click(stop());
+    const reread = await screen.findByRole("button", { name: "Try again: watches and tasks that could not be stopped" });
+    expect(stop()).toBeDisabled();
+    expect(within(row).getByRole("button", { name: `Open task: ${TITLE}` })).toBeEnabled();
+    await user.click(stop());
+    await user.click(reread);
+    await waitFor(() => expect(stop()).toBeEnabled());
+    expect(posts()).toHaveLength(1);
+  });
+
   it("Open task opens the task on Activity", async () => {
     const { user, row } = await open("crew-could-not-stop");
     await user.click(within(row).getByRole("button", { name: `Open task: ${TITLE}` }));

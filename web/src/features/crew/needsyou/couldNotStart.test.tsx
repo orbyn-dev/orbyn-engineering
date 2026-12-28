@@ -206,6 +206,26 @@ describe("a task that could not start in the Needs you inbox", () => {
     expect(rows()).toHaveLength(2);
   });
 
+  it("requires a successful read before retrying a worker after a lost reply and refused refresh", async () => {
+    const { user, list } = await open("crew-could-not-start");
+    const retry = () => within(list).getAllByRole("button", { name: /^Retry on another engine/ })[0]!;
+    await user.click(retry());
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") throw new TypeError("Connection lost");
+      return real(input, init);
+    });
+    mock.fail("/api/crew/flow/crews", 1, 403, "forbidden");
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    const reread = await screen.findByRole("button", { name: "Try again: tasks that could not start" });
+    expect(retry()).toBeDisabled();
+    await user.click(retry());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(reread);
+    await waitFor(() => expect(retry()).toBeEnabled());
+    expect(posts()).toHaveLength(1);
+  });
+
   it("retries through the retry route after a confirm", async () => {
     const { user, list } = await open("crew-could-not-start");
     const row = within(list).getAllByRole("listitem").find((one) => one.getAttribute("data-kind") === "could_not_start")!;
