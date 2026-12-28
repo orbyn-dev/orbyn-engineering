@@ -1,3 +1,4 @@
+import { Info } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { EngineStatus, EngineTools } from "../../../../api/types";
 import type { CodexAuthPhase } from "../../../../generated/CodexAuthPhase";
@@ -56,12 +57,17 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
   const [apiKey, setApiKey] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [showCancelNotice, setShowCancelNotice] = useState(false);
   const [mcpResults, setMcpResults] = useState<Record<string, CodexMcpOauthResponse>>({});
   const [mcpBusy, setMcpBusy] = useState<Record<string, boolean>>({});
   const prevPhaseRef = useRef<CodexAuthPhase | null>(null);
   const onChangedRef = useRef(onChanged);
   const activeEngineRef = useRef(engine.id);
   const mountedRef = useRef(true);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const chatgptBtnRef = useRef<HTMLButtonElement | null>(null);
+  const deviceCodeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreSignInFocusRef = useRef<"chatgpt" | "device_code" | null>(null);
   onChangedRef.current = onChanged;
   activeEngineRef.current = engine.id;
 
@@ -90,10 +96,12 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
     const controller = new AbortController();
     const requestEngineId = engine.id;
     prevPhaseRef.current = null;
+    restoreSignInFocusRef.current = null;
     setStatus(null);
     setTools(null);
     setBusyAction(null);
     setActionError(null);
+    setShowCancelNotice(false);
     setMcpResults({});
     setMcpBusy({});
     setApiKey("");
@@ -179,9 +187,11 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
     const requestEngineId = engine.id;
     setBusyAction(key);
     setActionError(null);
+    if (key !== "cancel") setShowCancelNotice(false);
     try {
       const next = await fn();
       if (!isCurrentRequest(requestEngineId)) return;
+      if (key === "cancel" && next.phase === "cancelled") setShowCancelNotice(true);
       applyStatus(next, false);
     } catch (failure) {
       if (!isCurrentRequest(requestEngineId)) return;
@@ -208,6 +218,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
     const requestEngineId = engine.id;
     setBusyAction("logout");
     setActionError(null);
+    setShowCancelNotice(false);
     try {
       const next = await logoutCodexAuth(requestEngineId);
       if (!isCurrentRequest(requestEngineId)) return;
@@ -281,11 +292,34 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
   const showChatgptLink = active && !isDeviceFlow && Boolean(status?.auth_url);
   const showDeviceChallenge = active && isDeviceFlow && Boolean(status?.user_code && status?.auth_url);
 
+  useEffect(() => {
+    if (!restoreSignInFocusRef.current || busyAction !== null) return;
+    const targetKind = restoreSignInFocusRef.current;
+    restoreSignInFocusRef.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && activeEl !== document.documentElement) return;
+    if (!active) (targetKind === "device_code" ? deviceCodeBtnRef.current : chatgptBtnRef.current)?.focus();
+    else cancelBtnRef.current?.focus();
+  }, [active, busyAction]);
+
+  const handleCancelAuth = () => {
+    const activeEl = document.activeElement;
+    if (cancelBtnRef.current && (activeEl === cancelBtnRef.current || cancelBtnRef.current.contains(activeEl))) {
+      restoreSignInFocusRef.current = isDeviceFlow ? "device_code" : "chatgpt";
+    }
+    return runAuthAction("cancel", () => cancelCodexAuth(engine.id));
+  };
+
   return (
     <SettingGroup title="Codex sign-in & runtime">
       {actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
       {!actionError && status?.phase === "failed" && status.message ? (
         <SettingsBanner tone="err">{status.message}</SettingsBanner>
+      ) : null}
+      {!actionError && showCancelNotice && status?.phase === "cancelled" ? (
+        <SettingsBanner tone="info" icon={<Info size={16} aria-hidden />}>
+          Sign-in cancelled.
+        </SettingsBanner>
       ) : null}
 
       {isShadowHome ? (
@@ -299,7 +333,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
       <SettingRow
         title="Codex account"
         description={accountDescription(engine, status)}
-        note={status?.phase !== "failed" && status?.message ? status.message : undefined}
+        note={status?.phase !== "failed" && status?.phase !== "cancelled" && status?.message ? status.message : undefined}
       >
         {signedIn ? (
           <NativeButton
@@ -313,10 +347,11 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
         ) : null}
         {active ? (
           <NativeButton
+            ref={cancelBtnRef}
             size="sm"
             busy={busyAction === "cancel"}
             disabled={busyAction !== null}
-            onClick={() => void runAuthAction("cancel", () => cancelCodexAuth(engine.id))}
+            onClick={() => void handleCancelAuth()}
           >
             Cancel
           </NativeButton>
@@ -333,6 +368,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
           </LinkButton>
         ) : null}
         <NativeButton
+          ref={chatgptBtnRef}
           size="sm"
           variant="primary"
           busy={busyAction === "chatgpt"}
@@ -358,6 +394,7 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
           </div>
         ) : null}
         <NativeButton
+          ref={deviceCodeBtnRef}
           size="sm"
           busy={busyAction === "device_code"}
           disabled={busyAction !== null}

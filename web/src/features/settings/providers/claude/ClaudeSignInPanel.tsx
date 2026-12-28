@@ -56,6 +56,10 @@ export function ClaudeSignInPanel({
   const [cancelling, setCancelling] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  const signInBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreSignInFocusRef = useRef(false);
 
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -73,7 +77,17 @@ export function ClaudeSignInPanel({
     setFlow(null);
     setCode("");
     setError(null);
+    setCancelNotice(null);
+    restoreSignInFocusRef.current = false;
   }, [engineId]);
+
+  useEffect(() => {
+    if (!restoreSignInFocusRef.current || cancelling || flow !== null) return;
+    restoreSignInFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    signInBtnRef.current?.focus();
+  }, [cancelling, flow]);
 
   const activeFlowId = flow?.flowId ?? null;
 
@@ -140,6 +154,7 @@ export function ClaudeSignInPanel({
     if (starting || loggingOut) return;
     setStarting(true);
     setError(null);
+    setCancelNotice(null);
     setCode("");
     try {
       const started = await startClaudeAuthLogin(engineId, method);
@@ -190,6 +205,10 @@ export function ClaudeSignInPanel({
 
   const handleCancel = useCallback(async () => {
     if (!flow || cancelling) return;
+    const active = document.activeElement;
+    if (cancelBtnRef.current && (active === cancelBtnRef.current || cancelBtnRef.current.contains(active))) {
+      restoreSignInFocusRef.current = true;
+    }
     const flowId = flow.flowId;
     setCancelling(true);
     setError(null);
@@ -197,6 +216,7 @@ export function ClaudeSignInPanel({
     setCode("");
     try {
       await cancelClaudeAuth(engineId, flowId);
+      if (mountedRef.current) setCancelNotice("Sign-in cancelled.");
     } catch (failure) {
       if (mountedRef.current) setError(toFailure(failure).message);
     } finally {
@@ -208,6 +228,7 @@ export function ClaudeSignInPanel({
     if (loggingOut || starting) return;
     setLoggingOut(true);
     setError(null);
+    setCancelNotice(null);
     setFlow(null);
     setCode("");
     try {
@@ -239,6 +260,7 @@ export function ClaudeSignInPanel({
           }}
         />
         <NativeButton
+          ref={signInBtnRef}
           size="sm"
           variant={signedIn ? "secondary" : "primary"}
           busy={starting}
@@ -265,6 +287,7 @@ export function ClaudeSignInPanel({
           <div className="claude-auth-flow-head">
             <span className="claude-auth-status">{statusMessage(flow.state, flow.acceptsCode)}</span>
             <NativeButton
+              ref={cancelBtnRef}
               size="sm"
               variant="ghost"
               busy={cancelling}
@@ -311,6 +334,12 @@ export function ClaudeSignInPanel({
             </form>
           ) : null}
         </div>
+      ) : null}
+
+      {!flow && cancelNotice ? (
+        <p className="claude-auth-status" role="status">
+          {cancelNotice}
+        </p>
       ) : null}
 
       {error ? (

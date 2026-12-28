@@ -19,6 +19,8 @@ type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onCl
   className?: string;
   /** Allows backdrop click-to-close even when the dialog holds a search input or footer. */
   dismissOnBackdrop?: boolean;
+  /** Optional fallback focus target when the original opener unmounted or is unusable on close. */
+  fallbackFocus?: () => HTMLElement | null;
   children: ReactNode;
   footer?: ReactNode;
 };
@@ -29,6 +31,8 @@ const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD)
 /** A connected, rendered element that can take focus back when its dialog closes. */
 const usable = (element: HTMLElement | null): element is HTMLElement => {
   if (!element || !element.isConnected) return false;
+  if (element === document.body || element === document.documentElement) return false;
+  if (element.matches(":disabled")) return false;
   if (element.closest("[inert], [hidden]")) return false;
   const style = getComputedStyle(element);
   return style.display !== "none" && style.visibility !== "hidden";
@@ -39,10 +43,12 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, children, footer, ...rest }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, fallbackFocus, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const fallbackFocusRef = useRef(fallbackFocus);
+  fallbackFocusRef.current = fallbackFocus;
   const titleId = useId();
   const hasClose = showClose ?? !footer;
 
@@ -69,7 +75,8 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
         const active = document.activeElement;
         if (active && active !== document.body && active !== document.documentElement && active !== dialog && !dialog.contains(active)) return;
         const opener = openerRef.current;
-        const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
+        const fallback = usable(opener) ? null : (fallbackFocusRef.current?.() ?? null);
+        const target = usable(opener) ? opener : usable(fallback) ? fallback : document.querySelector<HTMLElement>("[data-page-title]");
         target?.focus();
       });
     };
