@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { navigate } from "../../../product/state/route";
 import { PageBar } from "../../../product/ui/PageBar";
 import { PullDetail } from "../detail/PullDetail";
@@ -18,6 +19,8 @@ interface Props extends PullListRailProps {
   resumeAt?: string | null;
   stillLimited?: boolean;
   nextCheckAt?: number | null;
+  rootRef?: RefObject<HTMLDivElement | null>;
+  onBack?(): void;
   onOpen(number: number): void;
 }
 
@@ -34,6 +37,8 @@ export function ReviewWorkspace({
   resumeAt = null,
   stillLimited = false,
   nextCheckAt = null,
+  rootRef,
+  onBack,
   onOpen,
   ...rail
 }: Props) {
@@ -50,7 +55,7 @@ export function ReviewWorkspace({
   const detail = selected ? (
     <PullRepoScope repoId={selected.repo} key={JSON.stringify([selected, run])}>
       <PullDetail layout="page" projectId={selected.project} number={selected.number}
-        initialTab={run ? "run" : undefined} topNotice={rateLimitBanner} onOpen={onOpen} />
+        initialTab={run ? "run" : undefined} topNotice={rateLimitBanner} onBack={onBack} onOpen={onOpen} />
     </PullRepoScope>
   ) : null;
   const notice = signedOut ? (
@@ -65,10 +70,10 @@ export function ReviewWorkspace({
       emptyLabel={signedOut ? "Sign in to see pull requests" : unfiltered ? "No open pull requests" : undefined} />
   );
   if (!wide) {
-    return <div className="pulls-page pulls-compact">{detail ?? <>{heading}{offlineBanner}{rateLimitBanner}{signedOut ? notice : list}</>}</div>;
+    return <div ref={rootRef} className="pulls-page pulls-compact">{detail ?? <>{heading}{offlineBanner}{rateLimitBanner}{signedOut ? notice : list}</>}</div>;
   }
   return (
-    <div className="pulls-page pulls-workspace" data-layout="list-detail">
+    <div ref={rootRef} className="pulls-page pulls-workspace" data-layout="list-detail">
       {list}
       <div key={JSON.stringify(selected)} className="pulls-workspace-detail">{detail ?? <>{heading}{offlineBanner}{rateLimitBanner}{notice}</>}</div>
     </div>

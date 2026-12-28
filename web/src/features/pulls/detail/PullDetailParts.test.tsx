@@ -310,13 +310,16 @@ describe("the error page", () => {
     expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
   });
 
-  it("offers Try again when the forge did not answer", async () => {
+  it("offers Try again and optional Back to pull requests when the forge did not answer", async () => {
     const onRetry = vi.fn();
+    const onBack = vi.fn();
     const user = userEvent.setup();
-    render(<div>{pullDetailError({ page: true, number: 12, pageHead, signedOut: false, forgeLabel: "GitHub", failure, onRetry })}</div>);
+    render(<div>{pullDetailError({ page: true, number: 12, pageHead, signedOut: false, forgeLabel: "GitHub", failure, onRetry, onBack })}</div>);
     expect(screen.getByText("Couldn’t load details.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Back to pull requests" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("draws the compact error row in the side panel, with the failure and Retry", async () => {

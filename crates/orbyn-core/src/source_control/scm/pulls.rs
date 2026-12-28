@@ -2,6 +2,7 @@
 
 use super::check_state;
 use super::forges::ensure_host_enabled_for;
+use super::read_cache::map_missing_pull;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
@@ -10,7 +11,7 @@ use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::cache::DetailCache;
 use crate::source_control::forge::{
     self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull,
-    forge_of, no_such_pull,
+    forge_of,
 };
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
@@ -53,12 +54,7 @@ impl Core {
         // The forge's own "no such pull request" answer is a 404; every other failure stays as it is.
         let pull = fetch_pull(forge, cwd, number)
             .await
-            .map_err(|error| match error {
-                CoreError::Git(message) if no_such_pull(forge, &message) => {
-                    CoreError::NotFound("pull request".into())
-                }
-                other => other,
-            })?;
+            .map_err(|error| map_missing_pull(forge, error))?;
         self.store.link_pull(id, &repo, &pull)?;
         for link in crate::util::link_scan::extract_forge_links(&pull.url) {
             if link.kind == orbyn_contracts::LinkSuggestionKind::Pull {
@@ -287,7 +283,9 @@ impl Core {
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
-        forge::pull_detail(forge, cwd, number).await
+        forge::pull_detail(forge, cwd, number)
+            .await
+            .map_err(|error| map_missing_pull(forge, error))
     }
 
     /// Submits a review on a thread's pull request, enforcing the checkout's scoped forge identity
