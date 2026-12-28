@@ -39,13 +39,13 @@ interface CheckReview {
   verify(): Promise<void>;
 }
 
-type StartProps = { project: CrewBriefProject; onClose(): void } & (
+type StartProps = { project: CrewBriefProject; onClose(): void; fallbackFocus?: () => HTMLElement | null } & (
   | { block: CrewBriefBlock; handoff?: never; review?: never }
   | { block?: never; handoff: PlanHandoff; review?: CheckReview }
   | { block?: never; handoff?: never; review: CheckReview }
 );
 
-export function StartCrewDialog({ project, block, handoff, review, onClose }: StartProps) {
+export function StartCrewDialog({ project, block, handoff, review, onClose, fallbackFocus }: StartProps) {
   const pushToast = useUi((state) => state.pushToast);
   const [goal, setGoal] = useState(() => block ? goalFor(block) : review ? `Investigate failing checks on PR #${review.number}` : "Complete the selected session plan step");
   const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : review
@@ -149,6 +149,7 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
     <Dialog
       title="Start a crew"
       onClose={onClose}
+      fallbackFocus={fallbackFocus}
       busy={busy}
       footer={
         <>
