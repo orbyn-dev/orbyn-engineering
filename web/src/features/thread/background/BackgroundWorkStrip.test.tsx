@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PullRequest } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -6,6 +6,7 @@ import * as routeModule from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { emptyLog } from "../../../product/timeline/projection";
+import * as familyApi from "../../family";
 import { PRIMARY_REPO, repoKey, useThreadPulls } from "../../pulls";
 import * as threadApi from "../api";
 import { makeTestThread } from "../tests/threadFixtures";
@@ -197,6 +198,59 @@ describe("BackgroundWorkLine integration", () => {
     useUi.setState({ panelOpen: false, panelTab: null });
     vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
   });
+
+  const child = (id: string) => makeTestThread({
+    id, title: "Reviewer", project_id: thread.project_id,
+    lifecycle: { parent_thread_id: thread.id, relation: "subagent" },
+  });
+  function workers() {
+    const navigate = vi.spyOn(routeModule, "navigate").mockImplementation(() => undefined);
+    const read = vi.spyOn(familyApi, "readFamily");
+    const subagents = ["a", "b"].map((id) => ({
+      id, parentToolCallId: "call-" + id, agentThreadId: id, agentPath: "Reviewer", tool: "Task", status: "running",
+    }));
+    useThreadLogs.setState({ logs: { [thread.id]: { ...emptyLog, subagents } } });
+    const active_run = { id: "run", thread_id: thread.id, state: "running" as const, error: null, started_at: "", ended_at: null };
+    render(<BackgroundWorkLine thread={{ ...thread, active_run }} />);
+    fireEvent.click(screen.getByRole("button", { name: "2 subagents" }));
+    const buttons = screen.getAllByRole("button", { name: /Reviewer/ });
+    return { navigate, read, buttons, subagents };
+  }
+
+  it("checks the selected sibling against the parent family and ignores an earlier reply", async () => {
+    const { navigate, read, buttons } = workers();
+    const family = { thread_id: thread.id, root_thread_id: thread.id, threads: [thread, child("b"), child("a")] };
+    let resolve!: (answer: typeof family) => void;
+    read.mockReturnValueOnce(new Promise((done) => { resolve = done; })).mockResolvedValueOnce(family);
+    fireEvent.click(buttons[0]!);
+    fireEvent.click(buttons[1]!);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ name: "thread", id: "b" }));
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => resolve(family));
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["unrelated", "removed", "missing", "forbidden", "another project", "changed call"])(
+    "opens Activity instead of an unverified worker (%s)", async (reason) => {
+      const { navigate, read, buttons, subagents } = workers();
+      const selected = child("b");
+      if (reason === "unrelated") selected.lifecycle!.parent_thread_id = "a";
+      if (reason === "removed") selected.project_removed = true;
+      if (reason === "another project") selected.project_id = "other";
+      if (reason === "forbidden") read.mockRejectedValue(new Error("denied"));
+      else read.mockResolvedValue({
+        thread_id: thread.id, root_thread_id: thread.id,
+        threads: reason === "missing" ? [thread, child("a")] : [thread, child("a"), selected],
+      });
+      fireEvent.click(buttons[1]!);
+      if (reason === "changed call") {
+        const changed = subagents.map((agent) => ({ ...agent, parentToolCallId: "replacement" }));
+        act(() => useThreadLogs.setState({ logs: { [thread.id]: { ...emptyLog, subagents: changed } } }));
+      }
+      await waitFor(() => expect(useUi.getState().panelTab).toBe("activity"));
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
 
   it("wires live thread state and dispatches clicks to bot inspector, terminal panel, and PR detail", () => {
     const onSelectBot = vi.fn();
