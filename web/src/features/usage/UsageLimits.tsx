@@ -74,6 +74,7 @@ function WindowRow({
   const exactUsed = Math.min(100, Math.max(0, used));
   const percent = Math.round(exactUsed);
   const reset = resetText(resets);
+  const resetAt = reset?.at && reset.at !== reset.sub ? reset.at : null;
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
   const limitTone = percent >= 100 ? "danger" : percent >= 90 ? "warn" : undefined;
   return (
@@ -84,7 +85,7 @@ function WindowRow({
       </div>
       <PaceBar name={name} percent={percent} usedPercent={exactUsed} windowMinutes={windowMinutes} resetsAt={resets} />
       <span className="limit-end">
-        {reset ? <span className="limit-at">{reset.at}</span> : null}
+        {resetAt ? <span className="limit-at">{resetAt}</span> : null}
         {state ? <StatusPill tone={percent >= 100 ? "failed" : "waiting"} label={state} /> : null}
       </span>
     </div>
@@ -119,14 +120,14 @@ function SectionHead({
     <>
       {billed || lastKnown ? (
         <div className="limit-group-head">
-          <h2>{heading}</h2>
+          <h2 tabIndex={-1}>{heading}</h2>
           <span className="limit-group-pills" title="Provider limits report (current billing period); separate from the Account statement reading">
             {lastKnown ? <StatusPill tone="idle" label="Last known" /> : null}
             {billed ? <StatusPill tone="idle" label={billed} /> : null}
           </span>
         </div>
       ) : (
-        <h2>{heading}</h2>
+        <h2 tabIndex={-1}>{heading}</h2>
       )}
       {sharedWith && sharedWith.length > 0 ? (
         <p className="limit-shared-note">Shares credentials with {sharedWith.join(", ")}</p>
@@ -280,7 +281,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
         const entry = reported.get(id);
         const windows = entry?.windows ?? [];
         return (
-          <section key={id} className="limit-group" aria-label={title(id)}>
+          <section key={id} className="limit-group" data-limit-engine={id} aria-label={title(id)}>
             <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
             {windows.length > 0 ? (
               windows.map((win) => (
@@ -310,7 +311,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
         const windows = entry?.windows ?? [];
         const grouped = groupCodexWindows(windows);
         return (
-          <section className="limit-group" key={id} aria-label={title(id)}>
+          <section className="limit-group" key={id} data-limit-engine={id} aria-label={title(id)}>
             <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
             {signedOut ? (
               <div className="limit-win limit-win-plain">
@@ -367,7 +368,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
       {activeCursorIds.map((id) => {
         const entry = reported.get(id)!;
         return (
-          <section key={id} className="limit-group" aria-label={title(id)}>
+          <section key={id} className="limit-group" data-limit-engine={id} aria-label={title(id)}>
             <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
             {entry.windows.length > 0 ? (
               entry.windows.map((win) => (
@@ -391,7 +392,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
         return (
           <Fragment key={entry.engine}>
             {renderPoolOnce(family)}
-            <section className="limit-group" aria-label={title(entry.engine)}>
+            <section className="limit-group" data-limit-engine={entry.engine} aria-label={title(entry.engine)}>
               <SectionHead heading={title(entry.engine)} entry={entry} sharedWith={sharedWithByEngine[entry.engine]} />
               {entry.windows.length > 0 ? (
                 entry.windows.map((win) => (
@@ -417,7 +418,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           {failedAllIds.map((id) => (
             <ProviderRow key={id} id={id} name={nameOf(id)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
-                <NativeButton size="sm" variant="secondary" aria-label={`Try again for ${nameOf(id)}`} onClick={() => onRetry(id)}>
+                <NativeButton size="sm" variant="secondary" data-limit-retry={id} aria-label={`Try again for ${nameOf(id)}`} onClick={() => onRetry(id)}>
                   Try again
                 </NativeButton>
               ) : null}

@@ -73,7 +73,9 @@ export function PooledLimitsSection({ pool, now = Date.now() }: PooledLimitsSect
                   {paceShortLabel(win.pace)}
                 </span>
               ) : null}
-              {nextResetText ? <span className="limit-at">{nextResetText.at}</span> : null}
+              {nextResetText?.at && nextResetText.at !== nextResetText.sub ? (
+                <span className="limit-at">{nextResetText.at}</span>
+              ) : null}
             </span>
           </div>
         );

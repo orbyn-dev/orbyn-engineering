@@ -37,14 +37,14 @@ export function windowName(
   return label;
 }
 
-/** "Resets in 38 min", "Resets in 1 h 02 min", and past a day "Resets Mon 9 Nov"; the clock time sits on the right. */
-export function resetText(iso: string | null, now = Date.now()): { sub: string; at: string } | null {
+/** "Resets in 38 min", "Resets in 1 h 02 min", and past a day "Resets Mon 9 Nov"; a distinct clock time sits on the right for sub-day windows. */
+export function resetText(iso: string | null, now = Date.now()): { sub: string; at: string | null } | null {
   if (!iso) return null;
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
   const date = `${DAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]}`;
   const minutes = Math.max(0, Math.round((at.getTime() - now) / 60_000));
-  if (minutes >= 24 * 60) return { sub: `Resets ${date}`, at: `Resets ${date}` };
+  if (minutes >= 24 * 60) return { sub: `Resets ${date}`, at: null };
   const left = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${two(minutes % 60)} min`;
   return { sub: `Resets in ${left}`, at: `Resets ${two(at.getHours())}:${two(at.getMinutes())}` };
 }

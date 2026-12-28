@@ -57,6 +57,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const keys = useInstanceSecretKeys(instance?.id ?? null);
   const list = models?.models ?? [];
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreSaveFocusAccountRef = useRef<string | null>(null);
+  const [saveFocusNonce, setSaveFocusNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -151,6 +154,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
 
   useEffect(() => {
     activeAccountRef.current = account.id;
+    restoreSaveFocusAccountRef.current = null;
     setError(null);
     setRefreshError(null);
     setNotice(null);
@@ -161,6 +165,18 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       reloadControllerRef.current = null;
     };
   }, [engine.id, account.id]);
+
+  useEffect(() => {
+    if (busy !== null) return;
+    const expectedAccount = restoreSaveFocusAccountRef.current;
+    if (!expectedAccount) return;
+    restoreSaveFocusAccountRef.current = null;
+    if (expectedAccount !== account.id) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const button = saveButtonRef.current;
+    if (button && !button.disabled) button.focus();
+  }, [busy, saveFocusNonce, account.id]);
 
   const reloadView = async (): Promise<"ok" | "aborted" | string> => {
     reloadControllerRef.current?.abort();
@@ -190,6 +206,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const saveDefault = async () => {
     if (!view) return;
     const targetAccount = account.id;
+    if (document.activeElement === saveButtonRef.current) {
+      restoreSaveFocusAccountRef.current = targetAccount;
+    }
     setBusy("save");
     setError(null);
     setRefreshError(null);
@@ -225,7 +244,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
         );
       } else setError(apiFailure?.message ?? "The account default could not be saved.");
     } finally {
-      if (mountedRef.current && activeAccountRef.current === targetAccount) setBusy(null);
+      if (mountedRef.current && activeAccountRef.current === targetAccount) {
+        setBusy(null);
+        if (restoreSaveFocusAccountRef.current === targetAccount) {
+          setSaveFocusNonce((n) => n + 1);
+        }
+      }
     }
   };
 
@@ -342,7 +366,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                   </label>
                 );
               })}
-              <NativeButton size="sm" variant="primary" busy={busy === "save"} disabled={busy !== null || modelChoice === ""} onClick={() => void saveDefault()}>Save account default</NativeButton>
+              <NativeButton ref={saveButtonRef} size="sm" variant="primary" busy={busy === "save"} disabled={busy !== null || modelChoice === ""} onClick={() => void saveDefault()}>Save account default</NativeButton>
               <NativeButton size="sm" busy={busy === "clear"} disabled={busy !== null || view.generation === "none"} onClick={() => void clearDefault()}>Clear account default</NativeButton>
             </div>
             {view.generation === "none" ? <p className="pw-muted">No Orbyn-only account default is saved; the harness default applies.</p> : null}
