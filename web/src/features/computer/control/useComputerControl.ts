@@ -4,6 +4,7 @@ import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
 import { isRecord } from "../../../lib/storage";
+import { beginComputerConfigWrite, beginComputerStop, commitComputerConfig, getComputerConfigGen, isComputerConfigWriteCurrent, resetComputerConfigSync, subscribeComputerConfigSync } from "./computerConfigSync";
 import {
   computerOverlayClear,
   computerSafetyConfigure,
@@ -73,6 +74,7 @@ export interface ComputerControlState extends PreviewStateSlice {
   pauseReason: string | null;
   tccStatus: TccCompanionStatus | null;
   busy: boolean;
+  stopping: boolean;
   error: string | null;
   syncConfig(config: ComputerUseConfig): void;
   setActiveApp(app: { appId?: string | null; appName?: string | null; previewThumbnailUrl?: string | null }): void;
@@ -169,6 +171,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   ...CLEARED_PREVIEW_STATE,
   tccStatus: null,
   busy: false,
+  stopping: false,
   error: null,
 
   syncConfig(config) {
@@ -299,7 +302,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   },
 
   applyPreviewThumbnail(payload) {
-    set((state) => reducePreviewThumbnail(state, payload) ?? state);
+    set((s) => (s.stopping || s.pausedByHuman || (!s.operating && (!s.config.enabled || s.config.mode === "off")) ? s : reducePreviewThumbnail(s, payload) ?? s));
   },
   applyTccStatus(payload) {
     const p = parseTccStatus(payload);
@@ -319,6 +322,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       return;
     }
     if (pausedByHuman) return;
+    const writeGen = beginComputerConfigWrite();
     mutationSeq += 1;
     set({ busy: true, error: null });
     try {
@@ -327,6 +331,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       const saved = await disableControl(config);
       safetyArmGen += 1;
       safetyArmed = false;
+      if (!isComputerConfigWriteCurrent(writeGen)) return;
       set({
         config: saved,
         operating: false,
@@ -336,9 +341,10 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         ...CLEARED_PREVIEW_STATE,
         visible: true,
       });
+      commitComputerConfig(saved, writeGen, "control");
       await Promise.allSettled([computerSafetyStop(), computerOverlayClear()]);
     } catch (failure) {
-      set({ error: toFailure(failure).message, visible: true });
+      if (isComputerConfigWriteCurrent(writeGen)) set({ error: toFailure(failure).message, visible: true });
     } finally {
       mutationSeq += 1;
       await finishControlChange();
@@ -348,6 +354,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   async resume() {
     const { busy, config, pausedByHuman, resumeMode } = get();
     if (busy || !pausedByHuman || resumeMode === "off") return;
+    const writeGen = beginComputerConfigWrite();
     mutationSeq += 1;
     set({ busy: true, error: null });
     let attemptedEnable = false;
@@ -355,7 +362,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       if (hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
         await startSafety(config);
       }
-      if (pendingTakeover) {
+      if (pendingTakeover || !isComputerConfigWriteCurrent(writeGen)) {
         safetyArmGen += 1;
         safetyArmed = false;
         void computerSafetyStop();
@@ -364,10 +371,20 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       attemptedEnable = true;
       const saved = await api.updateComputerConfig({ ...config, enabled: true, mode: resumeMode });
       if (!saved.enabled || saved.mode !== resumeMode) throw new Error("Computer control could not resume.");
+      const takeover = pendingTakeover as { stop: boolean; reason?: string } | null;
+      if (takeover?.stop || !isComputerConfigWriteCurrent(writeGen)) {
+        safetyArmGen += 1; safetyArmed = false; void computerSafetyStop(); return;
+      }
+      if (takeover) { set({ config: saved, mode: saved.mode, pausedByHuman: false, resumeMode: "off", pauseReason: null }); return; }
       // The helper may have released control during the write. A failed start
       // must take the same rollback path as a lost enable response.
       if (saved.mode === "controlled" && !safetyArmed && hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
         await startSafety(saved);
+        const afterSafety = pendingTakeover as { stop: boolean; reason?: string } | null;
+        if (afterSafety?.stop || !isComputerConfigWriteCurrent(writeGen)) {
+          safetyArmGen += 1; safetyArmed = false; void computerSafetyStop(); return;
+        }
+        if (afterSafety) { set({ config: saved, mode: saved.mode, pausedByHuman: false, resumeMode: "off", pauseReason: null }); return; }
       }
       set({
         config: saved,
@@ -378,18 +395,24 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         pauseReason: null,
         visible: true,
       });
+      commitComputerConfig(saved, writeGen, "control");
     } catch (failure) {
       if (attemptedEnable) {
+        if (!isComputerConfigWriteCurrent(writeGen)) {
+          safetyArmGen += 1; safetyArmed = false; void computerSafetyStop(); return;
+        }
         // The service may have committed the enable before its response was lost.
         try {
           const saved = await disableControl(config);
           safetyArmGen += 1;
           safetyArmed = false;
+          if (!isComputerConfigWriteCurrent(writeGen)) return;
           set({ config: saved, operating: false, pausedByHuman: true });
           void computerSafetyStop();
         } catch {
           safetyArmGen += 1;
           safetyArmed = false;
+          if (!isComputerConfigWriteCurrent(writeGen)) return;
           set({
             operating: false,
             pausedByHuman: false,
@@ -403,7 +426,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         safetyArmGen += 1;
         safetyArmed = false;
       }
-      set({ error: toFailure(failure).message });
+      if (isComputerConfigWriteCurrent(writeGen)) set({ error: toFailure(failure).message });
     } finally {
       mutationSeq += 1;
       await finishControlChange();
@@ -417,13 +440,15 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     if (!fromShell) void computerSafetyPanicStop();
     void computerOverlayClear();
     if (get().busy) {
-      pendingTakeover = { stop: true };
+      if (!get().stopping) { beginComputerStop(); set({ stopping: true, ...CLEARED_PREVIEW_STATE }); pendingTakeover = { stop: true }; }
       return;
     }
+    const stopGen = beginComputerStop();
     mutationSeq += 1;
-    set({ busy: true, error: null });
+    set({ busy: true, stopping: true, error: null, ...CLEARED_PREVIEW_STATE });
     try {
       const saved = await disableControl(get().config);
+      if (!isComputerConfigWriteCurrent(stopGen)) { set({ stopping: false }); return; }
       set({
         config: saved,
         mode: "off",
@@ -433,11 +458,13 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         pauseReason: null,
         activeAppName: null,
         activeAppId: null,
+        stopping: false,
         ...CLEARED_PREVIEW_STATE,
         visible: false,
       });
+      commitComputerConfig(saved, stopGen, "control");
     } catch (failure) {
-      set({ error: toFailure(failure).message, visible: true });
+      set({ stopping: false, error: toFailure(failure).message, visible: true });
     } finally {
       mutationSeq += 1;
       await finishControlChange(true);
@@ -448,6 +475,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     pendingTakeover = null;
     disarmSafetyIfArmed();
     invalidateHelperOwnershipProbe();
+    resetComputerConfigSync();
     safetyArmGen += 1;
     safetyArmed = false;
     mutationSeq += 1;
@@ -464,10 +492,17 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       ...CLEARED_PREVIEW_STATE,
       tccStatus: null,
       busy: false,
+      stopping: false,
       error: null,
     });
   },
 }));
+
+subscribeComputerConfigSync((event) => {
+  if (event.kind === "config_committed" && event.source === "plugins") {
+    useComputerControlStore.getState().syncConfig(event.config);
+  }
+});
 
 export interface UseComputerControlOptions {
   disableTauriBridge?: boolean;
@@ -484,9 +519,10 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
     const fetchConfig = (fromUpdateEvent: boolean) => {
       const seqAtStart = mutationSeq;
+      const genAtStart = getComputerConfigGen();
       void api.computerConfig().then((cfg) => {
-        if (cancelled || seqAtStart !== mutationSeq || useComputerControlStore.getState().busy) return;
         const current = useComputerControlStore.getState();
+        if (cancelled || seqAtStart !== mutationSeq || genAtStart !== getComputerConfigGen() || current.busy || current.stopping) return;
         if (!fromUpdateEvent) {
           const alreadyActiveLocally =
             current.visible || current.config.enabled || current.pausedByHuman || current.activeAppName !== null;

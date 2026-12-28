@@ -10,7 +10,7 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned } from "../../computer";
+import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned, useComputerControlStore } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
@@ -124,7 +124,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     });
   }, [applyPermissionsUpdate, pollingPermissions]);
 
-  const controlsDisabled = saving || !overviewLoaded;
+  const stoppingComputer = useComputerControlStore((state) => state.stopping);
+  const controlsDisabled = saving || stoppingComputer || !overviewLoaded;
 
   const handleModeChange = (nextMode: ComputerMode) => {
     if (controlsDisabled) return;
@@ -251,7 +252,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         helperBundlePath={permissions?.helper_bundle_path}
         onWake={() => handleModeChange("controlled")}
         onTccUpdated={() => void refreshPermissions()}
-        onControlChange={() => void loadOverview()}
       />
 
       {storeError && storeError.message !== grantServerError ? (

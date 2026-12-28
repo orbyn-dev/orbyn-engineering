@@ -25,7 +25,7 @@ function previewUnavailableDetail(reason: string): string {
 
 /** Calm `Bot's computer` Awake/Asleep mini-preview card with 1-click macOS Drag-to-Grant TCC Companion. */
 export function BotsComputerCard({ desktopSupported = false, enabled, accessibilityGranted, screenRecordingGranted, helperBundlePath, onWake, onTccUpdated, onControlChange }: BotsComputerCardProps): JSX.Element {
-  const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
+  const { operating, pausedByHuman, config, activeAppName, previewThumbnailUrl, previewWidth, previewHeight, previewMasked, previewMaskedReason, previewUnavailableReason, tccStatus, busy, stopping, resumeMode, pause, resume, stopPanic, applyTccStatus } = useComputerControlStore();
   const [opening, setOpening] = useState(false);
   const [grantError, setGrantError] = useState<string | null>(null);
   const grantButtonRef = useRef<HTMLButtonElement>(null);
@@ -42,7 +42,7 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
   const displayedGrantError = statusError ?? grantError;
   const canRetryPane = canOpenCompanion && !allGranted && Boolean(tccStatus?.pane_open_error);
   const computerEnabled = enabled ?? (config.enabled && config.mode !== "off");
-  const isAwake = canLaunch && !pausedByHuman && (operating || (computerEnabled && allGranted));
+  const isAwake = canLaunch && !stopping && !pausedByHuman && (operating || (computerEnabled && allGranted));
   const computerState: "unavailable" | "asleep" | "awake" = !canLaunch ? "unavailable" : isAwake ? "awake" : "asleep";
   useComputerPreview({ awake: isAwake, canCapture: canLaunch && screenRecording });
   const safeThumb = isAwake && !previewMasked && previewThumbnailUrl?.startsWith("data:image/") ? previewThumbnailUrl : null;
@@ -173,7 +173,7 @@ export function BotsComputerCard({ desktopSupported = false, enabled, accessibil
             ) : null}
             {!allGranted && canOpenCompanion ? <Button ref={grantButtonRef} small tone="primary" busy={opening} disabled={opening || (companionOpen && !canRetryPane)} icon={<ShieldCheck size={13} aria-hidden />} onClick={() => void handleGrantAccess()}>{canRetryPane ? "Retry System Settings" : companionOpen ? "Companion open" : "Grant Computer Access"}</Button> : null}
             {companionOpen ? <Button ref={dismissButtonRef} small tone="quiet" onClick={() => void handleDismissGuide()}>Dismiss guide</Button> : null}
-            {canLaunch && !isAwake && !pausedByHuman && allGranted && onWake ? <Button small onClick={onWake}>Wake computer</Button> : null}
+            {canLaunch && !isAwake && !stopping && !pausedByHuman && allGranted && onWake ? <Button small disabled={busy} onClick={onWake}>Wake computer</Button> : null}
           </div>
           {displayedGrantError ? (
             <p className="bots-computer-error" role="alert" data-testid="bots-computer-grant-error">
