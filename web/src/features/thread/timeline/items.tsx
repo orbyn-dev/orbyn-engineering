@@ -1,6 +1,6 @@
 import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
-import { useModelStore } from "../../../product/state/modelStore";
+import { TurnModelDetails } from "./details/TurnModelDetails";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
@@ -207,21 +207,11 @@ function Activity({ item }: { item: ActivityItem }) {
   );
 }
 
-const FALLBACK_WARNING_RE = /^(.+?)\s+is not available,\s*so this turn runs on\s+(.+?)\.?$/i;
-
-function formatEngineWarning(text: string, engine: string | undefined, labels: Readonly<Record<string, string>>): string {
-  const match = FALLBACK_WARNING_RE.exec(text.trim());
-  if (!match) return text;
-  const labelFor = (modelId: string) => (engine ? labels[`${engine}:${modelId}`] : undefined) || modelId;
-  return `Ran on ${labelFor(match[2]!.trim())} — ${labelFor(match[1]!.trim())} unavailable`;
-}
-
 function Notice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
   const timestampFormat = useUi((state) => state.timestampFormat);
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engines = useWorkspace((state) => state.engines.data);
-  const modelLabels = useModelStore((state) => state.labels);
   const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
@@ -253,7 +243,7 @@ function Notice({ item }: { item: NoticeItem }) {
     return (
       <div className="notice-info" role="status" data-notice-kind="engine_warning" data-minimap={item.key}>
         <Info size={14} aria-hidden />
-        <span>{formatEngineWarning(item.text, thread?.engine, modelLabels)}</span>
+        <span>Engine warning: {item.text}</span>
       </div>
     );
   }
@@ -476,6 +466,7 @@ function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
       >
         {open ? (
           <div className="work-fold">
+            {fold.routing && <TurnModelDetails routes={fold.routing} />}
             <ShowAllControl hiddenCount={hiddenCount} onReveal={(event) => { markExpandFocus(event); setShowAll(true); }} />
             {visibleEntries.map((entry) => (
               <TimelineRow key={entry.key} entry={entry} live={false} tools={NO_TOOLS} />

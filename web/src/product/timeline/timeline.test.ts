@@ -71,3 +71,17 @@ describe("provider checklist and elapsed row", () => {
     expect(entries[0]).toMatchObject({ elapsedLabel: "Worked for 15s", turnLive: false });
   });
 });
+
+it("keeps a plain model choice quiet while allowing a fallback without tool calls to be inspected", () => {
+  const items: ThreadItem[] = [
+    { seq: 1, ts: at(1), runId: "r", kind: "message", key: "u", role: "user", text: "Go", done: true },
+    { seq: 2, ts: at(2), runId: "r", kind: "message", key: "a", role: "assistant", text: "Done", done: true },
+  ];
+  const span = { startedAt: at(1), endedAt: at(2), outcome: "success" as const };
+  const route = { attempt: 1 as const, requested: { model: "Atlas" }, driver: { model: "Atlas" } };
+  expect(arrangeTimeline(items, { r: { ...span, routing: [route] } }, null)).toEqual(items);
+  const fallback = { ...route, driver: { model: "Vega" }, fallback: "model_unavailable" as const };
+  const rows = arrangeTimeline(items, { r: { ...span, routing: [fallback] } }, null);
+  expect(rows.map(row => row.kind)).toEqual(["message", "fold", "message"]);
+  expect(rows[1]).toMatchObject({ kind: "fold", routing: [fallback] });
+});

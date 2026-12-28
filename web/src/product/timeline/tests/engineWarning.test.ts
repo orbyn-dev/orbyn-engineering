@@ -44,3 +44,42 @@ describe("engine.warning", () => {
     expect(log.timeline.filter((entry) => entry.label === "Engine warning")).toEqual([]);
   });
 });
+
+describe("turn model details", () => {
+  const start = ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" });
+  const selection = ev(2, { type: "CUSTOM", name: "engine.selection", value: { model: "Vega", effort: "medium" } });
+  const route = (attempt = 1, model = "Vega") => ev(3, { type: "CUSTOM", name: "engine.routing", value: {
+    attempt, requested: { model: "Atlas", effort: "high" }, driver: { model, effort: "medium" },
+    fallback: "model_unavailable", confirmed: "untrusted",
+  } });
+  const finish = ev(6, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } });
+  it("joins the same selection across batches and a reordered replay without inventing provider evidence", () => {
+    const first = applyEvents("t", emptyLog, [start, selection]);
+    const completed = applyEvents("t", first, [route(), finish]);
+    const replay = applyEvents("t", applyEvents("t", emptyLog, [start, route(), finish]), [selection, route()]);
+    expect(completed.runs.r?.routing).toEqual([{
+      attempt: 1, requested: { model: "Atlas", effort: "high" }, driver: { model: "Vega", effort: "medium" },
+      fallback: "model_unavailable",
+    }]);
+    expect(replay.runs).toEqual(completed.runs);
+    expect(first.runs.r?.routing).toBeUndefined();
+    expect(completed.items).toEqual([]);
+  });
+
+  it("keeps attempts separate and rejects later replacements and closed-run events", () => {
+    const log = applyEvents("t", emptyLog, [start, selection, route(), { ...selection, seq: 4 }, { ...route(2), seq: 5 }, finish]);
+    expect(log.runs.r?.routing?.map(row => row.attempt)).toEqual([1, 2]);
+    const duplicate = applyEvents("t", emptyLog, [start, selection, route(), { ...selection, seq: 4 }, { ...route(), seq: 5 }, finish]);
+    expect(duplicate.runs.r?.routing).toHaveLength(1);
+    const closed = applyEvents("t", duplicate, [{ ...selection, seq: 7 }, { ...route(2), seq: 8 }]);
+    expect(closed.runs.r?.routing).toHaveLength(1);
+  });
+
+  it("ignores legacy, conflicting, out-of-scope and incomplete receipts", () => {
+    for (const events of [[selection], [route()], [selection, route(3)], [selection, route(1, "Other")],
+      [selection, { ...route(), thread_id: "foreign" }], [{ ...selection, run_id: "foreign" }, route()],
+      [selection, { ...route(), run_id: null }], [selection, { ...route(), seq: 5 }]]) {
+      expect(applyEvents("t", emptyLog, [start, ...events]).runs.r?.routing).toBeUndefined();
+    }
+  });
+});
