@@ -8,6 +8,16 @@ Point and Chat requires the macOS 14+ desktop app and Screen Recording permissio
 | Composer → Point and Chat | A local attachment in that draft. Inspect or remove it before sending. |
 | Setup → Test capture | A disposable preview, even with a composer open. Retry, Discard or closing setup releases it. |
 
+## Signed Mac draft and cancellation check (#5925)
+
+Use a disposable macOS account with no real conversations and a synthetic test window. Use the same signed app bundle and build for both launch paths. Do not reset privacy settings, approve a permission prompt, use a microphone or submit a message. If Screen Recording is unavailable, record the picker check as blocked.
+
+1. Verify the signature and check for a nonempty `NSSpeechRecognitionUsageDescription` in the built app’s `Contents/Info.plist`. Quit the app between trials so an existing process cannot handle the next launch.
+2. Launch from Finder. Repeat separately by starting the same bundle’s executable directly as a child of the QA host. Record the launcher and responsible bundle for each trial.
+3. Type and paste synthetic text into a draft. Exercise IME composition, then open Point and Chat and cancel with Escape. Repeat with a synthetic selection and discard the question. Confirm the window stays open, the draft survives and no speech request occurs.
+4. If a speech prompt or termination occurs, stop that trial. In local macOS diagnostics distinguish the requesting process from the responsible bundle. Check the latter’s usage description as well. Trace whether the availability check or a recording start was reached. Keep raw reports private.
+5. Record each launch path separately with macOS version, build, trial count, last action, app survival and whether speech access was requested. Report unavailable evidence as unknown.
+
 ## Select and review
 
 Click a window, drag around an area or press Escape to cancel. For a control, release Option after the shortcut, then hold Option and click the highlighted element. This needs Accessibility permission. If a safe element is unavailable, drag an area or release Option for window selection. A protected click can leave the picker open. Choose another target or cancel.
