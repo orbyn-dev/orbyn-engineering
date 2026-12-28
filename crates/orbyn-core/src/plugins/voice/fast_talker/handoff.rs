@@ -214,7 +214,8 @@ mod tests {
         };
         use orbyn_contracts::{CrewThreadMode, RunState, VoiceRoutingMode};
         use orbyn_voice::{FakeLiveTalkerBackend, LiveTalkerProvider};
-        let (first, release) = RunStep::gated("Done.");
+        let (mut first, release) = RunStep::gated("Done.");
+        let entered_driver = super::super::tests::driver_entry(&mut first);
         let (driver, prompts, _) =
             ArbitrationDriver::new(vec![first, RunStep::tail("Done again.")]);
         let (_dir, core, _, tid) = live_test_core(driver).await;
@@ -244,6 +245,7 @@ mod tests {
         );
         assert_eq!(core.store.list_queue(&tid).unwrap().len(), 1);
         let first_id = started.run_id.as_deref().unwrap();
+        entered_driver.await;
         wait_for("first task running", || {
             core.store.run(first_id).unwrap().state == RunState::Running
         })

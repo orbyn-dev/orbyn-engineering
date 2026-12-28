@@ -496,6 +496,19 @@ async fn interrupted_chief_conversation_never_corrects_an_earlier_build() {
     check_chief_conversation(true).await;
 }
 
+// Workspace preparation can take longer than the state transition under test.
+// Subscribe before enqueue so even an immediate notify_waiters is observed.
+pub(super) fn driver_entry(step: &mut RunStep) -> impl Future<Output = ()> + use<> {
+    let signal = Arc::new(Notify::new());
+    step.start_entered = Some(signal.clone());
+    let entered = signal.notified_owned();
+    async move {
+        tokio::time::timeout(std::time::Duration::from_secs(90), entered)
+            .await
+            .expect("voice fixture did not reach the driver");
+    }
+}
+
 async fn check_chief_conversation(interrupt: bool) {
     use super::{FastTalkerBrain, LocalHybridRouter, controls, handoff};
     use crate::plugins::voice::live_hybrid_router::LocalHybridCancel;
@@ -504,10 +517,12 @@ async fn check_chief_conversation(interrupt: bool) {
     let steers = Arc::new(Mutex::new(Vec::new()));
     build.steerable = true;
     build.steers_out = Some(steers.clone());
+    let entered_driver = driver_entry(&mut build);
     let h = setup_live(vec![build], vec![], Some(Fast)).await;
     let session = h.core.live_talker_status().unwrap().session_id.unwrap();
     let receipt = handoff::enqueue_build_for_test(&h.core, &h.tid, &session);
     let run_id = receipt.run_id.clone().unwrap();
+    entered_driver.await;
     wait_for("running build", || {
         h.core.store.run(&run_id).unwrap().state == RunState::Running
     })
