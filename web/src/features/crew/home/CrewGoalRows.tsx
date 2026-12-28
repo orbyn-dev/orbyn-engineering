@@ -11,6 +11,7 @@ import {
   goalTime,
   goalWindow,
   hasRecordedEvidence,
+  rowTimelineSummary,
   type GoalRow,
 } from "./goalRows";
 
@@ -183,6 +184,8 @@ export function CrewGoalRows({
             const unitState = rowParallelState(row);
             const unitLabel = PARALLEL_UNIT_LABELS[unitState];
             const segments = range ? attempts.flatMap((attempt) => attemptBars(attempt, range)) : [];
+            const durationSummary = timeline && latest ? rowTimelineSummary(attempts, range?.end ?? null, live) : "";
+            const durationId = durationSummary ? `${id}-dur-${index}` : undefined;
             return (
               <button
                 className="cg-row"
@@ -191,6 +194,7 @@ export function CrewGoalRows({
                 aria-pressed={active === row}
                 aria-expanded={active === row}
                 aria-controls={id}
+                aria-describedby={durationId}
                 data-worker-state={unitState}
                 onClick={() => {
                   setSelected(step.id);
@@ -211,13 +215,18 @@ export function CrewGoalRows({
                 }}
               >
                 <span><strong>{step.title}</strong><small>{goalLabels[step.kind] ?? step.kind}{latest ? " · " + latest.bot_name : ""}</small></span>
-                {timeline && segments.length ? (
-                  <span className="cg-track" aria-hidden="true">
-                    {segments.map(({ state: segment, left, width }, n) => (
-                      <i key={n} data-state={segment} style={{ left: left + "%", width: width + "%" }} />
-                    ))}
+                {timeline && latest ? (
+                  <span className="cg-timeline-cell">
+                    {segments.length > 0 && (
+                      <span className="cg-track" aria-hidden="true">
+                        {segments.map(({ state: segment, left, width }, n) => (
+                          <i key={n} data-state={segment} style={{ left: left + "%", width: width + "%" }} />
+                        ))}
+                      </span>
+                    )}
+                    <span id={durationId} className="cg-duration" aria-hidden="true">{durationSummary}</span>
                   </span>
-                ) : <span className="cg-reason">{timeline && latest ? "Timing unavailable" : attemptText(row)}</span>}
+                ) : <span className="cg-reason">{attemptText(row)}</span>}
                 <span className="cg-state-pill cg-row-state" data-parallel-state={unitState} data-state={row.state}>
                   {unitLabel}
                 </span>

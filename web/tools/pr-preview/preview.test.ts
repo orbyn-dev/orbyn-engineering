@@ -246,6 +246,13 @@ describe("the catalog", () => {
     }
   });
 
+  it("UX-561: routes stopped-task previews to t-bg-stopped fixtures while preserving thread-empty", () => {
+    expect(catalog["thread-background-stopped"]).toEqual({ route: "#/threads/t-bg-stopped" });
+    expect(catalog["thread-background-stopped-many"]).toEqual({ route: "#/threads/t-bg-stopped-many" });
+    expect(catalog["thread-background-stopped-narrow"]).toEqual({ route: "#/threads/t-bg-stopped", width: 640 });
+    expect(catalog["thread-empty"]).toEqual({ route: "#/threads/t-empty" });
+  });
+
   it("takes each frame's width from the catalog, and the wide window otherwise", () => {
     const shoot = readFileSync(join(web, "tools/pr-preview/shoot.mjs"), "utf8");
     expect(shoot).toMatch(/viewport:\s*\{\s*\.\.\.VIEWPORT,\s*width:\s*frame\.width\s*\?\?/);

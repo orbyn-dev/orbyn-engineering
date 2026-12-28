@@ -11,7 +11,7 @@ import { parseRoute, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as channel from "./crewChannelApi";
 import { CrewGoalActivity } from "./CrewGoalActivity";
-import { attemptBars, goalActivitySummary, goalRows, goalWindow } from "./goalRows";
+import { attemptBars, formatTimelineDuration, goalActivitySummary, goalRows, goalWindow, rowTimelineSummary } from "./goalRows";
 import { resetPendingStopsForTests } from "../writes/pendingStops";
 
 const thread: Thread = {
@@ -415,5 +415,67 @@ describe("Crew goal history", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Stopping…" })).toBeNull();
     });
+  });
+
+  it("UX-537: summarizes elapsed queue and work durations on timeline rows without live announcements", async () => {
+    const user = userEvent.setup();
+    const base = "2026-12-13T13:00:00Z";
+    const sample = goal.attempts[0]!;
+    expect(rowTimelineSummary([{ ...sample, queued_at: base, started_at: base, ended_at: "2026-12-13T13:01:00Z", state: "succeeded" }], now))
+      .toBe("Queued 0 sec · Worked 1 min");
+    expect(rowTimelineSummary([{ ...sample, queued_at: "unknown", started_at: base, ended_at: "2026-12-13T13:01:00Z", state: "succeeded" }], now))
+      .toBe("Queue timing unavailable · Worked 1 min");
+    expect(rowTimelineSummary([{ ...sample, queued_at: "unknown", started_at: null, ended_at: null, state: "failed" }], now))
+      .toBe("Timing unavailable");
+    expect(rowTimelineSummary([{ ...sample, queued_at: base, started_at: "2026-12-13T13:00:05Z", ended_at: "2026-12-13T13:00:25Z", state: "interrupted" }], now))
+      .toBe("Queued 5 sec · Interrupted after 20 sec");
+    expect(formatTimelineDuration(-5000)).toBe("0 sec");
+    expect(rowTimelineSummary([{ ...sample, queued_at: base, started_at: base, ended_at: "2026-12-13T13:01:00Z", state: "unknown" }], now))
+      .toBe("Queued 0 sec · Elapsed 1 min");
+    const queuedAttempt = { ...sample, queued_at: "2026-12-13T13:18:00Z", started_at: null, ended_at: null, state: "queued" as const };
+    expect(rowTimelineSummary([queuedAttempt], now, false)).toBe("Queued 2 min");
+    expect(rowTimelineSummary([{ ...queuedAttempt, superseded_at: "2026-12-13T13:19:00Z" }], now, true))
+      .toBe("Queued 1 min (Outdated)");
+    expect(rowTimelineSummary([queuedAttempt, { ...sample, queued_at: "2026-12-13T13:19:00Z", started_at: "2026-12-13T13:19:30Z", ended_at: "2026-12-13T13:20:00Z", state: "succeeded" }], now, true))
+      .toBe("Attempt 1: Queued 2 min · Attempt 2: Queued 30 sec, Worked 30 sec");
+
+    const view = render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("radio", { name: "Timeline" }));
+    const list = within(screen.getByRole("group", { name: "Parallel run tasks" }));
+    const csv = list.getByRole("button", { name: /^Check CSV download/ });
+    expect(csv).toHaveAccessibleDescription(/Queued 1 min · Failed after 5 min/);
+    expect(csv.querySelector(".cg-duration")).toHaveAttribute("aria-hidden", "true");
+    const boundary = list.getByRole("button", { name: /^Fix date boundary/ });
+    expect(boundary).toHaveAccessibleDescription(/Attempt 1: Queued 2 min, Worked 6 min \(Outdated\) · Attempt 2: Queued 1 min, Running .+ \(ongoing\)/);
+    const docs = list.getByRole("button", { name: /^Document date ranges/ });
+    expect(docs).toHaveAccessibleDescription(/Queued .+ \(ongoing\)/);
+    const review = list.getByRole("button", { name: /^Review changes/ });
+    expect(review).not.toHaveAttribute("aria-describedby");
+    expect(csv.querySelector(".cg-duration")).not.toHaveAttribute("aria-live");
+    expect(csv).not.toHaveAttribute("aria-live");
+
+    // Exact timestamps stay in details and closing details restores focus to the row.
+    await user.click(boundary);
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveFocus();
+    expect(details.querySelectorAll("time").length).toBeGreaterThanOrEqual(3);
+    await user.click(within(details).getByRole("button", { name: /Back to task/ }));
+    expect(boundary).toHaveFocus();
+
+    // Stale stream and stopped goal report elapsed queue duration without claiming (ongoing).
+    const handlers = vi.mocked(channel.subscribeThreadChannel).mock.calls.at(-1)![1];
+    act(() => handlers.onError?.(new Error("disconnected")));
+    expect(docs).toHaveAccessibleDescription("Queued 0 sec");
+    view.unmount();
+
+    vi.mocked(channel.getThreadBots).mockResolvedValueOnce({
+      ...snapshot,
+      goal: { ...goal, state: "stopped", updated_at: new Date(now).toISOString() },
+    });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("radio", { name: "Timeline" }));
+    const stoppedDocs = within(screen.getByRole("group", { name: "Parallel run tasks" }))
+      .getByRole("button", { name: /^Document date ranges/ });
+    expect(stoppedDocs).toHaveAccessibleDescription("Queued 2 min");
   });
 });
