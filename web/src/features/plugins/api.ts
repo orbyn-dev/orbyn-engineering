@@ -2,7 +2,7 @@ import { request } from "../../api/client";
 import type { BrowserProfile } from "../../api/types";
 import type { DeviceToolList } from "../../generated/DeviceToolList";
 
-export { ApiFailure, api } from "../../api/client";
+export { ApiFailure, NETWORK_ERROR, api } from "../../api/client";
 export { queryPreferences, updatePreferences } from "../../api/preferences";
 export { semStatus } from "../../api/sem";
 

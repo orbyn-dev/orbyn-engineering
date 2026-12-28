@@ -197,15 +197,26 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     const { rerender } = render(<BotsComputerCard desktopSupported={false} accessibilityGranted={false} screenRecordingGranted={false} />);
     const card = screen.getByTestId("bots-computer-card");
     expect(card).toHaveAttribute("data-computer-state", "unavailable");
-    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Unavailable");
+    const pill = screen.getByTestId("bots-computer-state-pill");
+    expect(pill).toHaveAttribute("role", "status");
+    expect(pill).toHaveAttribute("aria-live", "polite");
+    expect(pill).toHaveTextContent("Unavailable");
     expect(screen.getByTestId("bots-computer-unavailable-state")).toHaveTextContent("Desktop app required");
     expect(screen.queryByTestId("bots-computer-asleep-thumb")).toBeNull();
     expect(card.textContent).not.toMatch(/Asleep|Screen blanked|0%\s*CPU|1\s*fps/i);
     expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
 
+    rerender(<BotsComputerCard desktopSupported backendDisconnected enabled={false} accessibilityGranted={false} screenRecordingGranted={false} />);
+    expect(card).toHaveAttribute("data-computer-state", "disconnected");
+    expect(pill).toHaveTextContent("Disconnected");
+    expect(screen.getByTestId("bots-computer-disconnected-state")).toHaveTextContent("Backend disconnected");
+    expect(card).toHaveTextContent("Backend disconnected. Reconnect to check desktop control status.");
+    expect(card.textContent).not.toMatch(/Asleep|0%\s*CPU|1\s*fps/i);
+    expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
+
     rerender(<BotsComputerCard desktopSupported enabled={false} accessibilityGranted screenRecordingGranted />);
     expect(card).toHaveAttribute("data-computer-state", "asleep");
-    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Asleep");
+    expect(pill).toHaveTextContent("Asleep");
     expect(card.textContent).not.toMatch(/0%\s*CPU|1\s*fps|\d+%/i);
 
     act(() => {
@@ -215,7 +226,7 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     });
     rerender(<BotsComputerCard desktopSupported enabled accessibilityGranted screenRecordingGranted />);
     expect(card).toHaveAttribute("data-computer-state", "awake");
-    expect(screen.getByTestId("bots-computer-state-pill")).toHaveTextContent("Awake");
+    expect(pill).toHaveTextContent("Awake");
     expect(card.textContent).not.toMatch(/1\s*fps|0%\s*CPU/i);
 
     act(() => {
@@ -224,7 +235,9 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
       s.applyTccStatus({ supported: false, open: false, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 });
     });
     rerender(<BotsComputerCard desktopSupported enabled={false} accessibilityGranted={false} screenRecordingGranted={false} />);
-    expect(card).toHaveAttribute("data-computer-state", "asleep");
+    expect(card).toHaveAttribute("data-computer-state", "unavailable");
+    expect(pill).toHaveTextContent("Unavailable");
+    expect(screen.getByTestId("bots-computer-unavailable-state")).toHaveTextContent("Not supported on this platform");
     expect(screen.getByTestId("bots-computer-unsupported")).toHaveTextContent(/isn’t supported on this device/i);
     expect(screen.queryByRole("button", { name: "Grant Computer Access" })).toBeNull();
   });
@@ -285,5 +298,42 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
       helper_error: "Computer Use helper bundle is missing or unsigned.",
     }));
     expect(screen.getByRole("alert")).toHaveTextContent("Computer Use helper bundle is missing or unsigned.");
+  });
+
+  it("UX-138: announces once on event+reject, remounts alert on same-message retry, clears stale error, and offers manual fallback", async () => {
+    let call = 0, finishRetry: (() => void) | null = null;
+    const emitPaneErr = () => useComputerControlStore.getState().applyTccStatus({
+      supported: true, open: false, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2, pane_open_error: "Could not open System Settings (Accessibility).",
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd !== "open_computer_use_grant_companion") return null;
+      if (++call === 1) { emitPaneErr(); throw new Error("Could not open System Settings (Accessibility)."); }
+      if (call === 2) return new Promise((_, reject) => { finishRetry = () => { emitPaneErr(); reject(new Error("Could not open System Settings (Accessibility).")); }; });
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const onOpenManualSettings = vi.fn();
+    const user = userEvent.setup();
+    render(<BotsComputerCard desktopSupported accessibilityGranted={false} screenRecordingGranted={false} onOpenManualSettings={onOpenManualSettings} />);
+
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const firstAlerts = await screen.findAllByRole("alert");
+    const firstAlert = firstAlerts[0]!;
+    expect(firstAlerts).toHaveLength(1);
+    expect(firstAlert).toHaveTextContent("Could not open System Settings (Accessibility).");
+    expect(screen.getByTestId("bots-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Accessibility");
+    await user.click(screen.getByRole("button", { name: "Open System Settings" }));
+    expect(onOpenManualSettings).toHaveBeenCalledExactlyOnceWith("accessibility");
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(firstAlert.isConnected).toBe(false);
+    act(() => { finishRetry?.(); });
+    const repeatAlert = await screen.findByRole("alert");
+    expect(repeatAlert).not.toBe(firstAlert);
+    expect(repeatAlert).toHaveTextContent("Could not open System Settings (Accessibility).");
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t open the Computer Access guide/i));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });
