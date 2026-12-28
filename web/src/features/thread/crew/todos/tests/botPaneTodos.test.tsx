@@ -10,7 +10,8 @@ import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { BotSessionPanel } from "../../BotSessionPanel";
 import { clearBotTranscriptCacheForTest } from "../../useBotSessionTranscript";
-import { clearDirectStoreForTest } from "../../direct/directStore";
+import { directDraftKey } from "../../direct/directModel";
+import { clearDirectStoreForTest, setDirectDraft } from "../../direct/directStore";
 
 const bot: DelegatedBotSummary = {
   thread_id: "thread-main",
@@ -246,6 +247,54 @@ describe("BotSessionPanel execution view", () => {
     expect(within(questionsPanel).queryByText("Include the migration note?")).toBeNull();
     expect(within(questionsPanel).getByText("Worker thread worker-t-1")).toBeInTheDocument();
     expect(within(questionsPanel).getByText("Task task-build-1")).toBeInTheDocument();
+  });
+
+  it.each(["bot", "thread", "attempt", "task", "duplicate"])("keeps a mismatched %s out of the selected plan, restore action and draft", async (conflict) => {
+    const current = { ...sessionView.workers[0]!, attempt_id: "task-build-1", plan: [{ text: "Current", status: "pending" }] };
+    const stale = {
+      ...current,
+      ...(conflict === "bot" ? { bot_id: "other" } : {}),
+      ...(conflict === "thread" ? { worker_thread_id: "worker-old" } : {}),
+      ...(conflict === "task" ? { task_id: "task-old" } : {}),
+      ...(conflict === "attempt" ? { task_id: "task-old", attempt_id: "task-old" } : {}),
+      plan: [{ text: "Unrelated plan", status: "completed" }],
+      context_restore: { state: "requested", episode: "compaction:1", selection_id: "stale" },
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json({ ...sessionView, workers: [stale, current] }) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const scope = { projectId: "proj-1", parentThreadId: "thread-main", recipient: "direct" as const, botId: "builder", workerThreadId: "worker-t-1" };
+    setDirectDraft(directDraftKey({ ...scope, attemptId: "task-old" }), "Other attempt");
+    setDirectDraft(directDraftKey({ ...scope, attemptId: "task-build-1" }), "Selected attempt");
+    render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.queryByRole("button", { name: "Restore context…" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: /Message / })).toHaveValue("Selected attempt");
+    if (conflict === "duplicate") {
+      expect(screen.queryByRole("button", { name: /To-dos/ })).toBeNull();
+    } else {
+      expect(await screen.findByRole("button", { name: /To-dos · 1 pending/ })).toBeInTheDocument();
+    }
+  });
+
+  it.each(["active", "settled"])("keeps the %s draft when shared tasks include another attempt on this thread", async (state) => {
+    const base = globalThis.fetch;
+    const view = {
+      ...sessionView,
+      shared_tasks: [{ attempts: [{ bot_id: "builder", worker_thread_id: "worker-t-1", task_id: "task-old", superseded: false }] }],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const scope = { projectId: "proj-1", parentThreadId: "thread-main", recipient: "direct" as const, botId: "builder", workerThreadId: "worker-t-1" };
+    setDirectDraft(directDraftKey({ ...scope, attemptId: "task-old" }), "Do not send");
+    setDirectDraft(directDraftKey({ ...scope, attemptId: "task-build-1" }), "Selected draft");
+    const selected = state === "active" ? bot : { ...bot, active_task_id: null, attempt_id: "task-build-1" };
+    render(<BotSessionPanel bot={selected} threadId="thread-main" projectId="proj-1" />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
+    await screen.findByText(/Cumulative 5,800,000 tokens/);
+    expect(screen.getByRole("textbox", { name: /Message / })).toHaveValue("Selected draft");
   });
 
   it("ignores other recipients, threads and attempts when reading worker usage", async () => {
