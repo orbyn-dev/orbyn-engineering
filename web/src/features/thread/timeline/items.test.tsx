@@ -321,3 +321,42 @@ it("scopes error-banner deduplication and dismissal per threadId so same-seq not
   expect(screen.getByText("Thread A failed.")).toBeVisible();
   expect(screen.getByText("Thread B failed.")).toBeVisible();
 });
+
+it("shows each recorded attempt only inside the work summary and omits unreported settings", async () => {
+  forgetOpenState();
+  const user = userEvent.setup();
+  const fold: TurnFold = {
+    kind: "fold", key: "fold:retry", label: "Worked for 8s", entries: [],
+    routing: [
+      { attempt: 1, requested: { model: "Atlas", effort: "high" }, driver: { model: "Vega" }, fallback: "model_unavailable" },
+      { attempt: 2, requested: {}, driver: { model: "Vega", effort: "medium" } },
+    ],
+  };
+  render(<OpenStateScope value="t"><TimelineRow entry={fold} live={false} tools={[]} /></OpenStateScope>);
+  const open = screen.getByRole("button", { name: "Worked for 8s" });
+  expect(screen.queryByText("Requested")).toBeNull();
+  await user.click(open);
+  expect(screen.getByText("Attempt 1")).toBeVisible();
+  expect(screen.getByText("Attempt 2")).toBeVisible();
+  const [first, second] = screen.getAllByLabelText("Model details");
+  expect(first).toHaveTextContent("RequestedAtlas · High effortDriverVega");
+  expect(second).toHaveTextContent("DriverVega · Medium effort");
+  expect(within(second!).queryByText("Requested")).toBeNull();
+  expect(screen.queryByText(/Provider confirmed|Sent|Unknown/)).toBeNull();
+  await user.click(open);
+  expect(screen.queryByLabelText("Model details")).toBeNull();
+});
+
+it.each(["failed", "pending"])("attributes an engine warning without claiming a model ran when startup is %s", (state) => {
+  const message = "Atlas is not available, so this turn runs on Vega.";
+  const log = applyEvents("t", emptyLog, [
+    wire(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+    wire(2, { type: "CUSTOM", name: "engine.warning", value: { message, attempt: 1 } }),
+    ...(state === "failed" ? [wire(3, { type: "RUN_ERROR", message: "Start failed", code: "engine_failed" })] : []),
+  ]);
+  const warning = log.items.find((item) => item.kind === "notice" && item.code === "engine_warning");
+  if (warning?.kind !== "notice") throw new Error("missing warning");
+  view(warning);
+  expect(screen.getByRole("status")).toHaveTextContent(`Engine warning: ${message}`);
+  expect(screen.queryByText(/Ran on/)).toBeNull();
+});

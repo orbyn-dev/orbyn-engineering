@@ -19,6 +19,7 @@ export interface TurnFold {
   key: string;
   label: string;
   entries: TimelineEntry[];
+  routing?: RunSpan["routing"];
 }
 
 /** The live header while a turn runs. */
@@ -209,12 +210,15 @@ function arrangeTurn(
   });
   const hidden = body.filter((item, at) => item !== latest && at !== answer && !staysVisible(item));
   const shown = body.filter((item, at) => at === answer || staysVisible(item));
-  if (!hidden.length && !plan) return groupWork(items.filter((item) => item !== latest));
+  // Keep a plain response quiet. An exceptional turn can still explain its fallback or retry.
+  const routing = span?.routing;
+  const disclose = hidden.length > 0 || routing?.some(row => row.fallback || row.attempt > 1);
+  if (!disclose && !plan) return groupWork(items.filter((item) => item !== latest));
   const label = foldLabel(span, items);
-  const work: TurnFold[] = hidden.length
-    ? [{ kind: "fold", key: `fold:${runId}`, label, entries: groupWork(hidden) }]
+  const work: TurnFold[] = disclose
+    ? [{ kind: "fold", key: `fold:${runId}`, label, entries: groupWork(hidden), routing }]
     : [];
-  if (plan && !hidden.length) plan.elapsedLabel = label;
+  if (plan && !disclose) plan.elapsedLabel = label;
   return [
     ...groupWork(prompts),
     ...work,

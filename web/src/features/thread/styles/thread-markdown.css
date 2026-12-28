@@ -318,3 +318,24 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.work-fold .turn-routing {
+  margin-left: 6px;
+  border-left: 1px solid var(--color-borderStrong);
+  padding-left: 12px;
+  font-size: var(--text-nav);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.turn-routing dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 6px 0;
+}
+.turn-routing dt { color: var(--color-muted); }
+.turn-routing dd { margin: 0; }
+@media (max-width: 599px) {
+  .turn-routing dl { display: block; }
+  .turn-routing dt { margin-top: 8px; }
+}

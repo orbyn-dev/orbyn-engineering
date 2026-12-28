@@ -257,8 +257,21 @@ export interface TimelineEntry {
   call?: string;
 }
 
+export interface RoutingChoice {
+  model?: string;
+  effort?: string;
+}
+
+export interface TurnRoute {
+  attempt: 1 | 2;
+  requested: RoutingChoice;
+  driver: RoutingChoice;
+  fallback?: "model_unavailable";
+}
+
 /** One turn's span and how it ended, read from its own events. */
 export interface RunSpan {
+  routing?: readonly TurnRoute[];
   startedAt: string;
   endedAt: string | null;
   outcome: "success" | "cancelled" | "failed" | null;
