@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects } from "../../../../mock/fixtures";
+import { ApiFailure } from "../../../api/client";
 import type { StepWatch } from "../../../generated/StepWatch";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -299,4 +300,146 @@ it("UX-273: keeps focus on Reload plan across repeated plan errors and save fail
   const saveReload = await screen.findByRole("button", { name: "Reload plan" });
   await waitFor(() => expect(saveReload).toHaveFocus());
   expect(document.activeElement).not.toBe(document.body);
+});
+
+it.each(["blocked", "assigned"] as const)("UX-508: focuses promoted Open session on %s warning and never steals deliberate focus moves", async (state) => {
+  const user = userEvent.setup();
+  mock.reset(`crew-step-watch-${state}`);
+  const { unmount } = render(<StepWatchCard watch={fixture()} />);
+  const reviewBtn = screen.getByRole("button", { name: "Review fix with Crew for PR #184" });
+  reviewBtn.focus();
+  await user.keyboard("{Enter}");
+  const openSession = await screen.findByRole("link", { name: "Open session for PR #184" });
+  await waitFor(() => expect(openSession).toHaveFocus());
+  unmount();
+
+  let resolveReview!: (value: StepWatch) => void;
+  vi.spyOn(stepWatchApi, "review").mockImplementationOnce(() => new Promise<StepWatch>((resolve) => { resolveReview = resolve; }));
+  render(<>
+    <StepWatchCard watch={fixture()} />
+    <button type="button">Outside target</button>
+  </>);
+  const review2 = screen.getByRole("button", { name: "Review fix with Crew for PR #184" });
+  const outside = screen.getByRole("button", { name: "Outside target" });
+  review2.focus();
+  await user.keyboard("{Enter}");
+  outside.focus();
+  resolveReview(fixture());
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(outside).toHaveFocus();
+});
+
+it("UX-508/UX-523: returns focus to Review fix with Crew on preview Cancel and Escape, or nearby control if removed", async () => {
+  const user = userEvent.setup();
+  const card = fixture();
+  const { rerender } = render(<StepWatchCard watch={card} />);
+  const reviewBtn = screen.getByRole("button", { name: "Review fix with Crew for PR #184" });
+  reviewBtn.focus();
+  await user.keyboard("{Enter}");
+  const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(reviewBtn).toHaveFocus());
+
+  await user.keyboard("{Enter}");
+  const dialog2 = await screen.findByRole("dialog", { name: "Start a crew" });
+  expect(dialog2).toBeVisible();
+  fireEvent(dialog2, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(reviewBtn).toHaveFocus());
+
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
+  rerender(<StepWatchCard watch={{ ...card, coverage: "stale" }} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Rebind step for PR #184" })).toHaveFocus());
+});
+
+it("UX-524: restores focus to Stop watching after a rejected stop without stealing intervening focus", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(stepWatchApi, "stop").mockRejectedValueOnce(new ApiFailure("unavailable", "Service unavailable", 503));
+  const { unmount } = render(<StepWatchCard watch={fixture()} />);
+  const stopBtn = screen.getByRole("button", { name: "Stop watching PR #184" });
+  stopBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+  await waitFor(() => expect(stopBtn).toHaveFocus());
+  unmount();
+
+  let rejectStop!: (err: ApiFailure) => void;
+  vi.spyOn(stepWatchApi, "stop").mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectStop = reject; }));
+  const { unmount: unmount2 } = render(<>
+    <StepWatchCard watch={fixture()} />
+    <button type="button">Other action</button>
+  </>);
+  const stop2 = screen.getByRole("button", { name: "Stop watching PR #184" });
+  const other = screen.getByRole("button", { name: "Other action" });
+  stop2.focus();
+  await user.keyboard("{Enter}");
+  other.focus();
+  rejectStop(new ApiFailure("unavailable", "Temporary 503", 503));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Temporary 503");
+  expect(other).toHaveFocus();
+  unmount2();
+
+  let rejectStopInCard!: (err: ApiFailure) => void;
+  vi.spyOn(stepWatchApi, "stop").mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectStopInCard = reject; }));
+  render(<StepWatchCard watch={fixture()} />);
+  const stop3 = screen.getByRole("button", { name: "Stop watching PR #184" });
+  const viewCheck = screen.getByRole("link", { name: "View check: CSV round trip" });
+  stop3.focus();
+  await user.keyboard("{Enter}");
+  viewCheck.focus();
+  rejectStopInCard(new ApiFailure("unavailable", "Still 503", 503));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Still 503");
+  expect(viewCheck).toHaveFocus();
+});
+
+it("UX-534: keeps focus on the replacement control after delayed start and stop, without stealing deliberate moves", async () => {
+  const user = userEvent.setup();
+  let resolveStart!: (value: StepWatch) => void;
+  vi.spyOn(stepWatchApi, "start").mockImplementationOnce(() => new Promise<StepWatch>((resolve) => { resolveStart = resolve; }));
+  const created = { ...fixture(), status: "waiting", checks: [] };
+  const { rerender } = render(<>
+    <PullStepWatch target={target} legacy={false} offline={false} />
+    <button type="button">Outside popover</button>
+  </>);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  await screen.findByLabelText("Plan step");
+  const watchChecks = screen.getByRole("button", { name: "Watch checks" });
+  watchChecks.focus();
+  await user.keyboard("{Enter}");
+  resolveStart(created);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Watch this step" })).toHaveFocus());
+  rerender(<>
+    <PullStepWatch target={target} watch={created} legacy={false} offline={false} />
+    <button type="button">Outside popover</button>
+  </>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Stop watching PR #184" })).toHaveFocus());
+
+  let resolveStop!: () => void;
+  vi.spyOn(stepWatchApi, "stop").mockImplementationOnce(() => new Promise<void>((resolve) => { resolveStop = resolve; }));
+  await user.keyboard("{Enter}");
+  resolveStop();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Stop watching PR #184" })).toHaveFocus());
+  rerender(<>
+    <PullStepWatch target={target} legacy={false} offline={false} />
+    <button type="button">Outside popover</button>
+  </>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Watch this step" })).toHaveFocus());
+
+  let resolveDelayedStop!: () => void;
+  vi.spyOn(stepWatchApi, "stop").mockImplementationOnce(() => new Promise<void>((resolve) => { resolveDelayedStop = resolve; }));
+  rerender(<>
+    <PullStepWatch target={target} watch={created} legacy={false} offline={false} />
+    <button type="button">Outside popover</button>
+  </>);
+  const stopBtn = screen.getByRole("button", { name: "Stop watching PR #184" });
+  const outside = screen.getByRole("button", { name: "Outside popover" });
+  stopBtn.focus();
+  await user.keyboard("{Enter}");
+  outside.focus();
+  resolveDelayedStop();
+  rerender(<>
+    <PullStepWatch target={target} legacy={false} offline={false} />
+    <button type="button">Outside popover</button>
+  </>);
+  expect(outside).toHaveFocus();
 });
