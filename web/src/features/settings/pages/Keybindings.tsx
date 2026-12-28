@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { readKeybindings, resetKeybinding, saveKeybinding } from "../api";
 import { inDesktopApp } from "../api";
 import type { KeybindingViewRule } from "../../../generated/KeybindingViewRule";
 import type { KeybindingsView } from "../../../generated/KeybindingsView";
 import { commandLabel, whenClause, whenPhrase } from "./commandLabels";
-import { formatShortcut, runHandlers, shortcutForEvent } from "../../../product/shell/shortcuts";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { KEYMAP_RELOADED_EVENT, formatShortcut, runHandlers, shortcutForEvent } from "../../../product/shell/shortcuts";
+import { sameJson, toFailure, useAsync } from "../../../lib/useAsync";
 import { AlertCircle, MoreHorizontal, Pencil, Search } from "lucide-react";
 import { IconButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
@@ -63,6 +63,16 @@ function rowsOf(rules: KeybindingViewRule[], unbound: { rule: KeybindingViewRule
   return rows;
 }
 
+/** Row-scoped Undo metadata kept so keyboard users can reverse a reset or removal from the row menu even after a toast expires. */
+interface RowUndoEntry {
+  rowId: string;
+  command: string;
+  when: string | null;
+  previousKey: string;
+  kind: "reset" | "remove";
+  toastId?: number;
+}
+
 export function KeybindingsSection() {
   const view = useAsync("keybindings", load, { keep: true });
   const [filter, setFilter] = useState("");
@@ -83,8 +93,52 @@ export function KeybindingsSection() {
   const conflictsRef = useRef<HTMLDivElement | null>(null);
   const prevConflictKeysRef = useRef<Set<string> | null>(null);
   const pushToast = useUi((state) => state.pushToast);
+  const dismissToast = useUi((state) => state.dismissToast);
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const [rowUndos, setRowUndos] = useState<Record<string, RowUndoEntry>>({});
+  const rowUndosRef = useRef<Record<string, RowUndoEntry>>({});
+  const putRowUndo = (entry: RowUndoEntry) => {
+    const prev = rowUndosRef.current[entry.rowId];
+    if (prev?.toastId !== undefined && prev.toastId !== entry.toastId) dismissToast(prev.toastId);
+    setRowUndos((rowUndosRef.current = { ...rowUndosRef.current, [entry.rowId]: entry }));
+  };
+  const clearRowUndo = useCallback((rowId: string) => {
+    const prev = rowUndosRef.current[rowId];
+    if (!prev) return;
+    if (prev.toastId !== undefined) dismissToast(prev.toastId);
+    const next = { ...rowUndosRef.current };
+    delete next[rowId];
+    setRowUndos((rowUndosRef.current = next));
+  }, [dismissToast]);
+  const clearAllRowUndos = () => {
+    Object.values(rowUndosRef.current).forEach((entry) => { if (entry.toastId !== undefined) dismissToast(entry.toastId); });
+    setRowUndos((rowUndosRef.current = {}));
+  };
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  useEffect(() => {
+    const onReloaded = (event: Event) => {
+      const detail = event instanceof CustomEvent ? (event.detail as KeybindingsView | null | undefined) : null;
+      if (!detail || !Array.isArray(detail.rules)) {
+        void viewRef.current.refreshQuietly();
+        return;
+      }
+      const prevData = viewRef.current.data;
+      if (prevData && sameJson(prevData, detail)) return;
+      if (prevData) {
+        for (const entry of Object.values(rowUndosRef.current)) {
+          const prevRule = prevData.rules.find((r) => sameRow(r, entry));
+          const nextRule = detail.rules.find((r) => sameRow(r, entry));
+          if ((prevRule?.key ?? null) !== (nextRule?.key ?? null)) clearRowUndo(entry.rowId);
+        }
+      }
+      setUnbound((now) => now.filter((entry) => !detail.rules.some((rule) => sameRow(rule, entry.rule))));
+      viewRef.current.setData(detail);
+    };
+    window.addEventListener(KEYMAP_RELOADED_EVENT, onReloaded);
+    return () => window.removeEventListener(KEYMAP_RELOADED_EVENT, onReloaded);
+  }, [clearRowUndo]);
   const conflicts = view.status === "ready" ? view.data.conflicts : null;
   useEffect(() => {
     if (conflicts === null) return;
@@ -102,10 +156,13 @@ export function KeybindingsSection() {
     pendingFocus.current = null;
     const active = document.activeElement;
     const lost = active === null || active === document.body || active === document.documentElement || !active.isConnected;
-    if (!req.force && !lost) return;
     const btn = Array.from(tableRef.current?.querySelectorAll<HTMLButtonElement>(`button[data-kb-action="${req.control}"]`) ?? [])
       .find((entry) => entry.getAttribute("data-kb-row") === req.rowId);
-    btn?.focus({ preventScroll: true });
+    if (!btn) return;
+    if (req.force || lost) btn.focus({ preventScroll: true });
+    if (req.force || lost || active === btn) {
+      btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
   }, [focusTick, editing, view.data, unbound]);
 
   const query = filter.trim().toLowerCase();
@@ -121,35 +178,45 @@ export function KeybindingsSection() {
   const menuHasDefault = menu ? ((menu.rule.default_keys?.length ?? 0) > 0 || !isCustom(menu.rule)) : false;
   const menuDefaultKey = menu ? (menu.rule.default_keys?.[0] || (!isCustom(menu.rule) ? menu.rule.key : undefined)) : undefined;
   const menuReset = menuIsUnbound ? menuDefaultKey : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
+  const menuUndo = menu ? rowUndos[rowFocusId(menu.rule)] : undefined;
 
-  const resetToDefault = (rule: KeybindingViewRule) => {
-    const previous = rule.key;
-    resetKeybinding({ command: rule.command, when: rule.when }).then(
-      (next) => {
-        view.setData(next);
-        requestFocus(rule, "more");
+  const undoRowAction = (entry: RowUndoEntry) => {
+    saveKeybinding({ key: entry.previousKey, command: entry.command, when: entry.when, remove: false }).then(
+      (back) => {
+        view.setData(back);
+        clearRowUndo(entry.rowId);
+        setUnbound((now) => now.filter((one) => !sameRow(one.rule, entry)));
+        requestFocus(entry, "more", true);
         runHandlers("keybindings.reload", "silent");
-        pushToast("Reset to default", undefined, {
-          label: "Undo",
-          run: () => {
-            saveKeybinding({ key: previous, command: rule.command, when: rule.when, remove: false }).then(
-              (back) => {
-                view.setData(back);
-                requestFocus(rule, "more");
-                runHandlers("keybindings.reload", "silent");
-              },
-              (failure: unknown) => setError(toFailure(failure).message),
-            );
-          },
-        });
       },
       (failure: unknown) => setError(toFailure(failure).message),
     );
   };
 
-  /** Unbinds a shortcut (built-in or custom). The service stops listing a removed rule, so the Undo on the toast is the way back; no confirm. */
+  const resetToDefault = (rule: KeybindingViewRule) => {
+    const previous = rule.key;
+    const label = commandLabel(rule.command);
+    const rowId = rowFocusId(rule);
+    resetKeybinding({ command: rule.command, when: rule.when }).then(
+      (next) => {
+        view.setData(next);
+        requestFocus(rule, "more");
+        runHandlers("keybindings.reload", "silent");
+        const entry: RowUndoEntry = { rowId, command: rule.command, when: rule.when, previousKey: previous, kind: "reset" };
+        entry.toastId = pushToast(`Reset ${label} to default`, undefined, {
+          label: "Undo",
+          run: () => undoRowAction(entry),
+        });
+        putRowUndo(entry);
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
+
+  /** Unbinds a shortcut (built-in or custom). The service stops listing a removed rule, so Undo in the toast or row menu is the way back; no confirm. */
   const removeShortcut = async (rule: KeybindingViewRule) => {
     const label = commandLabel(rule.command);
+    const rowId = rowFocusId(rule);
     const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
     // When removing a custom override of a built-in shortcut, suppress every built-in default key so none reappear.
     const keys = isCustom(rule) && rule.default_keys?.length ? rule.default_keys : [rule.key];
@@ -162,7 +229,12 @@ export function KeybindingsSection() {
       requestFocus(rule, "more");
       runHandlers("keybindings.reload", "silent");
       setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
-      pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
+      const entry: RowUndoEntry = { rowId, command: rule.command, when: rule.when, previousKey: rule.key, kind: "remove" };
+      entry.toastId = pushToast(`Removed the shortcut for ${label}`, undefined, {
+        label: "Undo",
+        run: () => undoRowAction(entry),
+      });
+      putRowUndo(entry);
     } catch (failure: unknown) {
       setError(toFailure(failure).message);
     }
@@ -173,6 +245,7 @@ export function KeybindingsSection() {
     saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: false }).then(
       (back) => {
         view.setData(back);
+        clearRowUndo(rowFocusId(rule));
         requestFocus(rule, "more");
         runHandlers("keybindings.reload", "silent");
         setUnbound((now) => now.filter((one) => !sameRow(one.rule, rule)));
@@ -195,6 +268,7 @@ export function KeybindingsSection() {
     saveKeybinding({ key, command, when, remove: false }).then(
       (next) => {
         view.setData(next);
+        clearRowUndo(rowFocusId({ command, when }));
         requestFocus({ command, when }, "edit");
         runHandlers("keybindings.reload", "silent");
         setUnbound((now) => now.filter((one) => !sameRow(one.rule, { command, when })));
@@ -214,6 +288,7 @@ export function KeybindingsSection() {
         latest = await saveKeybinding({ key, command: entry.rule.command, when: entry.rule.when, remove: false });
       }
       if (latest) view.setData(latest);
+      clearAllRowUndos();
       setUnbound((now) => now.filter((entry) => !unboundRestorable.some((restored) => sameRow(restored.rule, entry.rule))));
       runHandlers("keybindings.reload", "silent");
       setError(null);
@@ -226,6 +301,14 @@ export function KeybindingsSection() {
       throw failure;
     }
   };
+
+  const rowCounts = new Map<string, number>();
+  const rowKeys = visibleRules.map((rule) => {
+    const rowId = rowFocusId(rule);
+    const occurrence = rowCounts.get(rowId) ?? 0;
+    rowCounts.set(rowId, occurrence + 1);
+    return occurrence === 0 ? rowId : `${rowId}\0${occurrence}`;
+  });
 
   return (
     <>
@@ -281,10 +364,10 @@ export function KeybindingsSection() {
               <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>
                 <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
               </div>
-              {visibleRules.map((rule) => {
+              {visibleRules.map((rule, idx) => {
                   const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
                   const defaultKey = rule.default_keys?.[0] || (!isCustom(rule) ? rule.key : undefined);
-                  const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
+                  const id = rowKeys[idx]!;
                   const rowId = rowFocusId(rule);
                   const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
                   return (
@@ -334,8 +417,13 @@ export function KeybindingsSection() {
               trigger={menu.trigger}
               label="Keybinding actions"
               onClose={() => setMenu(null)}
-              items={[{
+              items={[...(menuUndo ? [{
+                label: menuUndo.kind === "reset" ? "Undo reset" : "Undo remove",
+                shortcut: formatShortcut(menuUndo.previousKey),
+                onSelect: () => undoRowAction(menuUndo),
+              }] : []), {
                 label: "Copy id",
+                separatorBefore: menuUndo !== undefined,
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
               }, ...(menuIsUnbound ? [] : [{
                 label: "Remove shortcut",

@@ -80,16 +80,25 @@ describe("useGlobalKeys keybindings deduplication and AWAKE refresh", () => {
     await act(async () => { await Promise.resolve(); });
     expect(useUi.getState().toasts).toEqual([]);
 
-    // Silent in-app reload updates rules without pushing "Keybindings reloaded".
-    await act(async () => { runHandlers("keybindings.reload", "silent"); await Promise.resolve(); });
-    expect(useUi.getState().toasts).toEqual([]);
-
-    // Subsequent external AWAKE reload announces "Keybindings reloaded".
-    const stopRefresh = startDataRefresh();
+    // Silent in-app reload updates rules without pushing "Keybindings reloaded" or firing external reload event.
+    const reloadedEvents: unknown[] = [];
+    const onReloaded = (event: Event) => reloadedEvents.push((event as CustomEvent).detail);
+    window.addEventListener("orbyn:keymap-reloaded", onReloaded);
     try {
-      await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(250); });
-      expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Keybindings reloaded"]);
-    } finally { stopRefresh(); }
+      await act(async () => { runHandlers("keybindings.reload", "silent"); await Promise.resolve(); });
+      expect(useUi.getState().toasts).toEqual([]);
+      expect(reloadedEvents).toEqual([]);
+
+      // Subsequent external AWAKE reload announces "Keybindings reloaded" and notifies mounted settings tables (UX-563).
+      const stopRefresh = startDataRefresh();
+      try {
+        await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(250); });
+        expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Keybindings reloaded"]);
+        expect(reloadedEvents).toEqual([ruleC]);
+      } finally { stopRefresh(); }
+    } finally {
+      window.removeEventListener("orbyn:keymap-reloaded", onReloaded);
+    }
 
     // File issues still announce even on a silent reload.
     useUi.setState({ toasts: [] });
