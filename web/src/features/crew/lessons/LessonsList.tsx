@@ -46,8 +46,34 @@ export function LessonsList({
 }) {
   const [filter, setFilter] = useState<LessonFilter>("all");
   const read = useLessons(project, filter);
-  // A service without the lessons routes answers 404 not_found: nothing at all is drawn, not an empty list.
-  if (read.status === "missing") return null;
+  // A service without the lessons routes answers 404 not_found: keep the page header and explain
+  // that the service doesn't support Lessons without showing empty-list creation actions.
+  if (read.status === "missing") {
+    return (
+      <Frame live>
+        <div className="cx-cwpg">
+          <div className="cx-t14pg">
+            <div className="cx-t10hd">
+              <b>Lessons</b>
+              <span className="cx-rtag cx-lo">This device only</span>
+            </div>
+            <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 500, color: "var(--color-text)" }}>
+                Lessons aren’t available on this service
+              </h3>
+              <p role="status">This service doesn’t include the Lessons feature yet.</p>
+              <Button
+                small
+                onClick={() => navigate({ name: "settings", section: "crew", ...(project ? { repo: project } : {}) })}
+              >
+                Back to Crew
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Frame>
+    );
+  }
   const cap = read.status === "ready" ? read.list.brief_cap : DEFAULT_BRIEF_CAP;
   return (
     <>

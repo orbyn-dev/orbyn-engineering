@@ -8,7 +8,9 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { clearDirectStoreForTest, getDirectQuote } from "../crew/direct/directStore";
 import { directQuoteKey } from "../crew/direct/directQuote";
-import { quoteToBotAction } from "../crew/direct/quoteContext";
+import { availableBotTargets, quoteToBotAction } from "../crew/direct/quoteContext";
+import { directDraftKey } from "../crew/direct/directModel";
+import { getDirectDraft, setDirectDraft } from "../crew/direct/directStore";
 import { MessageActions, ThreadScope } from "./MessageActions";
 const thread: Thread = { id: "t", project_id: "p", title: "Thread", engine: "codex", model: null,
   cwd: "/fixture", worktree: null, skill_profile: null, scratch: false, active_run: null,
@@ -233,5 +235,69 @@ it("shows the honest refusal and changes no draft when the chosen bot is unavail
   expect(useUi.getState().toasts.at(-1)?.text).toBe(
     "Couldn’t quote to U4: this bot isn’t available in this conversation. Your draft was not changed.",
   );
+  clearDirectStoreForTest();
+});
+
+it("UX-499: reaches Quote to U2 and multi-bot recipient picker when phone panel is closed, keeping drafts intact on cancel", async () => {
+  clearDirectStoreForTest();
+  const u2DraftKey = directDraftKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U2" });
+  setDirectDraft(u2DraftKey, "Keep my U2 draft");
+  useUi.setState({ panelOpen: false, panelTab: null, drafts: { t: "Chief draft stays" } });
+  const user = userEvent.setup();
+  const targets = availableBotTargets([
+    { bot_id: "U2", bot_name: "U2", role: "builder", state: "idle", thread_id: "t", worker_thread_id: "w2" } as never,
+    { bot_id: "U3", bot_name: "U3", role: "reviewer", state: "idle", thread_id: "t", worker_thread_id: "w3" } as never,
+    { bot_id: "U4", bot_name: "U4", role: "builder", state: "retired", thread_id: "t", worker_thread_id: "w4" } as never,
+  ]);
+  expect(targets.map((entry) => entry.botId)).toEqual(["U2", "U3"]);
+
+  const { unmount } = render(
+    <ThreadScope value="t">
+      <MessageActions
+        text="Chief phone reply."
+        runId="r"
+        role="assistant"
+        at="2026-12-16T10:41:00Z"
+        quoteToBot={quoteToBotAction("p", "t", null, targets)}
+      />
+    </ThreadScope>,
+  );
+  await user.click(screen.getByRole("button", { name: "Quote to bot" }));
+  expect(await screen.findByRole("menuitem", { name: "Quote to U2" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Quote to U3" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Quote to U4" })).toBeNull();
+
+  await user.keyboard("{Escape}");
+  expect(getDirectDraft(u2DraftKey)).toBe("Keep my U2 draft");
+  expect(getDirectQuote(directQuoteKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U2" }))).toBeNull();
+  expect(useUi.getState().panelOpen).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: "Quote to bot" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Quote to U2" }));
+  expect(getDirectDraft(u2DraftKey)).toBe("Keep my U2 draft");
+  expect(getDirectQuote(directQuoteKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U2" }))).toMatchObject({
+    authorName: "Chief of Staff",
+    text: "Chief phone reply.",
+  });
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().panelTab).toBe("bot:U2");
+  expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+  unmount();
+
+  clearDirectStoreForTest();
+  useUi.setState({ panelOpen: false, panelTab: null });
+  render(
+    <ThreadScope value="t">
+      <MessageActions
+        text="Single bot phone reply."
+        runId="r"
+        role="assistant"
+        at="2026-12-16T10:41:00Z"
+        quoteToBot={quoteToBotAction("p", "t", null, [targets[0]!])}
+      />
+    </ThreadScope>,
+  );
+  await user.click(screen.getByRole("button", { name: "Quote to U2" }));
+  expect(getDirectQuote(directQuoteKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U2" }))?.text).toBe("Single bot phone reply.");
   clearDirectStoreForTest();
 });

@@ -442,3 +442,115 @@ it("never steals focus when the user deliberately moves focus outside the dialog
   expect(await screen.findByLabelText("From revision")).toBeVisible();
   expect(document.activeElement).toBe(outside);
 });
+
+it.each(["kept", "removed-step", "no-open-steps"] as const)(
+  "UX-509: restores keyboard focus inside SessionPlanDialog when a deferred revision (%s) arrives during handoff cancel",
+  async (scenario) => {
+    const user = userEvent.setup();
+    const stopRefresh = startDataRefresh();
+    try {
+      useConnection.setState({ crewPreview: true });
+      const thread = threads().find((t) => t.id === "t-done")!;
+      useWorkspace.setState({
+        projects: { data: projects, loading: false, error: null },
+        threads: { [thread.id]: thread },
+      });
+      api.handle("POST", path, {
+        expected_revision: 0,
+        plan: {
+          ...initial,
+          steps: [
+            { id: "step-a", title: "Check CSV", completed: false },
+            { id: "step-b", title: "Export totals", completed: false },
+          ],
+        },
+      });
+      render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+
+      const handoffBtn = await button("Hand off to Crew");
+      handoffBtn.focus();
+      await user.click(handoffBtn);
+      const startDialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+      const goal = startDialog.getByLabelText("Goal");
+      await user.clear(goal);
+      await user.type(goal, "Keep custom handoff goal");
+
+      const currentPlan = state().plan!;
+      const nextSteps =
+        scenario === "kept"
+          ? currentPlan.steps
+          : scenario === "removed-step"
+            ? [currentPlan.steps[1]!]
+            : currentPlan.steps.map((step) => ({ ...step, completed: true }));
+      api.handle("POST", path, {
+        expected_revision: 1,
+        plan: { ...currentPlan, title: "Invoice exports rev 2", steps: nextSteps },
+      });
+      const planGetsBefore = vi.mocked(fetch).mock.calls.filter(([u, i]) => u === path && (!i?.method || i.method === "GET")).length;
+      await act(async () => {
+        dataChanged(`session_plan:t-done`);
+      });
+      await waitFor(() =>
+        expect(vi.mocked(fetch).mock.calls.filter(([u, i]) => u === path && (!i?.method || i.method === "GET")).length)
+          .toBeGreaterThan(planGetsBefore),
+      );
+
+      // Deferred while nested dialog is open: draft and old revision stay intact.
+      expect(goal).toHaveValue("Keep custom handoff goal");
+      expect(startDialog.getByText(/Revision 1/)).toBeVisible();
+
+      await user.click(startDialog.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("Invoice exports rev 2")).toBeVisible();
+
+      if (scenario === "kept") {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Hand off to Crew" })).toHaveFocus());
+      } else if (scenario === "removed-step") {
+        await waitFor(() => expect(screen.getByLabelText("Open step for Crew")).toHaveFocus());
+      } else {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Compare revisions" })).toHaveFocus());
+      }
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      stopRefresh();
+    }
+  },
+);
+
+it("UX-509: does not steal a deliberate focus move while deferred revision handoffs load", async () => {
+  const user = userEvent.setup();
+  const stopRefresh = startDataRefresh();
+  try {
+    useConnection.setState({ crewPreview: true });
+    const thread = threads().find((t) => t.id === "t-done")!;
+    useWorkspace.setState({
+      projects: { data: projects, loading: false, error: null },
+      threads: { [thread.id]: thread },
+    });
+    api.handle("POST", path, { expected_revision: 0, plan: initial });
+    render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+
+    await user.click(await button("Hand off to Crew"));
+    const startDialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+    api.handle("POST", path, { expected_revision: 1, plan: { ...state().plan!, title: "Invoice exports rev 2" } });
+    await act(async () => {
+      dataChanged("session_plan:t-done");
+    });
+
+    let resolveAssignments!: (rows: []) => void;
+    vi.spyOn(assignments, "readAssignments").mockImplementationOnce(
+      () => new Promise<[]>((resolve) => { resolveAssignments = resolve; }),
+    );
+    await user.click(startDialog.getByRole("button", { name: "Cancel" }));
+    const compareBtn = await button("Compare revisions");
+    compareBtn.focus();
+    expect(compareBtn).toHaveFocus();
+
+    await act(async () => {
+      resolveAssignments([]);
+    });
+    expect(await button("Hand off to Crew")).toBeEnabled();
+    expect(compareBtn).toHaveFocus();
+  } finally {
+    stopRefresh();
+  }
+});

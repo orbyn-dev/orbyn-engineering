@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionPlanAssignment } from "../../../generated/SessionPlanAssignment";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
@@ -32,6 +32,8 @@ interface Props {
   onCreated(receipt: HandoffReceipt): void;
   onHandoffChange?(open: boolean): void;
   onLatest(latest: SessionPlanState): void;
+  restoreFocus?: boolean;
+  onFocusRestored?(outcome: "restored" | "unavailable"): void;
 }
 
 interface Target {
@@ -41,7 +43,7 @@ interface Target {
 }
 
 export function PlanHandoff(props: Props) {
-  const { threadId, plan, revision, onLatest, onHandoffChange } = props;
+  const { threadId, plan, revision, onLatest, onHandoffChange, restoreFocus, onFocusRestored } = props;
   const enabled = useCrewFlag();
   const thread = useWorkspace((state) => state.threads[threadId]);
   const project = useVisibleProjects()?.find((item) => item.id === thread?.project_id);
@@ -50,6 +52,8 @@ export function PlanHandoff(props: Props) {
   const [initial] = useState(() => (open.find((item) => ready(plan.steps, item)) ?? open[0])?.id);
   const [target, setTarget] = useState<Target | null>(null);
   const latest = useRef<SessionPlanState | null>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const available = enabled && !failed && thread && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at && project?.trusted;
   const previewOpen = available && target?.project === project.id;
   useEffect(() => {
@@ -57,6 +61,30 @@ export function PlanHandoff(props: Props) {
     onHandoffChange(true);
     return () => onHandoffChange(false);
   }, [previewOpen, onHandoffChange]);
+  useLayoutEffect(() => {
+    if (!restoreFocus || !props.ready || target) return;
+    const active = document.activeElement;
+    const nowhereOrDialog =
+      !active || active === document.body || active === document.documentElement || active.tagName === "DIALOG";
+    if (!nowhereOrDialog) {
+      onFocusRestored?.("restored");
+      return;
+    }
+    if (available && triggerRef.current && !triggerRef.current.disabled) {
+      triggerRef.current.focus({ preventScroll: true });
+      onFocusRestored?.("restored");
+      return;
+    }
+    const selectControl = available
+      ? lineRef.current?.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)')
+      : null;
+    if (selectControl) {
+      selectControl.focus({ preventScroll: true });
+      onFocusRestored?.("restored");
+      return;
+    }
+    onFocusRestored?.("unavailable");
+  }, [restoreFocus, props.ready, target, available, open.length, onFocusRestored]);
   if (!available) return null;
   const step = open.find((item) => item.id === (props.choice ?? initial));
   const allowed = step && ready(plan.steps, step);
@@ -69,7 +97,7 @@ export function PlanHandoff(props: Props) {
     latest.current = null;
   };
   if (!open.length && !target) return null;
-  return <div className="sp-line">
+  return <div ref={lineRef} className="sp-line" data-plan-handoff="">
     {open.length > 0 && <>
     <NativeSelect
       ariaLabel="Open step for Crew"
@@ -80,13 +108,18 @@ export function PlanHandoff(props: Props) {
       ]}
       onChange={props.choose}
     />
-    <Button small disabled={!props.ready || !allowed} onClick={() => {
+    <Button ref={triggerRef} small disabled={!props.ready || !allowed} onClick={() => {
       if (step && allowed) { props.choose(step.id); setTarget({ project: project.id, step: step.id }); }
     }}>Hand off to Crew</Button>
     {step && !allowed && <p role="status" className="sp-note">{dependencyLabel(plan.steps, step)}. {blockedHelp}</p>}
     </>}
     {selected && target?.project === project.id &&
-      <StartCrewDialog project={project} onClose={close} handoff={{
+      <StartCrewDialog project={project} onClose={close} fallbackFocus={() => {
+        if (triggerRef.current && triggerRef.current.isConnected && !triggerRef.current.disabled) return triggerRef.current;
+        const selectControl = lineRef.current?.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)');
+        if (selectControl) return selectControl;
+        return lineRef.current?.closest<HTMLElement>("dialog[open]") ?? null;
+      }} handoff={{
         onCreated: (task) => props.onCreated({ ...task, project: project.id, threadId, planId: source.id,
           revision: sourceRevision, step: selected.title }),
         reference: { source_thread_id: threadId, plan_id: source.id, revision: sourceRevision, step_id: selected.id },
