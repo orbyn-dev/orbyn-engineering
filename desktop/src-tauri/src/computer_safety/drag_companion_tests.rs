@@ -2,6 +2,7 @@ use super::helper_bundle::{
     HELPER_BINARY_REL_PATH, HELPER_INFO_PLIST_REL_PATH, HelperBundleError, is_intact_app_bundle,
     resolve_helper_bundle_path_from, resolve_helper_bundle_with_diagnostics_from,
 };
+use super::pane_open::{StepTransition, step_transition_action};
 use super::*;
 use crate::computer_safety::commands;
 use crate::computer_safety::commands::helper_bundle_candidates;

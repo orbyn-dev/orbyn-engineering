@@ -127,8 +127,7 @@ pub fn decide_injected_mouse_event(
     pill_rect: Option<ScreenRect>,
     visible: bool,
     msg: u32,
-    pt_x: i32,
-    pt_y: i32,
+    (pt_x, pt_y): (i32, i32),
     flags: u32,
     extra_info: usize,
 ) -> bool {
@@ -256,8 +255,7 @@ pub mod native {
                         pill_rect,
                         visible,
                         msg,
-                        info.pt.x,
-                        info.pt.y,
+                        (info.pt.x, info.pt.y),
                         info.flags,
                         info.dwExtraInfo,
                     );
@@ -514,8 +512,7 @@ mod tests {
             rect,
             true,
             WM_LBUTTONDOWN_MSG,
-            600,
-            100,
+            (600, 100),
             inj,
             tag
         ));
@@ -524,8 +521,7 @@ mod tests {
             rect,
             true,
             WM_LBUTTONUP_MSG,
-            600,
-            100,
+            (600, 100),
             inj,
             tag
         ));
@@ -537,8 +533,7 @@ mod tests {
             rect,
             true,
             WM_LBUTTONDOWN_MSG,
-            100,
-            100,
+            (100, 100),
             inj,
             tag
         ));
@@ -547,8 +542,7 @@ mod tests {
             rect,
             true,
             WM_LBUTTONUP_MSG,
-            600,
-            100,
+            (600, 100),
             inj,
             tag
         ));
@@ -559,8 +553,7 @@ mod tests {
             rect,
             true,
             WM_MOUSEWHEEL_MSG,
-            600,
-            100,
+            (600, 100),
             LLMHF_LOWER_IL_INJECTED_FLAG,
             tag
         ));
@@ -578,8 +571,7 @@ mod tests {
                 r,
                 vis,
                 msg,
-                600,
-                100,
+                (600, 100),
                 flags,
                 extra
             ));

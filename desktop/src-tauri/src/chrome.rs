@@ -52,7 +52,8 @@ pub fn parse_window_theme(theme: &str) -> Option<tauri::Theme> {
 
 /// Maps Windows `Personalize\SystemUsesLightTheme` (`0` = dark taskbar, non-zero = light)
 /// into a `tauri::Theme` for tray icon contrast.
-pub fn parse_windows_system_uses_light_theme(dword: u32) -> tauri::Theme {
+#[cfg(any(windows, test))]
+fn parse_windows_system_uses_light_theme(dword: u32) -> tauri::Theme {
     if dword == 0 {
         tauri::Theme::Dark
     } else {

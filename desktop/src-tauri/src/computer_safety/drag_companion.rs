@@ -12,7 +12,7 @@ pub use helper_bundle::{is_helper_bundle_str, resolve_helper_bundle_path};
 use helper_bundle::{packaged_mac, probe_then_resolve, resolve_helper_bundle_result};
 #[cfg(target_os = "macos")]
 use pane_open::{PaneOpenOutcome, StepAdvanceOutcome, apply_step_transition, try_open_step_pane};
-pub use pane_open::{StepTransition, TccStep, resolve_tcc_step, step_transition_action};
+pub use pane_open::{TccStep, resolve_tcc_step};
 
 pub use super::commands::bundle_pill_label;
 use super::commands::{
