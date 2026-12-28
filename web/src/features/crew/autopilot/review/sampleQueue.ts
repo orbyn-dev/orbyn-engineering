@@ -184,3 +184,12 @@ export const batch: BatchData = {
     { title: "Fix a broken link in the README", detail: "README.md · merged 09:12 · Checks 1 of 1", cost: "3k tokens", checked: true },
   ],
 };
+
+export const batchFour: BatchData = {
+  heading: "Batch review · 4 low-risk changes",
+  lead: { heading: "4 Low risk changes merged between 11:05 and 14:12.", text: "Every one passed all its checks. All 4 are shown." },
+  group: "Docs and tests",
+  groupSummary: "4 changes · 50k tokens together · all checks passed",
+  total: 4,
+  rows: batch.rows.slice(0, 4),
+};

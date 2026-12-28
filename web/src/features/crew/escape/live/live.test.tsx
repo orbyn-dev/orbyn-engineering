@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -361,5 +363,30 @@ describe("escape log paging for older entries (UX-521)", () => {
     await user.click(await screen.findByRole("button", { name: "Load more" }));
     expect(await screen.findByRole("button", { name: "Escape row 100" })).toBeInTheDocument();
     expect(calls.some(({ url }) => url === "/api/crew/escapes?project=p-app&state=confirmed&offset=50")).toBe(true);
+  });
+
+  it("UX-564 & UX-566: stacks route preview columns, wraps unbroken area paths, constrains ProjectChip, and wraps mark dialog fix field", async () => {
+    const second = { ...project, id: "p-two", name: "another-long-project-name" };
+    useWorkspace.setState({ projects: { data: [project, second], loading: false, error: null } });
+    answers.projects = { status: 200, body: [project, second] };
+    answers.counts = { status: 200, body: areaCounts() };
+    const longArea = "web/src/very/deep/unbroken/synthetic/area/path/without/any/spaces";
+    window.location.hash = `#/preview/crew/escape-route-counts?area=${encodeURIComponent(longArea)}`;
+    try {
+      const { container } = render(<LiveRouteCounts variant="counts" />);
+      expect(await screen.findByText(longArea)).toBeInTheDocument();
+      expect(container.querySelector(".cx-rtc-head .cx-rtc-area")).toHaveTextContent(`Escape counts in ${longArea}`);
+      const trigger = screen.getByRole("button", { name: project.name });
+      expect(trigger).toHaveClass("cx-t10sel");
+      expect(trigger.querySelector(".cx-t10lbl")).toHaveTextContent(project.name);
+
+      const css = readFileSync(join(__dirname, "../../shared/design.css"), "utf8");
+      expect(css).toMatch(/@media \(max-width:640px\)\{[^}]*\.cx-rtc\{grid-template-columns:minmax\(0,1fr\)/);
+      expect(css).toMatch(/\.cx-rtc-area\{[^}]*overflow-wrap:anywhere/);
+      expect(css).toMatch(/\.cx-t10sel\{[^}]*max-width:100%/);
+      expect(css).toMatch(/\.cx-cwdlg \.cx-fld2 \.cx-inp\{[^}]*white-space:normal;[^}]*overflow-wrap:anywhere;/);
+    } finally {
+      window.location.hash = "";
+    }
   });
 });

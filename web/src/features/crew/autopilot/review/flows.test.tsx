@@ -6,6 +6,7 @@ import { Act, UNAVAILABLE_REASON } from "./Parts";
 import { BatchReview } from "./Batch";
 import { ReviewItem } from "./ReviewItem";
 import { ReviewQueue, queueCounts } from "./ReviewQueue";
+import { placeRiskPopover } from "./Risk";
 import { batch, queue, queueOverdue, queueReverted } from "./sampleQueue";
 import { mergeItem, mergeItemWithDependents } from "./sampleMerge";
 
@@ -178,5 +179,74 @@ describe("keyboard and roles", () => {
     await act(async () => {});
     await userEvent.click(await screen.findByRole("button", { name: "Review queue" }));
     expect(window.location.hash).toBe("#/preview/crew/review-queue");
+  });
+
+  it("UX-565: opening the 4-change batch or reverted returnTo helper opens its matching sample instead of the auth redirect", async () => {
+    const first = await route("review-queue");
+    await userEvent.click(screen.getByRole("button", { name: /Open the 4:/ }));
+    expect(window.location.hash).toBe("#/preview/crew/review-batch?entry=low-batch");
+    expect(await screen.findByText("Batch review · 4 low-risk changes")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Use next in the auth redirect" })).toBeNull();
+    first.unmount();
+
+    const second = await route("review-reverted");
+    await userEvent.click(screen.getByRole("button", { name: "Rename the legacy returnTo helper" }));
+    expect(window.location.hash).toBe("#/preview/crew/review-item?entry=returnto-rename");
+    expect(await screen.findByRole("region", { name: "Rename the legacy returnTo helper" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Use next in the auth redirect" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    const commentDialog = screen.getByRole("dialog", { name: "Comment on this merge" });
+    expect(commentDialog).toHaveTextContent(/returnTo/);
+    expect(commentDialog).not.toHaveTextContent(/auth\/redirect\.ts/);
+    second.unmount();
+  });
+
+  it("UX-567: clamps Why Medium risk popover inside 390px and 200% visualViewport zoom and re-measures after wrap", async () => {
+    const placed = placeRiskPopover({ left: 255, top: 80, bottom: 98 }, { width: 390, height: 844 }, { width: 350, height: 220 });
+    expect(placed.left).toBe(32);
+    expect(placed.left + 350).toBeLessThanOrEqual(382);
+    expect(placed.maxWidth).toBe(374);
+    expect(placed.top).toBe(104);
+
+    const flipped = placeRiskPopover({ left: 255, top: 760, bottom: 778 }, { width: 390, height: 844 }, { width: 350, height: 220 });
+    expect(flipped.top).toBe(534);
+
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const vv = {
+      offsetLeft: 134, offsetTop: 0, width: 195, height: 422, scale: 2,
+      addEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.set(t, (vvListeners.get(t) ?? new Set()).add(fn)); }),
+      removeEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.get(t)?.delete(fn); }),
+    };
+    const origVV = Object.getOwnPropertyDescriptor(window, "visualViewport");
+    const origW = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origH = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    try {
+      await route("risk-popover");
+      const chip = screen.getByRole("button", { name: "Medium" });
+      vi.spyOn(chip, "getBoundingClientRect").mockReturnValue({ left: 255, right: 315, top: 320, bottom: 338, width: 60, height: 18, x: 255, y: 320, toJSON: () => ({}) });
+      await userEvent.keyboard("{Escape}");
+      expect(chip).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      const dialog = screen.getByRole("dialog", { name: "Why Medium" });
+      expect(dialog.style.maxWidth).toBe("179px");
+      expect(Number.parseFloat(dialog.style.left)).toBe(142);
+
+      // Re-measures taller post-wrap height after maxWidth narrows on visualViewport resize.
+      Object.defineProperty(dialog, "offsetWidth", { configurable: true, get: () => Number.parseFloat(dialog.style.maxWidth) || 380 });
+      Object.defineProperty(dialog, "offsetHeight", { configurable: true, get: () => (Number.parseFloat(dialog.style.maxWidth) <= 150 ? 220 : 100) });
+      vv.offsetLeft = 100; vv.width = 160; vv.height = 422;
+      act(() => { for (const fn of vvListeners.get("resize") ?? []) fn(new Event("resize")); });
+      expect(dialog.style.maxWidth).toBe("144px");
+      expect(Number.parseFloat(dialog.style.left)).toBe(108);
+      expect(Number.parseFloat(dialog.style.top)).toBe(94);
+    } finally {
+      if (origVV) Object.defineProperty(window, "visualViewport", origVV);
+      else delete (window as { visualViewport?: unknown }).visualViewport;
+      if (origW) Object.defineProperty(window, "innerWidth", origW);
+      if (origH) Object.defineProperty(window, "innerHeight", origH);
+    }
   });
 });
