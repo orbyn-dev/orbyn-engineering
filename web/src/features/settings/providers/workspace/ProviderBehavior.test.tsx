@@ -69,12 +69,35 @@ describe("behavior readback and account defaults", () => {
     await user.click(screen.getByRole("button", { name: "Save account default" }));
     expect(await screen.findByText(/The saved model choice changed since it was read/)).toBeVisible();
     expect(screen.getByText(/The new view is shown; review it and save again/)).toBeVisible();
+    const saveBtn = screen.getByRole("button", { name: "Save account default" });
+    expect(saveBtn).toHaveFocus();
     const first = writes().filter((call) => call.method === "PUT" && call.path === "/api/engines/deepseek/behavior");
     expect(first).toHaveLength(1);
-    // The view is re-read; saving again sends the fresh generation and succeeds.
-    await user.click(screen.getByRole("button", { name: "Save account default" }));
+    // The view is re-read; saving again sends the fresh generation and succeeds, keeping focus on Save.
+    await user.click(saveBtn);
     await waitFor(() => expect(screen.getByText("Account default updated")).toBeVisible());
+    expect(saveBtn).toHaveFocus();
     expect(writes().filter((call) => call.method === "PUT" && call.path === "/api/engines/deepseek/behavior")).toHaveLength(2);
+  });
+
+  it("UX-547: does not steal focus if the user moves elsewhere during an in-flight Save account default", async () => {
+    mock.reset("providers-behavior");
+    await useWorkspace.getState().refreshEngines();
+    let finishSave: (() => void) | null = null;
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior").mockImplementation(() => new Promise((resolve) => { finishSave = () => resolve({} as never); }));
+    try {
+      const user = userEvent.setup();
+      render(<><button type="button">Outside</button><ProvidersSection /></>);
+      await openProvider(user, "DeepSeek Harness");
+      await openTab(user, "Behavior");
+      await user.click(await screen.findByRole("button", { name: "Save account default" }));
+      await waitFor(() => expect(finishSave).not.toBeNull());
+      const outside = screen.getByRole("button", { name: "Outside" });
+      outside.focus();
+      finishSave!();
+      await waitFor(() => expect(screen.getByText("Account default updated")).toBeVisible());
+      expect(outside).toHaveFocus();
+    } finally { saveSpy.mockRestore(); }
   });
 
   it("provider-behavior: a saved Max no longer offered is preserved, a replacement can be saved, and the warning clears", async () => {

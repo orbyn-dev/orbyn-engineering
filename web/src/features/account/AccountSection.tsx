@@ -21,6 +21,7 @@ export function AccountSection() {
   const account = useAccount();
   const [mode, setMode] = useState<Mode>("home");
   const returnHomeFocusRef = useRef(false);
+  const focusSignedInRef = useRef(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const signedOutHeadingRef = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,9 +59,9 @@ export function AccountSection() {
       )
       : skeleton ? <Loading /> : null;
   } else if (view.approval && !view.session) {
-    body = <ApprovalCard approval={view.approval} onChanged={reload} onBack={(to) => { setMode(to); reload(); }} />;
+    body = <ApprovalCard approval={view.approval} onChanged={() => { focusSignedInRef.current = true; reload(); }} onBack={(to) => { focusSignedInRef.current = false; setMode(to); reload(); }} />;
   } else if (asking || codeStep) {
-    body = <TwoFactorCard onDone={() => { setCodeStep(false); reload(); }} onCancel={(to) => { setCodeStep(false); setMode(to); reload(); }} />;
+    body = <TwoFactorCard onDone={() => { focusSignedInRef.current = true; setCodeStep(false); reload(); }} onCancel={(to) => { focusSignedInRef.current = false; setCodeStep(false); setMode(to); reload(); }} />;
   } else if (view.session && mode !== "sign-up") {
     body = (
       <>
@@ -78,13 +79,13 @@ export function AccountSection() {
             </div>
           </div>
         ) : null}
-        <SignedInSection view={view} stale={stale} reload={reload} onSignedOut={(text) => { clearConnectRequest(); setNotice(text); setMode("home"); reload(); }} />
+        <SignedInSection view={view} stale={stale} reload={reload} focusOnEnter={focusSignedInRef.current} onFocusEntered={() => { focusSignedInRef.current = false; }} onSignedOut={(text) => { focusSignedInRef.current = false; clearConnectRequest(); setNotice(text); setMode("home"); reload(); }} />
       </>
     );
   } else if (mode === "sign-in") {
-    body = <SignInCard inviteRequired={view.invite_required} onCreate={() => setMode("sign-up")} onDone={reload} />;
+    body = <SignInCard inviteRequired={view.invite_required} onCreate={() => setMode("sign-up")} onDone={() => { focusSignedInRef.current = true; reload(); }} />;
   } else if (mode === "sign-up") {
-    body = <SignUpCard inviteRequired={view.invite_required} connectNext={view.connect === "needed"} onSignIn={() => setMode("sign-in")} onFinished={() => { setMode("home"); reload(); }} />;
+    body = <SignUpCard inviteRequired={view.invite_required} connectNext={view.connect === "needed"} onSignIn={() => setMode("sign-in")} onFinished={() => { focusSignedInRef.current = true; setMode("home"); reload(); }} />;
   } else {
     body = <SignedOutHome notice={notice} inviteRequired={view.invite_required} headingRef={signedOutHeadingRef} onSignIn={() => { setNotice(null); setMode("sign-in"); }} onCreate={() => { setNotice(null); setMode("sign-up"); }} />;
   }
@@ -109,7 +110,7 @@ export function AccountSection() {
         </Dialog>
       ) : null}
       {view && !view.session && (mode === "sign-in" || mode === "sign-up") && !asking && !codeStep && !view.approval ? (
-        <BackLink onClick={() => { returnHomeFocusRef.current = true; setMode("home"); }} />
+        <BackLink onClick={() => { focusSignedInRef.current = false; returnHomeFocusRef.current = true; setMode("home"); }} />
       ) : null}
       {body}
     </div>

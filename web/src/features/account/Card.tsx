@@ -1,16 +1,17 @@
 import { AlertCircle, ChevronLeft } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 /** The card every account step sits in. */
-export function Card({ title, lead, wide, children, label, alert, focus }: { title: string; lead?: ReactNode; wide?: boolean; children: ReactNode; label?: string; alert?: boolean; focus?: boolean }) {
-  const heading = useRef<HTMLHeadingElement>(null);
+export function Card({ title, lead, wide, children, label, alert, focus, headingRef }: { title: string; lead?: ReactNode; wide?: boolean; children: ReactNode; label?: string; alert?: boolean; focus?: boolean; headingRef?: RefObject<HTMLHeadingElement | null> }) {
+  const internalHeading = useRef<HTMLHeadingElement>(null);
+  const heading = headingRef ?? internalHeading;
   // A card that replaces another takes the focus, so it does not fall to the page.
   useEffect(() => {
     if (focus) heading.current?.focus();
-  }, [focus, title]);
+  }, [focus, heading, title]);
   const head = (
     <>
-      <h2 ref={heading} tabIndex={focus ? -1 : undefined}>{title}</h2>
+      <h2 ref={heading} tabIndex={focus || headingRef ? -1 : undefined}>{title}</h2>
       {lead ? <p>{lead}</p> : null}
     </>
   );

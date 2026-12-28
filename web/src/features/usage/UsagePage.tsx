@@ -1,13 +1,13 @@
 import { ChevronDown } from "lucide-react";
 import "./usage.css";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
 import { api } from "./api";
 import { useCommand } from "../../product/shell/shortcuts";
 import { useWaited } from "../../lib/motion";
 import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
-import { useAsync } from "../../lib/useAsync";
+import { isAbortError, useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
 import { NativeButton } from "../../ui/native";
 import { Menu } from "../../ui/Menu";
@@ -31,7 +31,7 @@ import { useUsageAgents } from "./agents/useUsageAgents";
 import { formatClock } from "./usageReadings";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
 import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
-import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
+import { engineLimitsKey, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
 import { useLimitsChecked } from "../../lib/limitsChecked";
 import { LimitsAge, LimitsFailure, LimitsRefresh } from "../../product/ui/LimitsChecked";
 
@@ -57,6 +57,15 @@ export function UsagePage() {
   const [only, setOnly] = useState<string | null>(null);
   const tabsId = useId();
   const tabsRef = useRef<HTMLDivElement>(null);
+  const limitsPanelRef = useRef<HTMLDivElement>(null);
+  const metricRef = useRef(metric);
+  metricRef.current = metric;
+  const mountedRef = useRef(true);
+  const limitsSeqRef = useRef(0);
+  const retryOverviewAbortRef = useRef<AbortController | null>(null);
+  const pendingRetryFocusRef = useRef<string | null>(null);
+  const [retryFocusNonce, setRetryFocusNonce] = useState(0);
+  const [retryAlert, setRetryAlert] = useState<{ message: string; refreshable: boolean } | null>(null);
   const [tabsScrollRight, setTabsScrollRight] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
@@ -140,29 +149,77 @@ export function UsagePage() {
   useCommand("usage.limits", () => setMetric("limits"));
 
   const refresh = async () => {
-    if (metric !== "limits") {
-      await usage.refresh();
-      return;
-    }
+    if (metric !== "limits") { await usage.refresh(); return; }
+    limitsSeqRef.current += 1;
+    retryOverviewAbortRef.current?.abort();
+    retryOverviewAbortRef.current = null;
+    setRetryAlert(null);
     setRefreshing(true);
-    try {
-      await limits.reloadNow();
-    } finally {
-      setRefreshing(false);
-    }
+    try { await limits.reloadNow(); } finally { setRefreshing(false); }
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; retryOverviewAbortRef.current?.abort(); retryOverviewAbortRef.current = null; };
+  }, []);
+
+  useEffect(() => {
+    if (metric === "limits") return;
+    limitsSeqRef.current += 1;
+    retryOverviewAbortRef.current?.abort();
+    retryOverviewAbortRef.current = null;
+    pendingRetryFocusRef.current = null;
+    setRetryAlert(null);
+  }, [metric]);
+
+  useLayoutEffect(() => {
+    const engine = pendingRetryFocusRef.current;
+    if (!engine || metric !== "limits") return;
+    pendingRetryFocusRef.current = null;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.limitRetry === engine) return;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const panel = limitsPanelRef.current;
+    const retryBtn = panel ? Array.from(panel.querySelectorAll<HTMLElement>("button[data-limit-retry]")).find((el) => el.dataset.limitRetry === engine) : undefined;
+    if (retryBtn) { retryBtn.focus(); return; }
+    const heading = panel ? Array.from(panel.querySelectorAll<HTMLElement>("section[data-limit-engine]")).find((el) => el.dataset.limitEngine === engine)?.querySelector<HTMLElement>("h2") : undefined;
+    if (heading) { heading.focus(); return; }
+    document.getElementById(`${tabsId}-limits`)?.focus();
+  }, [retryFocusNonce, limits.data, metric, tabsId]);
 
   // Asks one engine and shows what the page now holds; the other engines are not asked. The read goes through the
   // shared store, so the composer panel and the details row showing the same engine answer from it too.
   const retry = async (engine: string) => {
+    const seq = ++limitsSeqRef.current;
+    setRetryAlert(null);
+    let engineFailed = false;
     try {
       await readLimits(engineLimitsKey(engine), (force) => api.engineLimits(engine, force), { force: true });
-    } catch {
-      /* the page reads the failure again below */
+    } catch { engineFailed = true; }
+    if (!mountedRef.current || metricRef.current !== "limits" || seq !== limitsSeqRef.current) return;
+    retryOverviewAbortRef.current?.abort();
+    const controller = new AbortController();
+    retryOverviewAbortRef.current = controller;
+    try {
+      const overview = await api.limits(false, controller.signal);
+      if (controller.signal.aborted || !mountedRef.current || metricRef.current !== "limits" || seq !== limitsSeqRef.current) return;
+      if (retryOverviewAbortRef.current === controller) retryOverviewAbortRef.current = null;
+      void readLimits("overview", () => Promise.resolve(overview), { force: true });
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.dataset.limitRetry === engine) {
+        pendingRetryFocusRef.current = engine;
+        setRetryFocusNonce((n) => n + 1);
+      }
+      limits.setData(overview);
+      if (engineFailed) setRetryAlert({ message: `Couldn\u2019t check ${nameOf(engine)} limits.`, refreshable: false });
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error) || !mountedRef.current || metricRef.current !== "limits" || seq !== limitsSeqRef.current) return;
+      if (retryOverviewAbortRef.current === controller) retryOverviewAbortRef.current = null;
+      if (limits.data) {
+        const ageText = checked.label?.startsWith("Checked ") ? ` Showing the answer from ${checked.label.slice("Checked ".length)}.` : "";
+        setRetryAlert({ message: `Couldn\u2019t check limits.${ageText}`, refreshable: true });
+      } else void limits.reload();
     }
-    // The one engine now has a newer answer than the page's memory of the overview.
-    forgetLimits("overview");
-    void limits.reload();
   };
   const check = async () => {
     await Promise.all([useWorkspace.getState().refreshEngines(), refresh()]);
@@ -264,13 +321,19 @@ export function UsagePage() {
           </button>
         </div>
       )}
-      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric}`}>
+      <div ref={limitsPanelRef} className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric}`}>
         {metric === "limits" ? (
           limits.status === "error" && !limits.data ? (
             <ErrorState title="Couldn't load limits" failure={limits.error} onRetry={limits.reload} />
           ) : limits.status !== "loading" && limits.data ? (
             <>
-              <LimitsFailure checked={checked} onRetry={() => void refresh()} />
+              <LimitsFailure
+                checked={retryAlert?.refreshable && !checked.failure ? { ...checked, failed: true, failure: retryAlert.message } : checked}
+                onRetry={() => void refresh()}
+              />
+              {retryAlert && !retryAlert.refreshable && !checked.failure ? (
+                <div className="limits-failure" role="alert"><span>{retryAlert.message}</span></div>
+              ) : null}
               <LimitsView data={limits.data} nameOf={nameOf} engines={engines} onCheck={() => void check()} onRetry={(engine) => void retry(engine)} />
             </>
           ) : limitsSlow ? (
