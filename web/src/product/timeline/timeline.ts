@@ -211,8 +211,12 @@ function arrangeTurn(
   const hidden = body.filter((item, at) => item !== latest && at !== answer && !staysVisible(item));
   const shown = body.filter((item, at) => at === answer || staysVisible(item));
   // Keep a plain response quiet. An exceptional turn can still explain its fallback or retry.
-  const routing = span?.routing;
-  const disclose = hidden.length > 0 || routing?.some(row => row.fallback || row.attempt > 1);
+  const routing = span?.routing?.filter(({ requested, driver, sent, reported }) =>
+    requested.model || requested.effort || driver.model || driver.effort || sent || reported);
+  const disclose = hidden.length > 0 || routing?.some(({ fallback, attempt, sent, reported }) =>
+    fallback || attempt > 1 ||
+    (sent?.model && reported?.model && sent.model !== reported.model) ||
+    (sent?.effort && reported?.effort && sent.effort !== reported.effort));
   if (!disclose && !plan) return groupWork(items.filter((item) => item !== latest));
   const label = foldLabel(span, items);
   const work: TurnFold[] = disclose

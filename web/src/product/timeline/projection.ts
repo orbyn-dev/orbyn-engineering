@@ -1,4 +1,4 @@
-import { applyTurnRouting } from "./state/turnRouting";
+import { applyResponsesSettings, applyTurnRouting } from "./state/turnRouting";
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleComparison, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
@@ -262,6 +262,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       break;
     }
     case "CUSTOM": {
+      if (event.name === "engine.responses_settings") return applyResponsesSettings(fold, wire);
       if (event.name === "engine.routing") return applyTurnRouting(fold, wire, previous);
       if (applyChiefCommsEvent(fold, wire, effectiveRunId, base, log)) break;
       const warning = event.name === "engine.warning" ? warningText(event.value) : null;
