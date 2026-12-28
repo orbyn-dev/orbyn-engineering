@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewportWidth } from "../../../../test-support";
@@ -69,6 +69,57 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(screen.getByText("Run proof", { selector: ".rp-proof-pill-good" })).toBeVisible();
     expect(screen.getByText("Verified on current head a41c9e2")).toBeVisible();
     expect(screen.getByText("Fresh on the current head a41c9e2.")).toBeVisible();
+  });
+
+  it("keeps verification across a reread but never transfers it to a replacement receipt", async () => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified on current head a41c9e2")).toBeVisible();
+    const show = (head: string) => (
+      <RunProofDetail taskId="task-redirect" detail={taskDetail()} run={withProof(head)} currentHead={head} />
+    );
+    rerender(show(HEAD));
+    expect(container.querySelector(".rp-proof-green")).not.toBeNull();
+    rerender(show(NOW));
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["checks", "state"])("retires verification when run %s change under the same pull proof", async (field) => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(container.querySelector(".rp-proof-green")).not.toBeNull();
+    const next = withProof(HEAD);
+    if (field === "checks") next.checks = next.checks.slice(0, 1);
+    else next.state = "failed";
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={next} currentHead={HEAD} />);
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a late verification after the same task gets a new proof on the same head", async () => {
+    let resolve!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    const next = withProof(HEAD);
+    next.pull!.proof!.at = "2026-11-07T16:10:00Z";
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={next} currentHead={HEAD} />);
+    await act(async () => resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" })));
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retires verification when the live task disappears", async () => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified on current head a41c9e2")).toBeVisible();
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={withProof(HEAD)} currentHead={HEAD} liveTaskAbsent />);
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
   });
 
   it("renders stale/historical with no green, no Fresh, and a verified historical receipt stays muted", async () => {
