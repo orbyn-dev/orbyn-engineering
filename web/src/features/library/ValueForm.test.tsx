@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLibraryMock, libraryFixtures } from "../../../mock/library";
+import { ApplyEnvSetDialog } from "./ApplyEnvSetDialog";
 import { ItemForm } from "./ItemForm";
 import { EnvSetPage } from "./Pages";
 import { ValueForm } from "./ValueForm";
@@ -88,19 +89,26 @@ it("never writes the value to storage, the URL or the console", async () => {
   for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain(SECRET);
 });
 
-it("shows its own words for a known refusal, and clears the field so nothing stays on screen", async () => {
-  const mock = createLibraryMock();
-  setLibraryApi(mock);
-  mock.failNext("keychain_blocked", `The prompt for ${SECRET} was cancelled`);
-  const { done } = mount();
-  const user = userEvent.setup();
-  await user.type(field(), SECRET);
-  await user.click(screen.getByRole("button", { name: "Save value" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked or the prompt was cancelled.");
-  expect(document.body.innerHTML).not.toContain(SECRET);
-  expect(field().value).toBe("");
-  expect(done).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Save value" })).toBeDisabled();
+it("shows its own words for known refusals (keychain_blocked and keychain_access_denied), and clears the field so nothing stays on screen", async () => {
+  for (const [code, expected] of [
+    ["keychain_blocked", "The keychain is locked or the prompt was cancelled."],
+    ["keychain_access_denied", "macOS refused this build access to the saved value. Allow Orbyn in Keychain Access, then save the value again."],
+  ] as const) {
+    const mock = createLibraryMock();
+    setLibraryApi(mock);
+    mock.failNext(code, `The prompt for ${SECRET} was cancelled`);
+    const done = vi.fn();
+    const { unmount } = render(<ValueForm setId={SET} keyName="API_TOKEN" replacing={false} onDone={done} onPlanned={vi.fn()} onCancel={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.type(field(), SECRET);
+    await user.click(screen.getByRole("button", { name: "Save value" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    expect(field().value).toBe("");
+    expect(done).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save value" })).toBeDisabled();
+    unmount();
+  }
 });
 
 it("scrubs the exact and the encoded forms of the value from a service message it does not know", async () => {
@@ -364,6 +372,38 @@ describe("EnvSetPage inline value editor focus", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "work-laptop" }));
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("distinguishes keychain_access_denied from keychain_blocked when removing a saved value", async () => {
+    const mock = createLibraryMock();
+    setLibraryApi(mock);
+    const { user } = mountEnvSetPage();
+
+    mock.failNext("keychain_blocked");
+    await user.click(screen.getByRole("button", { name: "Remove value for API_BASE" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked or the prompt was cancelled. Unlock it, then try again.");
+
+    mock.failNext("keychain_access_denied");
+    await user.click(screen.getByRole("button", { name: "Remove value for API_BASE" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("macOS refused this build access to the saved value. Allow Orbyn in Keychain Access, then try again.");
+  });
+
+  it("distinguishes keychain_access_denied from keychain_blocked in ApplyEnvSetDialog without leaking secrets", async () => {
+    const mock = createLibraryMock();
+    mock.vault.set("01je0000000000000000000001/API_BASE", SECRET);
+    setLibraryApi(mock);
+    const user = userEvent.setup();
+    render(<ApplyEnvSetDialog set={libraryFixtures().envSets[0]!} threadId="t1" onClose={vi.fn()} />);
+
+    mock.failNext("keychain_access_denied", `denied ${SECRET}`);
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    const denied = await screen.findByRole("alert");
+    expect(denied).toHaveTextContent("macOS refused this build access to the saved value. Replace the value or allow Orbyn in Keychain Access, then try again.");
+    expect(denied.textContent).not.toContain(SECRET);
+
+    mock.failNext("keychain_blocked", `blocked ${SECRET}`);
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked or the prompt was cancelled. Unlock it, then try again.");
   });
 });
 

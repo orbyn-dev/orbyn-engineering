@@ -4,7 +4,7 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type Chip, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
+import { KEYCHAIN_ACCESS_DENIED, KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type Chip, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
 import { HostPill, reasonOf } from "./HostParts";
 import "./engineHost.css";
 
@@ -28,6 +28,7 @@ const CHIPS = new Map<string, Chip>(Object.entries({
   removing: { label: "Removing", tone: "info", spin: true },
   locked: { label: "Locked", tone: "err" },
   denied: { label: "Denied", tone: "err" },
+  access_denied: { label: "Access denied", tone: "err" },
   remove_failed: { label: "Saved", tone: "ok" },
   opted_in_no_key: { label: "Opted in, no key", tone: "info" },
 }));
@@ -42,7 +43,8 @@ function line(name: string, choice: StorageChoice, variant: Variant): string {
     case "saving": return "Saving it in your keychain…";
     case "removing": return "Removing it from the keychain…";
     case "locked":
-    case "denied": return "Not saved. Orbyn stores nothing.";
+    case "denied":
+    case "access_denied": return "Not saved. Orbyn stores nothing.";
     case "rejected": return `Saved in your keychain. ${name} rejected it.`;
     case "remove_failed": return "Still saved in your keychain";
     case "opted_in_no_key": return "Opted in, no key saved. Orbyn stores nothing yet.";
@@ -55,6 +57,7 @@ const bannerOf = (name: string, choice: StorageChoice): { text: string; retry: b
   switch (choice) {
     case "locked": return { text: "The keychain is locked. Unlock it, then try again.", retry: true };
     case "denied": return { text: "The system didn’t let Orbyn use the keychain. Allow it in the system’s keychain settings, then try again.", retry: true };
+    case "access_denied": return { text: "macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access, then try again.", retry: true };
     case "rejected": return { text: `${name} didn’t accept the saved key. Replace it or remove it.`, retry: false };
     case "remove_failed": return { text: "Orbyn couldn’t remove the key from the keychain. Try again.", retry: true };
     case "opted_in_no_key": return { text: "The key wasn’t saved. Retype it to try again, or remove the opt-in.", retry: true, label: "Retry" };
@@ -103,7 +106,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   const name = plain(row.name);
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState<"saving" | "removing" | "declining" | null>(null);
-  const [failed, setFailed] = useState<{ kind: "locked" | "denied"; intent: "save" | "decline"; replacing: boolean } | "remove_failed" | "optin_remove_failed" | null>(null);
+  const [failed, setFailed] = useState<{ kind: "locked" | "denied" | "access_denied"; intent: "save" | "decline"; replacing: boolean } | "remove_failed" | "optin_remove_failed" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What the service said a removal stopped; it stays until the next click on this row.
   const [stopped, setStopped] = useState<number | null>(null);
@@ -142,9 +145,10 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   const replacing = holdsKey;
   const keychainFailure = (intent: "save" | "decline") => (failure: unknown) => {
     const code = failure && typeof failure === "object" && "code" in failure ? (failure as { code: unknown }).code : null;
-    if (code === KEYCHAIN_LOCKED || code === KEYCHAIN_DENIED) {
+    if (code === KEYCHAIN_LOCKED || code === KEYCHAIN_DENIED || code === KEYCHAIN_ACCESS_DENIED) {
       // Nothing falls back to a file: the key is not saved, and the row says what is needed.
-      setFailed({ kind: code === KEYCHAIN_LOCKED ? "locked" : "denied", intent, replacing: intent === "save" && holdsKey });
+      const kind = code === KEYCHAIN_LOCKED ? "locked" : code === KEYCHAIN_DENIED ? "denied" : "access_denied";
+      setFailed({ kind, intent, replacing: intent === "save" && holdsKey });
       setStep(null);
     } else setError(reasonOf(failure));
   };
@@ -166,7 +170,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   const close = () => { if (!pending.current) { setStep(null); setError(null); } };
   const retry = () => {
     // A lock the service itself reported (no click here caused it): ask the keychain again, which writes nothing and needs no key.
-    if (!failed && (row.choice === "locked" || row.choice === "denied")) { void guarded("declining", () => engineHostApi().retryKeychain(row.engine_id), keychainFailure("save")); return; }
+    if (!failed && (row.choice === "locked" || row.choice === "denied" || row.choice === "access_denied")) { void guarded("declining", () => engineHostApi().retryKeychain(row.engine_id), keychainFailure("save")); return; }
     if (failed === "remove_failed") { void remove(); return; }
     if (failed === "optin_remove_failed") { void removeOptIn(); return; }
     if (failed && failed.intent === "decline") { void decline(); return; }
@@ -214,7 +218,12 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChange
   };
   // A refused replace leaves the saved key where it was: the row stays Saved, the banner says so, and Remove… stays.
   const banner = failed === "optin_remove_failed" ? { text: "Orbyn couldn’t remove the opt-in. Try again.", retry: true }
-    : keychain && keychain.replacing ? { text: "The new key wasn’t saved; the old key is still in your keychain.", retry: true }
+    : keychain && keychain.replacing ? {
+      text: keychain.kind === "access_denied"
+        ? "The new key wasn’t saved; macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access, then try again."
+        : "The new key wasn’t saved; the old key is still in your keychain.",
+      retry: true,
+    }
     : bannerOf(name, choice);
   const notice = stopped === null ? null : stopped === 0 ? "Removed. No running threads were stopped." : `Removed. Stopped: ${stopped} running ${stopped === 1 ? "thread" : "threads"}.`;
   return { name, choice, actions, dialogs, banner, notice, retry, busy: busy !== null };

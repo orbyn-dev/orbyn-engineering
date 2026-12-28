@@ -30,8 +30,8 @@ pub struct OrgBillingConnection {
     /// Canonical provider identifier (`openai` or `anthropic`).
     pub provider: String,
     /// `"connected"`, `"disconnected"`, `"keychain_unavailable"`, `"keychain_blocked"`,
-    /// `"keychain_failed"`, `"missing_key"`, `"binding_mismatch"`, `"corrupt_metadata"`,
-    /// or `"unsupported"`.
+    /// `"keychain_access_denied"`, `"keychain_failed"`, `"missing_key"`, `"binding_mismatch"`,
+    /// `"corrupt_metadata"`, or `"unsupported"`.
     pub status: String,
     /// Optional human-readable status message (for example recovery guidance when metadata is corrupt).
     #[serde(default, skip_serializing_if = "Option::is_none")]

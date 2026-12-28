@@ -115,10 +115,10 @@ export interface HostCrash {
 /**
  * Where an engine's API key stands. `not_asked`, `saved`, `declined` and `rejected` are what the service reports;
  * `opted_in_no_key` is the service's own status (opted in, no key saved: a key write failed after the opt-in, or the key was removed);
- * `saving`, `removing`, `locked`, `denied` and `remove_failed` are only ever reached by a click on this screen.
+ * `saving`, `removing`, `locked`, `denied`, `access_denied` and `remove_failed` are only ever reached by a click on this screen.
  * `rejected` is the engine reporting an auth error while using the saved key.
  */
-export type StorageChoice = "not_asked" | "saved" | "declined" | "rejected" | "saving" | "removing" | "locked" | "denied" | "remove_failed" | "opted_in_no_key";
+export type StorageChoice = "not_asked" | "saved" | "declined" | "rejected" | "saving" | "removing" | "locked" | "denied" | "access_denied" | "remove_failed" | "opted_in_no_key";
 
 /** One engine's API key row. It is a state and a date: the key itself is never a field, in either direction of a read. */
 export interface KeyStorage {
@@ -141,6 +141,7 @@ export interface HostControlOptions { stopBackground?: boolean }
 /** A refused keychain write: the service answers with one of these codes and nothing else about why. */
 export const KEYCHAIN_LOCKED = "keychain_locked";
 export const KEYCHAIN_DENIED = "keychain_denied";
+export const KEYCHAIN_ACCESS_DENIED = "keychain_access_denied";
 
 /**
  * The one door the screens use. `null` from a read means the service reports no engine host data, and the
@@ -169,7 +170,7 @@ export interface EngineHostApi {
   decline(engineId: string): Promise<KeyStorage>;
   /**
    * Save the key in the system keychain. This is the one place a secret crosses the contract, and only outward: the argument is
-   * passed once, never stored, echoed, logged or read back. Rejects with `KEYCHAIN_LOCKED` or `KEYCHAIN_DENIED`.
+   * passed once, never stored, echoed, logged or read back. Rejects with `KEYCHAIN_LOCKED`, `KEYCHAIN_DENIED`, or `KEYCHAIN_ACCESS_DENIED`.
    * The real route must be Person-class (ENFORCED), carry the key in the JSON body and never in the path or query, and must not
    * echo the key in any reply or error text.
    */

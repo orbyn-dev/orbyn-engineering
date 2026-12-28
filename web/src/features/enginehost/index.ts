@@ -8,7 +8,7 @@ export {
   bannerLine, cantStartLead, capabilityLine, CHIPS, chipFor, clock, errorKindLine, exitLine, notUsedReason, isProcess, listLine, mismatchLine, plain, processLine, restartLine, runningFor, shortDate, stateLine, STOPPED_SENTENCE,
 } from "./hostText";
 export type { Chip } from "./hostText";
-export { BACKGROUND_OPEN, KEYCHAIN_DENIED, KEYCHAIN_LOCKED } from "./contract";
+export { BACKGROUND_OPEN, KEYCHAIN_ACCESS_DENIED, KEYCHAIN_DENIED, KEYCHAIN_LOCKED } from "./contract";
 export { isBackgroundOpen } from "./hostControl";
 export type {
   EngineHostApi, HostCause, HostControlOptions, HostCrash, HostError, HostErrorKind, HostRow, HostState, KeyStorage, StorageChoice,

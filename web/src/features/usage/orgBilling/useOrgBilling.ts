@@ -34,6 +34,7 @@ const ATTENTION_ON_RECONCILE: Record<string, string> = {
   key_binding_mismatch: "binding_mismatch",
   keychain_unavailable: "keychain_unavailable",
   keychain_blocked: "keychain_blocked",
+  keychain_access_denied: "keychain_access_denied",
   keychain_failed: "keychain_failed",
 };
 

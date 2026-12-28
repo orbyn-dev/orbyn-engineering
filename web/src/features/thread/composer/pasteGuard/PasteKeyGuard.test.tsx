@@ -12,6 +12,7 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { engines as mockEngines } from "../../../../../mock/fixtures";
 import {
+  KEYCHAIN_ACCESS_DENIED,
   KEYCHAIN_LOCKED,
   setEngineHostApi,
   type EngineHostApi,
@@ -286,7 +287,10 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     expect(field).toHaveValue("Deploy using:");
   });
 
-  it("handles batch partial storage failure with Retry failed and Remove remaining", async () => {
+  it.each([
+    [KEYCHAIN_LOCKED, "the OS keychain is locked"],
+    [KEYCHAIN_ACCESS_DENIED, "macOS refused this build access to the saved keychain item (allow Orbyn in Keychain Access or re-save the key)"],
+  ] as const)("handles batch partial storage failure (%s) with Retry failed and Remove remaining", async (code, expectedReason) => {
     const user = userEvent.setup();
     let failAnthropic = true;
     createKeychainStub(
@@ -296,7 +300,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
       ],
       async (engineId) => {
         if (engineId === "anthropic-personal" && failAnthropic) {
-          throw new ApiFailure(KEYCHAIN_LOCKED, "Keychain locked", 423);
+          throw new ApiFailure(code, `Failure with ${SYNTHETIC_ANTHROPIC}`, 409);
         }
         return { engine_id: engineId, name: engineId, choice: "saved" };
       },
@@ -317,7 +321,7 @@ describe("PasteKeyGuard in existing thread Composer (#4285)", () => {
     expect(within(alert).getByText("Stored 1 of 2 keys")).toBeVisible();
     expect(within(alert).getByText("Partial failure")).toBeVisible();
     expect(alert.textContent).toContain("sk-ant-••••9876");
-    expect(alert.textContent).toContain("the OS keychain is locked");
+    expect(alert.textContent).toContain(expectedReason);
     expect(alert.textContent).not.toContain(SYNTHETIC_ANTHROPIC);
 
     // Retry after keychain unlocks -> succeeds and commits cleaned text.
