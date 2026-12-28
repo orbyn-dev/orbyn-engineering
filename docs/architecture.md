@@ -5263,6 +5263,13 @@ label is surfaced; typed free-text answers and secret answers (masked as `[hidde
 never leave the store through this view. Question text, labels and options are capped and redacted;
 at most 100 rows, 10 prompts and 20 options are returned.
 
+Only Core may write `crew.bot_result`. A failed outcome can include
+`recovery: "tool_denied"` when the latest denial for that worker thread records
+a tool refusal on the exact failed child run. Its `parentThreadId` binds the hint
+to the receiving thread so a copied history omits it. This records a denial, without
+attributing the failure to it or granting a retry. Older results and absent
+evidence carry no recovery hint. Engine text cannot supply one.
+
 **Trusted tool groups.** `GET /api/crew/threads/{id}/tool-groups` (`Local`, Crew Preview
 only, `404` for an unknown thread) returns the Explain read model for grouping Code Mode calls
 without guessing: `ThreadToolGroups { thread_id, groups: ToolCallGroup[] }`. A group is
