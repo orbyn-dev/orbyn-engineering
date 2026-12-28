@@ -234,7 +234,10 @@ test("Pass 504 changes-staged: Staged scope shows staged-only hunks with Unstage
 
   // Unstage the hunk via UI; Staged scope becomes empty while disk keeps both edits.
   await unstageButton.click();
-  await expect(page.getByText("No changes in Staged.")).toBeVisible();
+  const changes = page.getByRole("tabpanel", { name: "Changes", exact: true });
+  await expect(changes.getByRole("button", { name: "Scope: Staged" })).toBeVisible();
+  await expect(changes.getByRole("heading", { name: "No staged changes", exact: true })).toBeVisible();
+  await expect(changes.getByRole("button", { name: "Show Working tree changes" })).toBeEnabled();
   expect(git("diff", "--cached", "--name-only").toString().trim()).toBe("");
   expect(readFileSync(stagedFile, "utf8")).toBe(diskContent);
 });
