@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowRunVerifyStatus } from "../../../generated/FlowRunVerifyStatus";
@@ -19,16 +19,18 @@ export function runReceipt(run: FlowRunPage | null | undefined) {
 /**
  * Local signature verification state machine (`POST /api/crew/flow/runs/{id}/verify`).
  * Triggered only on explicit user click; aborts and ignores stale responses on unmount,
- * task change, or retry.
+ * task or receipt change, or retry.
  */
-export function useRunVerify(taskId: string | null, disabledReason: string | null = null) {
+export function useRunVerify(taskId: string | null, disabledReason: string | null = null, run?: FlowRunPage | null) {
+  // The stored checks can change on the same task. The observed forge head only controls freshness.
+  const receipt = JSON.stringify(runReceipt(run));
   const [verifying, setVerifying] = useState(false);
   const [verifyView, setVerifyView] = useState<VerifyView | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     requestSeqRef.current += 1;
     controllerRef.current?.abort();
     controllerRef.current = null;
@@ -40,7 +42,7 @@ export function useRunVerify(taskId: string | null, disabledReason: string | nul
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, [taskId]);
+  }, [taskId, receipt]);
 
   const trimmedId = taskId?.trim() ?? "";
   const disabled = verifying || trimmedId === "" || disabledReason !== null;
