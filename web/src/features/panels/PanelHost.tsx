@@ -125,11 +125,20 @@ export function PanelHost({
 
   const sheetTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    // The phone sheet hides its opener. Keep focus in the same thread and leave other controls alone.
+    // The phone sheet hides the thread pane (and whatever opened the sheet). Move focus into the
+    // sheet when focus dropped to the document or stayed inside the hidden thread pane, without
+    // overriding a control already focused inside the sheet or outside the thread layout.
     if (mode !== "sheet" || closing) return;
     const title = sheetTitle.current;
-    const opener = title?.closest(".thread-layout")?.querySelector("[data-panel-toggle]");
-    if (opener && document.activeElement === opener) title?.focus({ preventScroll: true });
+    const layout = title?.closest(".thread-layout");
+    const sheet = title?.closest(".context");
+    if (!title || !layout || !sheet) return;
+    const active = document.activeElement;
+    if (active && sheet.contains(active)) return;
+    const dropped = !active || active === document.body || active === document.documentElement;
+    const insideHiddenThread = Boolean(active && layout.querySelector(".thread-main")?.contains(active));
+    const onOpener = Boolean(active && layout.querySelector("[data-panel-toggle]") === active);
+    if (dropped || insideHiddenThread || onOpener) title.focus({ preventScroll: true });
   }, [mode, closing]);
 
   const list = useRef<HTMLDivElement>(null);

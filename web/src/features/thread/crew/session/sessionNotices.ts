@@ -289,15 +289,15 @@ export function heldTaskOf(view: Pick<ThreadSessionView, "shared_tasks"> | null 
 let nextTaskFocusSeq = 1;
 
 interface SessionTaskFocusState {
-  target: { threadId: string; taskId: string; seq: number } | null;
-  focus(threadId: string, taskId: string): void;
+  target: { threadId: string; taskId: string; seq: number; trigger?: HTMLElement | null } | null;
+  focus(threadId: string, taskId: string, trigger?: HTMLElement | null): void;
   clear(threadId?: string): void;
 }
 
 /** Pending shared-task focus request when opening the thread's Session panel from outside. */
 export const useSessionTaskFocus = create<SessionTaskFocusState>((set) => ({
   target: null,
-  focus: (threadId, taskId) => set({ target: { threadId, taskId, seq: nextTaskFocusSeq++ } }),
+  focus: (threadId, taskId, trigger = null) => set({ target: { threadId, taskId, seq: nextTaskFocusSeq++, trigger } }),
   clear: (threadId) =>
     set((state) => (!threadId || state.target?.threadId === threadId ? { target: null } : state)),
 }));

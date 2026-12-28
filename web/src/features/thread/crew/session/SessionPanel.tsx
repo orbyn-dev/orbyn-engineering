@@ -47,7 +47,7 @@ import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useRevealTaskFocus, useThreadSessionView } from "./useThreadSessionView";
 import {
   formatOverlapDuration,
   summarizeSessionParallelism,
@@ -166,6 +166,7 @@ export function SessionPanel({
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
   const noticesJumpRef = useRef<HTMLButtonElement>(null);
   const recordJumpRef = useRef<HTMLButtonElement>(null);
   const jumpTo = (target: HTMLButtonElement | null) => { target?.scrollIntoView?.({ block: "nearest" }); target?.focus({ preventScroll: true }); };
@@ -213,19 +214,7 @@ export function SessionPanel({
     }
     return map;
   }, [view]);
-  const openQuestionTask = useCallback((taskId: string) => {
-    setExpandedTaskId(taskId);
-    setExpandedSections((previous) => {
-      if (previous.has("tasks")) return previous;
-      const next = new Set(previous);
-      next.add("tasks");
-      return next;
-    });
-    requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>('[data-task-id="' + CSS.escape(taskId) + '"]');
-      if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
-    });
-  }, []);
+  const openQuestionTask = useRevealTaskFocus(panelRef, thread.id, expandedTaskId, expandedSections, view, setExpandedTaskId, setExpandedSections);
   usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
@@ -272,7 +261,7 @@ export function SessionPanel({
   const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
-    <section className="crew-session-panel">
+    <section ref={panelRef} className="crew-session-panel">
       <div className="crew-sp-bar">
         {!solo || planSteps.length === 0 ? (
           <button

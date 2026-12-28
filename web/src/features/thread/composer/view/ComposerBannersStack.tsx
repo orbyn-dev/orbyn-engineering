@@ -86,8 +86,9 @@ export function ComposerBannersStack({
   const heldTask = heldQueue ? heldTaskOf(session.view) : null;
   const heldByTask = heldQueue && threadHeldByTask(session.view);
   const inspectHeldTask = () => {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (useFocusView.getState().threadId === thread.id) useFocusView.getState().leave();
-    if (heldTask) useSessionTaskFocus.getState().focus(thread.id, heldTask.id);
+    if (heldTask) useSessionTaskFocus.getState().focus(thread.id, heldTask.id, trigger);
     useUi.getState().openPanelTab(crewPreview ? SESSION_TAB : "activity");
   };
 
