@@ -342,7 +342,7 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
         verifySignal = init.signal ?? undefined;
         return new Promise<Response>((resolve) => { resolveTaskA = resolve; });
       }
-      return Promise.resolve(answer(runPage()));
+      return Promise.resolve(answer(runPage({ task: String(url).includes("task-a") ? "task-a" : "task-b" })));
     }));
     const taskA = taskDetail({ row: { ...taskDetail().row, id: "task-a" } });
     const taskB = taskDetail({ row: { ...taskDetail().row, id: "task-b" } });

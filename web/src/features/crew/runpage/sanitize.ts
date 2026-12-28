@@ -1,5 +1,5 @@
 const KNOWN_KEY = /(?:\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,})/;
-const KEY_PAIR = /^([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd|credential|authorization)[\w.-]*)[=:](.+)$/i;
+const KEY_PAIR = /\b([\w.-]*(?:token|secret|passw(?:or)?d|pwd|credential|authorization)[\w.-]*|(?:[\w.-]*[_.-]|api|private|public|access|secret|signing)?key|([\w.-]+key))["']?\s*[=:]\s*(?:(?:Basic|Bearer)\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi;
 const MACHINE_PATH = /^(?:~|file:|[A-Za-z]:[\\/]|\\\\)|\/(?:Users|home|private|var|tmp|root|opt|mnt)\/|^\/[^/\s]+\/\S*/;
 
 const HIDDEN = "[hidden]";
@@ -12,8 +12,6 @@ const isInvisible = (code: number): boolean =>
 const plainChars = (text: string): string => Array.from(text, (char) => (isInvisible(char.codePointAt(0)!) ? " " : char)).join("");
 
 function hideWord(word: string): string {
-  const pair = KEY_PAIR.exec(word);
-  if (pair) return `${pair[1]}=${HIDDEN}`;
   if (KNOWN_KEY.test(word)) return HIDDEN;
   if (MACHINE_PATH.test(word)) return PATH_HIDDEN;
   if (word.length >= 32 && /^[A-Za-z0-9+/_=-]+$/.test(word) && /\d/.test(word) && /[A-Za-z]/.test(word) && !/^[0-9a-f]+$/i.test(word) && !word.includes("/")) return HIDDEN;
@@ -22,7 +20,12 @@ function hideWord(word: string): string {
 
 /** Text as the page may show it: one line, no control characters, no key-shaped word, no path on this machine, at most `cap` long. */
 export function cleanText(text: string, cap: number): string {
-  const one = plainChars(text).replace(/\bBearer\s+\S+/gi, `Bearer ${HIDDEN}`).replace(/\s+/g, " ").trim();
+  const one = plainChars(text)
+    .replace(KEY_PAIR, (match, name: string, suffix?: string) =>
+      suffix && !/(?:Key|KEY)$/.test(suffix) ? match : `${name}=${HIDDEN}`)
+    .replace(/\bBearer\s+\S+/gi, `Bearer ${HIDDEN}`)
+    .replace(/(["'])(?:[A-Za-z]:[\\/]|\\\\|\/|~\/|file:).*?\1/g, PATH_HIDDEN)
+    .replace(/\s+/g, " ").trim();
   const out = one.split(" ").map(hideWord).join(" ");
   return out.length > cap ? `${out.slice(0, Math.max(0, cap - 1)).trimEnd()}…` : out;
 }
