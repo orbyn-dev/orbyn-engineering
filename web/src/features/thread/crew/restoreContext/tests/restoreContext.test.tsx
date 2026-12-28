@@ -467,6 +467,35 @@ describe("K9-a worker action availability", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["current", "history"])("rechecks a missing action after compaction in the %s record", async (source) => {
+    const worker = targetWorker();
+    const action = (at: string, after: boolean) => {
+      const injection = { at, after_compaction: after };
+      const latest = { at: "2026-12-01T10:04:00Z", after_compaction: false };
+      const context = source === "history" && after ? { ...latest, attempts: [injection, latest] } : injection;
+      return <RestoreContextAction threadId="t-done" worker={{ ...worker, context }} trusted />;
+    };
+    candidatesOverride = () => new Response(JSON.stringify({ code: "restore_no_compaction" }), { status: 409 });
+    const { rerender } = render(action("2026-12-01T10:00:00Z", false));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Restore context…" })).toBeNull();
+    candidatesOverride = null;
+    rerender(action("2026-12-01T10:01:00Z", false));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    rerender(action("2026-12-01T10:02:00Z", true));
+    const trigger = await screen.findByRole("button", { name: "Restore context…" });
+    rerender(action("2026-12-01T10:02:00Z", true));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const item = await screen.findByRole("checkbox", { name: "Select User message message:m-restore-user" });
+    await user.click(item);
+    rerender(action("2026-12-01T10:03:00Z", true));
+    expect(item).toBeChecked();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it("does not offer restoration when a worker has no completed compaction episode", async () => {
     api.reset("crew-restore-context");
     const worker = { worker_thread_id: "w-approval-build", bot_id: "build", context: {} };
