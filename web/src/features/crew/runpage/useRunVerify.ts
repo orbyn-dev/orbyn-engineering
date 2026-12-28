@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
+import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowRunVerifyStatus } from "../../../generated/FlowRunVerifyStatus";
 import { toFailure } from "../../../lib/useAsync";
 import { flowApi } from "../flow/live/api";
 
 export type VerifyView = { status: FlowRunVerifyStatus; signedAt: string | null };
+
+/** A new pull proof or a changed work result independently retires verification. */
+export function runReceipt(run: FlowRunPage | null | undefined) {
+  const pull = run?.pull;
+  return [
+    run?.task, run?.crew, run?.state, run?.finished, run?.commit, run?.checks,
+    pull?.number, pull?.commit, pull?.head, pull?.proof,
+  ];
+}
 
 /**
  * Local signature verification state machine (`POST /api/crew/flow/runs/{id}/verify`).

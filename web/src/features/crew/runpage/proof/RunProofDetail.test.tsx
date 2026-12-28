@@ -86,6 +86,18 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["checks", "state"])("retires verification when run %s change under the same pull proof", async (field) => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(container.querySelector(".rp-proof-green")).not.toBeNull();
+    const next = withProof(HEAD);
+    if (field === "checks") next.checks = next.checks.slice(0, 1);
+    else next.state = "failed";
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={next} currentHead={HEAD} />);
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("discards a late verification after the same task gets a new proof on the same head", async () => {
     let resolve!: (response: Response) => void;
     vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { resolve = done; }));

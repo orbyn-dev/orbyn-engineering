@@ -10,7 +10,7 @@ import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskGates } from "../../../../generated/FlowTaskGates";
 import { isFinalProofTask, LIVE_ABSENT_REASON, proofSummary, SIGN_FINAL_ONLY } from "./proofSummary";
 import { VerifyAction } from "../SignedProof";
-import { useRunVerify } from "../useRunVerify";
+import { runReceipt, useRunVerify } from "../useRunVerify";
 import "./proof.css";
 
 export interface RunProofDetailProps {
@@ -35,13 +35,11 @@ export interface RunProofDetailProps {
  */
 export function RunProofDetail(props: RunProofDetailProps) {
   const { taskId, detail, run, liveTaskAbsent = false } = props;
-  const pull = run?.pull;
   // A task can be proved again, even on the same head. Retire the old
   // verification and any in-flight response before showing a different receipt.
   // The observed forge head alone changes freshness, not the stored receipt.
   const receipt = JSON.stringify([
-    taskId, detail.row.id, run?.task, run?.crew, isFinalProofTask(detail, run), liveTaskAbsent,
-    run?.commit, pull?.number, pull?.commit, pull?.head, pull?.proof ?? run?.checks,
+    taskId, detail.row.id, isFinalProofTask(detail, run), liveTaskAbsent, ...runReceipt(run),
   ]);
   return <ReceiptDetail key={receipt} {...props} />;
 }
