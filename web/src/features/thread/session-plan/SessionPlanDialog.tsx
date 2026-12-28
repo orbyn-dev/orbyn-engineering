@@ -148,6 +148,7 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const connection = useConnectionKind();
   const [current, setCurrent] = useState(initial);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [restoreHandoffFocus, setRestoreHandoffFocus] = useState(false);
   const [view, setView] = useState<View>(correction ? "correction" : canWrite && proposal && !initial.plan ? "edit" : "summary");
   const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
   const [error, setError] = useState("");
@@ -156,18 +157,51 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const [attempt, setAttempt] = useState<SessionPlan | null>(null);
   const writing = useRef(false);
   const prevView = useRef<View | null>(null);
+  const wasHandoffOpen = useRef(false);
   const returnTrigger = useRef<SummaryTrigger | null>(null);
   const compareTriggerRef = useRef<HTMLButtonElement>(null);
   const forkTriggerRef = useRef<HTMLButtonElement>(null);
   const detachTriggerRef = useRef<HTMLButtonElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const wasOpen = wasHandoffOpen.current;
+    wasHandoffOpen.current = handoffOpen;
     // A new revision remounts the assignments list. Keep the draft and its
     // original reference until the person closes or finishes the handoff.
     if (view === "summary" && !handoffOpen && initial.revision > current.revision) {
+      const dialog = document.getElementById(dialogId);
+      const active = document.activeElement;
+      const focusInHandoff = Boolean(
+        dialog && active instanceof Element && dialog.contains(active) && active.closest("[data-plan-handoff]"),
+      );
+      if ((wasOpen && shouldManageFocus(dialog)) || focusInHandoff) {
+        setRestoreHandoffFocus(true);
+      }
       setCurrent(initial);
     }
-  }, [initial, current.revision, view, handoffOpen]);
+  }, [initial, current.revision, view, handoffOpen, dialogId]);
+  useEffect(() => {
+    if (!restoreHandoffFocus) return;
+    const cancelOnDeliberateMove = (event: FocusEvent) => {
+      const targetNode = event.target;
+      if (targetNode instanceof HTMLElement && targetNode.tagName !== "DIALOG") {
+        setRestoreHandoffFocus(false);
+      }
+    };
+    document.addEventListener("focusin", cancelOnDeliberateMove, true);
+    return () => document.removeEventListener("focusin", cancelOnDeliberateMove, true);
+  }, [restoreHandoffFocus]);
+  const handleHandoffFocusRestored = useCallback((outcome: "restored" | "unavailable") => {
+    setRestoreHandoffFocus(false);
+    if (outcome !== "unavailable") return;
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== dialog) return;
+    if (focusableButton(compareTriggerRef.current)) compareTriggerRef.current.focus();
+    else if (focusableButton(editTriggerRef.current)) editTriggerRef.current.focus();
+    else focusViewTarget(dialog);
+  }, [dialogId]);
   useLayoutEffect(() => {
     const previous = prevView.current;
     prevView.current = view;
@@ -299,8 +333,11 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       <p>Removes the plan from this session while keeping history and active work.</p>
     </>}
     {view === "summary" && <>
-      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onHandoffChange={setHandoffOpen} onNavigate={onNavigate} onLatest={(latest) => {
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onHandoffChange={setHandoffOpen} restoreHandoffFocus={restoreHandoffFocus} onHandoffFocusRestored={handleHandoffFocusRestored} onNavigate={onNavigate} onLatest={(latest) => {
         setNotice("");
+        if (latest.revision > current.revision && shouldManageFocus(document.getElementById(dialogId))) {
+          setRestoreHandoffFocus(true);
+        }
         setCurrent((before) => latest.revision > before.revision ? latest : before);
       }} summary={(ownership) => plan ? <div className="sp-plan-section">
         <strong className="sp-plan-title">{plan.title}</strong>
