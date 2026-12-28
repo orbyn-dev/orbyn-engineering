@@ -241,5 +241,55 @@ describe("PermissionsSafetySection", () => {
       helper_error: "Helper app unavailable.",
     }));
     expect(screen.getByRole("alert")).toHaveTextContent("Helper app unavailable.");
+    expect(screen.getByTestId("safety-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+    expect(screen.getByRole("link", { name: "Configure Computer Use" })).toHaveAttribute("href", "#/plugins/computer_use");
+  });
+
+  it("UX-138 & UX-139: shows upfront step indicator first, dismisses guide with focus restoration, and avoids double alerts on event+reject", async () => {
+    let openCalls = 0, finishRetry: (() => void) | null = null;
+    const tcc = (open: boolean, ax = false) => ({ supported: true, open, accessibility: ax, screen_recording: false, all_granted: false, step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2 });
+    const emitErr = () => useComputerControlStore.getState().applyTccStatus({ ...tcc(false), pane_open_error: "System Settings did not open." });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "computer_permissions_status") return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      if (cmd === "computer_use_tcc_status") return tcc(false);
+      if (cmd === "open_computer_use_grant_companion") {
+        openCalls += 1;
+        if (openCalls === 1) { emitErr(); throw new Error("System Settings did not open."); }
+        if (openCalls === 2) return new Promise((_, reject) => { finishRetry = () => { emitErr(); reject(new Error("System Settings did not open.")); }; });
+        if (openCalls === 3) return null;
+        return tcc(true);
+      }
+      if (cmd === "close_computer_use_grant_companion") return tcc(false);
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+
+    expect(await screen.findByTestId("safety-computer-tcc-steps")).toHaveTextContent("1/2 Accessibility → 2/2 Screen Recording");
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const firstAlerts = await screen.findAllByRole("alert");
+    const firstAlert = firstAlerts[0]!;
+    expect(firstAlerts).toHaveLength(1);
+    expect(firstAlert).toHaveTextContent("System Settings did not open.");
+    expect(screen.getByTestId("safety-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Accessibility");
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(firstAlert.isConnected).toBe(false);
+    act(() => { finishRetry?.(); });
+    const repeatAlert = await screen.findByRole("alert");
+    expect(repeatAlert).not.toBe(firstAlert);
+    expect(repeatAlert).toHaveTextContent("System Settings did not open.");
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t open the Computer Access guide/i));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Grant Computer Access" }));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss guide" });
+    await waitFor(() => expect(document.activeElement).toBe(dismiss));
+    await user.click(dismiss);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Dismiss guide" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Grant Computer Access" })));
+    act(() => useComputerControlStore.getState().applyTccStatus(tcc(false, true)));
+    expect(screen.getByTestId("safety-computer-tcc-steps")).toHaveTextContent("✓ Accessibility → 2/2 Screen Recording");
   });
 });

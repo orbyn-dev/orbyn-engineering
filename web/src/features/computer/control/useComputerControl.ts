@@ -82,6 +82,7 @@ export interface ComputerControlState extends PreviewStateSlice {
   applyOverlayCommand(payload: unknown): void;
   applyPreviewThumbnail(payload: unknown): void;
   applyTccStatus(payload: unknown): void;
+  clearTccError(): void;
   handleInterrupted(): void;
   pause(reason?: string): Promise<void>;
   resume(): Promise<void>;
@@ -307,6 +308,13 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   applyTccStatus(payload) {
     const p = parseTccStatus(payload);
     if (p) set({ tccStatus: p });
+  },
+  clearTccError() {
+    set((state) => {
+      if (!state.tccStatus || (!state.tccStatus.helper_error && !state.tccStatus.pane_open_error)) return state;
+      const { helper_error: _helperErr, pane_open_error: _paneErr, ...rest } = state.tccStatus;
+      return { tccStatus: rest };
+    });
   },
   handleInterrupted() {
     mutationSeq += 1;

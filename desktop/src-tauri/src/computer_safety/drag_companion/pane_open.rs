@@ -20,6 +20,15 @@ impl TccStep {
             Self::Complete => None,
         }
     }
+
+    #[allow(dead_code)]
+    pub const fn headline(self) -> &'static str {
+        match self {
+            Self::Accessibility => "1/2 Allow Accessibility",
+            Self::ScreenRecording => "2/2 Allow Screen Recording",
+            Self::Complete => "Computer Access granted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,5 +277,18 @@ mod tests {
         );
         assert!(done_status.all_granted);
         assert!(done_status.pane_open_error.is_none());
+        assert_eq!(TccStep::Accessibility.headline(), "1/2 Allow Accessibility");
+        assert_eq!(
+            TccStep::ScreenRecording.headline(),
+            "2/2 Allow Screen Recording"
+        );
+        assert_eq!(TccStep::Complete.headline(), "Computer Access granted");
+        for step in [
+            TccStep::Accessibility,
+            TccStep::ScreenRecording,
+            TccStep::Complete,
+        ] {
+            assert!(step.headline().chars().count() <= 26);
+        }
     }
 }

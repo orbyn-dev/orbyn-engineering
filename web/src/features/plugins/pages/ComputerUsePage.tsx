@@ -12,6 +12,7 @@ import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned, useComputerControlStore } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
+import { NETWORK_ERROR } from "../api";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
@@ -125,6 +126,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   }, [applyPermissionsUpdate, pollingPermissions]);
 
   const stoppingComputer = useComputerControlStore((state) => state.stopping);
+  const tccStatus = useComputerControlStore((state) => state.tccStatus);
   const controlsDisabled = saving || stoppingComputer || !overviewLoaded;
 
   const handleModeChange = (nextMode: ComputerMode) => {
@@ -245,13 +247,15 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       }
     >
       <BotsComputerCard
-        desktopSupported={isDesktop}
+        desktopSupported={desktopSupported && tccStatus?.supported !== false}
+        backendDisconnected={storeError?.code === NETWORK_ERROR}
         enabled={config.enabled && config.mode !== "off"}
         accessibilityGranted={permissions?.accessibility === true}
         screenRecordingGranted={permissions?.screen_recording === true}
         helperBundlePath={permissions?.helper_bundle_path}
         onWake={() => handleModeChange("controlled")}
         onTccUpdated={() => void refreshPermissions()}
+        onOpenManualSettings={desktopSupported ? (pane) => void openPermissionPane(pane) : undefined}
       />
 
       <PluginErrorBanner
