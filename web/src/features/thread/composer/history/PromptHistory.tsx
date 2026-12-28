@@ -9,7 +9,7 @@ import { Dialog } from "../../../../ui/Dialog";
 import { promptEdit, promptHistory, searchPrompts } from "../input/composerInput";
 import "./promptHistory.css";
 
-type Opening = Parameters<typeof promptEdit>[0];
+type Opening = Parameters<typeof promptEdit>[0] & { direction: HTMLTextAreaElement["selectionDirection"] };
 
 export function usePromptHistory(thread: Thread, field: RefObject<HTMLTextAreaElement | null>, draft: string) {
   const [opened, setOpened] = useState<(Opening & { hash: string }) | null>(null);
@@ -32,7 +32,7 @@ export function usePromptHistory(thread: Thread, field: RefObject<HTMLTextAreaEl
   function open() {
     const editor = field.current;
     if (!editor) return;
-    setOpened({ hash: window.location.hash, threadId, projectId, text: draft, start: editor.selectionStart, end: editor.selectionEnd });
+    setOpened({ hash: window.location.hash, threadId, projectId, text: draft, start: editor.selectionStart, end: editor.selectionEnd, direction: editor.selectionDirection });
   }
 
   function close(match?: string) {
@@ -41,7 +41,7 @@ export function usePromptHistory(thread: Thread, field: RefObject<HTMLTextAreaEl
     flushSync(() => setOpened(null));
     if (opened.hash !== window.location.hash || !editor?.isConnected || editor.closest("[hidden], [inert]") || editor !== field.current || editor.value !== opened.text) return;
     editor.focus({ preventScroll: true });
-    editor.setSelectionRange(opened.start, opened.end);
+    editor.setSelectionRange(opened.start, opened.end, opened.direction);
     if (!match) return;
     const text = useUi.getState().drafts[threadId] ?? "";
     const history = promptHistory(useThreadLogs.getState().logs[threadId]?.items ?? []);
@@ -91,7 +91,7 @@ function promptUndoBoundary(editor: HTMLTextAreaElement, before: Opening, after:
     event.stopPropagation();
     undone = !redo;
     flushSync(() => useUi.getState().setDraft(before.threadId, redo ? after.text : before.text));
-    editor.setSelectionRange(redo ? after.caret : before.start, redo ? after.caret : before.end);
+    editor.setSelectionRange(redo ? after.caret : before.start, redo ? after.caret : before.end, redo ? undefined : before.direction);
   };
   function onInput(event: Event) {
     if (fallback) return release();
@@ -109,7 +109,7 @@ function promptUndoBoundary(editor: HTMLTextAreaElement, before: Opening, after:
     }
     if (grouped && editor.value !== target) {
       editor.setRangeText(target, 0, editor.value.length);
-      editor.setSelectionRange(undo ? before.start : after.caret, undo ? before.end : after.caret);
+      editor.setSelectionRange(undo ? before.start : after.caret, undo ? before.end : after.caret, undo ? before.direction : undefined);
     }
   }
   if (fallback) editor.addEventListener("keydown", onKey);
