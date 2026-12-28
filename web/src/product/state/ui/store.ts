@@ -106,6 +106,7 @@ interface UiState extends Prefs {
   /** Takes a surface out of this thread's tab row; closing the open one opens its neighbour, and the last one leaves the panel empty. */
   closePanelTab(tab: RightTab): void;
   recoveryTab?: BotTab;
+  recoveryReturnTab?: RightTab | null;
   openRecoveryTab(tab: BotTab): void;
   retireRecoveryTab(): void;
   /** Closes every tab but this one, which opens. */
@@ -154,12 +155,17 @@ interface UiState extends Prefs {
 
 export const useUi = create<UiState>((set, get) => {
   let navigationNonce = 0;
+  const recoverySibling = () => {
+    const { recoveryReturnTab: tab, recoveryTab, panelTabOrder, panelTabsClosed } = get();
+    return tab && tab !== recoveryTab && panelTabOrder.includes(tab)
+      && (isDynamicTab(tab) || !panelTabsClosed.includes(tab)) ? tab : null;
+  };
   const savePrefs = () => {
     // A failed attempt is authorized by the live roster only. Never persist its bot-only tab.
     const { recoveryTab, ...state } = get();
     if (recoveryTab) {
       state.panelTabOrder = state.panelTabOrder.filter((id) => id !== recoveryTab);
-      if (state.panelTab === recoveryTab) state.panelTab = null;
+      if (state.panelTab === recoveryTab) state.panelTab = recoverySibling();
     }
     const layouts = withLayout(state.layouts, state.layoutKey, currentLayout(state));
     set({ layouts });
@@ -325,14 +331,18 @@ export const useUi = create<UiState>((set, get) => {
       get().retireRecoveryTab();
       const { layoutKey } = get();
       closedTabs.set(layoutKey, (closedTabs.get(layoutKey) ?? []).filter((id) => id !== tab));
-      set({ ...focusTabFields(get(), tab), recoveryTab: tab });
+      set({ ...focusTabFields(get(), tab), recoveryTab: tab, recoveryReturnTab: get().panelTab });
       savePrefs();
     },
     retireRecoveryTab() {
       const { recoveryTab } = get();
       if (!recoveryTab) return;
+      // Automatic retirement restores the previous choice. Explicit tab closes
+      // still follow the neighbouring tab selected by keyboard focus handling.
+      const sibling = recoverySibling();
+      if (sibling && get().panelTab === recoveryTab) set({ panelTab: sibling });
       get().closePanelTab(recoveryTab);
-      set({ recoveryTab: undefined });
+      set({ recoveryTab: undefined, recoveryReturnTab: undefined });
     },
     closePanelTab(tab) {
       const { panelTabOrder, panelTabsClosed, panelTab } = get();
