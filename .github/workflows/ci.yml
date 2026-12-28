@@ -865,7 +865,7 @@ jobs:
         run: |
           installer=()
           if [ "$RUNNER_OS" != Windows ]; then installer+=(scripts/install.test.mjs); fi
-          node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs "${installer[@]}" scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs
+          node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs "${installer[@]}" scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs scripts/macos/build-computer-use-helper.test.mjs scripts/macos/build-local-app.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
