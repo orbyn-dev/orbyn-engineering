@@ -1,8 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate, redirect, routeHref } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
@@ -43,15 +44,43 @@ function usePluginToggle(
 }
 
 export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
-  const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
+  const snapshotEnabled = useUi((state) => state.snapshotEnabled);
+  const { enabled, saving, storeError, retryOverview } = usePluginToggle(
     "snap_shot",
     descriptor,
-    true,
+    snapshotEnabled,
   );
+  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const snapshotStatus = useSnapshot((state) => state.status);
   const snapshotState = useSnapshot((state) => state.state);
+  const closeSetup = useSnapshot((state) => state.closeSetup);
+  const mountedRef = useRef(true);
+  const toggleReqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const desktopUnavailable =
     snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported);
+
+  const handleToggle = (next: boolean) => {
+    if (desktopUnavailable) return;
+    const seq = ++toggleReqRef.current;
+    if (!next) {
+      closeSetup();
+      void togglePlugin("snap_shot", false);
+      return;
+    }
+    void togglePlugin("snap_shot", true).then((updated) => {
+      const currentPlugin = usePluginsStore.getState().overview?.plugins.find((p) => p.id === "snap_shot");
+      if (!mountedRef.current || seq !== toggleReqRef.current || !updated?.enabled || !currentPlugin?.enabled) return;
+      const latest = useSnapshot.getState();
+      if (latest.status !== "ready" || !latest.state?.supported) return;
+      latest.openSetup(latest.state.needs_setup === "accessibility" ? "accessibility" : "all");
+    });
+  };
 
   return (
     <PluginDetailChrome
@@ -64,7 +93,7 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
       descriptor={descriptor}
       enabled={desktopUnavailable ? false : enabled}
       saving={saving || desktopUnavailable}
-      onToggle={onToggle}
+      onToggle={handleToggle}
       headerExtra={
         desktopUnavailable ? <StatusPill tone="idle" label="Desktop app required" /> : undefined
       }
@@ -79,7 +108,7 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
           </p>
         </section>
       ) : null}
-      <SnapshotSettingsSection />
+      <SnapshotSettingsSection hideEnableRow />
     </PluginDetailChrome>
   );
 }
