@@ -1,3 +1,4 @@
+import { revealLabel } from "../revealLabel";
 import { useEffect, useState } from "react";
 import { ExternalLink, FolderOpen } from "lucide-react";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -60,7 +61,7 @@ export function BinaryPreview({ session, doc, row, files }: BinaryPreviewProps) 
     <div className="code-preview-actions">
       <Button small tone="quiet" disabled={!canOpenOutside} icon={<FolderOpen size={14} />}
         onClick={() => { void revealInFinder(session, path); }}>
-        Reveal in Finder
+        {revealLabel()}
       </Button>
       <Button small tone="quiet" disabled={!canOpenOutside} icon={<ExternalLink size={14} />}
         onClick={() => { void openInOutsideEditor(session, path, files); }}>

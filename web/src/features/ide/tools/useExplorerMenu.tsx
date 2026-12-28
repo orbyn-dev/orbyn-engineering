@@ -1,3 +1,4 @@
+import { revealLabel } from "../revealLabel";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
 import { ContextMenu, type ContextMenuSection } from "../../../ui/native";
@@ -122,7 +123,7 @@ export function useExplorerMenu(
     const externalItems = [
       {
         id: "reveal",
-        label: "Reveal in Finder",
+        label: revealLabel(),
         disabled: !canReveal,
         onSelect: () => { void revealInFinder(session, target.path); },
       },

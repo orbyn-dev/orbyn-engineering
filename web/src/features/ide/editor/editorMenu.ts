@@ -1,3 +1,4 @@
+import { revealLabel } from "../revealLabel";
 import { selectAll } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
@@ -259,7 +260,7 @@ export function buildEditorMenuSections({
         },
         {
           id: "reveal-in-finder",
-          label: "Reveal in Finder",
+          label: revealLabel(),
           disabled: !canOpenOutside,
           onSelect: () => {
             if (canOpenOutside) onRevealInFinder?.(path);

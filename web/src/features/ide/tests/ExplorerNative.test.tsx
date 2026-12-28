@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -222,7 +223,13 @@ describe("Native Explorer craft, live refresh, inline ops, context menu, and dra
     expect(session.positions.get("lib/app.tsx")).toEqual({ line: 4, column: 7 });
   });
 
-  it("wires full file and folder right-click ContextMenu including open-outside Reveal in Finder and Copy Path", async () => {
+  it.each([
+    ["MacIntel", "Reveal in Finder"],
+    ["Win32", "Reveal in Explorer"],
+    ["Linux x86_64", "Open containing folder"],
+    ["Unknown", "Open containing folder"],
+  ])("reveals folders and copies file paths on %s", async (platform, label) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const session = makeSession();
     vi.spyOn(session.api, "tree").mockResolvedValue(
       makeTree("", [makeEntry("src", "directory"), makeEntry("main.go", "file")]),
@@ -234,13 +241,16 @@ describe("Native Explorer craft, live refresh, inline ops, context menu, and dra
     render(<ExplorerTool session={session} locked={false} reveal={vi.fn()} cwd="/workspace" />);
     const srcRow = await screen.findByRole("button", { name: "src" });
 
-    // Folder right-click menu offers New File, New Folder, Rename, Delete, Copy Path, Reveal in Finder
+    // Folder right-click menu offers New File, New Folder, Rename, Delete, Copy Path, Reveal
     fireEvent.contextMenu(srcRow, { clientX: 20, clientY: 30 });
     expect(screen.getByRole("menuitem", { name: "New File" })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: "New Folder" })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: /Rename/ })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: "Delete" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
+    const reveal = screen.getByRole("menuitem", { name: label });
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Folder" }), { key: "End" });
+    expect(reveal).toHaveFocus();
+    fireEvent.click(reveal);
     expect(openOutsideSpy).toHaveBeenCalledWith({ path: "src", reveal: true });
 
     // File right-click Copy Path uses absolute checkout path

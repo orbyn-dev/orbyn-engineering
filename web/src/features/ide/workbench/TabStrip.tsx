@@ -1,3 +1,4 @@
+import { revealLabel } from "../revealLabel";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { Columns2, Plus, Save, X } from "lucide-react";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -196,7 +197,7 @@ export function TabStrip({
           },
           {
             id: "reveal",
-            label: "Reveal in Finder",
+            label: revealLabel(),
             disabled: !canReveal,
             onSelect: () => { void revealInFinder(session, path); },
           },

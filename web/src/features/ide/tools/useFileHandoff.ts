@@ -3,7 +3,7 @@ import { api, request } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import type { OpenCheckoutFileOutside } from "../../../generated/OpenCheckoutFileOutside";
-import { isMacClient } from "../../../lib/platform";
+import { revealLabel } from "../revealLabel";
 import { chipId, languageForPath } from "../../../product/composer/composerContext";
 import { primaryEditor } from "../../../product/composer/editorPreferences";
 import { taskCheckout } from "../../../product/projects/taskCheckout";
@@ -130,7 +130,6 @@ export function useFileHandoff(session: CodeSession, row: ExplorerWorktree): Fil
     root.revision &&
     row.read_only_reason !== "missing",
   );
-  const revealLabel = isMacClient() ? "Reveal in Finder" : "Reveal in Explorer";
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => pending.current?.abort(), [session, target]);
 
@@ -219,7 +218,7 @@ export function useFileHandoff(session: CodeSession, row: ExplorerWorktree): Fil
     target,
     running: !!target && !!thread?.active_run,
     canOpenOutside,
-    revealLabel,
+    revealLabel: revealLabel(),
     attach: (path, selection) => void attachToChat(path, selection),
     outside: (path, position) => void openOutside(path, { line: position?.line, column: position?.column }),
     reveal: (path) => void openOutside(path, { reveal: true }),

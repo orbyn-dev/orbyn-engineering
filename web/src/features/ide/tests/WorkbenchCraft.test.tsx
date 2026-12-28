@@ -68,6 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   window.localStorage.clear();
   pruneProjectSessions(new Set());
@@ -84,6 +85,7 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
   });
 
   it("supports middle-click close, drag-to-reorder, and tab context menu (Close Others spares dirty tabs, Reveal, Open in Split)", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     const session = sessionFor({ projectId: `wb-${++seq}`, worktreeId: "wt-main", revision: "rev" });
     await session.open("src/index.ts", true);
     await session.open("tests/index.ts", true);
@@ -113,11 +115,11 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
     fireEvent.drop(tabWraps[0]!, { dataTransfer: dt });
     expect(session.store.getState().docs.map((d) => d.file.path)).toEqual(["app.go", "src/index.ts", "tests/index.ts"]);
 
-    // Tab context menu: Open in Split, Reveal in Finder, Close Others (spares dirty tabs)
+    // Tab context menu: Open in Split, Reveal in Explorer, Close Others (spares dirty tabs)
     act(() => session.update("tests/index.ts", { text: "dirty edit" }));
     const appTab = container.querySelectorAll<HTMLElement>(".code-tab")[0]!;
     fireEvent.contextMenu(appTab, { clientX: 40, clientY: 20 });
-    fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Explorer" }));
     expect(mocks.openOutside).toHaveBeenCalledWith({ path: "app.go", reveal: true });
 
     fireEvent.contextMenu(appTab, { clientX: 40, clientY: 20 });
@@ -200,6 +202,7 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
   });
 
   it("renders native image and PDF previews for binary assets instead of a dead Binary file wall", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     const session = sessionFor({ projectId: `wb-${++seq}`, worktreeId: "wt-main", revision: "rev" });
     mocks.read.mockImplementation(async (path: string) => {
       if (path === "logo.png") return makeFile(path, "", { binary: true, size: 2048 });
@@ -236,6 +239,7 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
 
     await act(async () => { await session.open("blob.bin", true); });
     expect(await screen.findByText(/Binary file/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reveal in Explorer" })).toBeVisible();
   });
 
   it("hides BreadcrumbBar on root-level non-previewable files and shows the toggle for previewable files", async () => {

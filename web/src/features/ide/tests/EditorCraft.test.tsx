@@ -37,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   pruneProjectSessions(new Set());
 });
@@ -94,6 +95,7 @@ describe("Editor craft: context menu, reactive preferences, large-file guard, an
   });
 
   it("opens native Orbyn ContextMenu on right-click with clipboard, navigation, Reveal, and Send Selection actions", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     api.read.mockResolvedValueOnce(makeFile("src/main.rs", "fn main() {\n  println!(\"hi\");\n}\n"));
     const session = sessionFor({ projectId: `ed-${++seq}`, worktreeId: "main", revision: "rev" });
     await session.open("src/main.rs", true);
@@ -126,7 +128,7 @@ describe("Editor craft: context menu, reactive preferences, large-file guard, an
     expect(screen.getByRole("menuitem", { name: /^Cut/ })).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: /^Copy$/ })).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: "Send Selection to Chat" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Explorer" }));
     expect(revealSpy).toHaveBeenCalledWith("src/main.rs");
 
     // With selection: Copy and Send Selection to Chat are enabled and invoke handlers cleanly.
