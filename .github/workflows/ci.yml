@@ -115,13 +115,9 @@ jobs:
         run: npm run check
         working-directory: web
 
-  # Linux tests use two nextest shards by test count. They start in parallel
-  # with Cheap checks and rust-linux-clippy.
-  # Measured on one job: 7m40s = about 3.0 min compiling tests + about 4.3 min running 3,712 tests
-  # on 4 cores. Each shard still compiles every test, so the test run drops to about 2.2 min per
-  # shard and the Rust critical path to about 5.3-5.8 min. This is an estimate until a sharded run
-  # is measured. Both shards share a cache. Only shard 1 saves it on main
-  # and runs the doc tests and platform-independent wire-types check.
+  # Both nextest shards compile the workspace and share a cache. Only shard 1
+  # saves it on main and runs the doc tests. Check generated types in the
+  # parallel Clippy job so a long test shard cannot consume its time budget.
   rust-linux-build:
     name: Rust build (ubuntu-24.04) shard ${{ matrix.shard }}/2
     needs: changes
@@ -243,14 +239,6 @@ jobs:
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/2
       - if: matrix.shard == 1
         run: cargo test --workspace --doc
-      - if: matrix.shard == 1
-        name: Generated wire types are committed
-        shell: bash
-        run: |
-          # The sharded suite may run a contract export test in the other shard, so regenerate every type here.
-          cargo test -p orbyn-contracts
-          git add --intent-to-add web/src/generated
-          git diff --exit-code --stat -- web/src/generated
 
   # Release compilation has a separate cache and time budget from the nextest shards.
   rust-linux-release:
@@ -289,9 +277,8 @@ jobs:
           cargo test --release -p orbyn-core --lib crew::briefing
           cargo test --release -p orbyn-core --lib app::kernel
 
-  # Rust on Linux, lint half: clippy in its own job so it runs beside the tests, not inside
-  # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not an aggregate name:
-  # the "Rust (linux)" aggregate below needs it.
+  # The Linux aggregate requires this job whenever Rust is in scope.
+  # Keep its check artifacts separate from the nextest cache.
   rust-linux-clippy:
     name: Rust clippy (ubuntu-24.04)
     needs: changes
@@ -334,8 +321,16 @@ jobs:
         with:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Regenerate all contracts in one checkout, independent of the test partition.
+      - &check-wire-types
+        name: Generated wire types are committed
+        shell: bash
+        run: |
+          cargo test -p orbyn-contracts
+          git add --intent-to-add web/src/generated
+          git diff --exit-code --stat -- web/src/generated
 
-  # When Rust is in scope both nextest shards, Clippy and the release tests must pass.
+  # When Rust is in scope both nextest shards, Clippy, wire types and the release tests must pass.
   rust-linux:
     name: Rust (linux)
     needs: [changes, lint, rust-linux-build, rust-linux-clippy, rust-linux-release]
@@ -388,12 +383,7 @@ jobs:
       # a time, which took over 20 minutes on Windows.
       - run: cargo nextest run --workspace --no-fail-fast
       - run: cargo test --workspace --doc
-      - name: Generated wire types are committed
-        shell: bash
-        run: |
-          cargo test -p orbyn-contracts
-          git add --intent-to-add web/src/generated
-          git diff --exit-code --stat -- web/src/generated
+      - *check-wire-types
 
   # The "Rust (macos-15)" aggregate check; see the note on the changes job.
   rust-macos:
