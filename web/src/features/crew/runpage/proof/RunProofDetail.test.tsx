@@ -225,3 +225,57 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(within(screen.getByRole("region", { name: "Run proof" })).getByText("Freshness")).toBeVisible();
   });
 });
+
+describe("recorded review evidence", () => {
+  function recorded() {
+    const detail = taskDetail();
+    detail.findings[0]!.commit = HEAD;
+    detail.findings[0]!.evidence = "Missing redirect guard token=example /Users/test/private";
+    detail.findings[1]!.commit = "1234567";
+    return detail;
+  }
+
+  it("visits recorded items without reading files, requesting verification or linking missing previews", async () => {
+    const user = userEvent.setup();
+    renderDetail({ detail: recorded() });
+    const evidence = within(screen.getByRole("region", { name: "Review evidence" }));
+    expect(evidence.getByText("Missing redirect guard token=[hidden] [path hidden]")).toBeVisible();
+    expect(evidence.getByText("Saved preview · auth/redirect.ts · line 18")).toBeVisible();
+    expect(evidence.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await user.click(evidence.getByText("Open check"));
+    expect(evidence.getByText(/security · Round 1 · a41c9e2/)).toBeVisible();
+    await user.click(evidence.getByRole("button", { name: "Next" }));
+    expect(evidence.getByText("2 of 2")).toBeVisible();
+    expect(evidence.getByText("Preview unavailable.")).toBeVisible();
+    expect(evidence.queryByRole("link")).toBeNull();
+    expect(evidence.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.click(evidence.getByRole("button", { name: "Previous" }));
+    expect(evidence.getByText("1 of 2")).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("tracks the finding through reorder and retires replaced or mismatched records", () => {
+    const detail = recorded();
+    const show = () => <RunProofDetail taskId={detail.row.id} detail={detail} run={withProof(HEAD)} />;
+    const view = render(show());
+    detail.findings.reverse();
+    view.rerender(show());
+    expect(screen.getByText("2 of 2")).toBeVisible();
+    detail.findings[1]!.commit = "1111111";
+    view.rerender(show());
+    expect(screen.queryByText(/Missing redirect guard/)).toBeNull();
+    expect(screen.getByText("This finding is no longer available.")).toBeVisible();
+    detail.crew = "another-crew";
+    view.rerender(show());
+    expect(screen.queryByRole("region", { name: "Review evidence" })).toBeNull();
+  });
+});
+
+it("skips blank and ambiguous finding IDs without trapping the reader", () => {
+  const detail = taskDetail();
+  const first = detail.findings[0]!;
+  detail.findings = [{ ...first, id: " " }, first, first, { ...detail.findings[1]!, evidence: "Only valid preview" }];
+  renderDetail({ detail });
+  expect(screen.getByText("Only valid preview")).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "Check evidence" })).toBeNull();
+});

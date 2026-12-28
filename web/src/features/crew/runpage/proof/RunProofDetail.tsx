@@ -4,6 +4,11 @@
 // frame copy. It reads only existing records; scenario/input/grant freshness and the local
 // incomplete report are deferred (owner D2) and are never faked here. Green appears only when
 // Fresh + Verified on this device; stale/historical/unknown are never green.
+import { useState } from "react";
+import type { FlowFinding } from "../../../../generated/FlowFinding";
+import { isClickableCrewPath } from "../link";
+import { cleanText } from "../sanitize";
+import { isHead, shortHead } from "../stale";
 import { Shield, ShieldAlert } from "lucide-react";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
@@ -14,6 +19,8 @@ import { runReceipt, useRunVerify } from "../useRunVerify";
 import "./proof.css";
 
 export interface RunProofDetailProps {
+  showFinding?: (index: number) => void;
+  listedCount?: number;
   detail: FlowTaskDetail;
   run: FlowRunPage | null;
   taskId: string;
@@ -45,6 +52,7 @@ export function RunProofDetail(props: RunProofDetailProps) {
 }
 
 function ReceiptDetail({
+  showFinding, listedCount,
   detail,
   run,
   taskId,
@@ -190,7 +198,87 @@ function ReceiptDetail({
           </dd>
         </div>
       </dl>
+      {final && taskId && taskId === detail.row.id && run?.task === taskId && run.crew === detail.crew
+        && detail.findings.some((item) => isHead(item.commit) || item.evidence?.trim()) ? (
+          <FindingEvidence key={detail.crew} findings={detail.findings} showFinding={showFinding} listedCount={listedCount} />
+        ) : null}
       <p className="rp-proof-sources">{summary.sourcesText}</p>
+    </section>
+  );
+}
+
+// A reviewer quote belongs to its own round and revision. Never substitute the
+// current checkout, or attribute a command to a finding based on its title.
+function findingKey(item: FlowFinding) {
+  return JSON.stringify([item.id, item.lane, item.round, item.commit]);
+}
+
+function FindingEvidence({ findings, showFinding, listedCount }: {
+  findings: FlowFinding[];
+  showFinding?: (index: number) => void;
+  listedCount?: number;
+}) {
+  const counts = new Map<string, number>();
+  for (const finding of findings) counts.set(finding.id, (counts.get(finding.id) ?? 0) + 1);
+  const unique = findings.slice(0, listedCount).filter((item) => item.id?.trim() && counts.get(item.id) === 1);
+  return unique.length ? <EvidencePicker items={unique} showFinding={showFinding ? (item) => showFinding(findings.indexOf(item)) : undefined} /> : null;
+}
+
+function EvidencePicker({ items: findings, showFinding }: {
+  items: FlowFinding[];
+  showFinding?: (item: FlowFinding) => void;
+}) {
+  const [selected, select] = useState(() => findingKey(findings[0]!));
+  const keys = findings.map(findingKey);
+  const index = keys.indexOf(selected);
+  const item = findings[index];
+  if (!item) {
+    return (
+      <div className="rp-evidence-nav">
+        <span role="status">This finding is no longer available.</span>
+        {keys[0] !== selected && (
+          <button className="btn btn-quiet" type="button" onClick={() => select(keys[0]!)}>Show first finding</button>
+        )}
+      </div>
+    );
+  }
+
+  const preview = cleanText(item.evidence ?? "", 640);
+  const path = item.path && isClickableCrewPath(item.path) ? cleanText(item.path, 160) : "";
+  const line = path && Number.isSafeInteger(item.line) && item.line > 0 ? " · line " + item.line : "";
+  return (
+    <section aria-label="Review evidence">
+      {keys.length > 1 && (
+        <nav aria-label="Check evidence" className="rp-evidence-nav">
+          <button className="btn btn-quiet" type="button" disabled={index === 0} onClick={() => select(keys[index - 1]!)}>Previous</button>
+          <span role="status">{index + 1} of {keys.length}</span>
+          <button className="btn btn-quiet" type="button" disabled={index === keys.length - 1} onClick={() => select(keys[index + 1]!)}>Next</button>
+        </nav>
+      )}
+      <dl className="rp-proof-rows" aria-live="polite" aria-atomic="true">
+        <div className="rp-proof-row">
+          <dt>Check</dt>
+          <dd>
+            {showFinding ? (
+              <button className="rp-file-link" type="button" onClick={() => showFinding(item)}>
+                Show finding · {cleanText(item.id, 100)}
+              </button>
+            ) : <b>{cleanText(item.claim, 200) || "Reviewer finding"}</b>}
+          </dd>
+        </div>
+        <div className="rp-proof-row">
+          <dt>Evidence</dt>
+          <dd>
+            <b>{preview ? "Saved preview" + (path ? " · " + path + line : "") : "Preview unavailable."}</b>
+            {preview && <p>{preview}</p>}
+            <details key={selected} className="rp-evidence-detail">
+              <summary>Open check</summary>
+              <p>{cleanText(item.lane, 80)} · Round {item.round} · {isHead(item.commit) ? shortHead(item.commit) : "Commit not recorded"}</p>
+              <p>Finding {cleanText(item.id, 100)}</p>
+            </details>
+          </dd>
+        </div>
+      </dl>
     </section>
   );
 }
