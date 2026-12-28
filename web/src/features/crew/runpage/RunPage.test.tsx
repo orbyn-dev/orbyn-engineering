@@ -74,7 +74,7 @@ describe("the Run page", () => {
     await publish(user, "Save as file");
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
-    expect(clicks[0]!.download).toBe("use-next-in-the-auth-redirect-run.html");
+    expect(clicks[0]!.download).toBe("engineering-report-run.html");
     expect(clicks[0]!.getAttribute("href")).toBe("blob:run-page");
     const text = await created[0]!.text();
     expect(text).toContain("<!doctype html>");

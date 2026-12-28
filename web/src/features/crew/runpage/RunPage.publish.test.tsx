@@ -242,7 +242,7 @@ describe("the Run page's save or copy panel", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.command).toBe("save_run_page");
-    expect(calls[0]!.args).toMatchObject({ name: "use-next-in-the-auth-redirect-run.html" });
+    expect(calls[0]!.args).toMatchObject({ name: "engineering-report-run.html" });
     expect(String(calls[0]!.args!.contents)).toContain("<!doctype html>");
     expect(created).toHaveLength(0);
     expect(await screen.findByRole("status")).toHaveTextContent("/Users/someone/Desktop/run.html");

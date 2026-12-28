@@ -5,8 +5,8 @@ import { expect, it } from "vitest";
 import { taskArtifacts } from "../../flow/live/fixture";
 import { PROOF_HEAD, PROOF_NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { DEFAULT_CHOICES } from "../publishChoices";
-import { cleanText, INCLUDE_ALL, RUN_COMMENT_CAP, runPageHtml, runPageMarkdown, runPageModel, WITHHELD } from "../runExport";
-import { runPageJson, runReportSummary } from "./runReport";
+import { cleanText, fileNameOf, INCLUDE_ALL, RUN_COMMENT_CAP, runPageHtml, runPageMarkdown, runPageModel, WITHHELD } from "../runExport";
+import { reportTitle, runPageJson, runReportSummary } from "./runReport";
 
 const now = "2026-11-08T09:00:00Z";
 const validate = new Ajv().compile(JSON.parse(readFileSync("../docs/crew/run-page.schema.json", "utf8")));
@@ -154,4 +154,19 @@ it("does not label count-only or incomplete evidence as passed in a saved page o
     expect(runPageHtml(model)).toContain(">Needs review</span>");
     expect(runPageMarkdown(model, null)).toContain("Result: **Needs review**");
   }
+});
+
+it.each([true, false])("keeps the prompt out of report titles, bodies and filenames with a run %s", (hasRun) => {
+  const marker = "PrivateMarker";
+  const detail = taskDetail();
+  detail.row.name = detail.brief.purpose = marker;
+  const run = hasRun ? runPage({ prompt: { text: marker, hidden: false, truncated: false } }) : undefined;
+  const model = runPageModel(detail, now, run);
+  const outputs = (include: typeof INCLUDE_ALL) => [
+    runPageHtml(model, include), runPageMarkdown(model, null, false, include),
+    runPageJson(model, include), fileNameOf(reportTitle(model, include)),
+  ];
+  for (const output of outputs(DEFAULT_CHOICES)) expect(output).not.toMatch(/privatemarker/i);
+  for (const output of outputs(INCLUDE_ALL)) expect(output).toMatch(/privatemarker/i);
+  expect(runPageHtml(model, INCLUDE_ALL)).not.toContain(`<h2>Brief</h2><p>${marker}</p>`);
 });

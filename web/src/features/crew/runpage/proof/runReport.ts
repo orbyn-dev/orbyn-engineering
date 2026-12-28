@@ -31,6 +31,11 @@ function recordedOutcome(model: RunPageModel): string {
   return "Passed";
 }
 
+/** The task name and brief purpose can both repeat the original prompt. */
+export function reportTitle(model: RunPageModel, include: Include): string {
+  return include.prompt ? model.title : "Engineering report";
+}
+
 export function runReportSummary(model: RunPageModel) {
   return {
     outcome: recordedOutcome(model),
@@ -46,7 +51,7 @@ export function runReportSummary(model: RunPageModel) {
 export function runPageJson(model: RunPageModel, include: Include): string {
   return JSON.stringify({
     version: 1,
-    title: model.title,
+    title: reportTitle(model, include),
     ...runReportSummary(model),
     crew: model.crew,
     round: model.round,
