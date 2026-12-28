@@ -50,7 +50,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const commandText = targets[0] ?? approval.summary;
   const thread = useWorkspace((state) => state.threads[approval.thread_id]);
   const engine = thread?.engine ?? "this engine";
-  const scope = { approval, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
+  const scope = { approval: { ...approval, via: null }, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
   const [confirming, setConfirming] = useState<typeof scope | null>(null);
   const foreverText = `Allow ${commandText} for ${engine} in every project from now on`;
   const Icon = kindIcon(approval.kind);

@@ -4,6 +4,10 @@ import { toFailure } from "../../../lib/useAsync";
 import { sameData } from "../workspaceThreadMerge";
 import { idle, type Loadable } from "./equality";
 
+// Code Mode provenance is display-only, including when omitted from a reply.
+const sameRequest = (a: Approval, b?: Approval) =>
+  !!b && sameData({ ...a, via: null }, { ...b, via: null });
+
 function isReceipt(request: Approval, row: unknown): row is Approval {
   if (!row || typeof row !== "object" || !("state" in row)) return false;
   if (row.state !== "allowed" && row.state !== "denied" && row.state !== "expired") return false;
@@ -17,9 +21,8 @@ function isReceipt(request: Approval, row: unknown): row is Approval {
     if (!granted && !(row.state === "denied" && answer === "deny")) return false;
     detail = { ...detail, answer };
   }
-  const via = "via" in row ? row.via : null;
-  return sameData({ ...request, detail, via: request.via ?? null }, {
-    ...row, via: via ?? null, state: request.state, decided_by: request.decided_by, decided_at: request.decided_at,
+  return sameData({ ...request, detail, via: null }, {
+    ...row, via: null, state: request.state, decided_by: request.decided_by, decided_at: request.decided_at,
   });
 }
 
@@ -49,7 +52,7 @@ export function approvalState(
       const { id } = request;
       const live = get().approvals.data?.find((row) => row.id === id);
       if (request.state !== "pending" || get().decisions[id] || get().receipts[id]
-        || (live && !sameData(live, request))) return "unknown";
+        || (live && !sameRequest(live, request))) return "unknown";
       const attempt = { request, phase: "sending" as const };
       set({ decisions: { ...get().decisions, [id]: attempt } });
       let result: unknown;
@@ -84,7 +87,7 @@ export function approvalState(
     async checkDecision(request) {
       const { id } = request;
       const held = get().decisions[id];
-      if (held?.phase !== "unknown" || !sameData(request, held.request)) return;
+      if (held?.phase !== "unknown" || !sameRequest(request, held.request)) return;
       // Replacing the token retires older checks, even if the card unmounted and reopened.
       const check = { ...held };
       set({ decisions: { ...get().decisions, [id]: check } });
@@ -92,10 +95,10 @@ export function approvalState(
       if (get().decisions[id] !== check || !Array.isArray(recent)) return;
       const row = recent.find((candidate) => candidate?.id === id);
       const live = get().approvals.data?.find((item) => item.id === id);
-      if (live && !sameData(request, live)) return;
+      if (live && !sameRequest(request, live)) return;
       if (isReceipt(request, row)) {
         get().putReceipt(row);
-      } else if (sameData(request, row)) {
+      } else if (sameRequest(request, row)) {
         const decisions = { ...get().decisions };
         delete decisions[id];
         set({ decisions });
