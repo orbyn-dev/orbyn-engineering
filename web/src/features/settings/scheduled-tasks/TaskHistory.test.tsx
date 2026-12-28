@@ -173,3 +173,60 @@ it("marks cancelled runs before starting as No run started while keeping destina
   expect(within(afterStart!).getAllByRole("cell")[3]?.textContent).toBe("Not recorded");
   expect(within(afterStart!).getByRole("button", { name: /^Open thread for run / })).toBeVisible();
 });
+
+it("blocks stale switches during recovery and serializes a resume across remount and refresh", async () => {
+  window.location.hash = "#/tasks";
+  installMockFetch();
+  const user = userEvent.setup();
+  const task = fixtures.scheduledTasks()[0]!;
+  const paused = { ...task, enabled: false };
+  let recover!: () => void;
+  let save!: () => void;
+  let refresh!: () => void;
+  const list = vi.spyOn(settingsApi, "listScheduledTasks")
+    .mockResolvedValueOnce([task])
+    .mockImplementationOnce(() => new Promise((resolve) => { recover = () => resolve([paused]); }))
+    .mockResolvedValueOnce([paused])
+    .mockImplementationOnce(() => new Promise((resolve) => { refresh = () => resolve([task]); }));
+  const write = vi.spyOn(settingsApi, "setScheduledTaskEnabled")
+    .mockImplementation(() => new Promise((resolve) => { save = () => resolve(task); }));
+  const view = render(<ScheduledTasksPage />);
+  const toggle = () => screen.findByRole("switch", { name: "Enable Daily review" });
+  const original = await toggle();
+  act(() => useConnection.getState().setOffline(true));
+  act(() => useConnection.getState().setOffline(false));
+  await user.click(original);
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => recover());
+  expect(original).not.toBeChecked();
+  await user.click(original);
+  await user.click(original);
+  view.unmount();
+  render(<ScheduledTasksPage />);
+  const restored = await toggle();
+  expect(restored).toBeDisabled();
+  await user.click(restored);
+  await act(async () => save());
+  expect(list).toHaveBeenCalledTimes(4);
+  expect(restored).toBeDisabled();
+  await user.click(restored);
+  await act(async () => refresh());
+  expect(restored).toBeChecked();
+  expect(restored).toBeEnabled();
+  expect(write.mock.calls).toEqual([["task-review", true]]);
+});
+
+it("releases a rejected pause so the person can retry", async () => {
+  window.location.hash = "#/tasks";
+  installMockFetch();
+  const write = vi.spyOn(settingsApi, "setScheduledTaskEnabled").mockRejectedValueOnce(new Error("Rejected"));
+  const user = userEvent.setup();
+  render(<ScheduledTasksPage />);
+  const toggle = await screen.findByRole("switch", { name: "Enable Daily review" });
+  await user.click(toggle);
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(write).toHaveBeenCalledTimes(2);
+});

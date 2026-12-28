@@ -208,6 +208,30 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   details = await openDetails(page);
   await details.getByRole("button", { name: "Automations" }).click();
   await expect(automations()).toContainText("Nightly check");
+
+  // A different client pauses the task while this browser is offline.
+  const renamed = details.getByRole("group", { name: "Nightly check" });
+  const pause = renamed.getByRole("button", { name: "Pause Nightly check", exact: true });
+  const run = renamed.getByRole("button", { name: "Run now: Nightly check", exact: true });
+  await expect(pause).toBeEnabled();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.startsWith(`/api/tasks/${task.id}/`)) {
+      writes.push(request.url());
+    }
+  });
+  await page.context().setOffline(true);
+  try {
+    await expect(pause).toBeDisabled();
+    await expect(run).toBeDisabled();
+    await service.api("POST", `/api/tasks/${task.id}/enabled`, { enabled: false });
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await expect(renamed.getByRole("button", { name: "Resume Nightly check", exact: true })).toBeEnabled();
+  await expect(run).toBeEnabled();
+  expect(writes).toEqual([]);
+
   await details.getByRole("button", { name: "Manage scheduled tasks" }).click();
   await expect(page).toHaveURL((url) => url.hash === "#/tasks");
   await expect(page.getByRole("button", { name: "Open Nightly check" })).toBeVisible();
