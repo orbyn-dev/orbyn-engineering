@@ -27,6 +27,7 @@ import {
   STALE_APPROVE_OFF_WAITING,
   activeLessons,
   lessonsWord,
+  linesWord,
   proposalName,
   skillText,
   staleWords,
@@ -148,7 +149,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const title = parsed.name ?? proposalName(proposal);
   const active = lessons.status === "ready" ? activeLessons(proposal, lessons.list.lessons) : null;
   const padding = text ?? proposal.text;
-  const lines = padding.split("\n").length;
+  const lines = padding.length === 0 ? 0 : padding.split("\n").length;
   const send = async () => {
     if (busy) return;
     attemptedApprove.current = true;
@@ -259,7 +260,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
             onChange={(event) => setText(event.target.value)}
           />
           <span className="cx-t12lb" style={{ textAlign: "right" }}>
-            {lines} lines · {padding.length} characters
+            {linesWord(lines)} · {padding.length} characters
           </span>
         </div>
         <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>

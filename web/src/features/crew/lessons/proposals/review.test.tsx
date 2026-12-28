@@ -6,6 +6,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { setViewportWidth } from "../../../../test-support";
 import { forgetSkillAdded, takeSkillAdded } from "./marks";
+import { linesWord } from "./model";
 import { SkillProposalPage } from "./SkillProposalPage";
 import { SKILL_TEXT, bodyOf, lessons, project, proposal, stubFetch, writes, type Answer, type Call, type Write } from "./support";
 
@@ -329,5 +330,24 @@ describe("the proposed skill's review page", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+
+  it("pluralizes the edited line counter cleanly for 0, 1, and multiple lines (UX-209)", async () => {
+    expect(linesWord(0)).toBe("0 lines");
+    expect(linesWord(1)).toBe("1 line");
+    expect(linesWord(2)).toBe("2 lines");
+
+    const user = userEvent.setup();
+    open();
+    const field = await loaded();
+    await user.clear(field);
+    expect(screen.getByText("0 lines · 0 characters")).toBeInTheDocument();
+
+    await user.type(field, "Single line edit");
+    expect(screen.getByText("1 line · 16 characters")).toBeInTheDocument();
+    expect(screen.queryByText(/1 lines/)).toBeNull();
+
+    await user.type(field, "{Enter}Second line");
+    expect(screen.getByText("2 lines · 28 characters")).toBeInTheDocument();
   });
 });
