@@ -39,7 +39,7 @@ export function ConnectOrgBillingDialog({ providers, initialProvider, existing, 
       await onConnect(provider, request);
       onClose();
     } catch (caught) {
-      setError(connectErrorMessage(caught, provider, providers));
+      setError(connectErrorMessage(caught, provider, providers, request.admin_api_key));
       setBusy(false);
     }
   };

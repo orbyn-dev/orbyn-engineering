@@ -158,7 +158,7 @@ export function HarnessSetupForm({
       setReplacingKey(false);
       setSecretNote("API key saved to OS Keychain.");
     } catch (failure) {
-      setError(formatHarnessError(failure));
+      setError(formatHarnessError(failure, trimmedKey));
     } finally {
       setSavingSecret(false);
     }
@@ -231,7 +231,7 @@ export function HarnessSetupForm({
     try {
       await onSubmit(spec);
     } catch (failure) {
-      setError(formatHarnessError(failure));
+      setError(formatHarnessError(failure, trimmedKey));
     }
   };
 

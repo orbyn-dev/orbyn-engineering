@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "../../../api/endpoints/harness";
+import { ApiFailure } from "../../../api/client";
 import { applyModelEdits } from "./HarnessModelDetails";
 import { HarnessSetupForm } from "./HarnessSetupForm";
 import { useHarnessDiscovery } from "./useHarnessDiscovery";
@@ -319,4 +320,67 @@ it("labels Set default buttons with the model ID and moves focus to that row's c
 
   expect(screen.getByRole("checkbox", { name: facts.id })).toHaveFocus();
   expect(screen.getByRole("button", { name: "Set default model qwen2.5-coder:14b" })).toBeVisible();
+});
+
+it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edit DeepSeek without echoing the API key", async () => {
+  const secret = "sk-ds-test-ACL+secret/9876";
+  const deepseekProfile: api.ManagedProviderProfile = {
+    profile_id: "deepseek", name: "DeepSeek", protocol: "open_ai_chat_completions", url_mode: "base_url",
+    endpoint_url: "https://api.deepseek.com", normalized_route: "https://api.deepseek.com/chat/completions",
+    is_local_loopback: false, explicit_local_trust: false, auth_mode: "bearer_key", credential_ref: null,
+    credential_revoked: false, has_credential: true, model_id: "deepseek-chat", allowed_models: ["deepseek-chat"],
+    model_settings: {}, extra_headers: {},
+    capabilities: { declared_tools: true, observed_tools: true, declared_streaming: true, observed_streaming: true, max_context_tokens: null, version: 1 },
+    verification: "tools_verified", endpoint_capabilities: { streaming: "verified", tools: "verified", model_listing: "verified" },
+    tools_permitted: true, revision: 1, probe_generation: "pg-1",
+  };
+  const onReplaceSecret = vi.fn<(_profileId: string, _key: string) => Promise<void>>();
+  const onSubmit = vi.fn<(_spec: api.UpsertProfileSpec) => Promise<void>>();
+  const user = userEvent.setup();
+  render(<HarnessSetupForm initial={deepseekProfile} existingProfileIds={["deepseek"]} saving={false} offline={false} onSubmit={onSubmit} onReplaceSecret={onReplaceSecret} onCancel={vi.fn()} />);
+
+  await user.click(screen.getByRole("button", { name: "Replace key" }));
+  await user.type(screen.getByLabelText("API key"), secret);
+  onReplaceSecret.mockRejectedValueOnce(new ApiFailure("keychain_access_denied", `denied ${secret}`, 409));
+  await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access.");
+  expect(screen.getByRole("alert").textContent).not.toContain(secret);
+
+  onReplaceSecret.mockRejectedValueOnce(new ApiFailure("keychain_blocked", `locked ${encodeURIComponent(secret)}`, 409));
+  await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The OS keychain is locked or refused access. Unlock it, then try again.");
+  expect(screen.getByRole("alert").textContent).not.toContain(encodeURIComponent(secret));
+
+  onSubmit.mockRejectedValueOnce(new ApiFailure("keychain_failed", `Failed saving ${btoa(secret)}`, 503));
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed saving [removed]");
+  expect(screen.getByRole("alert").textContent).not.toContain(btoa(secret));
+});
+
+it("scrubs the typed API key and distinguishes keychain errors on Fetch models", async () => {
+  const secret = "sk-fetch-ACL+secret/π";
+  const b64NoPad = btoa(String.fromCharCode(...new TextEncoder().encode(secret))).replace(/=+$/, "");
+  const discover = vi.spyOn(api, "discoverHarnessModels");
+  const { user } = setup("deepseek");
+  await user.type(screen.getByLabelText("API key"), secret);
+  const fetchBtn = screen.getByRole("button", { name: "Fetch models" });
+
+  discover.mockRejectedValueOnce(new ApiFailure("keychain_access_denied", `denied ${secret}`, 409));
+  await user.click(fetchBtn);
+  expect(await screen.findByRole("alert")).toHaveTextContent("macOS refused this build access to the saved keychain item.");
+  expect(screen.getByRole("alert").textContent).not.toContain(secret);
+
+  discover.mockRejectedValueOnce(new ApiFailure("keychain_blocked", `locked ${secret}`, 409));
+  await user.click(fetchBtn);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The OS keychain is locked or refused access. Unlock it, then try again.");
+
+  discover.mockResolvedValueOnce({ ...result, error: `Upstream rejected ${secret} and ${b64NoPad}` });
+  await user.click(fetchBtn);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Upstream rejected [removed] and [removed]");
+  expect(screen.getByRole("alert").textContent).not.toContain(b64NoPad);
+
+  discover.mockRejectedValueOnce(new ApiFailure("unavailable", `Probe failed for ${encodeURIComponent(secret)}`, 503));
+  await user.click(fetchBtn);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Probe failed for [removed]");
+  expect(screen.getByRole("alert").textContent).not.toContain(encodeURIComponent(secret));
 });

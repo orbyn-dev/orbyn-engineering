@@ -49,6 +49,8 @@ export function orgAttentionMessage(connection: Pick<OrgBillingConnection, "stat
       return "There is no usable keychain on this computer. Reconnect to save a new Admin API key.";
     case "keychain_blocked":
       return "The system keychain refused access for now. Unlock it or allow Orbyn access, then retry.";
+    case "keychain_access_denied":
+      return "macOS refused this build access to the saved Admin API key. Reconnect to re-enter and save the key, or allow Orbyn in Keychain Access and retry.";
     case "keychain_failed":
       return "The system keychain failed to read the saved Admin API key. Reconnect to save a new one.";
     case "missing_key":
@@ -63,13 +65,34 @@ export function orgAttentionMessage(connection: Pick<OrgBillingConnection, "stat
   }
 }
 
-export function connectErrorMessage(caught: unknown, provider: string, providers: readonly OrgBillingProviderSupport[]): string {
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
+}
+
+function secretForms(secret: string): string[] {
+  const out = new Set<string>([secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]);
+  const addB64 = (b64: string) => { out.add(b64); out.add(b64.replace(/=+$/, "")); };
+  try { addB64(btoa(secret)); } catch { /* non-Latin-1 */ }
+  try { addB64(encodeBase64(new TextEncoder().encode(secret))); } catch { /* unavailable */ }
+  return [...out].filter((form) => form !== "").sort((a, b) => b.length - a.length);
+}
+
+function scrubBillingSecret(text: string, secret?: string): string {
+  if (!secret) return text;
+  let clean = text;
+  for (const form of secretForms(secret)) clean = clean.split(form).join("[removed]");
+  return clean;
+}
+
+export function connectErrorMessage(caught: unknown, provider: string, providers: readonly OrgBillingProviderSupport[], submittedKey?: string): string {
   const failure = toFailure(caught);
   switch (failure.code) {
     case "invalid_key":
       return "Enter a separate Admin API key without spaces or line breaks.";
     case "invalid_input": {
-      const text = failure.message;
+      const text = scrubBillingSecret(failure.message, submittedKey);
       if (/base url/i.test(text)) {
         return "Base URL must be https://, or http:// only for localhost or loopback hosts. No embedded credentials, query or fragment.";
       }
@@ -77,19 +100,23 @@ export function connectErrorMessage(caught: unknown, provider: string, providers
       return text || "Check the organization billing details and try again.";
     }
     case "unsupported_provider":
-      return providers.find((entry) => entry.provider === provider)?.reason ?? failure.message;
+      return providers.find((entry) => entry.provider === provider)?.reason ?? scrubBillingSecret(failure.message, submittedKey);
     case "keychain_unavailable":
       return "There is no usable keychain on this computer. Nothing was saved.";
     case "keychain_blocked":
       return "The system keychain refused access for now. Unlock it or allow Orbyn access, then try again. Nothing was saved.";
+    case "keychain_access_denied":
+      return "macOS refused this build access to the saved Admin API key. Re-enter and save the key, or allow Orbyn in Keychain Access, then try again. Nothing was saved.";
     case "keychain_failed":
       return "The system keychain failed to write the Admin API key. Nothing was saved.";
     case "store_error":
       return "Organization billing metadata could not be saved. The new keychain entry was rolled back; the previous connection is intact.";
-    default:
-      return failure.code === "unexpected" && caught instanceof Error
+    default: {
+      const raw = failure.code === "unexpected" && caught instanceof Error
         ? caught.message
         : failure.message || "Organization billing could not be saved.";
+      return scrubBillingSecret(raw, submittedKey) || "Organization billing could not be saved.";
+    }
   }
 }
 

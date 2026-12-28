@@ -92,7 +92,7 @@ function AttentionOrg({ connection, onReconnect, onDisconnect, onRetry }: {
   onDisconnect(): void;
   onRetry(): void;
 }) {
-  const retryable = connection.status === "keychain_unavailable" || connection.status === "keychain_blocked" || connection.status === "keychain_failed";
+  const retryable = connection.status === "keychain_unavailable" || connection.status === "keychain_blocked" || connection.status === "keychain_access_denied" || connection.status === "keychain_failed";
   const label = orgProviderLabel(connection.provider);
   return (
     <section className="org-section" aria-label="Organization reporting" data-org-billing="disconnected" data-org-status={connection.status} data-org-provider={connection.provider}>

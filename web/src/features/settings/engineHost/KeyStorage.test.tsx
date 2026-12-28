@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
 import { PERSON_HEADER } from "../../../api/personKey";
 import { createEngineHostMock, storageFixtures } from "../../../../mock/engineHost";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, setEngineHostApi } from "../../enginehost";
+import { KEYCHAIN_ACCESS_DENIED, KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, setEngineHostApi } from "../../enginehost";
 import { KeyStorageGroup, KeyStorageRow } from "./KeyStorage";
 
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -218,8 +219,7 @@ it("says a locked keychain and a denied one apart, and a retry asks for the key 
   render(<KeyStorageGroup />);
   const enter = async (lock: typeof KEYCHAIN_LOCKED | typeof KEYCHAIN_DENIED) => {
     mock.failNext(lock);
-    await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), KEY);
-    await user.click(screen.getByRole("button", { name: "Save key" }));
+    await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), KEY); await user.click(screen.getByRole("button", { name: "Save key" }));
   };
   await user.click(await within(await table()).findByRole("button", { name: "Choose… key storage for Antigravity" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
@@ -234,8 +234,13 @@ it("says a locked keychain and a denied one apart, and a retry asks for the key 
   await enter(KEYCHAIN_DENIED);
   expect(await within(row()).findByText("Denied")).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("The system didn’t let Orbyn use the keychain. Allow it in the system’s keychain settings, then try again.");
-  expect(mock.writes).toEqual(["save:antigravity", "save:antigravity"]);
-  expect(seen).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Try again for Antigravity" }));
+  seen.mockRejectedValueOnce(new ApiFailure(KEYCHAIN_ACCESS_DENIED, `denied ${KEY}`, 409));
+  await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), KEY); await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await within(row()).findByText("Access denied")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("macOS refused this build access to the saved keychain item.");
+  expect(document.body.textContent).not.toContain(KEY);
+  expect(mock.writes).toEqual(["save:antigravity", "save:antigravity"]); expect(seen).toHaveBeenCalledTimes(3);
 });
 
 it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes what Orbyn saved and warns that running threads stop", async () => {
@@ -508,10 +513,7 @@ it("enginehost-keychain-nokey-remove-failed: a refused Remove opt-in changes not
   expect(await screen.findByText("Orbyn stores nothing until you choose.")).toBeVisible();
   expect(screen.queryByRole("dialog")).toBeNull();
   const puts = sent.filter((entry) => entry.method === "PUT");
-  expect(puts.map((entry) => `${entry.url} ${entry.body}`)).toEqual([
-    `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
-    `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
-  ]);
+  expect(puts.map((entry) => `${entry.url} ${entry.body}`)).toEqual([`/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`, `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`]);
 });
 
 it("enginehost-keychain-saved: the saved row says only Saved in your keychain, with Replace… and Remove…, and shows no part of the key", async () => {
@@ -537,12 +539,11 @@ const ROW_STATES: { choice: StorageChoice; line: string | null; chip: string; ba
   { choice: "declined", line: "Orbyn stores nothing; Cursor keeps its own sign-in.", chip: "Declined", banner: null, buttons: ["Use keychain…"] },
   { choice: "removing", line: "Removing it from the keychain…", chip: "Removing", banner: null, buttons: [], spins: true },
   { choice: "locked", line: "Not saved. Orbyn stores nothing.", chip: "Locked", banner: "The keychain is locked. Unlock it, then try again.", buttons: ["Try again"] },
-  { choice: "denied", line: "Not saved. Orbyn stores nothing.", chip: "Denied",
-    banner: "The system didn’t let Orbyn use the keychain. Allow it in the system’s keychain settings, then try again.", buttons: ["Try again"] },
+  { choice: "denied", line: "Not saved. Orbyn stores nothing.", chip: "Denied", banner: "The system didn’t let Orbyn use the keychain. Allow it in the system’s keychain settings, then try again.", buttons: ["Try again"] },
+  { choice: "access_denied", line: "Not saved. Orbyn stores nothing.", chip: "Access denied", banner: "macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access, then try again.", buttons: ["Try again"] },
   { choice: "rejected", line: "Saved in your keychain. Cursor rejected it.", chip: "Rejected", banner: "Cursor didn’t accept the saved key. Replace it or remove it.", buttons: ["Replace…", "Remove…"] },
   { choice: "remove_failed", line: "Still saved in your keychain", chip: "Saved", banner: "Orbyn couldn’t remove the key from the keychain. Try again.", buttons: ["Try again", "Replace…", "Remove…"] },
-  { choice: "opted_in_no_key", line: "Opted in, no key saved. Orbyn stores nothing yet.", chip: "Opted in, no key",
-    banner: "The key wasn’t saved. Retype it to try again, or remove the opt-in.", buttons: ["Retry", "Remove opt-in"] },
+  { choice: "opted_in_no_key", line: "Opted in, no key saved. Orbyn stores nothing yet.", chip: "Opted in, no key", banner: "The key wasn’t saved. Retype it to try again, or remove the opt-in.", buttons: ["Retry", "Remove opt-in"] },
   // A choice the service sends that the app does not know reads Unknown, in a plain chip, with no line and no action.
   { choice: "mystery" as StorageChoice, line: null, chip: "Unknown", banner: null, buttons: [] },
 ];
@@ -568,11 +569,7 @@ it("enginehost-keychain-card-states, enginehost-keychain-row-states: the API key
 });
 
 it("enginehost-keychain-nokey, enginehost-keychain-nokey-narrow: an opted-in engine with no key says so with Remove opt-in, and its banner's Retry asks for the key again", async () => {
-  const mock = createEngineHostMock({ storage: [
-    { engine_id: "cursor", name: "Cursor", choice: "opted_in_no_key" },
-    { engine_id: "codex", name: "Codex", choice: "saved" },
-    { engine_id: "antigravity", name: "Antigravity", choice: "not_asked" },
-  ] });
+  const mock = createEngineHostMock({ storage: [{ engine_id: "cursor", name: "Cursor", choice: "opted_in_no_key" }, { engine_id: "codex", name: "Codex", choice: "saved" }, { engine_id: "antigravity", name: "Antigravity", choice: "not_asked" }] });
   setEngineHostApi(mock);
   const user = userEvent.setup();
   render(<KeyStorageGroup />);
@@ -593,7 +590,6 @@ it("enginehost-keychain-nokey, enginehost-keychain-nokey-narrow: an opted-in eng
   expect(within(rowOf("Antigravity")).getByText("Not asked yet. Orbyn stores nothing until you choose.")).toBeVisible();
   expect(within(rowOf("Antigravity")).getByText("Not asked")).toBeVisible();
   expect(within(rowOf("Antigravity")).getByRole("button", { name: "Choose… key storage for Antigravity" })).toBeVisible();
-  // Retry opens the same key dialog Choose… leads to, and writes nothing until a key is saved.
   await user.click(within(banner).getByRole("button", { name: "Retry for Cursor" }));
   expect(await screen.findByRole("dialog", { name: "Cursor API key" })).toBeVisible();
   expect(mock.writes).toEqual([]);

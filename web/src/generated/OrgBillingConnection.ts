@@ -10,8 +10,8 @@ export type OrgBillingConnection = {
 provider: string, 
 /**
  * `"connected"`, `"disconnected"`, `"keychain_unavailable"`, `"keychain_blocked"`,
- * `"keychain_failed"`, `"missing_key"`, `"binding_mismatch"`, `"corrupt_metadata"`,
- * or `"unsupported"`.
+ * `"keychain_access_denied"`, `"keychain_failed"`, `"missing_key"`, `"binding_mismatch"`,
+ * `"corrupt_metadata"`, or `"unsupported"`.
  */
 status: string, 
 /**
