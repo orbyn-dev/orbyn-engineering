@@ -579,6 +579,7 @@ export function RunPage({
       ) : null}
 
       <RunProofDetail
+        readOnly={fromSavedFile || !explicitProjectId || explicitProjectId !== run?.follow_up?.project_id || pull !== run?.pull?.number}
         showFinding={(index) => {
           const row = findingsList.current?.children.item(index);
           if (row instanceof HTMLElement) row.focus();

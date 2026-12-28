@@ -1,10 +1,30 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 // Keep the current queue's place across its list and detail screens.
-const QueueContext = createContext<Map<() => unknown, unknown> | null>(null);
+type Places = Map<() => unknown, unknown>;
+const QueueContext = createContext<Places | null>(null);
+
+// Hold just the last queue detour in memory. History receives only its opaque
+// key. A fresh visit to the same URL must not inherit the old filters.
+let detour: { key: string; href: string; places: Places | null } | undefined;
+
+export function queueReturnKey() {
+  return detour && window.history.state?.orbynQueueReturn === detour.key && window.location.hash === detour.href
+    ? detour.key : undefined;
+}
+
+export function useRememberQueue() {
+  const places = useContext(QueueContext);
+  return (href: string) => {
+    const key = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    window.history.replaceState({ ...window.history.state, orbynQueueReturn: key }, "", href);
+    detour = { key, href, places };
+    return key;
+  };
+}
 
 export function QueueScope({ children }: { children: ReactNode }) {
-  const [places] = useState(() => new Map<() => unknown, unknown>());
+  const [places] = useState<Places>(() => queueReturnKey() && detour?.places ? detour.places : new Map());
   return createElement(QueueContext.Provider, { value: places }, children);
 }
 
