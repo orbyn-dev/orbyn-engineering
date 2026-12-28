@@ -1,4 +1,4 @@
-import type { RunPageProof, RunPagePull } from "./runExport";
+import type { RunPageProof, RunPagePull } from "./proof/reportTypes";
 
 /** A commit hash as the forge writes it: seven to sixty-four hex digits. Anything else is not a head the page can compare. */
 const HASH = /^[0-9a-f]{7,64}$/i;

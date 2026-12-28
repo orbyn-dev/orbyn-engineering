@@ -297,7 +297,7 @@ describe("the static page", () => {
   });
   it("shows the counts, route, findings and the state", () => {
     const plain = runPageHtml(runPageModel(taskDetail(), NOW));
-    for (const word of ["3 of 3", "Sonnet 5.5", "next accepts //host as a path", "auth/redirect.ts:18", "Passed"]) expect(plain).toContain(word);
+    for (const word of ["3 of 3", "Sonnet 5.5", "next accepts //host as a path", "auth/redirect.ts:18", "Needs review"]) expect(plain).toContain(word);
   });
   it("says a failed run failed first", () => {
     const failed = runPageHtml(runPageModel(taskDetail({ row: { ...taskDetail().row, state: "failed", cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }] } }), NOW));

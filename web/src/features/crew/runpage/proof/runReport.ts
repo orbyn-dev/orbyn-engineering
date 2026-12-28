@@ -1,4 +1,4 @@
-import type { Include, RunPageCheck, RunPageModel } from "../runExport";
+import type { Include, RunPageCheck, RunPageModel } from "./reportTypes";
 import { isHead, sameHead } from "../stale";
 
 const revision = (value: unknown) => isHead(value) ? value : null;

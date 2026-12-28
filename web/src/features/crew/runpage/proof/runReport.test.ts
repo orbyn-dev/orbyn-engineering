@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { taskArtifacts } from "../../flow/live/fixture";
 import { PROOF_HEAD, PROOF_NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { DEFAULT_CHOICES } from "../publishChoices";
-import { cleanText, INCLUDE_ALL, runPageModel, WITHHELD } from "../runExport";
+import { cleanText, INCLUDE_ALL, RUN_COMMENT_CAP, runPageHtml, runPageMarkdown, runPageModel, WITHHELD } from "../runExport";
 import { runPageJson, runReportSummary } from "./runReport";
 
 const now = "2026-11-08T09:00:00Z";
@@ -123,4 +123,35 @@ it("removes full quoted paths, JSON credentials and Basic auth without masking p
   expect(cleanText("clientApiKey=example encryptionKey=example", 500)).toBe("clientApiKey=[hidden] encryptionKey=[hidden]");
   const prose = "keyboard: available, monkey: visible. keyboard=working monkey=happy";
   expect(cleanText(prose, 500)).toBe(prose);
+});
+
+it("keeps revision references and gaps ahead of optional text in both human reports", () => {
+  const detail = taskDetail();
+  detail.row.owner = "Reviewer <img> @mention token=sampleSecret";
+  const run = withProof(PROOF_HEAD, true, {
+    prompt: { text: "sensitivePrompt", hidden: false, truncated: false },
+    not_verified: ["Keyboard navigation /Users/sampleUser/project", ...Array<string>(40).fill("x".repeat(300))],
+  });
+  const model = runPageModel(detail, now, run, undefined, PROOF_NOW);
+  const choices = { ...DEFAULT_CHOICES, checks: false, findings: false, route: false };
+  const html = runPageHtml(model, choices);
+  const md = runPageMarkdown(model, 142, true, choices);
+  for (const text of [html, md]) {
+    for (const fact of ["Historical", "Reviewer", "a41c9e2", PROOF_HEAD, PROOF_NOW, "Keyboard navigation"]) {
+      expect(text).toContain(fact);
+    }
+    expect(text).not.toMatch(/sensitivePrompt|sampleSecret|sampleUser|<img>|pnpm lint|Sonnet|next accepts|forge\.example/);
+  }
+  expect(html).toContain("&lt;img&gt;");
+  expect(md).not.toContain("@mention");
+  expect(md).toContain("More details omitted");
+  expect(md.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
+});
+
+it("does not label count-only or incomplete evidence as passed in a saved page or comment", () => {
+  for (const run of [undefined, runPage(), { ...passed, truncated: true }]) {
+    const model = runPageModel(oneCheck(), now, run);
+    expect(runPageHtml(model)).toContain(">Needs review</span>");
+    expect(runPageMarkdown(model, null)).toContain("Result: **Needs review**");
+  }
 });

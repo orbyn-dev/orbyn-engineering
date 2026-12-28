@@ -148,7 +148,7 @@ it("runpage-static: the saved page is one static page that says it is a snapshot
   expect(text).toContain("Crew crew-redirect · round 2 · 2026-11-07 14:58 UTC");
   expect(text).toContain("This page is a snapshot made on the device that ran the crew, on 2026-11-07 15:02 UTC. It does not update, and nothing was uploaded.");
   expect([...page.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
-    "Brief", "Prompt", "Checks", "Findings", "Gates", "Merge", "Commit and pull request", "Not verified",
+    "Not verified", "Brief", "Prompt", "Checks", "Findings", "Gates", "Merge",
   ]);
   for (const line of ["3 of 3 passed", "pnpm lint", "pnpm test:e2e --project=macos", "exit 0", "1 min 48 s", "Proves: Login returns to the page people came from.", "commit a41c9e2",
     "next accepts //host as a path", "auth/redirect.ts:18", "Confirmed", "Fixed", "The mobile app’s redirect: no check covers it."]) expect(text).toContain(line);
