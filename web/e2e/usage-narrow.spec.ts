@@ -209,9 +209,13 @@ async function expectSpinner(locator: Locator, what: string) {
 
 /** Reads held at the page; a strict-mode double mount can hold two at once. */
 async function routeHeld(page: Page, pattern: string) {
-  const gates: (() => void)[] = [];
+  let started = false;
+  let release!: () => void;
+  // A replacement read can arrive after the original was cancelled and released.
+  const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route(pattern, async (route) => {
-    await new Promise<void>((resolve) => gates.push(resolve));
+    started = true;
+    await gate;
     try {
       if (!route.request().failure()) await route.continue();
     } catch {
@@ -220,12 +224,9 @@ async function routeHeld(page: Page, pattern: string) {
   });
   return {
     async waiting() {
-      await expect.poll(() => gates.length, { message: "a read is held" }).toBeGreaterThan(0);
+      await expect.poll(() => started, { message: "a read is held" }).toBe(true);
     },
-    /** Releases every read waiting now. */
-    release() {
-      for (const gate of gates.splice(0)) gate();
-    },
+    release,
   };
 }
 
@@ -314,31 +315,38 @@ test("the first usage read shows its loading state and heading spinner while it 
 for (const width of [640, 390, 320]) {
   test("the Limits frame sits 16px under its tabs and spins while its check is held at " + width + "px", async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    const held = await routeHeld(page, "**/api/limits*");
+    const held = await routeHeld(page, "**/api/limits");
+    const manual = await routeHeld(page, "**/api/limits?force=true");
     await openUsage(page, "limits");
     await expect(page.getByRole("row", { name: /claude-sonnet/ })).toBeVisible();
     await page.getByRole("tab", { name: "Limits" }).click();
 
-    // The check is held: Claude Code's row stays and Codex shows its placeholder spinner.
-    // The narrow frame visually hides the group intro line while keeping it in the accessibility tree.
-    await held.waiting();
-    const asking = page.locator(".usage-body.limits");
-    await expect(asking).toBeVisible();
-    await expect(asking.locator(".limit-win[aria-hidden]")).toBeVisible();
-    await expect(asking.getByText("Weekly limit")).toBeVisible();
-    await expect(page.getByRole("meter")).toHaveCount(0);
-    await expectSpinner(asking.locator(".limit-win[aria-hidden] .spin"), "asking spinner");
-    const introStyle = await asking.locator(".limit-intro").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { display: style.display, position: style.position, width: style.width, height: style.height, overflow: style.overflow, clipPath: style.clipPath };
-    });
-    expect(introStyle.display, "intro stays in the accessibility tree in the narrow frame").not.toBe("none");
-    expect(introStyle, "intro visually hidden in the narrow frame").toMatchObject({ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
-    await expect(page.getByText("Not reported")).toBeVisible();
-    const checking = await usageFrames(page);
-    expectNoSidewaysScroll(checking);
-
     try {
+      await held.waiting();
+      const asking = page.locator(".usage-body.limits");
+      await expect(asking).toBeVisible();
+      // Neither provider has answered yet. Both show a neutral placeholder, never a reading.
+      await expect(asking.locator(".limit-win[aria-hidden]")).toHaveCount(2);
+      for (const [provider, label] of [["Claude Code", "Subscription window"], ["Codex", "Weekly limit"]] as const) {
+        const group = asking.getByRole("region", { name: provider, exact: true });
+        const placeholder = group.locator(".limit-win[aria-hidden]");
+        await expect(placeholder.getByText(label, { exact: true })).toBeVisible();
+        await expectSpinner(placeholder.locator(".spin"), provider + " asking spinner");
+        // On narrow screens the intro stays available to screen readers.
+        const intro = group.locator(".limit-intro");
+        await expect(intro).toHaveText(`Asking ${provider}…`);
+        const introStyle = await intro.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return { display: style.display, position: style.position, width: style.width, height: style.height, overflow: style.overflow, clipPath: style.clipPath };
+        });
+        expect(introStyle.display, "intro stays in the accessibility tree in the narrow frame").not.toBe("none");
+        expect(introStyle, "intro visually hidden in the narrow frame").toMatchObject({ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
+      }
+      await expect(page.getByRole("meter")).toHaveCount(0);
+      await expect(asking.getByText("Not reported")).toHaveCount(0);
+      const checking = await usageFrames(page);
+      expectNoSidewaysScroll(checking);
+
       held.release();
       await expect(page.getByRole("heading", { name: /^Codex/ })).toBeVisible();
       await expect(page.getByText("Weekly limit")).toBeVisible();
@@ -381,19 +389,20 @@ for (const width of [640, 390, 320]) {
 
       // A person's refresh keeps the figures and spins while it runs.
       await refresh.click();
-      await held.waiting();
+      await manual.waiting();
       await expect(refresh).toBeDisabled();
       await expectSpinner(refresh.locator("svg.spin"), "limits refresh spinner");
       await expect(page.locator(".limits-age")).toHaveText("Checking…");
       await expect(page.getByText("62% used")).toBeVisible();
       const refreshing = await usageFrames(page);
       expectNoSidewaysScroll(refreshing);
-      held.release();
+      manual.release();
       await expect(page.locator(".limits-age")).toHaveText(/^Checked (just now|\d+ min ago)$/);
       await expect(refresh).toBeEnabled();
       await expect(page.locator(".limits-age")).not.toHaveText("Checking…");
     } finally {
       held.release();
+      manual.release();
     }
   });
 }
