@@ -75,7 +75,7 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
 }
 /* The reading layout's drawer starts below the page header. */
 :root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
-  top: var(--topbar-h);
+  top: var(--panel-overlay-top, var(--topbar-h));
 }
 .titlebar.boot-titlebar {
   --titlebar-h: 44px;

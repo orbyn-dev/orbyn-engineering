@@ -53,6 +53,7 @@ import { useVisit } from "./useVisit";
 import { ThreadFind } from "./view/ThreadFind";
 import { BackgroundWorkLine, GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
+import { usePanelOverlayTop } from "./view/overlay/usePanelOverlayTop";
 import { useProactivePanels } from "./view/useProactivePanels";
 
 function DraftHero({
@@ -279,6 +280,10 @@ export function ThreadView({ id }: { id: string }) {
     return cancelledRunStopView({ goalStatus: crewChannel.goalStatus, liveBotIds });
   }, [id, thread?.last_run_state, crewChannel.policy, crewChannel.goalStatus, anyBotLive, crewBots, liveStopsRevision]);
   const engine = useMemo(() => (thread ? engineById(engines, thread.engine) : null), [engines, thread]);
+  // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
+  const swapped = effectivePanelOpen && (phone || maximized);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  usePanelOverlayTop(layoutRef, thread ? `${thread.project_id}:${thread.id}` : null, Boolean(thread) && !swapped);
 
   if (!thread) {
     if (missing) {
@@ -301,9 +306,6 @@ export function ThreadView({ id }: { id: string }) {
     );
   }
 
-  // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
-  const swapped = effectivePanelOpen && (phone || maximized);
-
   const beforeSend = async () => {
     if (!hero) return;
     recordStart();
@@ -321,7 +323,7 @@ export function ThreadView({ id }: { id: string }) {
     !thread.lifecycle?.archived_at;
 
   return (
-    <div className="thread-layout">
+    <div className="thread-layout" ref={layoutRef}>
       <ProjectActionShortcuts threadId={id} />
       <FavoriteEditorShortcut threadId={id} />
       <section
