@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { ProvidersSection } from "../Providers";
 import { BehaviorArea } from "./areas/providerBehaviorArea";
+import { resolveModelSwitchDraft, type BehaviorRow } from "./areas/providerBehaviorModel";
+import { clearProviderDrafts } from "./state/providerDrafts";
 import { ApiFailure, api as settingsApi } from "../../api";
 import * as readiness from "../../../../product/engines/readiness";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -15,6 +17,7 @@ const mock = installProvidersMockLifecycle({
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "Orbyn App" }, { id: "p-two", name: "Second" }] as never, error: null, loading: false } });
   },
 });
+afterEach(() => clearProviderDrafts());
 
 describe("behavior readback and account defaults", () => {
   it("provider-behavior: requested comes from the saved account default, sent/confirmed from the last actual turn; save and clear write the service", async () => {
@@ -392,6 +395,193 @@ describe("behavior readback and account defaults", () => {
     } finally {
       behaviorSpy.mockRestore();
       saveSpy.mockRestore();
+    }
+  });
+
+  it("UX-530: preserves compatible options and restores per-model unsaved effort, service tier, and OpenCode variant when switching back", async () => {
+    const mkEngine = (id: string, name: string) => ({ id, name, tier: "native", installed: true, auth: "logged_in", capabilities: {} }) as never;
+    const mkOpt = (id: string, label: string, ids: string[]) => ({ id, label, values: ids.map((v) => ({ id: v, label: v[0]!.toUpperCase() + v.slice(1) })) });
+    const mkView = (engine: string, model: string, options: unknown[], generation: string) => ({
+      engine, model, options, selection: { schema_version: 1, provider: engine, model, options: {} }, generation, layers: [], readback: "none", applies: "next_turn",
+    }) as never;
+    const claude = mkEngine("claude", "Claude Code");
+    const opencode = mkEngine("opencode", "OpenCode");
+    const claudeMatrix = {
+      engine: "claude", family: "claude", controls: [],
+      reasoning: { kind: "enumeration", option_id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+      service_tier: { values: [{ id: "flex", label: "Flex" }, { id: "priority", label: "Priority" }] },
+    } as never;
+    const opencodeMatrix = {
+      engine: "opencode", family: "opencode", controls: [],
+      reasoning: { kind: "named_variant", option_id: "effort", label: "Variant", values: [] },
+    } as never;
+    const prevModels = useModelStore.getState().byEngine;
+    useModelStore.setState((state) => ({
+      ...state,
+      byEngine: {
+        ...state.byEngine,
+        claude: {
+          engine: "claude", checked_at: "2026-12-01T00:00:00Z", source: "engine",
+          models: [
+            { id: "claude-opus-4", label: "Claude Opus 4", options: [mkOpt("effort", "Reasoning effort", ["low", "high"]), mkOpt("service_tier", "Service tier", ["flex", "priority"])] },
+            { id: "claude-haiku-4", label: "Claude Haiku 4", options: [mkOpt("effort", "Reasoning effort", ["low"]), mkOpt("service_tier", "Service tier", ["priority"])] },
+            { id: "claude-sonnet-4", label: "Claude Sonnet 4", options: [mkOpt("effort", "Reasoning effort", ["low", "high"]), mkOpt("service_tier", "Service tier", ["flex", "priority"])] },
+          ],
+        } as never,
+        opencode: {
+          engine: "opencode", checked_at: "2026-12-01T00:00:00Z", source: "engine",
+          models: [
+            { id: "atlas-coder-2", label: "Atlas Coder 2", options: [mkOpt("effort", "Variant", ["balanced", "deep"])] },
+            { id: "atlas-fast-1", label: "Atlas Fast 1", options: [mkOpt("effort", "Variant", ["fast"])] },
+          ],
+        } as never,
+      },
+    }));
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockImplementation((id) => Promise.resolve(id === "opencode"
+      ? mkView("opencode", "atlas-coder-2", [
+        { id: "model", label: "Model", offered: ["atlas-coder-2", "atlas-fast-1"], requested: "atlas-coder-2" },
+        { id: "effort", label: "Variant", offered: ["balanced", "deep"] },
+      ], "g-oc")
+      : mkView("claude", "claude-opus-4", [
+        { id: "model", label: "Model", offered: ["claude-opus-4", "claude-haiku-4", "claude-sonnet-4"], requested: "claude-opus-4" },
+        { id: "effort", label: "Reasoning effort", offered: ["low", "high"] },
+        { id: "service_tier", label: "Service tier", offered: ["flex", "priority"] },
+      ], "g-cl")));
+    const capSpy = vi.spyOn(readiness, "useEngineCapabilities").mockImplementation((id) => ({ entry: id === "opencode" ? opencodeMatrix : claudeMatrix, loading: false, error: null }));
+
+    let mounted: ReturnType<typeof render> | null = null;
+    try {
+      const user = userEvent.setup();
+      mounted = render(<BehaviorArea engine={claude} engines={[claude]} instances={[]} matrix={claudeMatrix} record={null} onOpenModels={() => undefined} onRefreshModels={() => undefined} />);
+      const modelSelect = await screen.findByRole("combobox", { name: "Account default model" });
+      const effortSelect = screen.getByRole("combobox", { name: "Account default reasoning effort" });
+      const tierSelect = screen.getByRole("combobox", { name: "Account default service tier" });
+      await user.selectOptions(effortSelect, "high");
+      await user.selectOptions(tierSelect, "flex");
+
+      await user.selectOptions(modelSelect, "claude-haiku-4");
+      expect(effortSelect).toHaveValue("default");
+      expect(tierSelect).toHaveValue("default");
+      // Unmount/remount keeps per-model unsaved choices via BehaviorDraft.byModel.
+      mounted.unmount();
+      mounted = render(<BehaviorArea engine={claude} engines={[claude]} instances={[]} matrix={claudeMatrix} record={null} onOpenModels={() => undefined} onRefreshModels={() => undefined} />);
+      const modelRemount = await screen.findByRole("combobox", { name: "Account default model" });
+      const effortRemount = screen.getByRole("combobox", { name: "Account default reasoning effort" });
+      const tierRemount = screen.getByRole("combobox", { name: "Account default service tier" });
+      await user.selectOptions(modelRemount, "claude-opus-4");
+      expect(effortRemount).toHaveValue("high");
+      expect(tierRemount).toHaveValue("flex");
+
+      await user.selectOptions(modelRemount, "claude-sonnet-4");
+      expect(effortRemount).toHaveValue("high");
+      expect(tierRemount).toHaveValue("flex");
+      await user.selectOptions(effortRemount, "low");
+      await user.selectOptions(modelRemount, "claude-opus-4");
+      expect(effortRemount).toHaveValue("high");
+      await user.selectOptions(modelRemount, "claude-sonnet-4");
+      expect(effortRemount).toHaveValue("low");
+      mounted.unmount();
+
+      mounted = render(<BehaviorArea engine={opencode} engines={[opencode]} instances={[]} matrix={opencodeMatrix} record={null} onOpenModels={() => undefined} onRefreshModels={() => undefined} />);
+      const ocModel = await screen.findByRole("combobox", { name: "Account default model" });
+      const ocVariant = screen.getByRole("combobox", { name: "Account default variant" });
+      await user.selectOptions(ocVariant, "balanced");
+      await user.selectOptions(ocModel, "atlas-fast-1");
+      expect(ocVariant).toHaveValue("default");
+      await user.selectOptions(ocModel, "atlas-coder-2");
+      expect(ocVariant).toHaveValue("balanced");
+    } finally {
+      mounted?.unmount();
+      useModelStore.setState({ byEngine: prevModels });
+      behaviorSpy.mockRestore();
+      capSpy.mockRestore();
+    }
+  });
+
+  it("UX-530: isolates per-account drafts, clears byModel on save/clear, and never restores invalidSaved effort", async () => {
+    const accountA = { id: "claude", name: "Claude A", tier: "native", installed: true, auth: "logged_in", account: "a@example.com", capabilities: {} } as never;
+    const accountB = { id: "claude-b", name: "Claude B", tier: "native", installed: true, auth: "logged_in", account: "b@example.com", instance_of: "claude", capabilities: {} } as never;
+    const claudeMatrix = { engine: "claude", family: "claude", controls: [], reasoning: { kind: "enumeration", option_id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] } } as never;
+    const sharedModels = {
+      checked_at: "2026-12-01T00:00:00Z", source: "engine",
+      models: [
+        { id: "model-a", label: "Model A", options: [{ id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }] },
+        { id: "model-b", label: "Model B", options: [{ id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }] }] },
+      ],
+    };
+    const prevModels = useModelStore.getState().byEngine;
+    useModelStore.setState((state) => ({
+      ...state,
+      byEngine: { ...state.byEngine, claude: { engine: "claude", ...sharedModels } as never, "claude-b": { engine: "claude-b", ...sharedModels } as never },
+    }));
+
+    let savedModel = "model-a";
+    let savedGen = "g1";
+    const viewFor = (model: string, generation: string, account?: string) => ({
+      engine: "claude", ...(account ? { account } : {}), model, generation, layers: [], readback: "none", applies: "next_turn",
+      selection: { schema_version: 1, provider: "claude", model, options: {} },
+      options: [
+        { id: "model", label: "Model", offered: ["model-a", "model-b"], ...(generation === "none" ? {} : { requested: model }) },
+        { id: "effort", label: "Reasoning effort", offered: ["low", "high"] },
+      ],
+    }) as never;
+
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockImplementation((_id, query) =>
+      Promise.resolve(query?.account === "claude-b" ? viewFor("model-b", "gb1", "claude-b") : viewFor(savedModel, savedGen)),
+    );
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior").mockImplementation(async (_id, body) => { savedModel = body.model ?? "model-b"; savedGen = "g2"; return {} as never; });
+    const clearSpy = vi.spyOn(settingsApi, "clearProviderBehavior").mockImplementation(async () => { savedModel = "model-b"; savedGen = "none"; return {} as never; });
+    const capSpy = vi.spyOn(readiness, "useEngineCapabilities").mockReturnValue({ entry: claudeMatrix, loading: false, error: null });
+
+    let mounted: ReturnType<typeof render> | null = null;
+    try {
+      const user = userEvent.setup();
+      mounted = render(<BehaviorArea engine={accountA} engines={[accountA, accountB]} instances={[]} matrix={claudeMatrix} record={null} onOpenModels={() => undefined} onRefreshModels={() => undefined} />);
+      const modelBox = () => screen.getByRole("combobox", { name: "Account default model" });
+      const effortBox = () => screen.getByRole("combobox", { name: "Account default reasoning effort" });
+
+      await waitFor(() => expect(modelBox()).toHaveValue("model-a"));
+      await user.selectOptions(effortBox(), "high");
+      await user.selectOptions(modelBox(), "model-b");
+      // Account B with the same model IDs must not inherit Account A's unsaved choices.
+      await user.click(screen.getByRole("button", { name: "Claude B" }));
+      await waitFor(() => expect(modelBox()).toHaveValue("model-b"));
+      await user.selectOptions(modelBox(), "model-a");
+      expect(effortBox()).toHaveValue("default");
+
+      // Returning to Account A preserves A's own draft; saving clears byModel so returning to model-a stays default.
+      await user.click(screen.getByRole("button", { name: "Claude A" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Claude A" })).toHaveAttribute("aria-pressed", "true"));
+      await waitFor(() => expect(modelBox()).toHaveValue("model-b"));
+      await user.selectOptions(modelBox(), "model-a");
+      expect(effortBox()).toHaveValue("high");
+      await user.selectOptions(modelBox(), "model-b");
+      await user.click(screen.getByRole("button", { name: "Save account default" }));
+      await waitFor(() => expect(screen.getByText("Account default updated")).toBeVisible());
+      await user.selectOptions(modelBox(), "model-a");
+      expect(effortBox()).toHaveValue("default");
+
+      // Clearing default also clears byModel so returning to model-a stays default.
+      await user.selectOptions(effortBox(), "high");
+      await user.selectOptions(modelBox(), "model-b");
+      await user.click(screen.getByRole("button", { name: "Clear account default" }));
+      await waitFor(() => expect(screen.getByText("Account default cleared; the harness default applies again.")).toBeVisible());
+      await user.selectOptions(modelBox(), "model-a");
+      expect(effortBox()).toHaveValue("default");
+      mounted.unmount();
+
+      // invalidSaved guard: an invalid saved effort on model-a is never restored when stashed is absent, while a valid saved effort is.
+      const baseRow = { key: "effort", label: "Reasoning effort", offeredIds: ["low", "high"], offeredText: "", defaultLabel: null, requested: "High", requestedRaw: "high", sent: "", confirmed: { tone: "muted", label: "" }, applies: "Next turn", raw: { id: "effort", label: "Reasoning effort", offered: ["low", "high"] } } as unknown as BehaviorRow;
+      const modelsArg = useModelStore.getState().byEngine.claude ?? null;
+      expect(resolveModelSwitchDraft({ nextModel: "model-a", current: { effortChoice: "default", optionChoices: {} }, stashed: undefined, savedModel: "model-a", reasoningRow: { ...baseRow, invalidSaved: "high" }, otherRows: [], models: modelsArg, matrix: claudeMatrix }).effortChoice).toBe("default");
+      expect(resolveModelSwitchDraft({ nextModel: "model-a", current: { effortChoice: "default", optionChoices: {} }, stashed: undefined, savedModel: "model-a", reasoningRow: { ...baseRow, invalidSaved: null }, otherRows: [], models: modelsArg, matrix: claudeMatrix }).effortChoice).toBe("high");
+    } finally {
+      mounted?.unmount();
+      useModelStore.setState({ byEngine: prevModels });
+      behaviorSpy.mockRestore();
+      saveSpy.mockRestore();
+      clearSpy.mockRestore();
+      capSpy.mockRestore();
     }
   });
 });

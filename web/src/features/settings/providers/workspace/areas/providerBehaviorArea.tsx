@@ -14,7 +14,7 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import {
-  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf,
+  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf, resolveModelSwitchDraft, type ModelOptionDraft,
 } from "./providerBehaviorModel";
 
 export interface BehaviorAreaProps {
@@ -29,7 +29,10 @@ export interface BehaviorAreaProps {
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
 
-interface BehaviorDraft { modelChoice: string; effortChoice: string; optionChoices: Record<string, string> }
+interface BehaviorDraft extends ModelOptionDraft {
+  modelChoice: string;
+  byModel?: Record<string, ModelOptionDraft>;
+}
 
 const LAYER_LABEL: Record<string, string> = {
   turn_override: "Turn override",
@@ -72,7 +75,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     setModelChoice(next.modelChoice);
     setEffortChoice(next.effortChoice);
     setOptionChoices(next.optionChoices);
-    setStoredDraft(next);
+    setStoredDraft((previous) => {
+      const byModel = next.byModel ?? previous?.byModel;
+      return byModel ? { ...next, byModel } : next;
+    });
   };
 
   const query = {
@@ -276,7 +282,22 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   };
 
   const chooseModel = (next: string) => {
-    persistDraft({ modelChoice: next, effortChoice: "default", optionChoices: Object.fromEntries(otherRows.map((row) => [row.key, "default"])) });
+    if (next === modelChoice) return;
+    const prevByModel = storedDraft?.byModel ?? {};
+    const nextByModel: Record<string, ModelOptionDraft> = modelChoice
+      ? { ...prevByModel, [modelChoice]: { effortChoice, optionChoices: { ...optionChoices } } }
+      : prevByModel;
+    const nextDraft = resolveModelSwitchDraft({
+      nextModel: next,
+      current: { effortChoice, optionChoices },
+      stashed: nextByModel[next],
+      savedModel: view?.options.find((option) => option.id === "model")?.requested ?? null,
+      reasoningRow,
+      otherRows,
+      models,
+      matrix: effectiveMatrix,
+    });
+    persistDraft({ modelChoice: next, ...nextDraft, byModel: nextByModel });
   };
 
   const focusEditor = () => {

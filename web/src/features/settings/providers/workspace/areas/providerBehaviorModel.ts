@@ -121,3 +121,37 @@ export const reasoningRowOf = (rows: BehaviorRow[]): BehaviorRow | null =>
   rows.find((row) => row.key !== "model" && row.key !== "service_tier" && /effort|thinking|thought|reasoning|variant/i.test(`${row.key} ${row.label}`)) ?? null;
 
 export const otherRowsOf = (rows: BehaviorRow[]): BehaviorRow[] => rows.filter((row) => row.key !== "model" && row !== reasoningRowOf(rows));
+
+export interface ModelOptionDraft {
+  effortChoice: string;
+  optionChoices: Record<string, string>;
+}
+
+/** Resolves reasoning and option choices when switching models: restores stashed per-model choices when offered, otherwise carries over compatible current (or saved) choices and falls back to default. */
+export function resolveModelSwitchDraft(params: {
+  nextModel: string;
+  current: ModelOptionDraft;
+  stashed: ModelOptionDraft | undefined;
+  savedModel: string | null;
+  reasoningRow: BehaviorRow | null;
+  otherRows: BehaviorRow[];
+  models: EngineModels | null;
+  matrix: EngineControlMatrixEntry | null;
+}): ModelOptionDraft {
+  const { nextModel, current, stashed, savedModel, reasoningRow, otherRows, models, matrix } = params;
+  const pick = (row: BehaviorRow, currentValue: string, stashedValue: string | undefined): string => {
+    const offered = offeredLabels(row.raw, models, nextModel, matrix).ids;
+    const fallback =
+      !stashed && currentValue === "default" && savedModel === nextModel && row.requestedRaw && !row.invalidSaved
+        ? row.requestedRaw
+        : currentValue;
+    const candidate = stashed ? (stashedValue ?? "default") : fallback;
+    return candidate !== "default" && offered.includes(candidate) ? candidate : "default";
+  };
+  return {
+    effortChoice: reasoningRow ? pick(reasoningRow, current.effortChoice, stashed?.effortChoice) : "default",
+    optionChoices: Object.fromEntries(
+      otherRows.map((row) => [row.key, pick(row, current.optionChoices[row.key] ?? "default", stashed?.optionChoices[row.key])]),
+    ),
+  };
+}

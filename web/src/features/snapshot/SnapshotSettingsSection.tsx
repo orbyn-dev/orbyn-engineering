@@ -26,9 +26,9 @@ const Row = ({ title, description, children }: { title: string; description: str
   </div>
 );
 
-const Group = ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-  <section className="setting-group">
-    <h2>{title}</h2>
+const Group = ({ title, ariaLabel, children }: { title?: ReactNode; ariaLabel?: string; children: ReactNode }) => (
+  <section className="setting-group" aria-label={ariaLabel}>
+    {title ? <h2>{title}</h2> : null}
     <div className="setting-list">{children}</div>
   </section>
 );
@@ -183,7 +183,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
 }
 
 /** Settings › General › Desktop app › Snap Shot (K49). Hidden entirely when the shell is absent or unsupported. */
-export function SnapshotSettingsSection() {
+export function SnapshotSettingsSection({ hideEnableRow = false }: { hideEnableRow?: boolean } = {}) {
   const status = useSnapshot((state) => state.status);
   const state = useSnapshot((state) => state.state);
   const enabled = useUi((user) => user.snapshotEnabled);
@@ -201,6 +201,10 @@ export function SnapshotSettingsSection() {
   const returnFocusToChangeRef = useRef(false);
 
   useEffect(() => {
+    if (!enabled) setRecording(false);
+  }, [enabled]);
+
+  useEffect(() => {
     if (recording || !returnFocusToChangeRef.current) return;
     returnFocusToChangeRef.current = false;
     changeShortcutRef.current?.focus();
@@ -209,6 +213,7 @@ export function SnapshotSettingsSection() {
   if (status !== "ready" || !state?.supported) return null;
   const mac = state.platform === "macos";
   const accessibilityMissing = includeAccessibility && !state.permissions.accessibility;
+  const offDescription = `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`;
 
   const setEnabled = (next: boolean) => {
     setPrefs({ snapshotEnabled: next });
@@ -225,18 +230,31 @@ export function SnapshotSettingsSection() {
   };
 
   return (
-    <Group title="Point and Chat">
-      <div className="setting-line">
-        <ToggleSwitch
-          className="snapshot-toggle-row"
-          label="Point and Chat"
-          description={enabled
-            ? "Click a window or drag around an area. Your selection goes into a draft."
-            : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
-          checked={enabled}
-          onChange={setEnabled}
-        />
-      </div>
+    <Group
+      title={hideEnableRow ? undefined : "Point and Chat"}
+      ariaLabel={hideEnableRow ? (enabled ? "Point and Chat settings" : "Point and Chat status") : undefined}
+    >
+      {hideEnableRow ? (
+        !enabled ? (
+          <div className="setting-line">
+            <div className="setting-line-text">
+              <span className="setting-line-desc">{offDescription}</span>
+            </div>
+          </div>
+        ) : null
+      ) : (
+        <div className="setting-line">
+          <ToggleSwitch
+            className="snapshot-toggle-row"
+            label="Point and Chat"
+            description={enabled
+              ? "Click a window or drag around an area. Your selection goes into a draft."
+              : offDescription}
+            checked={enabled}
+            onChange={setEnabled}
+          />
+        </div>
+      )}
 
       {enabled ? (
         <>
