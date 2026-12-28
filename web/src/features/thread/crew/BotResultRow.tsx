@@ -3,14 +3,15 @@ import { useContext, useState, type CSSProperties } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { botReviewNotice } from "../../../product/timeline/botResult";
+import { useConnection } from "../../../product/state/connection";
+import { botReviewNotice, workerFailure } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
 import { BotFace, canonicalBotIdMatches, resolveConfiguredBotAvatar, useBotSessionFocus, useCrewProfiles } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
-import { AskChief } from "./AskChief";
+import { AskChief, canAskChief } from "./AskChief";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { liveBotTarget, useCrewQuoteContext } from "./direct/quoteContext";
 import { roleLabelOf } from "./session/sessionFormat";
@@ -280,6 +281,16 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const channelBot = quoteContext?.bots.find(
     (bot) => bot.bot_id.toLowerCase() === lowerBotId || canonicalBotIdMatches(bot.bot_id, item.botId),
   );
+  const failure = item.status === "Failed" ? workerFailure(item.error) : null;
+  const canInspect = useWorkspace((state) => Boolean(failure && parentThreadId && projectId &&
+    state.threads[parentThreadId]?.project_id === projectId && item.workerThreadId &&
+    !state.missingThreads[item.workerThreadId] && canAskChief(state, parentThreadId, projectId, item.workerThreadId)));
+  const connected = useConnection((state) => !state.remote && !state.offline && !state.serviceDown);
+  const sameAttempt = connected && canInspect && quoteContext?.threadId === parentThreadId &&
+    quoteContext?.projectId === projectId && channelBot?.thread_id === parentThreadId &&
+    channelBot?.bot_id === item.botId && channelBot.state !== "retired" &&
+    channelBot.worker_thread_id === item.workerThreadId && channelBot.attempt_id === item.taskId &&
+    (!channelBot.active_task_id || channelBot.active_task_id === item.taskId);
   const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, channelBot?.bot_id ?? item.botId, {
     face_shape: channelBot?.face_shape,
     face_color: channelBot?.face_color,
@@ -287,7 +298,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
     botName: channelBot?.bot_name ?? item.botName,
   });
   const faceStyle = avatar.faceStyle;
-  const worktree = worktreeLabel(item.worktree);
+  const worktree = worktreeLabel(failure ? (sameAttempt ? channelBot.worktree ?? null : null) : item.worktree);
   const cardClass =
     item.status === "Failed"
       ? "crew-rcard is-err"
@@ -328,7 +339,10 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
     setQuoteError(result.ok ? null : result.message);
   };
 
-  const openSession = () => {
+  const openSession = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const trigger = event.currentTarget;
+    const row = trigger.closest("article");
+    if (failure && !sameAttempt) return;
     if (item.workerThreadId) {
       useBotSessionFocus.getState().focus({
         id: item.botId,
@@ -340,12 +354,17 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         threadId: parentThreadId,
         parentThreadId: parentThreadId ?? undefined,
         workerThreadId: item.workerThreadId,
-        worktree: item.worktree,
+        worktree: failure ? channelBot?.worktree : item.worktree,
+        ...(failure && projectId && { recovery: {
+          layoutKey: useUi.getState().layoutKey, projectId, attemptId: item.taskId,
+          returnFocus: () => (trigger.isConnected ? trigger : row)?.focus({ preventScroll: true }),
+        } }),
         statusLabel: item.status,
         state: item.status === "Failed" ? "failed" : "idle",
       });
     }
-    openPanelTab(botTabId(item.botId));
+    if (failure) useUi.getState().openRecoveryTab(botTabId(item.botId));
+    else openPanelTab(botTabId(item.botId));
   };
 
   const attention = Boolean(review?.title) || item.status === "Failed";
@@ -357,6 +376,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   return (
     <article
       className={cardClass}
+      tabIndex={failure ? -1 : undefined}
       data-studio-dispatch="true"
       data-role={role}
       data-status={item.status.toLowerCase()}
@@ -409,7 +429,9 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
             </div>
           </div>
         ) : review ? <div className="crew-rlead">{review.detail}</div> : null}
-        {reviewerOutput ? (
+        {failure ? (
+          <div className="crew-rerr" role="alert">{failure.cause}</div>
+        ) : reviewerOutput ? (
           <>
             {item.error && <div className="crew-rerr" role="alert">{item.error}</div>}
             {item.summary && <details className="crew-rdisc">
@@ -420,10 +442,6 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
               <div className="crew-rdisc-body">{item.summary}</div>
             </details>}
           </>
-        ) : item.status === "Failed" ? (
-          <div className="crew-rerr" role="alert">
-            {item.error ?? item.summary ?? "Bot run failed."}
-          </div>
         ) : item.status === "Stopped" ? (
           <p className="crew-rstop">{item.error ?? item.summary ?? "Stopped before finishing."}</p>
         ) : summaryInfo ? (
@@ -453,20 +471,27 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         )}
       </div>
       <footer className="studio-dc-foot crew-racts">
-        {threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
-        {replyText && projectId && parentThreadId ? (
+        {failure && sameAttempt && failure.detail && (
+          <details key={item.key} className="crew-rdisc">
+            <summary>Details</summary>
+            <div className="crew-rdisc-body">{failure.detail}</div>
+          </details>
+        )}
+        {failure && !sameAttempt && <span className="crew-rstop">Session unavailable.</span>}
+        {!failure && threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
+        {!failure && replyText && projectId && parentThreadId ? (
           <Button small tone="quiet" onClick={quoteToThisBot}>
             Quote to {item.botName}
           </Button>
         ) : null}
-        <button
+        {(!failure || sameAttempt) && <button
           type="button"
           className="crew-ropen"
           onClick={openSession}
         >
           <span>Open session</span>
           <ChevronRight size={12} aria-hidden="true" />
-        </button>
+        </button>}
       </footer>
     </article>
   );
