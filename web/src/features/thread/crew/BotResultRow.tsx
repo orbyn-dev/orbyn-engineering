@@ -4,7 +4,7 @@ import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useConnection } from "../../../product/state/connection";
-import { botReviewNotice, workerFailure } from "../../../product/timeline/botResult";
+import { botReviewNotice, unknownWorkerFailure } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
@@ -281,7 +281,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const channelBot = quoteContext?.bots.find(
     (bot) => bot.bot_id.toLowerCase() === lowerBotId || canonicalBotIdMatches(bot.bot_id, item.botId),
   );
-  const failure = item.status === "Failed" ? workerFailure(item.error) : null;
+  const failure = item.status === "Failed" ? item.failure ?? unknownWorkerFailure : null;
   const canInspect = useWorkspace((state) => Boolean(failure && parentThreadId && projectId &&
     state.threads[parentThreadId]?.project_id === projectId && item.workerThreadId &&
     !state.missingThreads[item.workerThreadId] && canAskChief(state, parentThreadId, projectId, item.workerThreadId)));

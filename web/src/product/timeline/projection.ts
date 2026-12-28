@@ -302,7 +302,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
           }
         }
       } else if (event.name === "crew.bot_result") {
-        const result = readBotResult(event.value, base);
+        const result = readBotResult(event.value, base, wire.thread_id === fold.threadId ? fold.threadId : null);
         if (result) {
           put(fold, result);
           fold.botResultTaskIds.add(result.taskId);
