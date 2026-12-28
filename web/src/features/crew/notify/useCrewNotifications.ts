@@ -40,6 +40,7 @@ export function useCrewNotifications(): void {
     if (!enabled || !preview) return;
     let stopped = false;
     const asked = new Set<string>();
+    const current = new Map<string, NeedsYouItem>();
     const buffered = new Map<string, { item: NeedsYouItem; ref: NeedsYouRef }>();
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
@@ -68,7 +69,7 @@ export function useCrewNotifications(): void {
       if (entries.length === 0) return;
       // The item is offered once per wait in this session, whatever the answer or a failed call.
       for (const { item } of entries) asked.add(keyOf(item));
-      const claimed: NeedsYouItem[] = [];
+      const claimedKeys = new Set<string>();
       for (let at = 0; at < entries.length; at += CREW_NOTIFY_MAX) {
         const chunk = entries.slice(at, at + CREW_NOTIFY_MAX);
         try {
@@ -80,12 +81,19 @@ export function useCrewNotifications(): void {
           );
           for (const ref of answer.claimed) {
             const found = chunk.find((entry) => entry.item.kind === ref.kind && entry.item.id === ref.id);
-            if (found) claimed.push(found.item);
+            if (found) claimedKeys.add(keyOf(found.item));
           }
         } catch {
           // A failed call is told nothing: the service claimed what it answered, and this window does not ask again.
         }
       }
+      // A claim is about delivery, not proof that a wait is still open.
+      // Use the newest wording and visibility, even if another chunk was slow.
+      const enabledNow = useUi.getState().crewNotificationTriggers;
+      const claimed = [...claimedKeys].flatMap((key) => {
+        const item = current.get(key);
+        return item && isNeedsYouTriggerEnabled(item.kind, enabledNow) ? [item] : [];
+      });
       if (stopped || claimed.length === 0) return;
       if (claimed.length >= 3) {
         const notice = groupNoticeOf(claimed);
@@ -101,11 +109,16 @@ export function useCrewNotifications(): void {
     /** Buffers the items this session has not offered yet; the first one starts the window. */
     const offer = (items: NeedsYouItem[]) => {
       const triggers = useUi.getState().crewNotificationTriggers;
+      // Each successful read replaces the waiting list. A later wait may
+      // reuse a task id, but the notify endpoint only accepts kind and id.
+      current.clear();
+      buffered.clear();
       let opened = false;
       for (const item of items) {
         if (!isNeedsYouTriggerEnabled(item.kind, triggers)) continue;
         const key = keyOf(item);
-        if (asked.has(key) || buffered.has(key)) continue;
+        current.set(key, item);
+        if (asked.has(key)) continue;
         buffered.set(key, { item, ref: { kind: item.kind, id: item.id } });
         opened = true;
       }
@@ -128,8 +141,11 @@ export function useCrewNotifications(): void {
         return true;
       }
       try {
-        const list = await fetchNeedsYouList(abort.signal, { maxAgeMs: NEEDS_YOU_REUSE_MS });
-        if (!stopped) offer(list.items);
+        // Cache hits do not broadcast. New reads only count through the
+        // subscription, which excludes responses invalidated while in flight.
+        const cached = getRecentNeedsYouSnapshot(NEEDS_YOU_REUSE_MS);
+        if (cached) offer(cached.items);
+        else await fetchNeedsYouList(abort.signal);
       } catch (failure) {
         if (failure instanceof ApiFailure && failure.status === 404) {
           // No notify routes in this service: nothing is read, said or retried.
