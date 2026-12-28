@@ -13,14 +13,14 @@ function normalizeStatus(raw: string | null): BotResultStatus {
   return "Done";
 }
 
-// Core currently sends a string, with no separate worker failure code.
-// Only return fixed copy. Neither text nor a model summary grants an action.
-export function workerFailure(error: string | null): { cause: string; detail?: string } {
-  if (error === "Read-only access blocked this action." || (error?.startsWith("Read-only Crew bot cannot invoke tool '") && error.endsWith("'."))) {
-    return { cause: "Read-only access blocked this action.", detail: "The worker requested a tool outside its allowed set." };
-  }
-  if (error === "This connection needs sign-in." || error?.startsWith("This engine is not signed in.")) return { cause: "This connection needs sign-in." };
-  if (error === "The worker lost its connection." || error?.startsWith("Could not reach the model provider")) return { cause: "The worker lost its connection." };
+export const unknownWorkerFailure: NonNullable<BotResultItem["failure"]> = {
+  cause: "The worker couldn’t finish this task.",
+};
+
+// The service appends outcomes at thread scope. Old engine rows cannot establish a
+// denial. A fork can retain historical details, which never confer permission to act.
+function workerFailure(error: string | null, toolDenied: boolean): NonNullable<BotResultItem["failure"]> {
+  if (toolDenied) return { cause: "A tool request was denied.", detail: "Open the session to check which action was blocked." };
   if (error === "We couldn’t confirm whether the task stopped. Check the task’s state before trying again." ||
       error === "The change hasn’t been confirmed.") return { cause: "The change hasn’t been confirmed." };
   if (error === "Couldn’t refresh the worker’s status.") return { cause: error };
@@ -28,7 +28,7 @@ export function workerFailure(error: string | null): { cause: string; detail?: s
   if (error === "The crew has spent its turn budget, so no new task can start." || error === spent) {
     return { cause: spent };
   }
-  return { cause: "The worker couldn’t finish this task." };
+  return unknownWorkerFailure;
 }
 
 // The review gate may append a provider error to its unverified notice.
@@ -48,6 +48,7 @@ function failedReviewWarning(note: string | null): string | null {
 export function readBotResult(
   value: JsonValue | undefined,
   base: { seq: number; ts: string; runId: string | null },
+  threadId: string | null,
 ): BotResultItem | null {
   const body = record(value);
   if (!body) return null;
@@ -60,6 +61,10 @@ export function readBotResult(
   if (!botId || !taskId) return null;
   const rawStatus = str("status");
   const status = normalizeStatus(rawStatus);
+  const workerThreadId = str("workerThreadId");
+  const failure = status !== "Failed" ? null : base.runId === null && threadId
+    ? workerFailure(str("error"), !!workerThreadId && body.parentThreadId === threadId && body.recovery === "tool_denied")
+    : unknownWorkerFailure;
   const warning = str("reviewWarning");
   const unverified = status === "Failed" && str("role") === "reviewer" &&
     body.reviewRequired !== true && str("summary")?.trimStart().startsWith("{");
@@ -77,13 +82,14 @@ export function readBotResult(
     botName: str("botName") ?? botId,
     role: str("role") ?? "custom",
     taskId,
-    workerThreadId: str("workerThreadId"),
+    workerThreadId,
     worktree: str("worktree"),
     status,
     // The same record also feeds Activity and work-log search. Keep raw provider
     // text out of every projection of a failed result.
     summary: status === "Failed" ? null : str("summary"),
-    error: status === "Failed" ? workerFailure(str("error")).cause : str("error"),
+    error: failure?.cause ?? str("error"),
+    ...(failure ? { failure } : {}),
     fallbackMessageId: str("messageId"),
     reviewRequired: body.reviewRequired === true,
     reviewerBotId: status === "Failed" ? null : str("reviewerBotId"),

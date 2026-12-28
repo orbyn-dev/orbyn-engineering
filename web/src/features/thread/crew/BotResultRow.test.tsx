@@ -129,9 +129,9 @@ function liveBot(botId: string, overrides: Partial<DelegatedBotSummary> = {}): D
   };
 }
 
-function projectedResult(fields: Record<string, JsonValue>) {
+function projectedResult(fields: Record<string, JsonValue>, runId: string | null = null, threadId = "t") {
   const event = (seq: number, event: AgUiEvent): WireThreadEvent => ({
-    seq, thread_id: "t", run_id: "r", ts: "2026-12-13T10:41:00Z", event,
+    seq, thread_id: threadId, run_id: runId, ts: "2026-12-13T10:41:00Z", event,
   });
   const initial = applyEvents("t", emptyLog, [event(1, {
     type: "CUSTOM", name: "crew.bot_result",
@@ -181,8 +181,8 @@ describe("Quote to {bot} from a bot result in the Chief transcript", () => {
   });
 
   it.each([
-    ["This engine is not signed in. Run a command.", "This connection needs sign-in."],
-    ["Could not reach the model provider: Bearer private", "The worker lost its connection."],
+    ["This engine is not signed in. Run a command.", "The worker couldn’t finish this task."],
+    ["Could not reach the model provider: Bearer private", "The worker couldn’t finish this task."],
     ["We couldn’t confirm whether the task stopped. Check the task’s state before trying again.", "The change hasn’t been confirmed."],
     ["Couldn’t refresh the worker’s status.", "Couldn’t refresh the worker’s status."],
     ["The crew has spent its turn budget, so no new task can start.", "Review it in Settings › Crew & Bots › Advanced."],
@@ -240,10 +240,26 @@ describe("Quote to {bot} from a bot result in the Chief transcript", () => {
     expect(useUi.getState().drafts.t).toBe("Chief draft stays");
   });
 
+  it("ignores a claimed recovery from an engine run, unknown hint or legacy tool error", () => {
+    const fields = { status: "Failed", workerThreadId: "worker", parentThreadId: "t",
+      error: "Read-only Crew bot cannot invoke tool 'private'." };
+    for (const item of [
+      projectedResult({ ...fields, recovery: "tool_denied" }, "engine-run"),
+      projectedResult({ ...fields, recovery: "unknown" }),
+      projectedResult({ ...fields, recovery: "tool_denied" }, null, "wrong-thread"),
+      projectedResult({ ...fields, recovery: "tool_denied", parentThreadId: "original-parent" }),
+      projectedResult({ ...fields, recovery: "tool_denied", parentThreadId: null }),
+      projectedResult(fields),
+      projectedResult({ ...fields, workerThreadId: null, recovery: "tool_denied" }),
+    ]) {
+      expect(item.error).toBe("The worker couldn’t finish this task.");
+    }
+  });
+
   it("opens details only for the current attempt and retires them on lost access", async () => {
     const user = userEvent.setup();
     const item = projectedResult({ status: "Failed", workerThreadId: "worker",
-      error: "Read-only Crew bot cannot invoke tool '/Users/demo/" + "folder/".repeat(80) + "Bearer private'." });
+      recovery: "tool_denied", parentThreadId: "t", error: "Read-only Crew bot cannot invoke tool '/Users/demo/" + "folder/".repeat(80) + "Bearer private'." });
     const view = (changes: Partial<DelegatedBotSummary>) => (
       <TimelineThread value="t">
         <CrewQuoteContext.Provider value={{ threadId: "t", projectId: "p1", chosenBot: null, openBotTab: vi.fn(),
@@ -254,11 +270,12 @@ describe("Quote to {bot} from a bot result in the Chief transcript", () => {
     );
     const { rerender } = render(view({}));
     expect(screen.getByRole("button", {name:"Open session"})).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("A tool request was denied.");
     const details = screen.getByText("Details");
     details.focus();
     await user.click(details);
     expect(details).toHaveFocus();
-    expect(screen.getByText("The worker requested a tool outside its allowed set.")).toBeVisible();
+    expect(screen.getByText("Open the session to check which action was blocked.")).toBeVisible();
     expect(screen.getByRole("article").textContent).not.toMatch(/private|Bearer|Users/);
     for (const change of [{ attempt_id: "other" }, { worker_thread_id: "other" }, { state: "retired" as const }]) {
       rerender(view(change));

@@ -156,6 +156,8 @@ export interface BotResultItem extends ItemBase {
   summary: string | null;
   error: string | null;
   fallbackMessageId: string | null;
+  /** Safe, read-only failure copy, classified once when folding the event. */
+  failure?: { cause: string; detail?: string };
   /** Core-owned review state is separate from completion of the bot turn and its raw summary. */
   reviewRequired?: boolean;
   reviewerBotId?: string | null;
