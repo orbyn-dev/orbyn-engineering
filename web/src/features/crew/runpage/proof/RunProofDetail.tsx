@@ -4,7 +4,7 @@
 // frame copy. It reads only existing records; scenario/input/grant freshness and the local
 // incomplete report are deferred (owner D2) and are never faked here. Green appears only when
 // Fresh + Verified on this device; stale/historical/unknown are never green.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { FlowFinding } from "../../../../generated/FlowFinding";
 import { isClickableCrewPath } from "../link";
 import { cleanText } from "../sanitize";
@@ -236,9 +236,32 @@ function EvidencePicker({ run, readOnly, items: findings, showFinding }: {
   showFinding?: (item: FlowFinding) => void;
 }) {
   const [selected, select] = useState(() => returningFinding(run) ?? findingKey(findings[0]!));
+  const sectionRef = useRef<HTMLElement>(null);
+  const prevRef = useRef<HTMLButtonElement>(null);
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const pendingEndpointFocus = useRef<"prev" | "next" | null>(null);
   const keys = findings.map(findingKey);
   const index = keys.indexOf(selected);
   const item = findings[index];
+
+  useLayoutEffect(() => {
+    const pending = pendingEndpointFocus.current;
+    if (!pending) return;
+    pendingEndpointFocus.current = null;
+    const active = document.activeElement;
+    const stayedOnDisabled =
+      (pending === "prev" && active === nextRef.current && Boolean(nextRef.current?.disabled))
+      || (pending === "next" && active === prevRef.current && Boolean(prevRef.current?.disabled));
+    const dropped = !active || active === document.body || active === document.documentElement;
+    if (!dropped && !stayedOnDisabled) return;
+    const opposite = pending === "prev" ? prevRef.current : nextRef.current;
+    if (opposite && !opposite.disabled) {
+      opposite.focus({ preventScroll: true });
+      return;
+    }
+    sectionRef.current?.querySelector<HTMLElement>("button:not(:disabled), summary, a[href]")?.focus({ preventScroll: true });
+  }, [index, keys.length]);
+
   if (!item) {
     return (
       <div className="rp-evidence-nav">
@@ -250,16 +273,32 @@ function EvidencePicker({ run, readOnly, items: findings, showFinding }: {
     );
   }
 
+  const move = (direction: "prev" | "next", button: HTMLButtonElement) => {
+    const nextIndex = direction === "prev" ? index - 1 : index + 1;
+    if (nextIndex < 0 || nextIndex >= keys.length) return;
+    if (document.activeElement === button) {
+      pendingEndpointFocus.current =
+        direction === "next" && nextIndex === keys.length - 1
+          ? "prev"
+          : direction === "prev" && nextIndex === 0
+            ? "next"
+            : null;
+    } else {
+      pendingEndpointFocus.current = null;
+    }
+    select(keys[nextIndex]!);
+  };
+
   const preview = cleanText(item.evidence ?? "", 640);
   const path = item.path && isClickableCrewPath(item.path) ? cleanText(item.path, 160) : "";
   const line = path && Number.isSafeInteger(item.line) && item.line > 0 ? " · line " + item.line : "";
   return (
-    <section aria-label="Review evidence">
+    <section ref={sectionRef} aria-label="Review evidence">
       {keys.length > 1 && (
         <nav aria-label="Check evidence" className="rp-evidence-nav">
-          <button className="btn btn-quiet" type="button" disabled={index === 0} onClick={() => select(keys[index - 1]!)}>Previous</button>
+          <button ref={prevRef} className="btn btn-quiet" type="button" disabled={index === 0} onClick={(event) => move("prev", event.currentTarget)}>Previous</button>
           <span role="status">{index + 1} of {keys.length}</span>
-          <button className="btn btn-quiet" type="button" disabled={index === keys.length - 1} onClick={() => select(keys[index + 1]!)}>Next</button>
+          <button ref={nextRef} className="btn btn-quiet" type="button" disabled={index === keys.length - 1} onClick={(event) => move("next", event.currentTarget)}>Next</button>
         </nav>
       )}
       <dl className="rp-proof-rows" aria-live="polite" aria-atomic="true">

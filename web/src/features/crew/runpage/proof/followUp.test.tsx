@@ -95,3 +95,17 @@ it("refuses a chat moved to another project while the run is being read", async 
   expect(useUi.getState().drafts.source).toBe("Existing  ");
   expect(window.location.hash).toBe("#/pulls/p/142");
 });
+
+it("UX-544: restores focus to Draft follow-up on changed-chat rejection while preserving both drafts", async () => {
+  const user = userEvent.setup();
+  vi.mocked(flowApi.run).mockResolvedValueOnce({ ...run, follow_up: { project_id: "p", thread_id: "other" } });
+  render(<Routes />);
+  const action = screen.getByRole("button", { name: "Draft follow-up" });
+  action.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+  expect(action).toBeEnabled();
+  expect(action).toHaveFocus();
+  expect(useUi.getState().drafts).toEqual({ source: "Existing  ", other: "Unrelated" });
+  expect(window.location.hash).toBe("#/pulls/p/142");
+});

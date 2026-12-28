@@ -203,7 +203,7 @@ export function PublishDialog({ taskId, model, pull, saved, onSave, onCopy, onBa
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
       </ul>
-      <div><Button small data-report-preview-open="" onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
+      <div className="rp-preview-open"><Button small data-report-preview-open="" onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
     </Dialog>
   );
 }

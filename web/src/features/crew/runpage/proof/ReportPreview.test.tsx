@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -63,4 +65,22 @@ it("retires all export actions if a receipt changes while open, even on the same
   expect(screen.getByRole("alert")).toHaveTextContent("This revision is unavailable.");
   expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
   expect(screen.queryByTitle("Print report")).toBeNull();
+});
+
+it("UX-543: wraps the preview launcher with focus-ring room and preserves Back focus return", async () => {
+  const user = userEvent.setup();
+  const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
+  expect(css).toMatch(/\.rp-preview-open\s*\{[^}]*padding:\s*4px;/s);
+  expect(css).toMatch(/\.rp-dialog\s+\[data-report-preview-open\]\s*\{[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;/s);
+  render(dialog());
+  const launcher = screen.getByRole("button", { name: "Preview what is saved or copied" });
+  expect(launcher.parentElement).toHaveClass("rp-preview-open");
+  launcher.focus();
+  await user.keyboard("{Enter}");
+  const back = screen.getByRole("button", { name: "Back" });
+  expect(back).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Preview what is saved or copied" })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
 });

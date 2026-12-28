@@ -24,6 +24,8 @@ function DraftAction({ available, run, item, findingKey }: {
 }) {
   const openFollowUp = useOpenFollowUp();
   const request = useRef<AbortController | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef(false);
   const [state, setState] = useState<"idle" | "checking" | "unavailable">("idle");
 
   // A receipt, target or selection change remounts this action. Losing local
@@ -33,10 +35,22 @@ function DraftAction({ available, run, item, findingKey }: {
     request.current = null;
   }, []);
 
+  useLayoutEffect(() => {
+    if (!restoreFocusRef.current || state !== "unavailable" || !available) return;
+    restoreFocusRef.current = false;
+    const button = buttonRef.current;
+    if (!button || !button.isConnected || button.disabled) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== button) return;
+    button.focus({ preventScroll: true });
+  }, [available, state]);
+
   async function draft(button: HTMLButtonElement) {
     if (!available || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const hadFocus = document.activeElement === button;
+    restoreFocusRef.current = false;
     const location = window.location.href;
     setState("checking");
     try {
@@ -55,6 +69,7 @@ function DraftAction({ available, run, item, findingKey }: {
         || fresh.follow_up.project_id !== run.follow_up?.project_id
         || JSON.stringify(runReceipt(fresh)) !== JSON.stringify(runReceipt(run))
         || matches.length !== 1 || JSON.stringify(matches[0]) !== JSON.stringify(item)) {
+        restoreFocusRef.current = hadFocus;
         setState("unavailable");
         return;
       }
@@ -62,9 +77,14 @@ function DraftAction({ available, run, item, findingKey }: {
       // command from the reviewer into the editable message.
       const revision = isHead(item.commit) ? " at " + item.commit : "";
       const reference = `Please review finding ${cleanText(item.id, 100)} from ${cleanText(item.lane, 80)} round ${item.round} on task ${cleanText(run.task, 100)}${revision}.`;
-      setState(openFollowUp(fresh, findingKey, reference, button) ? "idle" : "unavailable");
+      const opened = openFollowUp(fresh, findingKey, reference, button);
+      restoreFocusRef.current = !opened && hadFocus;
+      setState(opened ? "idle" : "unavailable");
     } catch {
-      if (!controller.signal.aborted) setState("unavailable");
+      if (!controller.signal.aborted) {
+        restoreFocusRef.current = hadFocus;
+        setState("unavailable");
+      }
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -73,7 +93,8 @@ function DraftAction({ available, run, item, findingKey }: {
   return (
     <div className="rp-evidence-nav">
       <button type="button" className="btn btn-quiet" disabled={!available || state === "checking"}
-        ref={(node) => restoreFollowUp(run, findingKey, node)} onClick={(event) => void draft(event.currentTarget)}>
+        ref={(node) => { buttonRef.current = node; restoreFollowUp(run, findingKey, node); }}
+        onClick={(event) => void draft(event.currentTarget)}>
         Draft follow-up
       </button>
       {(!available || state === "unavailable") && <span role="status">Follow-up unavailable. Reopen the run and try again.</span>}
