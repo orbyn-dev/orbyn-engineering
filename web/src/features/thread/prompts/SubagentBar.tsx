@@ -12,6 +12,8 @@ import { Kvs } from "../trail/blocks/BlockParts";
 const DONE = /^(completed|done|finished|success)/i;
 const FAILED = /^(failed|errored|error|cancel)/i;
 
+const chipKey = (agent: SubagentActivity) => JSON.stringify([agent.id, agent.parentToolCallId, agent.agentThreadId]);
+
 const subagentName = (agent: SubagentActivity): string =>
   agent.agentPath?.split(/[/\\]/).filter(Boolean).pop() ?? agent.tool ?? "Subagent";
 
@@ -44,12 +46,13 @@ function detailRowsOf(agent: SubagentActivity): [string, string][] {
 export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   if (agents.length === 0) return null;
-  const selected = selectedId ? agents.find((agent) => agent.id === selectedId && hasDetail(agent)) ?? null : null;
+  const selected = selectedId ? agents.find((agent) => chipKey(agent) === selectedId && hasDetail(agent)) ?? null : null;
   const detailRows = selected ? detailRowsOf(selected) : [];
   return (
     <>
       <ul className="subagent-chips" aria-label="Subagents">
         {agents.map((agent) => {
+          const key = chipKey(agent);
           const status = agent.status ?? "";
           const name = subagentName(agent);
           const state = DONE.test(status) ? "done" : FAILED.test(status) ? "failed" : "running";
@@ -73,13 +76,13 @@ export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] 
           );
           const inspectable = hasDetail(agent);
           return (
-            <li key={agent.id} className="subagent-chip" data-state={state}>
+            <li key={key} className="subagent-chip" data-state={state}>
               {inspectable ? (
                 <button
                   type="button"
                   className="subagent-chip-btn"
-                  aria-expanded={selected?.id === agent.id}
-                  onClick={() => setSelectedId((current) => (current === agent.id ? null : agent.id))}
+                  aria-expanded={selected === agent}
+                  onClick={() => setSelectedId((current) => (current === key ? null : key))}
                 >
                   {content}
                 </button>

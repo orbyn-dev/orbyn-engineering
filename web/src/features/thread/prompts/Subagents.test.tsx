@@ -61,6 +61,20 @@ it("subagents: draws one chip per subagent with its name and status word, and qu
   }
 });
 
+it("keeps same-name siblings with a shared activity id distinct after replay and reordering", async () => {
+  const user = userEvent.setup();
+  const agent = { id: "call-b", tool: "Task", status: "completed", agentPath: "Reviewer" };
+  const first = { ...agent, parentToolCallId: "call-a", agentThreadId: "a", recentText: "First result" };
+  const second = { ...agent, agentThreadId: "b", recentText: "Second result" };
+  const { rerender } = render(<SubagentChips agents={[first, second]} />);
+  const buttons = screen.getAllByRole("button", { name: /Reviewer/ });
+  await user.click(buttons[1]!);
+  expect(screen.getByRole("region", { name: "Reviewer details" })).toHaveTextContent("Second result");
+  expect(buttons[0]).toHaveAttribute("aria-expanded", "false");
+  rerender(<SubagentChips agents={[second, first]} />);
+  expect(screen.getByRole("region", { name: "Reviewer details" })).toHaveTextContent("Second result");
+});
+
 it("subagents: shows subagent model/effort on chips and toggles inspectable details on click", async () => {
   const user = userEvent.setup();
   render(

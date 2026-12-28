@@ -1,5 +1,5 @@
 import { CircleCheck, Target } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LocalServer, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { relativeTime } from "../../../lib/format";
@@ -13,6 +13,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { liveRunTools } from "../../../product/timeline/liveRunTools";
 import { openActivityDetails } from "../../panels";
 import { useThreadPullEntry } from "../../pulls";
+import { resolveWorker } from "../background/workerNavigation";
 import { BackgroundWorkStrip } from "../background/BackgroundWorkStrip";
 import { buildBackgroundWorkSummary, type BackgroundWorkItem } from "../background/backgroundWorkModel";
 import { ChiefLiveStatus } from "../crew/chiefComms/ChiefLiveStatus";
@@ -161,8 +162,12 @@ export function BackgroundWorkLine({
     [bots, log?.subagents, activeRunId, log?.backgroundTasks, servers, pullEntry.rows, pullEntry.watchedByRepo],
   );
 
+  const lookup = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => lookup.current?.abort(), [thread.id, thread.project_id, activeRunId]);
+
   const handleSelectItem = useCallback(
     (item: BackgroundWorkItem) => {
+      lookup.current?.abort();
       const leaveFocusIfNeeded = () => {
         if (useFocusView.getState().threadId === thread.id) useFocusView.getState().leave();
       };
@@ -172,14 +177,19 @@ export function BackgroundWorkLine({
           if (onSelectBot) onSelectBot(item.target.botId);
           else useUi.getState().openPanelTab(SESSION_TAB);
           return;
-        case "subagent":
-          if (item.target.agentThreadId) {
-            navigate({ name: "thread", id: item.target.agentThreadId });
-          } else {
-            leaveFocusIfNeeded();
-            openActivityDetails(thread.id);
-          }
+        case "subagent": {
+          const controller = new AbortController();
+          lookup.current = controller;
+          void resolveWorker(thread.id, thread.project_id, item.target, controller.signal).then((child) => {
+            if (controller.signal.aborted) return;
+            if (child) navigate({ name: "thread", id: child });
+            else {
+              leaveFocusIfNeeded();
+              openActivityDetails(thread.id);
+            }
+          });
           return;
+        }
         case "background_task":
           leaveFocusIfNeeded();
           if (item.target.taskKind === "shell") {
