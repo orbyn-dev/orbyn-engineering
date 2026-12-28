@@ -197,12 +197,16 @@ describe("ClaudeSignInPanel & ClaudeRouterTokenRow", () => {
     render(<ClaudeSignInPanel engineId="claude" signedIn={true} onChanged={onChanged} pollIntervalMs={50} />);
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    cancel.focus();
+    await user.keyboard("{Enter}");
     expect(requests).toContainEqual({
       method: "POST",
       url: "/api/engines/claude/auth/cancel",
       body: { flow_id: "flow-cancel-1" },
     });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent("Sign-in cancelled.");
 
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));

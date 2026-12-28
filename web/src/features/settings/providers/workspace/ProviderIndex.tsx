@@ -198,8 +198,20 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   const query = scope?.active ? scope.query : {};
   const defaultsBlocked = Boolean(scope?.loading || scope?.error);
   const [rechecking, setRechecking] = useState(false);
+  const recheckBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreRecheckRef = useRef(false);
+  const wasBusyRef = useRef(false);
   const inUse = useProvidersInUse();
   const busy = checking || rechecking;
+
+  useEffect(() => {
+    const done = wasBusyRef.current && !busy;
+    wasBusyRef.current = busy;
+    if (!done || !restoreRecheckRef.current) return;
+    restoreRecheckRef.current = false;
+    const btn = recheckBtnRef.current, active = document.activeElement;
+    if ((!active || active === document.body || active === document.documentElement || active === btn) && btn?.isConnected && !btn.disabled) btn.focus();
+  }, [busy]);
   const { instances } = store;
   // _local_acp has no parent Connections page. Keep the saved command manageable even without a runtime.
   const commands = instances.filter((instance) => instance.driver === "_local_acp"
@@ -310,6 +322,9 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   ];
 
   const recheck = async () => {
+    if (recheckBtnRef.current && document.activeElement === recheckBtnRef.current) {
+      restoreRecheckRef.current = true;
+    }
     setRechecking(true);
     try {
       await onRecheckAll();
@@ -336,7 +351,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
           <p className="pw-subtitle">Connect accounts, API keys, or local executables inline.</p>
         </div>
         <div className="pw-head-actions" data-pw-index-actions="">
-          <NativeButton size="sm" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
+          <NativeButton ref={recheckBtnRef} size="sm" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
             Recheck
           </NativeButton>
           <NativeButton size="sm" variant="primary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAddProvider}>

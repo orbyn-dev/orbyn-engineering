@@ -114,7 +114,7 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
         );
       }
       if (method === "POST" && input === "/api/engines/codex/codex-auth/cancel") {
-        return json(authStatus({ phase: "cancelled", method: "chatgpt" }));
+        return json(authStatus({ phase: "cancelled", method: "chatgpt", message: "Cancelled." }));
       }
       return json({ code: "not_found", message: "missing" }, 404);
     }),
@@ -132,6 +132,8 @@ it("starts ChatGPT browser sign-in, polls until succeeded, and supports cancel",
   await waitFor(() => expect(screen.queryByRole("link", { name: "Open ChatGPT sign-in" })).toBeNull());
   expect(calls).toContainEqual({ method: "POST", path: "/api/engines/codex/codex-auth/cancel", body: undefined });
   expect(onChanged).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toHaveFocus());
+  expect(screen.getByRole("status")).toHaveTextContent("Sign-in cancelled.");
 
   // Now verify polling transitions to succeeded and triggers onChanged.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
