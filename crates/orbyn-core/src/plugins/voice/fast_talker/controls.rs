@@ -243,26 +243,13 @@ fn apply_bound(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::driver_entry as observe_start;
     use super::*;
     use crate::plugins::voice::live_tests::live_test_core;
     use crate::plugins::voice::turn_arbitration::tests::{
         ArbitrationDriver, RunStep, wait_for, wait_idle,
     };
     use std::sync::{Arc, Mutex};
-
-    // Real workspace preparation precedes start_run. Arm the notification before
-    // admission: notify_waiters can fire before the test first polls this future.
-    // Driver entry is not Running; keep the separate state checks below.
-    fn observe_start(step: &mut RunStep) -> impl Future<Output = ()> + use<> {
-        let signal = Arc::new(tokio::sync::Notify::new());
-        step.start_entered = Some(signal.clone());
-        let entered = signal.notified_owned();
-        async move {
-            tokio::time::timeout(std::time::Duration::from_secs(90), entered)
-                .await
-                .expect("voice fixture did not reach the gated driver");
-        }
-    }
 
     #[test]
     fn playback_and_negated_speech_never_cancel_a_task() {
