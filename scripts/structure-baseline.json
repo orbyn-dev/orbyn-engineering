@@ -241,7 +241,7 @@
     "desktop/src-tauri/src/snap_overlay.rs": 1097,
     "scripts/updater-e2e-windows.mjs": 711,
     "web/e2e/real/crew-needs-you-mac.spec.ts": 656,
-    "web/e2e/real/crew-prove-head.spec.ts": 610,
+    "web/e2e/real/crew-prove-head.spec.ts": 606,
     "web/e2e/real/issue-pages-non-github-writes.spec.ts": 625,
     "web/e2e/real/narrow-ui.spec.ts": 660,
     "web/e2e/real/pulls.spec.ts": 632,
