@@ -268,13 +268,15 @@ jobs:
       # the normal nextest shards build the dev/test profile. `cargo test --release` still links
       # the test harness with unwind, so this step does not exercise `panic = "abort"`; the
       # desktop/release builds cover that profile. LTO/codegen overrides keep the step short.
-      - name: Release-profile Kernel tests
+      - name: Release-profile Kernel and Crew delivery tests
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo test --release -p orbyn-core --lib plugins::kernel::tests
           cargo test --release -p orbyn-core --lib crew::briefing
+          cargo test --release -p orbyn-core --lib conversation::plan_kernel
+          cargo test --release -p orbyn-core --lib crew::goal_delivery
           cargo test --release -p orbyn-core --lib app::kernel
 
   # The Linux aggregate requires this job whenever Rust is in scope.
