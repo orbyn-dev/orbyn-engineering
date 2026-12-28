@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
 import { wire, wireWrites } from "../../../wire.test-support";
+import { useWorkspace } from "../../../product/state/workspace";
 import { HistoryImport } from "./HistoryImport";
 
 beforeEach(() => {
@@ -39,4 +40,33 @@ it("adds a session's folder as a project, which then needs trust", async () => {
   expect(screen.queryByRole("button", { name: /^Add folder for / })).toBeNull();
   await user.click(screen.getByRole("button", { name: /^Trust folder for / }));
   expect(window.location.hash).toMatch(/^#\/trust\/p-\d+$/);
+});
+
+it.each(["closed", "navigated"])("finishes an import once without redirecting a %s view", async (state) => {
+  const user = userEvent.setup();
+  const { refreshAll } = useWorkspace.getState();
+  const previous = window.location.hash;
+  let release!: () => void;
+  const refresh = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+  useWorkspace.setState({ refreshAll: refresh });
+  try {
+    const view = render(<HistoryImport />);
+    await user.click(screen.getByRole("button", { name: "Find conversations" }));
+    await user.click(await screen.findByRole("button", { name: "Import Fix login redirect" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    if (state === "closed") view.unmount();
+    else window.location.hash = "#/threads/another";
+    const current = window.location.hash;
+    await act(async () => { release(); });
+    expect(window.location.hash).toBe(current);
+    if (state !== "closed") view.unmount();
+
+    render(<HistoryImport />);
+    await user.click(screen.getByRole("button", { name: "Find conversations" }));
+    expect(await screen.findByRole("button", { name: "Open Fix login redirect" })).toBeVisible();
+    expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1);
+  } finally {
+    useWorkspace.setState({ refreshAll });
+    window.location.hash = previous;
+  }
 });
