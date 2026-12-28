@@ -299,6 +299,12 @@ pub(super) fn map_secret_error(error: InstanceSecretError) -> CoreError {
         InstanceSecretError::Blocked => CoreError::EngineUnavailable(
             "The keychain refused for now. Unlock it and try again.".into(),
         ),
+        InstanceSecretError::KeychainAccessDenied => CoreError::Refused {
+            status: 409,
+            code: "keychain_access_denied",
+            message: crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE.into(),
+            detail: serde_json::Value::Null,
+        },
         InstanceSecretError::Failed => {
             CoreError::EngineUnavailable("The keychain could not be used. Try again.".into())
         }

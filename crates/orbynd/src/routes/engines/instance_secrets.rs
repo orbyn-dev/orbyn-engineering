@@ -77,6 +77,11 @@ fn refuse(error: InstanceSecretError) -> ApiFailure {
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
         ),
+        InstanceSecretError::KeychainAccessDenied => (
+            StatusCode::CONFLICT,
+            "keychain_access_denied",
+            orbyn_core::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         InstanceSecretError::Failed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "keychain_failed",

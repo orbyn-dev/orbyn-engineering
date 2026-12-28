@@ -121,6 +121,11 @@ fn refuse(error: CredentialError) -> ApiFailure {
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
         ),
+        CredentialError::AccessDenied => (
+            StatusCode::CONFLICT,
+            "keychain_access_denied",
+            orbyn_core::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         CredentialError::Failed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "keychain_failed",

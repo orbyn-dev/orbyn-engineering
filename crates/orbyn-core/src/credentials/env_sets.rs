@@ -94,6 +94,8 @@ pub enum EnvError {
     Unavailable,
     #[error("the keychain refused for now")]
     Blocked,
+    #[error("{}", super::KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    KeychainAccessDenied,
     #[error("the keychain failed")]
     Failed,
 }
@@ -102,6 +104,7 @@ fn map(failure: Failure) -> EnvError {
     match failure {
         Failure::Unusable => EnvError::Unavailable,
         Failure::Blocked => EnvError::Blocked,
+        Failure::AccessDenied => EnvError::KeychainAccessDenied,
         Failure::Other => EnvError::Failed,
     }
 }
@@ -137,7 +140,7 @@ impl EnvSets {
         match self.backend.get(&self.service, "probe") {
             Ok(_) | Err(Failure::Other) => EnvKeychain::Ok,
             Err(Failure::Unusable) => EnvKeychain::Unavailable,
-            Err(Failure::Blocked) => EnvKeychain::Blocked,
+            Err(Failure::Blocked | Failure::AccessDenied) => EnvKeychain::Blocked,
         }
     }
 

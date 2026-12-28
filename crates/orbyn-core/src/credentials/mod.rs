@@ -37,6 +37,8 @@ pub use voice_live::VOICE_LIVE_PROVIDERS;
 pub(crate) use app::engine_spawn_secret_from;
 
 #[cfg(test)]
+mod acl_tests;
+#[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
@@ -50,8 +52,6 @@ pub use backend::MemoryBackend;
     any(feature = "engine-client", feature = "engine-credentials")
 ))]
 pub use backend::SystemKeychain;
-#[cfg(all(target_os = "macos", feature = "engine-client"))]
-pub(crate) use backend::with_macos_keychain_non_interactive;
 pub use backend::{Failure, SecretBackend};
 pub use bindings::{
     BindingRecord, CONNECTION_BINDING_DEV_SERVICE, CONNECTION_BINDING_RELEASE_SERVICE,
@@ -159,6 +159,10 @@ pub enum Status {
     Saved,
 }
 
+/// User-facing message returned when the login keychain is unlocked but macOS refused this
+/// build ACL access to a saved item. Never contains any secret material.
+pub const KEYCHAIN_ACCESS_DENIED_MESSAGE: &str = "macOS refused this build access to the saved keychain item; re-enter and save the key, or allow Orbyn in Keychain Access.";
+
 /// Why a call failed. No variant carries key text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CredentialError {
@@ -172,6 +176,8 @@ pub enum CredentialError {
     Unavailable,
     #[error("the keychain refused for now")]
     Blocked,
+    #[error("{}", KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    AccessDenied,
     #[error("the keychain failed")]
     Failed,
 }
@@ -240,6 +246,7 @@ impl Credentials {
         match failure {
             Failure::Unusable => CredentialError::Unavailable,
             Failure::Blocked => CredentialError::Blocked,
+            Failure::AccessDenied => CredentialError::AccessDenied,
             Failure::Other => CredentialError::Failed,
         }
     }
@@ -254,7 +261,7 @@ impl Credentials {
             Ok(Some(bytes)) if !bytes.is_empty() => Ok(Status::Saved),
             Ok(_) => Ok(Status::NotSaved),
             Err(Failure::Unusable) => Ok(Status::Unavailable),
-            Err(Failure::Blocked) => Ok(Status::Blocked),
+            Err(Failure::Blocked | Failure::AccessDenied) => Ok(Status::Blocked),
             Err(Failure::Other) => Err(CredentialError::Failed),
         }
     }

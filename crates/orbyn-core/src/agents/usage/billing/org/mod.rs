@@ -140,6 +140,8 @@ pub enum OrgBillingError {
     KeychainUnavailable,
     #[error("the keychain refused access for now")]
     KeychainBlocked,
+    #[error("{}", crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    KeychainAccessDenied,
     #[error("the keychain failed")]
     KeychainFailed,
     #[error("failed to read or write organization billing metadata: {0}")]
@@ -206,6 +208,7 @@ pub(crate) fn map_keychain_error(failure: Failure) -> OrgBillingError {
     match failure {
         Failure::Unusable => OrgBillingError::KeychainUnavailable,
         Failure::Blocked => OrgBillingError::KeychainBlocked,
+        Failure::AccessDenied => OrgBillingError::KeychainAccessDenied,
         Failure::Other => OrgBillingError::KeychainFailed,
     }
 }
@@ -324,6 +327,7 @@ pub fn list_overview(
                     Ok(_) => "missing_key",
                     Err(Failure::Unusable) => "keychain_unavailable",
                     Err(Failure::Blocked) => "keychain_blocked",
+                    Err(Failure::AccessDenied) => "keychain_access_denied",
                     Err(Failure::Other) => "keychain_failed",
                 };
                 OrgBillingConnection {

@@ -23,8 +23,8 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::credentials::{
-    Failure, HARNESS_SECRET_INSTANCE_PREFIX, InstanceSecretError, InstanceSecrets, MAX_VALUE_BYTES,
-    binding_allows, valid_harness_profile_id,
+    Failure, HARNESS_SECRET_INSTANCE_PREFIX, InstanceSecretError, InstanceSecrets,
+    KEYCHAIN_ACCESS_DENIED_MESSAGE, MAX_VALUE_BYTES, binding_allows, valid_harness_profile_id,
 };
 
 /// Canonical key name for harness-managed API keys (`harness:{profile_id}/API_KEY`).
@@ -122,6 +122,8 @@ pub enum CredentialError {
     InvalidSecret,
     #[error("credential store blocked: {0}")]
     Blocked(String),
+    #[error("credential store access denied: {0}")]
+    AccessDenied(String),
     #[error("credential store unavailable: {0}")]
     StoreUnavailable(String),
 }
@@ -474,6 +476,9 @@ fn map_keychain_failure(failure: Failure) -> CredentialError {
     match failure {
         Failure::Unusable => CredentialError::StoreUnavailable("keychain unavailable".into()),
         Failure::Blocked => CredentialError::Blocked("keychain blocked".into()),
+        Failure::AccessDenied => {
+            CredentialError::AccessDenied(KEYCHAIN_ACCESS_DENIED_MESSAGE.into())
+        }
         Failure::Other => CredentialError::StoreUnavailable("keychain error".into()),
     }
 }
@@ -489,6 +494,9 @@ fn map_instance_secret_error(error: InstanceSecretError) -> CredentialError {
             CredentialError::StoreUnavailable("keychain unavailable".into())
         }
         InstanceSecretError::Blocked => CredentialError::Blocked("keychain blocked".into()),
+        InstanceSecretError::KeychainAccessDenied => {
+            CredentialError::AccessDenied(KEYCHAIN_ACCESS_DENIED_MESSAGE.into())
+        }
         InstanceSecretError::Failed => CredentialError::StoreUnavailable("keychain error".into()),
     }
 }

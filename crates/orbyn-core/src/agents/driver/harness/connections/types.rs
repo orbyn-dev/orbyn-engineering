@@ -34,6 +34,8 @@ pub enum HarnessConnectionError {
     CredentialUnavailable,
     #[error("the keychain refused for now; unlock it and try again")]
     CredentialBlocked,
+    #[error("{}", crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE)]
+    KeychainAccessDenied,
     #[error("the keychain could not be used; try again")]
     CredentialStoreFailed,
     #[error("credential for harness profile '{profile_id}' has been revoked")]
