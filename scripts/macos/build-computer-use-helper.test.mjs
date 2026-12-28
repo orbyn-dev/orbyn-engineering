@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  assembleHelperAppBundle,
   HELPER_APP_NAME,
   HELPER_BUNDLE_ID,
   HELPER_DISPLAY_NAME,
@@ -22,6 +23,7 @@ import {
   HELPER_PACKAGE,
   HELPER_PKG_INFO,
   isMacOsTarget,
+  parseCliArgs,
   PLACEHOLDER_TEXT,
   renderHelperInfoPlist,
   stageComputerUseHelper,
@@ -200,4 +202,81 @@ test("prefers dedicated OrbynComputerUse.icns when present in desktop/src-tauri/
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("stageComputerUseHelper signs with ad-hoc '-' by default or ORBYN_MACOS_SIGNING_IDENTITY via argv", () => {
+  for (const [env, expected] of [[{}, "-"], [{ ORBYN_MACOS_SIGNING_IDENTITY: "  Orbyn Local Dev  " }, "Orbyn Local Dev"]]) {
+    const root = makeTempRoot();
+    try {
+      writeFixtureRepo(root, { version: "0.1.0" });
+      const fakeBin = join(root, "fake-bin");
+      writeFileSync(fakeBin, "binary");
+      const invocations = [];
+      const result = stageComputerUseHelper({
+        root, target: "aarch64-apple-darwin", platform: "darwin", env, binaryPath: fakeBin,
+        execFile: (command, args) => invocations.push({ command, args }),
+      });
+      assert.equal(result.signingIdentity, expected);
+      assert.deepEqual(invocations, [
+        { command: "codesign", args: ["--force", "--sign", expected, "--deep", "--", result.appPath] },
+        { command: "codesign", args: ["--verify", "--deep", "--strict", "--", result.appPath] },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("stageComputerUseHelper rejects blank, control-char, or leading-dash ORBYN_MACOS_SIGNING_IDENTITY", () => {
+  const root = makeTempRoot();
+  try {
+    writeFixtureRepo(root, { version: "0.1.0" });
+    let invoked = false;
+    for (const bad of ["", "   \t  ", "Orbyn\0Dev", "Orbyn\rDev", "Orbyn\nDev", "-bad"]) {
+      assert.throws(
+        () => stageComputerUseHelper({
+          root, target: "aarch64-apple-darwin", platform: "darwin",
+          env: { ORBYN_MACOS_SIGNING_IDENTITY: bad }, execFile: () => { invoked = true; },
+        }),
+        /ORBYN_MACOS_SIGNING_IDENTITY/,
+      );
+    }
+    assert.equal(invoked, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("signAdHoc: false (--no-sign) and signingIdentity: null skip codesign even when env is set", () => {
+  const root = makeTempRoot();
+  try {
+    writeFixtureRepo(root, { version: "0.1.0" });
+    const fakeBin = join(root, "fake-bin");
+    writeFileSync(fakeBin, "binary");
+    const invocations = [];
+    const noSign = stageComputerUseHelper({
+      root, target: "aarch64-apple-darwin", platform: "darwin",
+      env: { ORBYN_MACOS_SIGNING_IDENTITY: "Orbyn Local Dev" }, binaryPath: fakeBin, signAdHoc: false,
+      execFile: (command, args) => invocations.push({ command, args }),
+    });
+    const nullId = assembleHelperAppBundle({
+      binaryPath: fakeBin, helpersDir: join(root, "build", "helpers"), version: "0.1.0",
+      iconPath: join(root, "desktop", "src-tauri", "icons", "icon.icns"), signAdHoc: true, signingIdentity: null,
+      execFile: (command, args) => invocations.push({ command, args }),
+    });
+    assert.equal(noSign.signingIdentity, null);
+    assert.equal(nullId.signingIdentity, null);
+    assert.deepEqual(invocations, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("parseCliArgs supports --signing-identity and --no-sign and rejects invalid identities", () => {
+  assert.deepEqual(parseCliArgs(["--signing-identity", "Orbyn Local Dev"]), { signingIdentity: "Orbyn Local Dev" });
+  assert.deepEqual(parseCliArgs(["--no-sign"]), { signAdHoc: false });
+  assert.throws(() => parseCliArgs(["--signing-identity"]), /requires a value/);
+  assert.throws(() => parseCliArgs(["--signing-identity", "   "]), /cannot be empty/);
+  assert.throws(() => parseCliArgs(["--signing-identity", "bad\nid"]), /control characters/);
+  assert.throws(() => parseCliArgs(["--signing-identity", "--no-sign"]), /cannot start with "-"/);
 });

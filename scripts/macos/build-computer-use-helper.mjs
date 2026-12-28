@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveMacOsSigningIdentity, validateMacOsSigningIdentity } from "./signing-identity.mjs";
 
 export const HELPER_APP_NAME = "Orbyn Computer Use.app";
 export const HELPER_BUNDLE_ID = "com.kinqsradio.orbyn.computer-use";
@@ -112,6 +113,19 @@ export function resolveHelperIconPath(root) {
   throw new Error(`Missing macOS app icon at ${dedicated} or ${fallback}`);
 }
 
+function resolveHelperSigningIdentity({ signAdHoc, signingIdentity, env }) {
+  if (signAdHoc === false || signingIdentity === null) {
+    return null;
+  }
+  if (signingIdentity !== undefined) {
+    return validateMacOsSigningIdentity(signingIdentity, "signingIdentity").identity;
+  }
+  if (signAdHoc === true) {
+    return resolveMacOsSigningIdentity(env).identity;
+  }
+  return null;
+}
+
 /**
  * Assembles `<helpersDir>/Orbyn Computer Use.app` from an already-built executable binary.
  */
@@ -120,7 +134,9 @@ export function assembleHelperAppBundle({
   helpersDir,
   version,
   iconPath,
-  signAdHoc = false,
+  signAdHoc,
+  signingIdentity,
+  env = process.env,
   execFile = execFileSync,
 }) {
   if (!existsSync(binaryPath)) {
@@ -129,6 +145,7 @@ export function assembleHelperAppBundle({
   if (!existsSync(iconPath)) {
     throw new Error(`Missing helper icon at ${iconPath}`);
   }
+  const resolvedIdentity = resolveHelperSigningIdentity({ signAdHoc, signingIdentity, env });
 
   rmSync(helpersDir, { recursive: true, force: true });
   const appPath = join(helpersDir, HELPER_APP_NAME);
@@ -152,9 +169,11 @@ export function assembleHelperAppBundle({
   const infoPlistPath = join(contentsDir, "Info.plist");
   writeFileSync(infoPlistPath, renderHelperInfoPlist({ version }));
 
-  if (signAdHoc) {
-    execFile("codesign", ["--force", "--sign", "-", appPath], { stdio: "inherit" });
-    execFile("codesign", ["--verify", "--strict", appPath], { stdio: "inherit" });
+  if (resolvedIdentity !== null) {
+    execFile("codesign", ["--force", "--sign", resolvedIdentity, "--deep", "--", appPath], {
+      stdio: "inherit",
+    });
+    execFile("codesign", ["--verify", "--deep", "--strict", "--", appPath], { stdio: "inherit" });
   }
 
   return {
@@ -165,6 +184,7 @@ export function assembleHelperAppBundle({
     iconPath: destIconPath,
     infoPlistPath,
     version,
+    signingIdentity: resolvedIdentity,
   };
 }
 
@@ -182,6 +202,7 @@ export function stageComputerUseHelper({
   platform = process.platform,
   binaryPath: prebuiltBinaryPath = null,
   signAdHoc = platform === "darwin",
+  signingIdentity,
   execFile = execFileSync,
 }) {
   const helpersDir = join(buildDir, "helpers");
@@ -199,6 +220,8 @@ export function stageComputerUseHelper({
       readmePath,
     };
   }
+
+  const resolvedIdentity = resolveHelperSigningIdentity({ signAdHoc, signingIdentity, env });
 
   let binaryPath = prebuiltBinaryPath;
   if (!binaryPath) {
@@ -233,7 +256,9 @@ export function stageComputerUseHelper({
       helpersDir,
       version,
       iconPath,
-      signAdHoc,
+      signAdHoc: resolvedIdentity !== null,
+      signingIdentity: resolvedIdentity,
+      env,
       execFile,
     }),
     target,
@@ -241,7 +266,7 @@ export function stageComputerUseHelper({
   };
 }
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   const options = {};
   const requireValue = (flag, index) => {
     if (index + 1 >= argv.length || !argv[index + 1]) {
@@ -263,6 +288,12 @@ function parseCliArgs(argv) {
     } else if (arg === "--binary") {
       options.binaryPath = resolve(requireValue(arg, i));
       i += 1;
+    } else if (arg === "--signing-identity") {
+      options.signingIdentity = validateMacOsSigningIdentity(
+        requireValue(arg, i),
+        "--signing-identity",
+      ).identity;
+      i += 1;
     } else if (arg === "--no-sign") {
       options.signAdHoc = false;
     } else if (arg === "-h" || arg === "--help") {
@@ -281,7 +312,7 @@ if (isMain) {
   const options = parseCliArgs(process.argv.slice(2));
   if (options.help) {
     console.log(
-      "Usage: node scripts/macos/build-computer-use-helper.mjs [--target <triple>] [--profile <profile>] [--build-dir <dir>] [--binary <path>] [--no-sign]",
+      "Usage: node scripts/macos/build-computer-use-helper.mjs [--target <triple>] [--profile <profile>] [--build-dir <dir>] [--binary <path>] [--signing-identity <id>] [--no-sign]",
     );
     process.exit(0);
   }
@@ -296,8 +327,10 @@ if (isMain) {
     buildDir: options.buildDir ?? join(root, "build"),
     target,
     profile,
+    env: process.env,
     binaryPath: options.binaryPath ?? null,
     signAdHoc: options.signAdHoc ?? process.platform === "darwin",
+    signingIdentity: options.signingIdentity,
   });
   if (result.staged) {
     console.log(`Staged helper app (${result.version}): ${result.appPath}`);
