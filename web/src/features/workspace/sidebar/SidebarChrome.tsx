@@ -320,6 +320,11 @@ export function SlimSidebar({ route }: { route: Route }) {
   );
 }
 
+const CHAT_LIST_OPTIONS = [
+  { value: true, label: "By project" },
+  { value: false, label: "Conversation list" },
+] as const;
+
 const GROUPING_OPTIONS: readonly { value: ProjectGroupingMode; label: string }[] = [
   { value: "repository", label: "Repository" },
   { value: "repository_path", label: "Repository path" },
@@ -342,6 +347,8 @@ export function SidebarProjectsHeader({
   onAddProject: () => void;
   filterSlot: ReactNode;
 }) {
+  const projectFolders = useUi((state) => state.projectFolders);
+  const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const projectGrouping = useUi((state) => state.projectGrouping);
   const projectSort = useUi((state) => state.projectSort);
   const threadSort = useUi((state) => state.threadSort);
@@ -352,41 +359,62 @@ export function SidebarProjectsHeader({
   const groupingLabel = GROUPING_OPTIONS.find((option) => option.value === projectGrouping)?.label;
   const projectSortLabel = SORT_OPTIONS.find((option) => option.value === projectSort)?.label;
   const threadSortLabel = SORT_OPTIONS.find((option) => option.value === threadSort)?.label;
+  const showFolderControls = projectFolders && !ledger;
 
   const displayItems: MenuItem[] = [
-    {
-      label: "Project grouping",
-      value: groupingLabel,
-      children: GROUPING_OPTIONS.map((option) => ({
-        label: option.label,
-        keepOpen: true,
-        radio: true,
-        selected: projectGrouping === option.value,
-        onSelect: () => setPrefs({ projectGrouping: option.value }),
-      })),
-    },
-    {
-      label: "Project order",
-      value: projectSortLabel,
-      children: SORT_OPTIONS.map((option) => ({
-        label: option.label,
-        keepOpen: true,
-        radio: true,
-        selected: projectSort === option.value,
-        onSelect: () => setPrefs({ projectSort: option.value }),
-      })),
-    },
-    {
-      label: "Chat order",
-      value: threadSortLabel,
-      children: SORT_OPTIONS.map((option) => ({
-        label: option.label,
-        keepOpen: true,
-        radio: true,
-        selected: threadSort === option.value,
-        onSelect: () => setPrefs({ threadSort: option.value }),
-      })),
-    },
+    ...(!ledger
+      ? CHAT_LIST_OPTIONS.map((option, index) => ({
+          ...(index === 0 ? { heading: "Chat list" } : {}),
+          label: option.label,
+          keepOpen: true,
+          radio: true,
+          selected: projectFolders === option.value,
+          onSelect: () => setPrefs({ projectFolders: option.value }),
+        }))
+      : []),
+    ...(showFolderControls
+      ? [
+          {
+            label: "Project grouping",
+            separatorBefore: true,
+            value: groupingLabel,
+            children: GROUPING_OPTIONS.map((option) => ({
+              label: option.label,
+              keepOpen: true,
+              radio: true,
+              selected: projectGrouping === option.value,
+              onSelect: () => setPrefs({ projectGrouping: option.value }),
+            })),
+          },
+          {
+            label: "Project order",
+            value: projectSortLabel,
+            children: SORT_OPTIONS.map((option) => ({
+              label: option.label,
+              keepOpen: true,
+              radio: true,
+              selected: projectSort === option.value,
+              onSelect: () => setPrefs({ projectSort: option.value }),
+            })),
+          },
+        ]
+      : []),
+    ...(!ledger
+      ? [
+          {
+            label: "Chat order",
+            separatorBefore: !showFolderControls,
+            value: threadSortLabel,
+            children: SORT_OPTIONS.map((option) => ({
+              label: option.label,
+              keepOpen: true,
+              radio: true,
+              selected: threadSort === option.value,
+              onSelect: () => setPrefs({ threadSort: option.value }),
+            })),
+          },
+        ]
+      : []),
     {
       label: "Wrap long chat titles",
       title: "Show full chat titles across multiple lines in the sidebar.",

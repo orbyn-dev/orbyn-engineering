@@ -285,9 +285,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Titles win: on a narrow row the project chip goes (its name stays in the row's tooltip and in Details), and a row
-   never takes a second line for it. */
+/* Titles win: clamp the project chip at default sidebar width and drop it only on ultra-narrow rows
+   (its name stays in the row's tooltip and in Details), never taking a second line for it. */
 @container thread-row (max-width: 240px) {
+  .sidebar .thread-row-project,
+  .thread-row-project {
+    max-width: 68px;
+  }
+}
+@container thread-row (max-width: 150px) {
   .thread-row-project {
     display: none;
   }
