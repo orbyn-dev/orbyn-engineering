@@ -5,11 +5,22 @@ import type { ModelInfo } from "../../../../api/types";
 import { isOrbynHarnessEngine, parseHarnessModel } from "../../../../product/engines/harnessModel";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { navigate, routeHref } from "../../../../product/state/route";
+import { useWorkspace } from "../../../../product/state/workspace";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import { closingProps, Presence } from "../../../../ui/Presence";
 import { usePopover } from "../../../../ui/usePopover";
+import type { HomeBotRole } from "../botRole";
 import { toWireProvider } from "../crewProfileCodec";
 import { DEFAULT_CREW_MODEL, isAuthoritativeEngineModels, isDefaultCrewModel, modelOptionsForProvider, type CrewModelOption } from "../crewProfileStore";
+import {
+  canUseReviewerOnlyProvider,
+  engineForProvider,
+  fallbackNoteForProvider,
+  firstEnabledIndex,
+  nextEnabledIndex,
+  providerDisplayName,
+  reviewerOnlyNote,
+} from "./crewModelPickerModel";
 import "./crewModelPicker.css";
 
 const MARGIN = 6;
@@ -41,6 +52,7 @@ interface PickerRow {
   provider: string;
   option: CrewModelOption;
   liveModel?: ModelInfo;
+  disabled?: boolean;
 }
 
 interface PickerGroup {
@@ -48,37 +60,8 @@ interface PickerGroup {
   rows: PickerRow[];
   fallbackNote: string | null;
   showHarnessSetupLink: boolean;
-}
-
-const providerDisplayName = (name: string) => (name === "Claude SDK" ? "Claude Code" : name);
-
-function fallbackNoteForProvider(
-  provider: string,
-  loading: boolean,
-  entry: ReturnType<typeof useModelStore.getState>["byEngine"][string] | undefined,
-  storeError: string | null | undefined,
-  hasCustomModel: boolean,
-): string {
-  const label = providerDisplayName(provider);
-  if (loading) return `Loading live models from ${label}…`;
-  if (entry?.error || storeError) {
-    return hasCustomModel
-      ? "Live model list unavailable — keeping your selected model or provider default."
-      : `Live model list unavailable — ${label} will use its default model.`;
-  }
-  if (entry?.source === "documented" || entry?.fallback) {
-    return hasCustomModel
-      ? "Live model list not reported — keeping your selected model or provider default."
-      : `Live model list not reported — ${label} will use its default model.`;
-  }
-  if (isOrbynHarnessEngine(toWireProvider(provider))) {
-    return hasCustomModel
-      ? "No connected API providers reported — keeping your selected model or default."
-      : "No API providers connected yet — connect one in Orbyn Harness.";
-  }
-  return hasCustomModel
-    ? `Only your selected model and provider default are available until ${label} reports live models.`
-    : `Only provider default is available until ${label} reports live models.`;
+  reviewerOnly: boolean;
+  restrictionNote: string | null;
 }
 
 export interface CrewModelPickerProps {
@@ -88,6 +71,7 @@ export interface CrewModelPickerProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   ariaLabel: string;
   dialogLabel?: string;
+  roleType?: HomeBotRole;
   wrapperClassName?: string;
   compact?: boolean;
   disabled?: boolean;
@@ -102,6 +86,7 @@ interface CrewModelPopoverProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   anchor: DOMRect;
   dialogLabel: string;
+  roleType?: HomeBotRole;
   portalContainer?: HTMLElement | null;
   closing?: boolean;
   trigger: () => HTMLElement | null | undefined;
@@ -117,12 +102,14 @@ function CrewModelPopover({
   liveModelsFor,
   anchor,
   dialogLabel,
+  roleType,
   portalContainer,
   closing,
   trigger,
   onSelect,
   onClose,
 }: CrewModelPopoverProps): JSX.Element {
+  const engines = useWorkspace((state) => state.engines.data);
   const byEngine = useModelStore((state) => state.byEngine);
   const loadingByEngine = useModelStore((state) => state.loading);
   const errorByEngine = useModelStore((state) => state.errors);
@@ -184,6 +171,10 @@ function CrewModelPopover({
     for (const p of providers) {
       if (!searching && chip !== ALL && p !== chip) continue;
       const wire = toWireProvider(p);
+      const engineStatus = engineForProvider(engines, p);
+      const reviewerOnly = engineStatus?.crew_role === "reviewer_only";
+      const restricted = Boolean(reviewerOnly && !canUseReviewerOnlyProvider(roleType));
+      const restrictionNote = reviewerOnlyNote(engineStatus?.crew_role_reason, restricted);
       const engineEntry = byEngine[wire];
       const live =
         liveModelsFor(p) ??
@@ -196,13 +187,18 @@ function CrewModelPopover({
           const haystack = `${p} ${option.label} ${option.value}`.toLowerCase();
           if (!words.every((word) => haystack.includes(word))) continue;
         }
-        rows.push({ provider: p, option, liveModel: liveById.get(option.value) });
+        rows.push({
+          provider: p,
+          option,
+          liveModel: liveById.get(option.value),
+          ...(restricted ? { disabled: true } : {}),
+        });
       }
       const hasLive = Boolean(live && live.length > 0);
       const hasCustomModel = p === provider && !isDefaultCrewModel(model);
       const isLoading = Boolean(loadingByEngine[wire]);
       const hasError = Boolean(engineEntry?.error || errorByEngine[wire]);
-      const fallbackNote = !searching && !hasLive
+      const fallbackNote = !restricted && !searching && !hasLive
         ? fallbackNoteForProvider(p, isLoading, engineEntry, errorByEngine[wire], hasCustomModel)
         : null;
       const showHarnessSetupLink =
@@ -211,12 +207,20 @@ function CrewModelPopover({
         && !isLoading
         && !hasError
         && (engineEntry !== undefined || live !== undefined);
-      if (rows.length > 0) out.push({ provider: p, rows, fallbackNote, showHarnessSetupLink });
+      if (rows.length > 0) {
+        out.push({ provider: p, rows, fallbackNote, showHarnessSetupLink, reviewerOnly, restrictionNote });
+      }
     }
     return out;
-  }, [providers, provider, model, liveModelsFor, byEngine, loadingByEngine, errorByEngine, query, searching, chip]);
+  }, [providers, provider, model, roleType, engines, liveModelsFor, byEngine, loadingByEngine, errorByEngine, query, searching, chip]);
 
   const ordered = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  const resolvedActive =
+    active >= 0 && active < ordered.length && !ordered[active]?.disabled
+      ? active
+      : searching
+        ? firstEnabledIndex(ordered)
+        : -1;
   const indexOf = useMemo(
     () => new Map(ordered.map((entry, idx) => [entry, idx])),
     [ordered],
@@ -240,17 +244,14 @@ function CrewModelPopover({
       event.preventDefault();
       if (ordered.length === 0) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive(
-        (current) =>
-          (Math.max(current, step > 0 ? -1 : 0) + step + ordered.length) % ordered.length,
-      );
+      setActive((current) => nextEnabledIndex(ordered, current < 0 ? resolvedActive : current, step));
     } else if (event.key === "ArrowLeft" && !query && showChips) {
       event.preventDefault();
       chips.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const entry = ordered[active] ?? (searching ? ordered[0] : undefined);
-      if (entry) pick(entry.provider, entry.option.value);
+      const entry = resolvedActive >= 0 ? ordered[resolvedActive] : undefined;
+      if (entry && !entry.disabled) pick(entry.provider, entry.option.value);
     }
   };
 
@@ -279,9 +280,9 @@ function CrewModelPopover({
 
   useLayoutEffect(() => {
     const target =
-      active >= 0 ? list.current?.querySelector(`[id="${listId}-${active}"]`) : null;
+      resolvedActive >= 0 ? list.current?.querySelector(`[id="${listId}-${resolvedActive}"]`) : null;
     target?.scrollIntoView?.({ block: "nearest" });
-  }, [active, listId]);
+  }, [resolvedActive, listId]);
 
   const opened = useRef(false);
   useLayoutEffect(() => {
@@ -308,14 +309,14 @@ function CrewModelPopover({
           aria-autocomplete="list"
           aria-controls={listId}
           aria-activedescendant={
-            active >= 0 && active < ordered.length ? `${listId}-${active}` : undefined
+            resolvedActive >= 0 && resolvedActive < ordered.length ? `${listId}-${resolvedActive}` : undefined
           }
           placeholder="Search models"
           value={query}
           onKeyDown={onSearchKeyDown}
           onChange={(event) => {
             setQuery(event.target.value);
-            setActive(0);
+            setActive(-1);
           }}
         />
       </div>
@@ -389,11 +390,19 @@ function CrewModelPopover({
                 <span className="model-group-title">
                   <ProviderLogo provider={group.provider} size={16} decorative />
                   <span>{providerDisplayName(group.provider)}</span>
+                  {group.reviewerOnly ? (
+                    <span className="model-preview-pill">Reviewer only</span>
+                  ) : null}
                   {isPreviewProvider(group.provider) ? (
                     <span className="model-preview-pill">Preview</span>
                   ) : null}
                 </span>
               </div>
+              {group.restrictionNote ? (
+                <p className="crew-model-restriction-note" role="note">
+                  {group.restrictionNote}
+                </p>
+              ) : null}
               {group.rows.map((entry) => {
                 const at = indexOf.get(entry) ?? -1;
                 const on =
@@ -411,10 +420,16 @@ function CrewModelPopover({
                     id={`${listId}-${at}`}
                     role="option"
                     aria-selected={on}
+                    aria-disabled={entry.disabled || undefined}
                     className="model-row"
-                    data-active={at === active || undefined}
-                    onPointerMove={() => setActive(at)}
-                    onClick={() => pick(entry.provider, entry.option.value)}
+                    data-active={at === resolvedActive || undefined}
+                    data-disabled={entry.disabled || undefined}
+                    onPointerMove={() => {
+                      if (!entry.disabled) setActive(at);
+                    }}
+                    onClick={() => {
+                      if (!entry.disabled) pick(entry.provider, entry.option.value);
+                    }}
                   >
                     <span className="model-row-text">
                       <span className="model-option-top model-option-primary">
@@ -494,6 +509,7 @@ export function CrewModelPicker({
   liveModelsFor,
   ariaLabel,
   dialogLabel,
+  roleType,
   wrapperClassName = "crew-model-combo",
   compact = false,
   disabled = false,
@@ -566,6 +582,7 @@ export function CrewModelPicker({
             liveModelsFor={liveModelsFor}
             anchor={anchor}
             dialogLabel={dialogLabel ?? ariaLabel}
+            roleType={roleType}
             portalContainer={button.current?.closest("dialog")}
             trigger={() => button.current}
             onSelect={onSelect}
