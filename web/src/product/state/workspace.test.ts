@@ -104,6 +104,23 @@ describe("workspace store", () => {
     spy.mockRestore();
   });
 
+  it("keeps a decision made during a reconnect read without dropping other pending requests", async () => {
+    const pending: Approval = { ...approval("old"), state: "pending", thread_id: "t1", run_id: "r1" };
+    const receipt: Approval = { ...pending, state: "allowed" };
+    const other = { ...pending, id: "new" };
+    useWorkspace.setState({ approvals: { data: [pending], error: null, loading: false }, receipts: {} });
+    const stale = deferred<Approval[]>();
+    const spy = vi.spyOn(api, "pendingApprovals").mockReturnValueOnce(stale.promise);
+    try {
+      const refresh = useWorkspace.getState().refreshApprovals();
+      useWorkspace.getState().putReceipt(receipt);
+      stale.resolve([pending, other]);
+      await refresh;
+      expect(useWorkspace.getState().approvals.data).toEqual([other]);
+      expect(useWorkspace.getState().receipts.old).toEqual(receipt);
+    } finally { spy.mockRestore(); }
+  });
+
   it("removes a decided approval from the pending list and keeps the receipt", () => {
     useWorkspace.setState({ approvals: { data: [approval("a")], error: null, loading: false } });
     useWorkspace.getState().putReceipt({ ...approval("a"), state: "allowed" });

@@ -414,10 +414,18 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   async refreshApprovals() {
     const current = claim("approvals");
+    const before = get().receipts;
     if (!get().approvals.data) set((state) => ({ approvals: { ...state.approvals, loading: true } }));
     try {
-      const data = await api.pendingApprovals();
+      const pending = await api.pendingApprovals();
       if (!current()) return;
+      // A decision can finish while this read is in flight. Keep unrelated requests from the same response.
+      const receipts = get().receipts;
+      const data = pending.filter((item) => {
+        const receipt = receipts[item.id];
+        return !receipt || receipt === before[item.id] || receipt.state === "pending"
+          || receipt.thread_id !== item.thread_id || receipt.run_id !== item.run_id;
+      });
       const previous = get().approvals;
       if (previous.data && sameData(previous.data, data)) {
         if (previous.error || previous.loading) set({ approvals: { data: previous.data, error: null, loading: false } });

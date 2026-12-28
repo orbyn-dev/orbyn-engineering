@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Approval, JsonValue } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
-import { toFailure } from "../../../lib/useAsync";
+import { sameJson, toFailure } from "../../../lib/useAsync";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
@@ -40,7 +40,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const pending = useApprovalQueue();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const timestampFormat = useUi((state) => state.timestampFormat);
   const putReceipt = useWorkspace((state) => state.putReceipt);
   const refreshApprovals = useWorkspace((state) => state.refreshApprovals);
@@ -49,7 +48,10 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
     .flatMap((touch) => touch.values);
   const targets = touches.length > 0 ? touches : [approval.summary];
   const commandText = targets[0] ?? approval.summary;
-  const engine = useWorkspace((state) => state.threads[approval.thread_id]?.engine ?? "this engine");
+  const thread = useWorkspace((state) => state.threads[approval.thread_id]);
+  const engine = thread?.engine ?? "this engine";
+  const scope = { approval, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
+  const [confirming, setConfirming] = useState<typeof scope | null>(null);
   const foreverText = `Allow ${commandText} for ${engine} in every project from now on`;
   const Icon = kindIcon(approval.kind);
   const noun = kindLabel[approval.kind] ?? "tool";
@@ -57,8 +59,16 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const via = viaOf(approval);
   const queue = useViaQueue(approval, via);
 
+  const forgeIdentity = parseApprovalForgeIdentity(approval.detail);
+  const identityBlocked = isForgeIdentityBlocked(forgeIdentity);
+  // A refresh may replace the scope without changing the visible command. Never revive that confirmation.
+  if (confirming && (connection || identityBlocked || (pending && pending.current !== approval.id)
+    || !sameJson(confirming, scope))) {
+    setConfirming(null);
+  }
+
   const decide = async (allow: boolean, remember: boolean) => {
-    if (connection || busy || approval.state !== "pending") return;
+    if (connection || busy || approval.state !== "pending" || (allow && identityBlocked)) return;
     setBusy(true);
     setError(null);
     try {
@@ -92,8 +102,6 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
   const securityWarning = securityWarningOf(approval.detail);
-  const forgeIdentity = parseApprovalForgeIdentity(approval.detail);
-  const identityBlocked = isForgeIdentityBlocked(forgeIdentity);
   if (approval.kind === "computer") {
     const isQueued = Boolean(!decided && pending && pending.current !== approval.id);
     return (
@@ -192,7 +200,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
               disabled={busy || !!connection || identityBlocked}
               title={foreverText}
               aria-description={foreverText}
-              onClick={() => setConfirming(true)}
+              onClick={() => setConfirming(scope)}
             >
               Always allow this {noun}
             </button>
@@ -215,7 +223,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           confirmLabel="Always allow"
           cancelFocus
           onConfirm={() => decide(true, true)}
-          onClose={() => setConfirming(false)}
+          onClose={() => setConfirming(null)}
         >
           <p>Applies in every project.</p>
         </ConfirmDialog>

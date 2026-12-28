@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { Approval } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
 import { useConnection } from "../../../product/state/connection";
+import { makeThread } from "../crew/support/fakeCrewServer";
 import { ApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -90,6 +91,49 @@ describe("ApprovalCard", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Always allow" }));
     await waitFor(() => expect(decide).toHaveBeenCalledExactlyOnceWith("a1", true, true));
     decide.mockRestore();
+  });
+
+  it.each([
+    ["schedule", { command: "cargo test", schedule: "weekly" }],
+    ["worktree", { command: "cargo test", cwd: "other" }],
+    ["blocked account", { command: "cargo test", forge_identity: { status: "account_unavailable" } }],
+  ] as const)("retires Always allow when the %s changes, even if the command stays the same", async (_, detail) => {
+    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ ...approval, state: "allowed" });
+    try {
+      const { rerender } = render(<ApprovalCard approval={approval} />);
+      await userEvent.click(screen.getByRole("button", { name: "Always allow this command" }));
+      rerender(<ApprovalCard approval={{ ...approval, detail: { command: "cargo test" } }} />);
+      expect(screen.getByRole("dialog")).toBeVisible();
+      rerender(<ApprovalCard approval={{ ...approval, detail }} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      rerender(<ApprovalCard approval={approval} />);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(decide).not.toHaveBeenCalled();
+    } finally { decide.mockRestore(); }
+  });
+
+  it("retires the confirmation when the thread checkout changes without changing the request", async () => {
+    const threads = useWorkspace.getState().threads;
+    const thread = makeThread({ id: approval.thread_id, engine: "codex" });
+    useWorkspace.setState({ threads: { t: thread } });
+    try {
+      render(<ApprovalCard approval={approval} />);
+      await userEvent.click(screen.getByRole("button", { name: "Always allow this command" }));
+      expect(screen.getByRole("dialog")).toBeVisible();
+      act(() => useWorkspace.setState({ threads: { t: { ...thread, cwd: "/other" } } }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally { act(() => useWorkspace.setState({ threads })); }
+  });
+
+  it("requires a fresh confirmation after reconnect", async () => {
+    render(<ApprovalCard approval={approval} />);
+    await userEvent.click(screen.getByRole("button", { name: "Always allow this command" }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    act(() => useConnection.getState().setOffline(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => useConnection.getState().setOffline(false));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Always allow this command" })).toBeEnabled();
   });
 
   it("freezes options while a decision is pending", async () => {
