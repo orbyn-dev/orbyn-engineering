@@ -85,7 +85,7 @@ export function ThreadDelegationCard({
   const { workers, primary, label, waiting, live } = workerSummary(bots);
   const { root, reaction } = useStripHandoff(bots, handoff, animated && expanded);
   // Refresh the session view when a bot state changes so attempt/question/failure ids arrive promptly.
-  const sessionToken = bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|");
+  const sessionToken = bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.attempt_id ?? "")).join("|");
   // Only Crew threads with bots read the session view; an ordinary thread never polls a Crew route.
   const sessionRead = useThreadSessionView(crewPreview && bots.length > 0 && threadId ? threadId : "", sessionToken);
   const sessionReactions = useSessionReactions(threadId ?? "", sessionRead.view);
@@ -126,6 +126,7 @@ export function ThreadDelegationCard({
         bot.bot_id === worker.bot_id && isDelegatedBotLive(bot)
         && (!threadId || bot.thread_id === threadId)
         && (!worker.worker_thread_id || bot.worker_thread_id === worker.worker_thread_id)
+        && (!worker.attempt_id || !bot.attempt_id || bot.attempt_id === worker.attempt_id)
         && (!worker.task_id || bot.active_task_id === worker.task_id || (bot.state === "paused" && !bot.active_task_id))
       )}
       stopPending={(worker) =>

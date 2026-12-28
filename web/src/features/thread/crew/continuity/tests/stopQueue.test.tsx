@@ -1,3 +1,4 @@
+import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import type { ReactElement } from "react";
 import { makeThread } from "../../support/fakeCrewServer";
@@ -196,7 +197,7 @@ describe("Bot Stop delivery", () => {
   });
 
   it("offers Stop on the run card only for the matching live task", () => {
-    const worker = { bot_id: "build", task_id: "first", group: "running", turns_used: 24, bot_name: "Builder" };
+    const worker = { bot_id: "build", task_id: "first", attempt_id: "first", group: "running", turns_used: 24, bot_name: "Builder" };
     const read = vi.spyOn(session, "useThreadSessionView").mockReturnValue({
       view: { thread_id: "t1", workers: [worker] } as session.ThreadSessionViewState["view"],
       refresh: vi.fn(), status: "ready", refreshing: false, lastUpdatedAt: null, error: null,
@@ -211,10 +212,21 @@ describe("Bot Stop delivery", () => {
       expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
       rerender(card([{ ...bot("executing", "build"), active_task_id: "second" }]));
       expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      const paused = { ...bot("paused", "build"), attempt_id: "second" };
+      act(() => useConnection.getState().setOffline(true));
+      rerender(card([paused]));
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      act(() => useConnection.getState().setOffline(false));
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      const staleToken = read.mock.lastCall?.[1];
+      rerender(card([{ ...paused, attempt_id: "first" }]));
+      expect(read.mock.lastCall?.[1]).not.toBe(staleToken);
+      expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
       rerender(card([{ ...bot("executing", "build"), active_task_id: "first" }]));
       fireEvent.click(screen.getByRole("button", { name: "Stop" }));
       expect(stop.mock.calls).toEqual([["build"]]);
     } finally {
+      act(() => useConnection.getState().setOffline(false));
       read.mockRestore();
     }
   });
