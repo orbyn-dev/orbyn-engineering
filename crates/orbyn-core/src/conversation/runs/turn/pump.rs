@@ -518,6 +518,8 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "context.injection"
             | "context.recovery"
             | "instructions.read"
+            | "engine.selection"
+            | "engine.routing"
             | "session_plan.prepared"
             | "session_plan.included"
             | "crew.monitoring"

@@ -77,8 +77,8 @@ impl RunManager {
         let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
         let expected_comms = self.expected_warm_chief_comms_mode(scope, &kind)?;
         let mut warm = self.take_matching_warm(thread, previous.as_deref(), expected_comms);
-        let chosen = self
-            .selection_for_run(thread, driver.as_ref(), &scope.run_id)
+        let (chosen, fallback) = self
+            .selection_for_run(thread, driver.as_ref(), &scope.run_id, retry)
             .await?;
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
@@ -592,8 +592,8 @@ impl RunManager {
                 return Err(error);
             }
         };
-        self.store
-            .note_thread_event(&thread.id, "engine.selection", json!(chosen))?;
+        // An unsuccessful driver start has no selection receipt.
+        self.record_selection(thread, &scope.run_id, retry, &chosen, fallback, &handle)?;
         if let Some(active) = self.lock().get_mut(&scope.run_id) {
             active.input.clone_from(&handle.input);
             active.control.clone_from(&handle.control);
