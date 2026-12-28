@@ -170,4 +170,62 @@ describe("the Preview's load state", () => {
     await user.click(screen.getByRole("button", { name: "Close Beta" }));
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toHaveFocus());
   });
+
+  it("UX-539: focuses the new private address field on keyboard creation and preserves deliberate focus moves during loading", async () => {
+    const mk = (id: string, title: string, url: string, priv = false): PreviewTab => ({
+      id, thread_id: "t", url, title, control: "none", recording: false, viewers: 0, width: 1280, height: 800,
+      can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: priv,
+      profile: null, opened_by: "person", crashed: false, load: "idle",
+    });
+    let tabs: PreviewTab[] = [mk("one", "Alpha", "http://localhost:4001/")];
+    let releaseOpen: (() => void) | null = null;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && path.endsWith("/previews")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (releaseOpen === null && body.url === "http://localhost:4003/") {
+          await new Promise<void>((resolve) => { releaseOpen = resolve; });
+        }
+        const created = mk(`priv-${tabs.length + 1}`, "Private", body.url, Boolean(body.private));
+        tabs = [...tabs, created];
+        return new Response(JSON.stringify(created), { status: 200 });
+      }
+      const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? tabs : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const priorRecent = useUi.getState().recentUrls;
+    useUi.setState({ recentUrls: ["http://localhost:4001/"] });
+    try {
+      const user = userEvent.setup();
+      render(
+        <div>
+          <button type="button">Outside control</button>
+          <BrowserPanel threadId="t" inPanelHost />
+        </div>,
+      );
+      const privBtn = await screen.findByRole("button", { name: "New private tab" });
+      privBtn.focus();
+      await user.keyboard("{Enter}");
+
+      const address = screen.getByRole("combobox", { name: "Search or enter URL" });
+      expect(address).toHaveFocus();
+      expect(document.querySelectorAll("#browser-history-main option")).toHaveLength(0);
+
+      await user.type(address, "http://localhost:4002/{Enter}");
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Private" })).toBeVisible());
+      expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toHaveFocus();
+
+      // Deliberate focus move outside the browser while a new private tab is loading must be preserved.
+      await user.click(screen.getByRole("button", { name: "New private tab" }));
+      await user.type(screen.getByRole("combobox", { name: "Search or enter URL" }), "http://localhost:4003/{Enter}");
+      await waitFor(() => expect(releaseOpen).not.toBeNull());
+      const outside = screen.getByRole("button", { name: "Outside control" });
+      outside.focus();
+      expect(outside).toHaveFocus();
+      releaseOpen!();
+      await waitFor(() => expect(screen.getAllByRole("tab", { name: "Private" })).toHaveLength(2));
+      expect(outside).toHaveFocus();
+    } finally {
+      useUi.setState({ recentUrls: priorRecent });
+    }
+  });
 });

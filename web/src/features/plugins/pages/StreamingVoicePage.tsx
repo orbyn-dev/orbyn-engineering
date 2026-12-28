@@ -16,7 +16,7 @@ import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { usePluginsStore } from "../state/pluginsStore";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
 import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
 
 const DEFAULT_VOICE: VoiceConfig = {
@@ -322,14 +322,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         void togglePlugin("streaming_voice", next);
       }}
     >
-      {storeError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{storeError.message}</span>
-          <Button small onClick={() => void loadOverview()}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
+      <PluginErrorBanner message={storeError?.message} onRetry={() => void loadOverview()} />
 
       <section className="plugins-detail-card" aria-label="Speech engine and readiness">
         <div className="plugins-card-head">

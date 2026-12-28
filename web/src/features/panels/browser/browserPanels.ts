@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
 
@@ -64,5 +64,54 @@ export function useTabCloseFocus(
     void close(tabId).then((ok) => {
       if (!ok && pendingRef.current?.closedId === tabId) pendingRef.current = null;
     });
+  };
+}
+
+const isFocusLost = (active: Element | null) =>
+  !active || active === document.body || active === document.documentElement || !active.isConnected;
+
+/** Keeps focus on the remounting address input while a newly opened tab loads, unless the user moves focus away. */
+export function useTabOpenFocus(
+  chrome: RefObject<HTMLElement | null>,
+  threadId: string,
+  selectedId: string | undefined,
+  shown: string,
+  isPrivate: boolean,
+  draftTab: boolean,
+) {
+  const pendingRef = useRef<{ threadId: string; tabId: string | null } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    if (pending.threadId !== threadId) {
+      pendingRef.current = null;
+      return;
+    }
+    if (draftTab) return;
+    const current = document.activeElement;
+    const lost = isFocusLost(current);
+    if (!lost && !current?.matches("[data-preview-address]")) {
+      pendingRef.current = null;
+      return;
+    }
+    if (lost) chrome.current?.querySelector<HTMLInputElement>("[data-preview-address]")?.focus();
+    if (pending.tabId !== null && selectedId === pending.tabId) pendingRef.current = null;
+  }, [chrome, threadId, selectedId, shown, isPrivate, draftTab]);
+  return {
+    arm() {
+      const activeEl = document.activeElement;
+      if (isFocusLost(activeEl) || activeEl?.matches("[data-preview-address]") || chrome.current?.contains(activeEl)) {
+        pendingRef.current = { threadId, tabId: null };
+      }
+    },
+    confirm(tabId: string) {
+      const current = document.activeElement;
+      const moved = !isFocusLost(current) && !current?.matches("[data-preview-address]");
+      if (moved) pendingRef.current = null;
+      else if (pendingRef.current?.threadId === threadId) pendingRef.current = { threadId, tabId };
+    },
+    clear() {
+      if (pendingRef.current?.threadId === threadId) pendingRef.current = null;
+    },
   };
 }

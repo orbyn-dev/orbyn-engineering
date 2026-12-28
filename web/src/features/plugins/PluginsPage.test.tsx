@@ -203,6 +203,56 @@ describe("PluginsPage Hub", () => {
     expect(screen.getByRole("heading", { name: "Point and Chat" })).toBeVisible();
   });
 
+  it("UX-526: moves focus to heading on retry recovery across hub and detail pages, keeps Retry on repeat failure, and respects deliberate moves", async () => {
+    const user = userEvent.setup();
+    mock.fail("/api/plugins", 2, 503, "plugins_unavailable", "Plugins service temporarily down.");
+    const view = render(<PluginsPage />);
+    within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Plugins" })).toHaveFocus();
+    expect(screen.getByText("Plugins reloaded.")).toHaveAttribute("role", "status");
+    view.unmount();
+
+    for (const [id, title] of [
+      ["snap_shot", "Point and Chat"],
+      ["streaming_voice", "Streaming Voice"],
+      ["computer_use", "Computer Use"],
+    ] as const) {
+      resetPluginsStore();
+      window.location.hash = `#/plugins/${id}`;
+      mock.fail("/api/plugins", 1, 503, "plugins_unavailable", "Plugins service temporarily down.");
+      const detail = render(<PluginsPage plugin={id} />);
+      const banner = await waitFor(() => document.querySelector<HTMLElement>('[data-plugins-error="detail"]') ?? (() => { throw new Error("missing"); })());
+      within(banner).getByRole("button", { name: "Retry" }).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.querySelector('[data-plugins-error="detail"]')).toBeNull());
+      expect(screen.getByRole("heading", { level: 1, name: title })).toHaveFocus();
+      detail.unmount();
+    }
+
+    resetPluginsStore();
+    mock.fail("/api/plugins", 1, 503, "plugins_unavailable", "Plugins service temporarily down.");
+    render(<div><button type="button">Outside target</button><PluginsPage /></div>);
+    within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }).focus();
+    const origFetch = globalThis.fetch;
+    let release!: () => void;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/plugins")) await new Promise<void>((resolve) => { release = resolve; });
+      return origFetch(input, init);
+    }));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(release).toBeDefined());
+    const outside = screen.getByRole("button", { name: "Outside target" });
+    outside.focus();
+    release();
+    expect(await screen.findByRole("region", { name: "Built-in" })).toBeVisible();
+    expect(outside).toHaveFocus();
+    vi.unstubAllGlobals();
+  });
+
   it("opens Manage sources dialog and shows PageBar-aligned not-found state for unknown IDs", async () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage />);
