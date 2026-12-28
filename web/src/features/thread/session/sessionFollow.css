@@ -7,6 +7,64 @@
   flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr);
 }
+/* One line: the title, then the plan's progress. */
+.session-follow-title[data-follow="inline"] {
+  display: flex;
+  /* The title shortens before the chips after it take a second line. */
+  flex: 1 1 min(20ch, 100%);
+  max-width: max-content;
+  align-items: center;
+  gap: 8px;
+}
+.session-follow-title[data-follow="inline"] > button.session-follow {
+  flex: 0 1 auto;
+  max-width: 24ch;
+}
+.session-progress {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.session-progress:is(:hover, [aria-expanded="true"]) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.session-progress:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .session-progress {
+    min-height: 32px;
+  }
+}
+.session-progress-detail {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px 12px;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+}
+.session-progress-detail strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.session-progress-detail p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
 .session-follow {
   display: block;
   min-width: 0;

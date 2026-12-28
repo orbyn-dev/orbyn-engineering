@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { issueFixtures, trackerFixtures } from "../mock/issues.ts";
 
-/** The Windows app's frame over the mock service: a 44px bar of its own on wide windows, with the page and the sidebar below it. */
+/** The Windows app's frame over the mock service: one 36px row that the bar shares with the page's header. */
 async function openOnWindows(page: Page, hash: string, width = 1280, prefs: Record<string, unknown> = {}, scenario = "default") {
   await page.addInitScript((value) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(value)), prefs);
   await page.setViewportSize({ width, height: 880 });
@@ -28,28 +28,44 @@ const boxOf = async (page: Page, selector: string) => {
   return box;
 };
 
-for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/threads/t-done"]) {
-  test(`the page starts below the bar and the name is centered (${hash})`, async ({ page }) => {
+/** Nothing a person can press in the page sits under the bar's right end (Chat/Code, Menu, the window controls). */
+const underBarEnd = (page: Page) => page.evaluate(() => {
+  const end = document.querySelector(".titlebar-end")!.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>(".main :is(a, button, input, select, [role=tab])")].filter((node) => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.right > end.left + 1 && box.left < end.right && box.top < end.bottom - 1 && box.bottom > end.top;
+  }).map((node) => node.getAttribute("aria-label") ?? node.textContent);
+});
+
+for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/crew", "#/threads/t-done"]) {
+  test(`the bar shares the page's first row and covers nothing (${hash})`, async ({ page }) => {
     await openOnWindows(page, hash);
-    expect((await boxOf(page, ".titlebar")).height).toBe(44);
-    for (const part of [".main", ".sidebar"]) expect((await boxOf(page, part)).y, part).toBe(44);
-    // Wide Issues uses a screen-reader-only title. Measure the first visible control row.
-    if (hash === "#/issues") {
-      await expect(page.getByRole("heading", { level: 1, name: "Issues", exact: true })).toHaveCount(1);
-      await expect(page.locator(".main .iss-toolbar")).toBeVisible();
-    }
-    const content = hash === "#/issues" ? ".main .iss-toolbar" : ".main h1";
-    expect((await boxOf(page, content)).y).toBeGreaterThanOrEqual(44);
+    expect((await boxOf(page, ".titlebar")).height).toBe(36);
+    for (const part of [".main", ".sidebar"]) expect((await boxOf(page, part)).y, part).toBe(0);
     await expect(page.locator(".titlebar-brand")).toHaveCount(0);
-    // The bar takes the sidebar's color over the sidebar and the page's color over the page.
-    const color = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).backgroundColor);
-    const image = await page.locator(".titlebar").evaluate((node) => getComputedStyle(node).backgroundImage);
-    expect(image).toContain(await color(".sidebar"));
-    expect(image).toContain(await color(".main"));
+    expect(await underBarEnd(page)).toEqual([]);
+    // The sidebar's first control starts below the bar's own buttons.
+    const toggle = await boxOf(page, "[data-sidebar-toggle]");
+    expect((await boxOf(page, ".sidebar button, .sidebar a")).y).toBeGreaterThanOrEqual(toggle.y + toggle.height);
     // Nothing scrolls the window itself.
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   });
 }
+
+test("the app menu is in the chat's own menu, and in the bar on other pages", async ({ page }) => {
+  await openOnWindows(page, "#/threads/t-done");
+  const barMenu = page.locator(".titlebar .window-menu-trigger");
+  await expect(barMenu).toBeHidden();
+  await page.getByRole("button", { name: "Thread menu" }).click();
+  await page.getByRole("menuitem", { name: "App menu" }).click();
+  await expect(page.getByRole("menu", { name: "App menu" }).getByRole("menuitem", { name: /^Settings/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.goto("/#/usage");
+  await expect(barMenu).toBeVisible();
+  await barMenu.click();
+  await expect(page.getByRole("menu", { name: "Menu" })).toBeVisible();
+});
 
 test("the Issues list uses the larger sizes", async ({ page }) => {
   await openOnWindows(page, "#/issues");
@@ -68,26 +84,26 @@ test("a chosen sidebar width is kept, and the arrow keys start from the width on
 });
 
 for (const [name, width, prefs] of [["sidebar hidden", 1280, { sidebarCollapsed: true }], ["reading layout", 1280, { workspaceLayout: "reading", sidebarCollapsed: true }]] as const) {
-  test(`the page starts below the bar at its own left edge (${name})`, async ({ page }) => {
+  test(`the page starts after the bar's buttons when the sidebar is hidden (${name})`, async ({ page }) => {
     await openOnWindows(page, "#/issues", width, prefs);
-    expect((await boxOf(page, ".main")).y).toBe(44);
-    expect((await boxOf(page, ".main h1")).x).toBeLessThan(60);
+    expect((await boxOf(page, ".main")).y).toBe(0);
+    expect(await underBarEnd(page)).toEqual([]);
     await page.locator("[data-sidebar-toggle]").click();
     await expect(page.locator(".sidebar")).toBeVisible();
-    expect((await boxOf(page, ".sidebar")).y).toBe(44);
+    expect((await boxOf(page, ".sidebar")).y).toBe(0);
   });
 }
 
-// Under 1160 px the bar shares the page header's 56 px row (issue 3263): nothing sits under Menu or the window
-// controls, and the title starts after the sidebar buttons.
-for (const [name, width] of [["small window", 800], ["medium window", 1000]] as const) {
+// At every width the bar shares the chat header's 36 px row: nothing sits under the window controls, and with the
+// sidebar away the title starts after the sidebar buttons.
+for (const [name, width] of [["small window", 800], ["medium window", 1000], ["wide window", 1294]] as const) {
   test(`the bar shares the thread header's row without covering it (${name})`, async ({ page }) => {
     await openOnWindows(page, "#/threads/t-done", width);
     expect((await boxOf(page, ".main")).y).toBe(0);
-    expect((await boxOf(page, ".titlebar")).height).toBe(56);
+    expect((await boxOf(page, ".titlebar")).height).toBe(36);
     const header = await boxOf(page, ".thread-main > .topbar");
     expect(header.y).toBe(0);
-    expect(header.height).toBe(56);
+    expect(header.height).toBe(36);
     await expect(page.locator(".titlebar-brand")).toHaveCount(0);
     const end = await boxOf(page, ".titlebar-end");
     const actions = await boxOf(page, ".thread-main > .topbar .layout-toggles");

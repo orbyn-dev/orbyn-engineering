@@ -175,10 +175,9 @@ describe("Settings sidebar styles", () => {
     expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
   });
 
-  it("splits the Windows wide title bar and scales the Settings sidebar rows like Chat", () => {
-    expect(windowFrame).toContain(".sidebar,\n:root[data-window-frame=\"windows\"]");
-    expect(windowFrame).toMatch(/:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\) \.sidebar,\s*\n:root\[data-window-frame="windows"\][^}]*\.settings-side \{\s*padding-top: 4px;/);
-    expect(windowFrame).toMatch(/\.shell\[data-settings="true"\]\[data-nav="shown"\][^{]*> \.titlebar \{[^}]*calc\(var\(--sidebar-w\) - 1px\)/);
+  it("keeps the Settings sidebar clear of the Windows bar and scales the Settings sidebar rows like Chat", () => {
+    expect(windowFrame).toMatch(/\.sidebar \{\s*padding-top: calc\(var\(--titlebar-h\) \+ 4px\);/);
+    expect(windowFrame).not.toContain(".settings-side");
     expect(shellCss).toMatch(/\.shell\[data-settings\]:not\(\[data-layout="phone"\]\) \.main \{[^}]*grid-column: 1 \/ -1;/);
     expect(windowsSize).toMatch(/:is\(\.sidebar, \.settings-side, \.iss-toolbar, \.iss-table\)/);
     expect(windowsSize).toMatch(/\.settings-side \.settings-nav a \{\s*height: 36px;/);

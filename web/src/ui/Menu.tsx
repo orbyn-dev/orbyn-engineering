@@ -36,8 +36,10 @@ export interface MenuItem {
 }
 
 /** Keeps the menu 8px inside the scaled viewport, measured by layout size so the opening scale can't shrink it. */
-const placed = (element: HTMLElement) => {
+const placed = (element: HTMLElement, before?: number) => {
   const bounds = viewportBounds();
+  // A submenu left of its parent ends beside it, however wide its rows are.
+  if (before !== undefined) element.style.left = `${before / bounds.scale - element.offsetWidth}px`;
   const rect = element.getBoundingClientRect();
   const left = rect.left / bounds.scale;
   const top = rect.top / bounds.scale;
@@ -55,6 +57,7 @@ const placed = (element: HTMLElement) => {
 
 function MenuList({
   x,
+  before,
   y,
   origin,
   label,
@@ -68,6 +71,8 @@ function MenuList({
   onBack,
 }: {
   x: number;
+  /** Places the right edge here instead of the left edge at `x`. */
+  before?: number;
   y: number;
   origin: string;
   label: string;
@@ -81,7 +86,7 @@ function MenuList({
   onBack?(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<{ label: string; x: number; y: number } | null>(null);
+  const [open, setOpen] = useState<{ label: string; x: number; before?: number; y: number } | null>(null);
   const activeItem = open ? items.find((entry) => entry.label === open.label && entry.children) : undefined;
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
@@ -89,7 +94,7 @@ function MenuList({
     if (closing) clearTimeout(hoverTimer.current);
   }, [closing]);
 
-  useLayoutEffect(() => { if (ref.current) placed(ref.current); }, [x, y]);
+  useLayoutEffect(() => { if (ref.current) placed(ref.current, before); }, [x, y, before]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -102,9 +107,9 @@ function MenuList({
   useLayoutEffect(() => {
     const element = ref.current;
     if (closing || !element || document.activeElement !== element) return;
-    placed(element);
+    placed(element, before);
     element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
-  }, [items, closing]);
+  }, [items, closing, before]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
@@ -113,6 +118,7 @@ function MenuList({
     setOpen({
       label: item.label,
       x: fits ? rect.right + 4 * scale : rect.left - 204 * scale,
+      ...(fits ? {} : { before: rect.left - 4 * scale }),
       y: rect.top - 4 * scale,
     });
   };
@@ -221,6 +227,7 @@ function MenuList({
       {open && activeItem?.children ? (
         <MenuList
           x={open.x}
+          before={open.before}
           y={open.y}
           origin="top left"
           label={activeItem.label}

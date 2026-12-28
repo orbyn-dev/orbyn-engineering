@@ -1,5 +1,6 @@
-import { ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { ChevronDown, Ellipsis } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useAppMenu, useFocusCapture, type AppMenuHost } from "../product/shell/appMenu";
 import { useUi } from "../product/state/ui";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { runWindowMenuItem } from "./windowControlsApi";
@@ -276,34 +277,39 @@ const menuItems = (code: boolean, target: EditTarget | null): MenuItem[] => grou
  * The Windows integrated toolbar's Menu button. It opens one popup with the File, Edit, View and
  * Window groups; the page runs Undo through Select All, and every other item goes to the shell.
  * A paste can still be refused by the web view, which has no document-level paste permission.
+ * A chat's own menu holds the same items (`useAppMenu`), and the button steps aside for it.
  */
 export function WindowMenu({ code = false }: { code?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const previous = useRef<EditTarget | null>(null);
-  const pointerCaptured = useRef(false);
+  const capture = useFocusCapture(editTarget);
+  const hosted = useAppMenu((state) => state.holders > 0) && !code;
   const [at, setAt] = useState<{ x: number; y: number; target: EditTarget | null } | null>(null);
 
-  const captureFrom = (candidate: EventTarget | null) => {
-    if (candidate === trigger.current) return;
-    previous.current = editTarget(candidate);
-  };
+  useEffect(() => {
+    const host: AppMenuHost = {
+      capture: (from) => {
+        const target = editTarget(from);
+        return () => menuItems(code, target);
+      },
+    };
+    useAppMenu.setState({ host });
+    return () => {
+      if (useAppMenu.getState().host === host) useAppMenu.setState({ host: null });
+    };
+  }, [code]);
 
   const toggle = () => {
-    pointerCaptured.current = false;
+    const captured = capture.take(trigger.current);
     if (at) {
       trigger.current?.focus();
       setAt(null);
       return;
     }
-    const captured =
-      previous.current ??
-      (document.activeElement !== trigger.current ? editTarget(document.activeElement) : null);
     const box = trigger.current?.getBoundingClientRect();
     // Taken before the Menu mounts, so Escape and choosing an item return here even when the
     // opener was not focused by a synthetic click.
     trigger.current?.focus();
     setAt({ x: box?.left ?? 8, y: box ? box.bottom + 4 : 8, target: captured });
-    previous.current = null;
   };
 
   return (
@@ -312,29 +318,16 @@ export function WindowMenu({ code = false }: { code?: boolean }) {
         ref={trigger}
         type="button"
         className="window-menu-trigger"
+        aria-label="Menu"
+        title={code ? undefined : "Menu"}
         aria-haspopup="menu"
         aria-expanded={!!at}
-        // Capture before pointer focus can collapse a contenteditable selection.
-        onPointerDown={(event) => {
-          if (at || !event.isPrimary || event.button !== 0) return;
-          captureFrom(document.activeElement);
-          pointerCaptured.current = true;
-        }}
-        onPointerUp={() => { pointerCaptured.current = false; }}
-        onPointerCancel={() => { pointerCaptured.current = false; }}
-        onBlur={() => { pointerCaptured.current = false; }}
-        // Focus moves to this button before click, whether by pointer or Tab.
-        onFocus={(event) => {
-          if (pointerCaptured.current) {
-            pointerCaptured.current = false;
-            return;
-          }
-          captureFrom(event.relatedTarget);
-        }}
+        data-icon={code ? undefined : ""}
+        data-hosted={hosted ? "" : undefined}
+        {...capture.handlers(!!at)}
         onClick={toggle}
       >
-        Menu
-        <ChevronDown size={13} aria-hidden />
+        {code ? <>Menu<ChevronDown size={13} aria-hidden /></> : <Ellipsis size={16} aria-hidden />}
       </button>
       {at ? (
         <Menu

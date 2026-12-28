@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
+import { useAppMenu, useFocusCapture, useHoldAppMenu } from "../product/shell/appMenu";
 import { useUi } from "../product/state/ui";
+import { Menu, type MenuItem } from "../ui/Menu";
+import { useState } from "react";
 import { withTauriBridge, type TauriInvoke } from "../test-support";
 import { WindowMenu } from "./WindowMenu";
 
@@ -416,4 +419,45 @@ it("keeps selected text intact when contenteditable paste reads an empty clipboa
   expect(editor.textContent).toBe("hello world");
   expect(exec).not.toHaveBeenCalledWith("insertText", expect.anything(), expect.anything());
   expect(toast).not.toHaveBeenCalled();
+});
+
+/** A page menu that holds the app menu, as a chat's own menu does. */
+function PageMenu() {
+  const host = useAppMenu((state) => state.host);
+  const capture = useFocusCapture((from) => host?.capture(from) ?? null);
+  const [items, setItems] = useState<MenuItem[] | null>(null);
+  useHoldAppMenu();
+  return <>
+    <button type="button" {...capture.handlers(items !== null)}
+      onClick={(event) => setItems(capture.take(event.currentTarget)?.() ?? null)}>More</button>
+    {items ? <Menu x={0} y={0} label="More" items={items} onClose={() => setItems(null)} /> : null}
+  </>;
+}
+
+it("steps aside while a page's own menu holds the items, and comes back when that page leaves", () => {
+  const view = render(<><WindowMenu /><PageMenu /></>);
+  expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("data-hosted");
+  view.rerender(<><WindowMenu code /><PageMenu /></>);
+  expect(screen.getByRole("button", { name: "Menu" })).not.toHaveAttribute("data-hosted");
+  view.rerender(<WindowMenu />);
+  expect(screen.getByRole("button", { name: "Menu" })).not.toHaveAttribute("data-hosted");
+  view.unmount();
+  expect(useAppMenu.getState()).toEqual({ host: null, holders: 0 });
+});
+
+it("runs Edit items from a page's menu on the field and selection that had focus", async () => {
+  const user = userEvent.setup();
+  render(<><textarea defaultValue="a draft" /><WindowMenu /><PageMenu /></>);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+  field.focus();
+  field.setSelectionRange(2, 5);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  field.setSelectionRange(0, 0);
+  exec.mockImplementation(() => {
+    expect(field).toHaveFocus();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 5]);
+    return true;
+  });
+  await user.click(await screen.findByRole("menuitem", { name: exact("Copy") }));
+  expect(exec).toHaveBeenCalledWith("copy");
 });
