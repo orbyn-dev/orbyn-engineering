@@ -115,6 +115,22 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     expect(leg.defaultFaceStyle).toBe("mochi"); expect(resolveConfiguredBotAvatar(leg, undefined, "chief_of_staff")).toMatchObject({ faceStyle: "mochi", sunglasses: false });
     useCrewProfiles.getState().setGlobal(leg);
     const f2 = render(<BotFace role="chief_of_staff" />); expect(f2.container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull(); f2.unmount();
+    // UX-511: Builder modal picker disables reviewer_only Kiro, leaves draft on Codex, and Cancel retains saved assignment.
+    useWorkspace.setState({ engines: { data: [{ id: "codex", name: "Codex", installed: true }, { id: "kiro", name: "Kiro", installed: true, crew_role: "reviewer_only", crew_role_reason: "Not yet confined for writing work" }] as never, error: null, loading: false } });
+    const builderUpdate = vi.fn();
+    const builderRole = { id: "build", role: "build" as const, name: "Builder", provider: "Codex", model: "default", effort: "Medium" as const, enabled: true, faceStyle: "mochi" as const, responsibility: "", isolatedWorktree: true };
+    const bm = render(<PerBotEditorModal role={builderRole} providerChoices={["Codex", "Kiro"]} byEngine={{}} liveModelsFor={() => undefined} onUpdateRole={builderUpdate} onClose={onClose} />);
+    const bd = await screen.findByRole("dialog", { name: /Per-Bot Editor · Builder/ });
+    await user.click(within(bd).getByRole("button", { name: /Editor model for Builder:/ }));
+    const mp = screen.getByRole("dialog", { name: "Editor model for Builder" });
+    const kiroOpt = within(within(mp).getByRole("group", { name: "Kiro" })).getByRole("option", { name: "Provider default" });
+    expect(kiroOpt).toHaveAttribute("aria-disabled", "true");
+    await user.click(kiroOpt);
+    await user.keyboard("{Escape}");
+    expect(within(bd).getByRole("button", { name: /Editor model for Builder: Provider default Codex/ })).toBeVisible();
+    await user.click(within(bd).getByRole("button", { name: "Cancel" }));
+    expect(builderUpdate).not.toHaveBeenCalled();
+    bm.unmount();
   });
 
   it("updates Dollar Spend Caps inline on Usage, Protected apps, Shortcuts + Scope switcher, and Point & Chat tip", async () => {

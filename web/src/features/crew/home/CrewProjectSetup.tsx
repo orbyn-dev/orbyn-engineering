@@ -35,6 +35,7 @@ import {
 } from "./crewProfileStore";
 import { getBotSelection } from "./crewChannelApi";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
+import { reviewerOnlyBlockedReason } from "./picker/crewModelPickerModel";
 import {
   fetchProjectProfileForRollback,
   rollbackSetupSelections,
@@ -415,10 +416,11 @@ export function CrewProjectSetupForm({
     setSavedNotice(false);
     setSaveFailed(false);
     setSelectionBlocked("");
-    // Only enabled bots can run; the backend validates only those, so a disabled bot must not
-    // block the rest of the team from saving.
+    // Only enabled bots can run; disabled bots never block saving.
     const enabledRoles = draft.roles.filter((role) => role.enabled);
-    const blocked = selectionSaveBlock(enabledRoles, selection, byEngine, liveModelsFor);
+    const blocked =
+      enabledRoles.map((role) => reviewerOnlyBlockedReason(engines, role.provider, role.role)).find(Boolean)
+      ?? selectionSaveBlock(enabledRoles, selection, byEngine, liveModelsFor);
     if (blocked) {
       setSelectionBlocked(blocked);
       return;

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type JSX, type RefObject } from "react";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import {
   BotFaceStyleButton,
@@ -21,6 +22,7 @@ import {
   type CrewRoleConfig,
 } from "./crewProfileStore";
 import { CrewModelPicker } from "./picker/CrewModelPicker";
+import { reviewerOnlyBlockedReason } from "./picker/crewModelPickerModel";
 import { CrewEffortSelect } from "./selection/CrewEffortSelect";
 import type { CrewSelectionEffortOverrides } from "./selection/crewSelection";
 
@@ -53,6 +55,7 @@ export function CrewSetupRoleTable({
   selectionEfforts,
   onEffortChange,
 }: CrewSetupRoleTableProps): JSX.Element {
+  const engines = useWorkspace((state) => state.engines.data);
   const hasRemovableRole = roles.some((role) => !isCoreRoleId(role.id));
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const pendingRemoveFocusRef = useRef<{ removedId: string; fallbackId: string | null } | null>(null);
@@ -94,6 +97,7 @@ export function CrewSetupRoleTable({
           const canonicalRole = toCanonicalBotRole(role.role);
           const roleShape = normalizeBotSilhouette(role.savedFace?.face_shape, canonicalRole);
           const roleColor = resolveBotColor(role.savedFace?.face_color, canonicalRole);
+          const providerBlocked = reviewerOnlyBlockedReason(engines, role.provider, role.role);
           return (
             <tr
               key={role.id}
@@ -160,6 +164,7 @@ export function CrewSetupRoleTable({
                   providerOptions={providerOptions}
                   liveModelsFor={liveModelsFor}
                   ariaLabel={`${roleLabel} model`}
+                  roleType={role.role}
                   wrapperClassName="ch-model-combo"
                   onSelect={(nextProvider, nextModel) => {
                     const nextEntry = byEngine[toWireProvider(nextProvider)];
@@ -176,6 +181,7 @@ export function CrewSetupRoleTable({
                     });
                   }}
                 />
+                {providerBlocked ? <p className="field-error" role="alert">{providerBlocked}</p> : null}
               </td>
               <td data-field="Effort">
                 <CrewEffortSelect
