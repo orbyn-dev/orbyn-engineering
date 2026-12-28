@@ -79,7 +79,7 @@ it("lets a person retry Stop only after reconnect confirms the task is still run
   });
   render(<CrewActivityTab project={null} bgRead={null} />);
   const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
-  const stop = () => card.getByRole("button", { name: "Stop" });
+  const stop = () => card.getByRole("button", { name: "Stop: Use next in the auth redirect" });
   await user.click(stop());
   await screen.findByText(/2 sources unavailable/);
   expect(stop()).toBeDisabled();
@@ -94,7 +94,7 @@ it("lets a person retry Stop only after reconnect confirms the task is still run
   await user.click(stop());
   expect(await card.findByText("Cancelled")).toBeVisible();
   expect(card.queryByRole("alert")).toBeNull();
-  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByRole("button", { name: "Stop: Use next in the auth redirect" })).toBeNull();
   expect(writes).toBe(2);
 });
 
