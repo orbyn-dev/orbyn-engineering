@@ -263,6 +263,37 @@ describe("recorded review evidence", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("UX-527: moves focus to the opposite enabled direction button at either evidence endpoint without dropping to body", async () => {
+    const user = userEvent.setup();
+    const detail = recorded();
+    detail.findings.push({ ...detail.findings[0]!, id: "f3", claim: "Third finding", evidence: "Third preview" });
+    const showFinding = vi.fn();
+    renderDetail({ detail, showFinding });
+    const evidence = within(screen.getByRole("region", { name: "Review evidence" }));
+    const prev = evidence.getByRole("button", { name: "Previous" });
+    const next = evidence.getByRole("button", { name: "Next" });
+    next.focus();
+    expect(next).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(evidence.getByRole("status")).toHaveTextContent("2 of 3");
+    expect(next).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(evidence.getByRole("status")).toHaveTextContent("3 of 3");
+    expect(next).toBeDisabled();
+    expect(prev).toBeEnabled();
+    expect(prev).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(evidence.getByRole("status")).toHaveTextContent("2 of 3");
+    expect(prev).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(evidence.getByRole("status")).toHaveTextContent("1 of 3");
+    expect(prev).toBeDisabled();
+    expect(next).toBeEnabled();
+    expect(next).toHaveFocus();
+    await user.click(evidence.getByRole("button", { name: "Show finding · f1" }));
+    expect(showFinding).toHaveBeenCalledWith(0);
+  });
+
   it("tracks the finding through reorder and retires replaced or mismatched records", () => {
     const detail = recorded();
     const show = () => <RunProofDetail taskId={detail.row.id} detail={detail} run={withProof(HEAD)} />;
@@ -329,6 +360,32 @@ describe("follow-up revalidation", () => {
     await act(async () => finish(answer(detail)));
     expect(openFollowUp).not.toHaveBeenCalled();
     expect(button()).toBeEnabled();
+  });
+
+  it("UX-544: restores focus to Draft follow-up after changed-chat rejection unless focus moved elsewhere", async () => {
+    const user = userEvent.setup();
+    const changed = structuredClone(run);
+    changed.follow_up!.thread_id = "t-tools";
+    vi.mocked(fetch).mockResolvedValueOnce(answer(detail)).mockResolvedValueOnce(answer(changed));
+    renderDetail({ run, detail });
+    const action = button();
+    action.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+    expect(action).toBeEnabled();
+    expect(action).toHaveFocus();
+
+    // Moving focus deliberately while checking must not be stolen when the read rejects.
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { finish = done; })).mockResolvedValueOnce(answer(changed));
+    await user.keyboard("{Enter}");
+    expect(action).toBeDisabled();
+    const openCheck = screen.getByText("Open check");
+    openCheck.focus();
+    expect(openCheck).toHaveFocus();
+    await act(async () => finish(answer(detail)));
+    expect(action).toBeEnabled();
+    expect(openCheck).toHaveFocus();
   });
 
   it("keeps archives read-only even when their original chat still exists", () => {
