@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
-import { startVoiceSession, stopVoiceSession } from "../api/voiceBridge";
+import { startVoiceSession, stopVoiceSession } from "./voiceBridge";
 import { useVoiceStore } from "../state/voiceStore";
 
 describe("HTTP voice capture ownership", () => {
