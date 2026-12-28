@@ -49,6 +49,11 @@ fn announce(view: &NSView, text: &str) {
     }
 }
 
+// Only Tab starts a fresh selection. Return cannot widen a rejected pointer pick.
+fn can_select_window(key: u16, preview: Preview, dragging: bool) -> bool {
+    !dragging && (key == TAB || preview == Preview::Window)
+}
+
 fn handle_key(shared: &Rc<SessionShared>, event: &NSEvent) -> bool {
     let key = event.keyCode();
     if key == ESC_KEY_CODE {
@@ -76,11 +81,10 @@ fn handle_key(shared: &Rc<SessionShared>, event: &NSEvent) -> bool {
     let Some((_, active)) = panels.iter().find(|(panel, _)| panel.isKeyWindow()) else {
         return false;
     };
-    if panels
+    let dragging = panels
         .iter()
-        .any(|(_, view)| view.ivars().drag.get().is_some())
-        || shared.preview.get() != Preview::Window
-    {
+        .any(|(_, view)| view.ivars().drag.get().is_some());
+    if !can_select_window(key, shared.preview.get(), dragging) {
         return true;
     }
     if key != TAB {
@@ -102,6 +106,7 @@ fn handle_key(shared: &Rc<SessionShared>, event: &NSEvent) -> bool {
         }
         return true;
     }
+    shared.preview.set(Preview::Window);
     let screens: Vec<_> = panels
         .iter()
         .map(|(_, view)| {
@@ -161,4 +166,27 @@ pub(super) fn monitor(shared: &Rc<SessionShared>) -> Option<Retained<AnyObject>>
     });
     // SAFETY: Called on the macOS main thread while `NSApplication` is running.
     unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_alone_can_start_over_after_a_rejected_pointer_pick() {
+        let rejected = Preview::Element(None);
+        assert!(can_select_window(TAB, rejected, false));
+        for key in [RETURN, KEYPAD_ENTER] {
+            assert!(!can_select_window(key, rejected, false));
+            assert!(!can_select_window(
+                key,
+                Preview::Element(Some(Rect::new(1., 1., 2., 2.))),
+                false
+            ));
+            assert!(can_select_window(key, Preview::Window, false));
+        }
+        for key in [TAB, RETURN, KEYPAD_ENTER] {
+            assert!(!can_select_window(key, Preview::Window, true));
+        }
+    }
 }

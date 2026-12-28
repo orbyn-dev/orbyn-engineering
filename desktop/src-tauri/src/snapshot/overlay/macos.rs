@@ -170,7 +170,10 @@ define_class!(
         }
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, _: &NSEvent) {
-            if self.ivars().shared.keyboard_point.get().is_none() || precision::option_down() {
+            // VoiceOver uses Control+Option. Changing modifiers alone must not
+            // replace a keyboard choice with the window under a stationary pointer.
+            // Mouse movement or a new click explicitly returns to pointer targeting.
+            if self.ivars().shared.keyboard_point.get().is_none() {
                 self.refresh_modifiers();
             }
         }
