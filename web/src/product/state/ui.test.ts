@@ -71,6 +71,36 @@ describe("thread layouts", () => {
     },
   );
 
+  it("restores the chosen sibling when a failed attempt retires across collapse and project changes", () => {
+    ui().setLayoutKey("a");
+    ui().openFileTab({ kind: "thread", path: "a.ts" });
+    ui().openPanelTab("terminal");
+    const order = ui().panelTabOrder;
+    ui().openRecoveryTab(botTabId("review"));
+    expect(ui().layouts.a?.panelTab).toBe("terminal");
+    ui().closePanel();
+    ui().setLayoutKey("b");
+    ui().openPanelTab("browser");
+    ui().setLayoutKey("a");
+    expect(ui().panelTabOrder).toEqual(order);
+    expect(ui().panelTab).toBe("terminal");
+    ui().reopenLastClosedPanelTab();
+    expect(ui().panelTabOrder).not.toContain(botTabId("review"));
+  });
+
+  it("does not restore a closed or superseded sibling after recovery", () => {
+    ui().openPanelTab("terminal");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().closePanelTab("terminal");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).not.toBe("terminal");
+    ui().openPanelTab("diff");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().openPanelTab("browser");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).toBe("browser");
+  });
+
   it("hands a queued draft preview only to the thread that adopts it", () => {
     const request = "https://example.test/draft";
     ui().showInBrowser(request);
