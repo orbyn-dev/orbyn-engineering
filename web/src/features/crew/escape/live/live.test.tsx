@@ -369,13 +369,14 @@ describe("escape log paging for older entries (UX-521)", () => {
     const second = { ...project, id: "p-two", name: "another-long-project-name" };
     useWorkspace.setState({ projects: { data: [project, second], loading: false, error: null } });
     answers.projects = { status: 200, body: [project, second] };
-    answers.counts = { status: 200, body: areaCounts() };
+    answers.counts = { status: 200, body: { ...areaCounts(), merges: 0, engines: [] } };
     const longArea = "web/src/very/deep/unbroken/synthetic/area/path/without/any/spaces";
     window.location.hash = `#/preview/crew/escape-route-counts?area=${encodeURIComponent(longArea)}`;
     try {
       const { container } = render(<LiveRouteCounts variant="counts" />);
       expect(await screen.findByText(longArea)).toBeInTheDocument();
       expect(container.querySelector(".cx-rtc-head .cx-rtc-area")).toHaveTextContent(`Escape counts in ${longArea}`);
+      expect(container.querySelector(".empty-title")).toHaveTextContent(`No merge touched ${longArea} in the last 60 days`);
       const trigger = screen.getByRole("button", { name: project.name });
       expect(trigger).toHaveClass("cx-t10sel");
       expect(trigger.querySelector(".cx-t10lbl")).toHaveTextContent(project.name);
@@ -385,6 +386,15 @@ describe("escape log paging for older entries (UX-521)", () => {
       expect(css).toMatch(/\.cx-rtc-area\{[^}]*overflow-wrap:anywhere/);
       expect(css).toMatch(/\.cx-t10sel\{[^}]*max-width:100%/);
       expect(css).toMatch(/\.cx-cwdlg \.cx-fld2 \.cx-inp\{[^}]*white-space:normal;[^}]*overflow-wrap:anywhere;/);
+
+      const fieldsCss = readFileSync(join(__dirname, "../../../../product/ui/styles/fields-dialogs.css"), "utf8");
+      const emptyRule = /\.empty\s*\{([^}]*)\}/.exec(fieldsCss)?.[1] ?? "";
+      expect(emptyRule).toMatch(/min-width:\s*0;/);
+      expect(emptyRule).toMatch(/max-width:\s*100%;/);
+      expect(emptyRule).toMatch(/overflow-wrap:\s*anywhere;/);
+      const emptyTitleRule = /\.empty-title\s*\{([^}]*)\}/.exec(fieldsCss)?.[1] ?? "";
+      expect(emptyTitleRule).toMatch(/max-width:\s*100%;/);
+      expect(emptyTitleRule).toMatch(/overflow-wrap:\s*anywhere;/);
     } finally {
       window.location.hash = "";
     }
