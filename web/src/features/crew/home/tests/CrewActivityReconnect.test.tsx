@@ -46,6 +46,58 @@ it("refreshes stale Activity after reconnect without repeating Stop", async () =
   expect(writes).toBe(1);
 });
 
+it("lets a person retry Stop only after reconnect confirms the task is still running", async () => {
+  const user = userEvent.setup();
+  installMockFetch().reset("crew");
+  const original = globalThis.fetch;
+  let releaseRead!: () => void;
+  const pendingRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+  let refreshing = false;
+  let writes = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/task-redirect/cancel")) {
+      writes++;
+      if (writes === 1) {
+        useConnection.getState().setOffline(true);
+        throw new TypeError("Request never reached the service");
+      }
+      return Response.json({ task: "task-redirect", state: "cancelled", already: false });
+    }
+    if (String(input).includes("/crew/flow/tasks?") && writes) {
+      if (useConnection.getState().offline) throw new TypeError("Offline");
+      if (writes === 1) {
+        refreshing = true;
+        await pendingRead;
+      }
+      const page = await (await original(input, init)).json();
+      if (writes === 2) {
+        for (const task of page.tasks) if (task.id === "task-redirect") task.state = "cancelled";
+      }
+      return Response.json(page);
+    }
+    return original(input, init);
+  });
+  render(<CrewActivityTab project={null} bgRead={null} />);
+  const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
+  const stop = () => card.getByRole("button", { name: "Stop: Use next in the auth redirect" });
+  await user.click(stop());
+  await screen.findByText(/2 sources unavailable/);
+  expect(stop()).toBeDisabled();
+  act(() => useConnection.getState().setOffline(false));
+  await waitFor(() => expect(refreshing).toBe(true));
+  expect(stop()).toBeDisabled();
+  expect(writes).toBe(1);
+  releaseRead();
+  await waitFor(() => expect(stop()).toBeEnabled());
+  expect(card.getByRole("alert")).toHaveTextContent(/couldn’t confirm/);
+  expect(writes).toBe(1);
+  await user.click(stop());
+  expect(await card.findByText("Cancelled")).toBeVisible();
+  expect(card.queryByRole("alert")).toBeNull();
+  expect(card.queryByRole("button", { name: "Stop: Use next in the auth redirect" })).toBeNull();
+  expect(writes).toBe(2);
+});
+
 it("keeps a late worker-stop warning when Activity reconnects before Stop answers", async () => {
   const user = userEvent.setup();
   installMockFetch().reset("crew");
