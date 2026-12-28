@@ -116,6 +116,14 @@
   gap: 14px;
   margin-bottom: 14px;
 }
+.earlier:focus {
+  outline: none;
+}
+.earlier:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
 .earlier-line {
   display: flex;
   align-items: center;
