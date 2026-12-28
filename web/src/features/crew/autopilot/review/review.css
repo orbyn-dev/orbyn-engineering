@@ -111,10 +111,12 @@
   padding: 2px;
   border-radius: var(--radius-9);
   background: var(--color-sunken);
-  max-width: 100%;
-  overflow: visible;
+  min-width: 0; max-width: 100%;
+  overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 4px;
 }
+.crew-seg::-webkit-scrollbar { display: none; }
 .crew-seg button {
+  flex: none;
   height: 24px;
   padding: 0 10px;
   border: 0;
@@ -135,7 +137,7 @@
   cursor: default;
   opacity: 0.6;
 }
-.crew-seg button:focus-visible,
+.crew-seg button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .crew-chip:focus-visible,
 .crew-link:focus-visible,
 .crew-risk:focus-visible {
@@ -748,10 +750,8 @@ button.crew-risk {
   .crew-ps {
     width: auto;
   }
-  .crew-tabs {
-    overflow: hidden;
-    padding-inline: 14px;
-  }
+  .crew-tabs, .crew-tool { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-inline: 14px; }
+  .crew-tabs::-webkit-scrollbar, .crew-tool::-webkit-scrollbar { display: none; }
   .crew-end {
     display: none;
   }

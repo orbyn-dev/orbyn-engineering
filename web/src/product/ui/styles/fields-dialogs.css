@@ -113,13 +113,18 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 0;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 .empty-title {
+  max-width: 100%;
   color: var(--color-text);
   font-size: var(--text-title);
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .banner {
   display: flex;

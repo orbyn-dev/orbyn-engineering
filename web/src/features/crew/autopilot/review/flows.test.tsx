@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -248,5 +250,40 @@ describe("keyboard and roles", () => {
       if (origW) Object.defineProperty(window, "innerWidth", origW);
       if (origH) Object.defineProperty(window, "innerHeight", origH);
     }
+  });
+
+  it("keeps .crew-seg, .crew-tabs, and .crew-tool horizontally scrollable without narrow-viewport overflow or focus-ring clipping", async () => {
+    const view = await route("review-queue");
+    try {
+      const pageTabs = view.container.querySelector(".crew-tabs > .crew-seg");
+      const toolTabs = view.container.querySelector(".crew-tool > .crew-seg");
+      expect(pageTabs).not.toBeNull();
+      expect(toolTabs).not.toBeNull();
+      expect(within(pageTabs as HTMLElement).getByRole("tab", { name: "Report" })).toBeInTheDocument();
+      expect(within(toolTabs as HTMLElement).getByRole("tab", { name: "Background" })).toBeInTheDocument();
+    } finally {
+      view.unmount();
+    }
+
+    const css = readFileSync(join(__dirname, "review.css"), "utf8");
+    const segRule = /\.crew-seg\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(segRule).toMatch(/min-width:\s*0;/);
+    expect(segRule).toMatch(/max-width:\s*100%;/);
+    expect(segRule).toMatch(/overflow-x:\s*auto;/);
+    expect(segRule).toMatch(/scrollbar-width:\s*none;/);
+    expect(segRule).toMatch(/scroll-padding-inline:/);
+    expect(segRule).not.toMatch(/overflow:\s*visible;/);
+
+    const segFocusRule = /\.crew-seg button:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(segFocusRule).toMatch(/outline:\s*2px solid var\(--color-focus\);/);
+    expect(segFocusRule).toMatch(/outline-offset:\s*0;/);
+
+    const narrowContainer = /@container \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    const narrowBarRule = /\.crew-tabs,\s*\.crew-tool\s*\{([^}]*)\}/.exec(narrowContainer)?.[1] ?? "";
+    expect(narrowBarRule).toMatch(/max-width:\s*100%;/);
+    expect(narrowBarRule).toMatch(/min-width:\s*0;/);
+    expect(narrowBarRule).toMatch(/overflow-x:\s*auto;/);
+    expect(narrowBarRule).toMatch(/scrollbar-width:\s*none;/);
+    expect(narrowContainer).not.toMatch(/\.crew-tabs\s*\{[^}]*overflow:\s*hidden;/);
   });
 });
