@@ -1,4 +1,19 @@
-.activity-sections { margin: 4px 8px 0; max-width: calc(100% - 16px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.segment.activity-sections {
+  margin: 4px 8px 0;
+  padding: 4px;
+  max-width: calc(100% - 16px);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segment.activity-sections button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.segment.activity-sections button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
 .activity-view {
   container-type: inline-size;
   font-size: var(--text-small);
