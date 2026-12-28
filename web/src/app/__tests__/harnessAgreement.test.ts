@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { EngineModels } from "../../api/types";
-import { modelOptionsForProvider } from "../../features/crew/home/crewProfileModel";
+import { threads } from "../../../mock/fixtures";
+import { DEFAULT_CREW_ROLES, modelOptionsForProvider } from "../../features/crew/home/crewProfileModel";
+import { saveTouchedSelections, selectionSaveBlock } from "../../features/crew/home/selection/crewSelectionActions";
 import { offeredEfforts } from "../../features/crew/home/selection/crewSelection";
 import { applyModelEdits } from "../../features/settings/harness/HarnessModelDetails";
 import { harnessMediaError } from "../../features/thread/composer/attachments/harnessSend";
+import { useThreadSettings } from "../../features/thread/composer/chips/useThreadSettings";
+import { useWorkspace } from "../../product/state/workspace";
+import { useUi } from "../../product/state/ui";
 import { composerModel } from "../../features/thread/composer/view/useComposerControls";
 import { useModelStore } from "../../product/state/modelStore";
 
@@ -68,4 +74,53 @@ it.each(cases)("agrees on $profile / $id across Settings, composer and Crew", ({
   const error = harnessMediaError({ engine, model: null }, [{ file }], false, model);
   if (image) expect(error).toBeNull();
   else expect(error).toMatch(/draft is kept/);
+});
+
+// Compare the serialized browser writes against the same rows the offline
+// native-driver recorder uses. No engine or network service is involved.
+it.each(cases)("records picker and Crew requests for $profile / $id", async ({ profile, id, effort }) => {
+  const model = profile + ":" + id;
+  const byEngine = { [engine]: catalog };
+  const initialThread = { ...threads()[0]!, engine, model: null, effort: undefined, options: {} };
+  let saved = initialThread;
+  const workspace = useWorkspace.getState();
+  const ui = useUi.getState();
+  const writes: { method: string; path: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url, "https://local.invalid").pathname;
+    const body = JSON.parse(String(init.body));
+    writes.push({ method: init.method!, path, body });
+    if (init.method !== "PATCH") return Response.json({});
+    saved = { ...saved, ...body };
+    return Response.json(saved);
+  });
+  try {
+    useWorkspace.setState({ threads: { [initialThread.id]: initialThread } });
+    useModelStore.setState({ byEngine, loading: {}, errors: {} });
+    const report = vi.fn();
+    const selected = composerModel(catalog, model, null)!;
+    const picker = renderHook(() => useThreadSettings(useWorkspace.getState().threads[initialThread.id]!, report));
+    await act(async () => picker.result.current.pickModel({ engine, model: selected.id }));
+    picker.rerender();
+    await act(async () => picker.result.current.setEffort(effort));
+    picker.unmount();
+    expect(report.mock.calls.every(([error]) => error === null)).toBe(true);
+    expect(saved).toMatchObject({ model, effort });
+    const option = modelOptionsForProvider(undefined, catalog.models).find((entry) => entry.value === model)!;
+    const role = { ...DEFAULT_CREW_ROLES[0]!, provider: "Orbyn Harness", model: option.value };
+    const state = { views: {}, efforts: { [role.id]: effort }, touched: { [role.id]: true } };
+    expect(selectionSaveBlock([role], state, byEngine, () => catalog.models)).toBeNull();
+    await saveTouchedSelections("project", [role], state, byEngine);
+    const path = "/api/threads/" + initialThread.id;
+    expect(writes).toEqual([
+      { method: "PATCH", path, body: { model, effort: "" } },
+      { method: "PATCH", path, body: { effort } },
+      { method: "PUT", path: "/api/crew/projects/project/bots/" + role.id + "/selection",
+        body: { selection: { version: 2, provider: engine, model, effort: { id: effort, label: expect.any(String) }, options: {} } } },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    useWorkspace.setState(workspace, true);
+    useUi.setState(ui, true);
+  }
 });
