@@ -14,6 +14,12 @@ type Clean = (text: string, cap: number) => string;
 const texts = (list: unknown, most: number, clean: Clean): string[] =>
   (Array.isArray(list) ? list : []).filter((item): item is string => typeof item === "string").slice(0, most).map((item) => clean(item, TEXT_CAP)).filter((item) => item !== "");
 
+export function pageEvidenceCut(page: PageDetail | null | undefined): boolean {
+  return !!page?.truncated ||
+    (page?.kind === "preview" && page.first_errors?.length > MOST_ERRORS) ||
+    (page?.kind === "accessibility" && page.rules?.length > MOST_RULES);
+}
+
 /** The lines under a page check's row; none when the read carried no detail (an older run, or another kind of check). */
 export function pageEvidence(page: PageDetail | null | undefined, clean: Clean): string[] {
   if (!page || typeof page !== "object") return [];
