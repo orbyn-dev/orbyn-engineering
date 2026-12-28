@@ -4,6 +4,7 @@
 
 #![cfg(target_os = "macos")]
 
+mod accessibility;
 mod precision;
 use precision::Preview;
 
@@ -53,6 +54,7 @@ struct SessionShared {
     candidates: Vec<WindowCandidate>,
     active_screen: Cell<usize>,
     hovered: RefCell<Option<WindowCandidate>>,
+    keyboard_point: Cell<Option<Point>>,
     preview: Cell<Preview>,
     await_option_release: Cell<bool>,
     sender: RefCell<Option<mpsc::Sender<SelectionOutcome>>>,
@@ -168,7 +170,9 @@ define_class!(
         }
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, _: &NSEvent) {
-            self.refresh_modifiers();
+            if self.ivars().shared.keyboard_point.get().is_none() || precision::option_down() {
+                self.refresh_modifiers();
+            }
         }
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, ev: &NSEvent) {
@@ -263,6 +267,7 @@ impl OrbynSelectionView {
 
     fn update_hover(&self, local: Point) {
         let shared = &self.ivars().shared;
+        shared.keyboard_point.set(None);
         let prev_screen = shared.active_screen.replace(self.ivars().screen_index);
         if prev_screen != self.ivars().screen_index
             && let Some(window) = self.window()
@@ -459,6 +464,7 @@ pub fn run_selection(
             candidates,
             active_screen: Cell::new(active_idx),
             hovered: RefCell::new(initial_hover),
+            keyboard_point: Cell::new(None),
             preview: Cell::new(Preview::Window),
             await_option_release: Cell::new(precision::option_down()),
             sender: RefCell::new(Some(tx)),
@@ -493,25 +499,13 @@ pub fn run_selection(
                     drag: Cell::new(None),
                 },
             );
+            accessibility::configure(&panel, &view);
             panel.setContentView(Some(&view));
             panel.orderFrontRegardless();
             panels.push((panel, view));
         }
 
-        let shared_for_key = Rc::clone(&shared);
-        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            // SAFETY: AppKit passes a valid `NSEvent` reference to local monitors on main thread.
-            if unsafe { event.as_ref() }.keyCode() == ESC_KEY_CODE {
-                finish_session(&shared_for_key, SelectionOutcome::Cancelled);
-                return std::ptr::null_mut();
-            }
-            event.as_ptr()
-        });
-        // SAFETY: Called on the macOS main thread while `NSApplication` is running.
-        let key_monitor = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
-        };
-
+        let key_monitor = accessibility::monitor(&shared);
         if let Some((active_panel, active_view)) = panels.get(active_idx) {
             active_panel.makeKeyAndOrderFront(None);
             active_view.refresh_modifiers();
@@ -519,7 +513,7 @@ pub fn run_selection(
         }
         NSApplication::sharedApplication(mtm).activate();
         NSCursor::crosshairCursor().set();
-
+        let focused = panels.get(active_idx).map(|(_, view)| view.clone());
         LIVE_OVERLAYS.with(|m| {
             m.borrow_mut().insert(
                 session_id,
@@ -531,6 +525,7 @@ pub fn run_selection(
                 },
             )
         });
+        accessibility::announce_start(focused);
     });
 
     if let Err(err) = dispatch {

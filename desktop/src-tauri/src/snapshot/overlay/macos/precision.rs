@@ -70,16 +70,16 @@ impl OrbynSelectionView {
             Point::new(frame.x + end.x, frame.y + end.y),
             shared.primary_height,
         );
+        self.commit_at(cursor, event);
+    }
+
+    pub(super) fn commit_at(&self, cursor: Point, event: &NSEvent) {
+        let shared = &self.ivars().shared;
         let live = inventory(shared);
         let chosen = shared.hovered.borrow().clone();
-        let Some(window) = chosen.filter(|w| {
-            pick_hovered_window(cursor, &live, shared.self_pid, &shared.excluded_apps).is_some_and(
-                |now| {
-                    now.layer == w.layer
-                        && w.matches_live(now.window_id, now.owner_pid, &now.app_id, now.bounds)
-                },
-            )
-        }) else {
+        let Some(window) =
+            chosen.filter(|w| w.verified_at(cursor, &live, shared.self_pid, &shared.excluded_apps))
+        else {
             shared.preview.set(Preview::Element(None));
             self.setNeedsDisplay(true);
             return;
