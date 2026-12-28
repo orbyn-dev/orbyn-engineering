@@ -20,7 +20,7 @@ import { AgentControlBanner } from "./AgentControlBanner";
 import { BrowserRecording } from "./BrowserRecording";
 import { PreviewRecordings } from "./previewRecording";
 import { PageBridge } from "./PageBridge";
-import { focusIfOwned, useBrowserPanels, useTabCloseFocus } from "./browserPanels";
+import { focusIfOwned, useBrowserPanels, useTabCloseFocus, useTabOpenFocus } from "./browserPanels";
 import { inDesktopApp } from "../api";
 import { LoadFailed, LoadingBar } from "./LoadState";
 import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, addressPlaceholder, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
@@ -125,6 +125,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const list = (tabs.data ?? []).filter((tab) => tab.id !== excludedTabId && (!onlyTabId || tab.id === onlyTabId));
   const active = draftTab ? null : (list.find((tab) => tab.id === activeId) ?? list[0] ?? null);
   const selectedId = active?.id;
+  const openFocus = useTabOpenFocus(chrome, threadId, selectedId, active?.url ?? "", isPrivate, draftTab);
   useEffect(() => {
     if (selection && selectedId) selection.current = { threadId, id: selectedId };
   }, [selection, selectedId, threadId]);
@@ -204,17 +205,19 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
     const url = resolveAddress(raw, searchEngine, searchAddress);
     setAddress(active?.private || isPrivate ? "" : url);
     if (!(active?.private ?? isPrivate)) remember(url);
+    if (!active) openFocus.arm();
     void act(async () => {
       if (active) {
         await navigatePreview(threadId, active.id, url);
       } else {
         const how = { private: isPrivate, ...(profile ? { profile } : {}) };
         const made = await openPreview(threadId, { url, ...VIEWPORT, ...how });
+        openFocus.confirm(made.id);
         setDraftTab(false);
         setActiveId(made.id);
         setPrivate(false);
       }
-    });
+    }).then((ok) => { if (!ok) openFocus.clear(); });
   };
   const view = (change: { zoom?: number; appearance?: string; mobile?: boolean }) => {
     if (active) void act(() => changePreviewView(threadId, active.id, change));
@@ -396,10 +399,12 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const tabStopId = active?.id ?? list[0]?.id;
   const closeTab = useTabCloseFocus(chrome, threadId, list, hideRedundantTabs, selectedId, (tabId) => act(() => closePreview(threadId, tabId)));
   const startNewTab = (priv: boolean) => {
-    setAddress("");
-    setProfile("");
-    setPrivate(priv);
-    setDraftTab(true);
+    openFocus.clear();
+    focusIfOwned(
+      chrome,
+      () => { setAddress(""); setProfile(""); setPrivate(priv); setDraftTab(true); },
+      () => chrome.current?.querySelector<HTMLInputElement>("[data-preview-address]"),
+    );
   };
 
   return (

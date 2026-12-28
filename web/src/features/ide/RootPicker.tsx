@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, FolderOpen, GitFork } from "lucide-react";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
@@ -11,10 +11,11 @@ import { canPickFolder, pickFolder } from "../repos";
 import { errorText } from "./session/codeSession";
 
 type Choice = "folder" | "clone";
-export function AddRoot({ onAdded, initial, onClose }: {
+export function AddRoot({ onAdded, initial, onClose, fallbackFocus }: {
   onAdded(project: Project): void;
   initial: Choice;
   onClose(): void;
+  fallbackFocus?: () => HTMLElement | null;
 }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,7 +59,7 @@ export function AddRoot({ onAdded, initial, onClose }: {
     finally { setBusy(false); }
   }
 
-  return <Dialog title={label} onClose={onClose} busy={busy} footer={<>
+  return <Dialog title={label} onClose={onClose} busy={busy} fallbackFocus={fallbackFocus} footer={<>
     <Button disabled={busy} onClick={onClose}>{job ? "Continue in background" : "Cancel"}</Button>
     <Button tone="primary" form="code-add-root" type="submit" busy={busy} disabled={!value.trim()}>{job ? "Cancel clone" : label}</Button>
   </>}>
@@ -92,9 +93,26 @@ export function RootPicker({ projects, select, onClose }: {
   onClose?(): void;
 }) {
   const [add, setAdd] = useState<Choice | null>(null);
+  const folderRef = useRef<HTMLButtonElement>(null);
+  const cloneRef = useRef<HTMLButtonElement>(null);
+  const restoreChoiceRef = useRef<Choice | null>(null);
   const loading = useWorkspace(state => state.projects.loading);
   const failure = useWorkspace(state => state.projects.error);
-  if (add) return <AddRoot initial={add} onClose={() => setAdd(null)} onAdded={project => {
+  const buttonFor = (choice: Choice) => (choice === "clone" ? cloneRef.current : folderRef.current);
+
+  useLayoutEffect(() => {
+    if (add !== null || restoreChoiceRef.current === null) return;
+    const choice = restoreChoiceRef.current;
+    restoreChoiceRef.current = null;
+    const target = buttonFor(choice);
+    if (target && target.isConnected && !target.disabled) target.focus();
+  }, [add]);
+
+  if (add) return <AddRoot initial={add} fallbackFocus={() => buttonFor(add)} onClose={() => {
+    restoreChoiceRef.current = add;
+    setAdd(null);
+  }} onAdded={project => {
+    restoreChoiceRef.current = null;
     useWorkspace.getState().putProject(project);
     select(project.id);
     setAdd(null);
@@ -104,8 +122,8 @@ export function RootPicker({ projects, select, onClose }: {
       <Dialog title="Switch folder" onClose={onClose}>
         <div className="code-roots">
           <div className="code-root-actions">
-            <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
-            <Button icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
+            <Button ref={folderRef} tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
+            <Button ref={cloneRef} icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
           </div>
           {loading && <p role="status">Loading folders…</p>}
           {failure && <p role="alert">{failure.message}</p>}
@@ -125,8 +143,8 @@ export function RootPicker({ projects, select, onClose }: {
       <h2>What are we working on today?</h2>
       <p>Open a local folder or jump straight back into a recent project.</p>
       <div className="code-launchpad-actions">
-        <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open a folder</Button>
-        <Button tone="quiet" icon={<GitFork size={15} />} onClick={() => setAdd("clone")}>Clone repository</Button>
+        <Button ref={folderRef} tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open a folder</Button>
+        <Button ref={cloneRef} tone="quiet" icon={<GitFork size={15} />} onClick={() => setAdd("clone")}>Clone repository</Button>
       </div>
       {loading && <p role="status">Loading folders…</p>}
       {failure && <p role="alert">{failure.message}</p>}

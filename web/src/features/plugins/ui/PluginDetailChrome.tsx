@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { navigate, routeHref } from "../../../product/state/route";
 import { NarrowBack } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { ToggleSwitch } from "../../../ui/native";
 import { PluginBadge, iconForPlugin } from "./PluginBadge";
+
+export type PluginsRetryAction = (trigger: HTMLElement | null, retry: () => void) => void;
+export const PluginsRetryContext = createContext<PluginsRetryAction | null>(null);
 
 export interface PluginDetailChromeProps {
   pluginId: string;
@@ -131,11 +134,18 @@ export function PluginErrorBanner({
   message?: string | null;
   onRetry: () => void;
 }) {
+  const retryWithFocus = useContext(PluginsRetryContext);
   if (!message) return null;
   return (
     <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
       <span>{message}</span>
-      <Button small onClick={onRetry}>
+      <Button
+        small
+        onClick={(event) => {
+          if (retryWithFocus) retryWithFocus(event.currentTarget, onRetry);
+          else onRetry();
+        }}
+      >
         Retry
       </Button>
     </div>

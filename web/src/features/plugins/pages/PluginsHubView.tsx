@@ -1,5 +1,5 @@
 import { ArrowRight, RefreshCw, SlidersHorizontal } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useContext, useId, useMemo, useState } from "react";
 import type { PluginDescriptor, PluginGroup } from "../../../api/types";
 import { navigate, routeHref, type Route } from "../../../product/state/route";
 import { NarrowBack } from "../../../product/ui/states";
@@ -10,6 +10,7 @@ import { useSnapshot } from "../../snapshot";
 import { usePluginsStore } from "../state/pluginsStore";
 import { AddPluginDialog } from "../ui/AddPluginDialog";
 import { PluginBadge, iconForPlugin } from "../ui/PluginBadge";
+import { PluginsRetryContext } from "../ui/PluginDetailChrome";
 
 type FilterTab = "all" | PluginGroup;
 
@@ -133,6 +134,7 @@ export function PluginsHubView() {
   const loading = usePluginsStore((state) => state.loading);
   const error = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);
+  const retryWithFocus = useContext(PluginsRetryContext);
 
   const [tab, setTab] = useState<FilterTab>("all");
   const [query, setQuery] = useState("");
@@ -306,7 +308,14 @@ export function PluginsHubView() {
           {error ? (
             <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="overview">
               <span>{error.message}</span>
-              <Button small onClick={() => void loadOverview()}>
+              <Button
+                small
+                onClick={(event) => {
+                  const retry = () => void loadOverview();
+                  if (retryWithFocus) retryWithFocus(event.currentTarget, retry);
+                  else retry();
+                }}
+              >
                 Retry
               </Button>
             </div>

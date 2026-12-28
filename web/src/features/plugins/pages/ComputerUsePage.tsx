@@ -16,7 +16,7 @@ import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../st
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
 import { useListRemovalFocus } from "../ui/useListRemovalFocus";
 import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
@@ -254,20 +254,13 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         onTccUpdated={() => void refreshPermissions()}
       />
 
-      {storeError && storeError.message !== grantServerError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{storeError.message}</span>
-          <Button
-            small
-            onClick={() => {
-              void loadOverview();
-              void loadComputerDetails();
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      ) : null}
+      <PluginErrorBanner
+        message={storeError && storeError.message !== grantServerError ? storeError.message : null}
+        onRetry={() => {
+          void loadOverview();
+          void loadComputerDetails();
+        }}
+      />
 
       <section className="plugins-detail-card" aria-label="Operating mode">
         <div className="plugins-card-head">
