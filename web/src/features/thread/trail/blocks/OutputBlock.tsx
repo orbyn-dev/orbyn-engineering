@@ -23,6 +23,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
   // A dialog is open only while its block is on the page: keep it as plain local state, not in the
   // thread's retained bucket, so a thread that unmounts with it open does not reopen it on remount.
   const [log, setLog] = useState(false);
+  const fullLogRef = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const lines = dropped || droppedMeta ? 0 : lineCount(text ?? "");
@@ -106,10 +107,14 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
             onClick={() => setAll(!all)}
           />
           <MoreBar
+            ref={fullLogRef}
             icon={<ScrollText size={14} aria-hidden />}
             label="Open full log"
             note={all ? `${lines} lines` : `${lines - LINES_SHOWN} more lines`}
-            onClick={() => setLog(true)}
+            onClick={() => {
+              fullLogRef.current?.focus();
+              setLog(true);
+            }}
           />
         </>
       ) : null}
@@ -123,7 +128,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
         />
       ) : null}
       {log ? (
-        <Dialog title="Full log" onClose={() => setLog(false)}>
+        <Dialog title="Full log" fallbackFocus={() => fullLogRef.current} onClose={() => setLog(false)}>
           <pre tabIndex={0} className="tool-output">
             {text}
           </pre>

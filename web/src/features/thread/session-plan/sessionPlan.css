@@ -1,5 +1,10 @@
 .dialog.session-plan { width: min(680px, calc(100vw - 24px)); }
+.session-plan .dialog-head { padding-bottom: 8px; }
 .session-plan .dialog-body { color: var(--color-text); overflow-wrap: anywhere; }
+.session-plan .dialog-body:has(~ .dialog-foot) {
+  padding-bottom: 24px;
+  scroll-padding-block: 16px 56px;
+}
 .session-plan .dialog-body > * { flex: none; min-width: 0; }
 .session-plan .sp-sr-only {
   position: absolute;
@@ -181,7 +186,17 @@
   min-width: 0;
 }
 .session-plan .sp-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.session-plan .sp-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding-block: 3px; }
+.session-plan .sp-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding-block: 3px;
+  scroll-margin-block: 12px 24px;
+}
+.session-plan .sp-step :is(input, button) {
+  scroll-margin-block: 12px 24px;
+}
 .session-plan .sp-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; overflow-y: auto; }
 .session-plan .sp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .session-plan .sp-pair > div { padding: 12px; border: 1px solid var(--color-borderStrong); border-radius: var(--radius-9); }

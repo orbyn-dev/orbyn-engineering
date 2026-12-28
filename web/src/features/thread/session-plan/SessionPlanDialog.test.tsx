@@ -554,3 +554,30 @@ it("UX-509: does not steal a deliberate focus move while deferred revision hando
     stopRefresh();
   }
 });
+
+it("UX-264: keeps revision note in the fixed header and reveals newly added step input clear of the footer", async () => {
+  const user = userEvent.setup();
+  render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+  await user.click(await button("Attach plan"));
+
+  const dialog = screen.getByRole("dialog", { name: "Attach plan" });
+  const head = dialog.querySelector<HTMLElement>(".dialog-head")!;
+  const body = dialog.querySelector<HTMLElement>(".dialog-body")!;
+  expect(within(head).getByText("Current revision 0")).toBeVisible();
+  expect(within(body).queryByText("Current revision 0")).toBeNull();
+
+  // Simulate a scrolled viewport where the newly added Step 1 input sits near the footer edge.
+  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 360, 582));
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  body.scrollTop = 0;
+
+  await user.click(await button("Add step"));
+  const stepInput = screen.getByRole("textbox", { name: "Step 1" });
+  expect(stepInput).toHaveFocus();
+  expect(scrollIntoView).toHaveBeenCalled();
+
+  vi.spyOn(stepInput, "getBoundingClientRect").mockReturnValue(new DOMRect(14, 655, 280, 38));
+  fireEvent.focus(stepInput);
+  // 655 + 38 + 24 clearance - 682 bottom = 35px scroll nudge so lower border and focus ring clear the footer.
+  expect(body.scrollTop).toBe(35);
+});
