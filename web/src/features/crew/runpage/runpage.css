@@ -139,3 +139,24 @@
 }
 .rp-file-link:hover { text-decoration: underline; }
 .rp-file-link:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* ux-run-report, ux-run-report-technical and ux-run-report-historical. */
+.rp-report { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.rp-report small { display: block; font-size: 12px; color: var(--color-muted); }
+.rp-report p { margin: 10px 0; }
+.rp-report details { margin-bottom: 6px; }
+.rp-report summary { cursor: pointer; padding: 6px; font-weight: 550; }
+.rp-report summary:focus-visible { outline-offset: -2px; }
+.rp-report dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 8px 0; }
+.rp-report dt { color: var(--color-muted); }
+.rp-report dd { margin: 0; }
+.rp-report-dialog .dialog-foot { align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.rp-report-dialog .dialog-foot .btn { font-size: 12px; min-height: 32px; padding: 5px 8px; }
+.rp-report-dialog .dialog-foot .btn:first-child { margin-right: auto; }
+.rp-report-dialog .dialog-foot small { flex-basis: 100%; order: -1; }
+.rp-print { position: fixed; left: -100vw; width: 1px; height: 1px; border: 0; pointer-events: none; }
+@media (max-width: 639px) {
+  .rp-report dl { display: block; }
+  .rp-report dt { margin-top: 6px; }
+  .rp-report-dialog .dialog-foot .btn:first-child { margin-right: 0; }
+}

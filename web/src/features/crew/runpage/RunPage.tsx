@@ -9,7 +9,7 @@ import { ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
 import { AddCheckDialog } from "./AddCheckDialog";
-import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import { hasDesktopSave, revealSaved, savePage } from "./hostSave";
 import { isClickableCrewPath, openCrewPathInCode } from "./link";
 import { PlanSteps } from "./PlanSteps";
 import { reportTitle } from "./proof/runReport";
@@ -22,13 +22,12 @@ import {
   type Include,
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
+import { usePublication } from "./proof/usePublication";
 import { ProofBanners, useProof } from "./ProofBanners";
 import { RunProofDetail } from "./proof/RunProofDetail";
 import { provedOf, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
-
-type Copy = { kind: "copied"; at: string } | { kind: "failed" } | null;
 
 export interface SavedRunSnapshot {
   detail: FlowTaskDetail;
@@ -108,33 +107,27 @@ export function RunPage({
     stale || (proved && !proved.passed) ? currentHead : null,
     liveTaskAbsent ? LIVE_ABSENT_REASON : null,
   );
-  const [copy, setCopy] = useState<Copy>(null);
-  /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
-  const [saved, setSaved] = useState(false);
-  const [panel, setPanel] = useState(false);
-  /** Where the last save went, kept in this component only: never in the comment, a store or the URL (frame `runpage-published`). */
-  const [where, setWhere] = useState<{ path: string; at: Date } | null>(null);
-  const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(
-    null,
-  );
+  const { saved, setSaved, where, setWhere, failure, setFailure, copy, setCopy, panel, setPanel, beginSave, generation } =
+    usePublication(taskId, pull, model);
+  const preparing = fetchArtifacts && artifactsRead.status === "loading" && !savedArtifacts;
   const [revealNote, setRevealNote] = useState<{
     save: Date;
     text: string;
   } | null>(null);
-  const [lastChosen, setLastChosen] = useState<Include | null>(null);
   const [addCheckOpen, setAddCheckOpen] = useState(false);
-  const save = async (chosen: Include) => {
-    setPanel(false);
-    setLastChosen(chosen);
+  const save = async (chosen: Include, preview = false) => {
+    const finish = beginSave(preview);
+    if (!finish) return;
     const made = runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead);
     const outcome = await savePage(
       fileNameOf(reportTitle(made, chosen)),
       runPageHtml(made, chosen),
     );
-    if (outcome.kind === "cancelled") return;
+    if (!finish() || outcome.kind === "cancelled") return;
+    if (preview) setPanel(false);
     if (outcome.kind === "failed") {
       // The desktop shell's failure is drawn in the page with its reason (frame `runpage-publish-error`); a browser download has none.
-      if (hasDesktopSave()) return setFailure({ why: outcome.failure });
+      if (hasDesktopSave()) return setFailure({ why: outcome.failure, chosen });
       return pushToast("Couldn’t save the file.");
     }
     setSaved(true);
@@ -174,6 +167,7 @@ export function RunPage({
   };
   const copyComment = async (chosen: Include) => {
     setPanel(false);
+    const stamp = generation.current;
     const text = runPageMarkdown(
       runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead),
       pull,
@@ -182,11 +176,13 @@ export function RunPage({
     );
     try {
       await navigator.clipboard.writeText(text);
+      if (stamp !== generation.current) return;
       setCopy({
         kind: "copied",
         at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       });
     } catch {
+      if (stamp !== generation.current) return;
       setCopy({ kind: "failed" });
       pushToast("Couldn’t copy. The clipboard is unavailable.");
     }
@@ -239,10 +235,10 @@ export function RunPage({
             Show in folder
           </Button>
         ) : null}
-        <Button small onClick={() => setPanel(true)}>
+        <Button small disabled={preparing} onClick={() => setPanel(true)}>
           Save as file
         </Button>
-        <Button small onClick={() => setPanel(true)}>
+        <Button small disabled={preparing} onClick={() => setPanel(true)}>
           Copy PR comment
         </Button>
       </div>
@@ -252,25 +248,21 @@ export function RunPage({
       </p>
       {panel ? (
         <PublishDialog
+          taskId={taskId}
           model={model}
           pull={pull}
           saved={saved}
-          onSave={(chosen) => void save(chosen)}
+          onSave={(chosen, preview) => void save(chosen, preview)}
           onCopy={(chosen) => void copyComment(chosen)}
+          onBack={() => setPanel(true)}
           onClose={() => setPanel(false)}
         />
       ) : null}
       {failure ? (
         <SaveError
           failure={failure.why}
-          onChooseAnother={() => {
-            if (lastChosen) void save(lastChosen);
-            else setPanel(true);
-          }}
-          onChooseSections={() => {
-            setFailure(null);
-            setPanel(true);
-          }}
+          onChooseAnother={() => void save(failure.chosen)}
+          onChooseSections={() => setPanel(true)}
           onCopyError={(text) => void copyText(text)}
         />
       ) : null}

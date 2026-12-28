@@ -284,6 +284,7 @@ describe("the Run page's save or copy panel", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Prompt" }));
     await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
     const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    await user.click(within(view).getByText("Technical details"));
     const rows = within(view).getAllByRole("row").map((row) => row.textContent);
     expect(rows.some((row) => row?.startsWith("Result") && /KB$/.test(row))).toBe(true);
     expect(rows.some((row) => /^Checks, 2\d? ?KB|^Checks, 2/.test(row ?? ""))).toBe(true);
@@ -321,6 +322,7 @@ describe("the Run page's save or copy panel", () => {
     const { dialog, user } = await open();
     await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
     const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    await user.click(within(view).getByText("Technical details"));
     const rows = within(view).getAllByRole("row").map((row) => row.textContent);
     expect(rows.some((row) => /^Plan, 2 steps\d/.test(row ?? ""))).toBe(true);
     expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Diff, Prompt");
@@ -348,6 +350,7 @@ describe("the Run page's save or copy panel", () => {
     const { dialog, user } = await open();
     await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
     const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    await user.click(within(view).getByText("Technical details"));
     const rows = within(view).getAllByRole("row").map((row) => row.textContent);
     expect(rows.some((row) => /^Diff, 2 files\d/.test(row ?? ""))).toBe(true);
     expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Plan, Prompt");
@@ -408,7 +411,7 @@ describe("the Run page's save or copy panel", () => {
     const chooser = screen.getByRole("dialog", { name: "Save or copy this run" });
     expect(document.activeElement).not.toBe(document.body);
     expect(chooser.contains(document.activeElement)).toBe(true);
-    expect(within(chooser).getByRole("checkbox", { name: "Route" })).toHaveFocus();
+    expect(within(chooser).getByRole("button", { name: "Preview what is saved or copied" })).toHaveFocus();
   });
 
   it("runpage-publish-labels: clicking option label text toggles its checkbox", async () => {
