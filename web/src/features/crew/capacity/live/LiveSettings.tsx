@@ -79,25 +79,59 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
+  const [failureSeq, setFailureSeq] = useState(0);
+  const mountedRef = useRef(true);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const spinRef = useRef<HTMLSpanElement>(null);
-  const focusIntentRef = useRef<"open" | "close" | null>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const movedWhileSavingRef = useRef(false);
+  const focusIntentRef = useRef<"open" | "close" | "failure" | null>(null);
   const editing = draft !== null;
   const pauseEnabled = draft ? draft.pause_enabled : state.pause_enabled;
   const sampled = (draft?.sampling ?? state.sampling) === "one_in_four";
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!saving) return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target !== saveRef.current && event.target !== retryRef.current) {
+        movedWhileSavingRef.current = true;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [saving]);
+
+  useEffect(() => {
+    if (saving) return;
     const intent = focusIntentRef.current;
     if (!intent) return;
     focusIntentRef.current = null;
     const active = document.activeElement;
-    if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+    const stayed =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      (intent === "failure" && (active === saveRef.current || active === retryRef.current));
+    if (!stayed) return;
     if (intent === "open" && editing) {
       spinRef.current?.focus();
     } else if (intent === "close" && !editing) {
       triggerRef.current?.focus();
+    } else if (intent === "failure" && editing && alertRef.current) {
+      retryRef.current?.focus({ preventScroll: true });
+      alertRef.current.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
-  }, [editing, state.settings_saved]);
+  }, [editing, state.settings_saved, failureSeq, saving]);
 
   const open = () => {
     focusIntentRef.current = "open";
@@ -112,38 +146,29 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
   const send = () => {
     if (!draft || saving) return;
     const values = draft;
+    movedWhileSavingRef.current = false;
     setSaving(true);
     setFailure(null);
     void capacityApi
       .saveSettings({ project, limit: values.limit, sampling: values.sampling, pause_enabled: values.pause_enabled })
       .then((saved) => {
-        focusIntentRef.current = "close";
+        if (!mountedRef.current) return;
+        if (!movedWhileSavingRef.current) focusIntentRef.current = "close";
         setSaving(false);
         setDraft(null);
         apply(saved);
       })
       .catch((error: unknown) => {
+        if (!mountedRef.current) return;
+        if (!movedWhileSavingRef.current) focusIntentRef.current = "failure";
         setSaving(false);
         setFailure(toFailure(error));
+        setFailureSeq((seq) => seq + 1);
       });
   };
 
   return (
     <>
-      {failure ? (
-        <div className="cx-cwbn cx-red" style={{ margin: "0", alignItems: "flex-start" }} role="alert">
-          <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
-          <span className="cx-why">
-            <b>Can’t save review capacity</b>
-            <span>{saveFailure(failure)}</span>
-          </span>
-          <span className="cx-acts">
-            <button type="button" className="cx-ghost" disabled={saving} onClick={send}>
-              Try again
-            </button>
-          </span>
-        </div>
-      ) : null}
       {state.paused ? (
         <div className="cx-cwbn" style={{ margin: "0" }} role="status">
           <Ic n="info" sm />
@@ -254,6 +279,20 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
           </span>
         </div>
       </div>
+      {failure ? (
+        <div ref={alertRef} className="cx-cwbn cx-red" style={{ margin: "0", alignItems: "flex-start" }} role="alert">
+          <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
+          <span className="cx-why">
+            <b>Can’t save review capacity</b>
+            <span>{saveFailure(failure)}</span>
+          </span>
+          <span className="cx-acts">
+            <button ref={retryRef} type="button" className="cx-ghost" disabled={saving} onClick={send}>
+              Try again
+            </button>
+          </span>
+        </div>
+      ) : null}
       {draft ? (
         <div className="cx-editfoot">
           <span className="cx-hint">Nothing is sent until you press Save.</span>
@@ -261,7 +300,7 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
             <button type="button" className="cx-ghost" disabled={saving} onClick={cancel}>
               Cancel
             </button>
-            <button type="button" className="cx-btn" disabled={saving} onClick={send}>
+            <button ref={saveRef} type="button" className="cx-btn" disabled={saving} onClick={send}>
               Save
             </button>
           </span>

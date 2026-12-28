@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
 import { DecisionTitle } from "./decisions/DecisionTitle";
 import { StepWatchCard } from "../stepWatch/StepWatchCard";
 import { useUi } from "../../../product/state/ui";
@@ -114,12 +114,50 @@ function actionAccessibleName(actionLabel: string, itemTitle: string): string {
 function ActionButton({ item, action, handlers }: { item: NeedsItem; action: NeedsAction; handlers: NeedsActions }) {
   const reason = handlers.act ? (handlers.off?.(item, action) ?? null) : UNAVAILABLE_REASON;
   const off = !handlers.act || reason !== null;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const activatedRef = useRef(false);
+  const restoreFocusRef = useRef(false);
+  const prevOffRef = useRef(off);
+
+  useLayoutEffect(() => {
+    const wasOff = prevOffRef.current;
+    prevOffRef.current = off;
+    if (!wasOff && off) {
+      if (activatedRef.current || document.activeElement === buttonRef.current) restoreFocusRef.current = true;
+      activatedRef.current = false;
+    } else if (wasOff && !off && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || active === document.documentElement || !active.isConnected) {
+        buttonRef.current?.focus();
+      }
+    } else {
+      activatedRef.current = false;
+    }
+  }, [off]);
+
+  useEffect(() => {
+    if (!off || !restoreFocusRef.current) return;
+    const cancel = (event: FocusEvent) => {
+      if (event.target !== buttonRef.current) restoreFocusRef.current = false;
+    };
+    document.addEventListener("focusin", cancel);
+    return () => document.removeEventListener("focusin", cancel);
+  }, [off]);
+
   return (
     <Button
+      ref={buttonRef}
       small
       tone={action.primary ? "primary" : "quiet"}
       aria-label={actionAccessibleName(action.label, item.title)}
-      onClick={(event) => handlers.act?.(item, action, event.currentTarget, event)}
+      onClick={(event) => {
+        activatedRef.current = true;
+        handlers.act?.(item, action, event.currentTarget, event);
+        queueMicrotask(() => {
+          activatedRef.current = false;
+        });
+      }}
       {...(!handlers.act ? unavailable : reason ? { title: reason, "aria-description": reason } : {})}
       disabled={off}
     >
