@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton } from "../../ui/native";
 import { ACCESSIBILITY_TEXT_WARNING, type SnapShotSource } from "./types";
@@ -30,6 +30,7 @@ function SelectionPreview({ preview }: { preview: string }) {
 
 /** The draft attachment chip: a capture is never sent by itself, and the person can open it and remove it. */
 export function SnapshotDraftChip({
+  chipRef,
   name,
   preview,
   source,
@@ -37,6 +38,7 @@ export function SnapshotDraftChip({
   onRemoveText,
   disposable = false,
 }: {
+  chipRef?: Ref<HTMLDivElement>;
   name: string;
   preview: string | null;
   source: SnapShotSource;
@@ -62,7 +64,7 @@ export function SnapshotDraftChip({
   }, [open, text]);
   return (
     <>
-      <div className="pb-snap snapshot-chip" data-name={name}>
+      <div ref={chipRef} className="pb-snap snapshot-chip" data-name={name}>
         <button type="button" className="snapshot-thumb" aria-label="Show Point and Chat details" onClick={() => setOpen(true)}>
           {preview ? <img src={preview} alt="" width={56} height={38} /> : <span className="snapshot-thumb-empty" aria-hidden />}
         </button>

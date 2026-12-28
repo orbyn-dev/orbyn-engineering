@@ -4,7 +4,8 @@ import { ACCESS } from "../../../product/composer/access";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { isSnapShotSource, withoutAccessibleText } from "../../snapshot";
-import { useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
+import { useListRemovalFocus } from "../../thread";
+import { DRAFT_KEY, useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
 import type { CreateThread, PermissionMode, Thread } from "../../../api/types";
 import { queryPreferences } from "../api";
 
@@ -205,4 +206,10 @@ export function useReturnFocusOnClear(active: boolean, target: RefObject<HTMLEle
     }
   }, [active, target]);
   return () => { pending.current = true; };
+}
+
+/** Restores focus to a neighboring Point and Chat chip or the Message textarea when a draft chip removes itself. */
+export function useDraftSnapshotFocus(snapShots: readonly { key: string }[], field: RefObject<HTMLTextAreaElement | null>) {
+  const keys = useMemo(() => snapShots.map((shot) => shot.key), [snapShots]);
+  return useListRemovalFocus(keys, DRAFT_KEY, () => field.current);
 }

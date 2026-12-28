@@ -40,7 +40,7 @@ import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraft
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useReturnFocusOnClear, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useDraftSnapshotFocus, useReturnFocusOnClear, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -79,7 +79,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setReused = useDraftStore((state) => state.setReuseWorktree);
   const currentCheckout = useDraftStore((state) => state.currentCheckout);
   const fileInput = useRef<HTMLInputElement>(null);
-  const dropSnapshot = (key: string, captureId: string) => {
+  const snapshotRemoveFocus = useDraftSnapshotFocus(snapShots, field);
+  const dropSnapshot = (key: string, captureId: string, index: number) => {
+    snapshotRemoveFocus.arm(key, index);
     const shot = useDraftStore.getState().snapShots.find((entry) => entry.key === key);
     if (shot) URL.revokeObjectURL(shot.preview);
     void useSnapshot.getState().discard(captureId);
@@ -424,13 +426,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                 <LiveVoiceHeader />
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
-                  {snapShots.map((shot) => (
+                  {snapShots.map((shot, index) => (
                     <SnapshotDraftChip
                       key={shot.key}
+                      chipRef={snapshotRemoveFocus.bind(shot.key)}
                       name={shot.name}
                       preview={shot.preview}
                       source={shot.source as SnapShotSource}
-                      onRemove={() => dropSnapshot(shot.key, shot.captureId)}
+                      onRemove={() => dropSnapshot(shot.key, shot.captureId, index)}
                       onRemoveText={() => removeSnapshotText(shot.key)}
                     />
                   ))}

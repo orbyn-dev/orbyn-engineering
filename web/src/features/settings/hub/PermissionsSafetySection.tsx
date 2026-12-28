@@ -9,6 +9,7 @@ import { NativeButton, StatusPill } from "../../../ui/native";
 import { getComputerUseTccStatus, openComputerUseGrantCompanion, tccStatusError, useComputerControlStore } from "../../computer";
 import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
+import { MAX_EXCLUDED_APPS, MAX_EXCLUDED_APP_LENGTH } from "../../snapshot";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
@@ -27,7 +28,7 @@ export function PermissionsSafetySection() {
   const globalCrew = useCrewProfiles((state) => state.global), projectsCrew = useCrewProfiles((state) => state.projects);
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal), hydrateProject = useCrewProfiles((state) => state.hydrateProject), saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
   const [crewReady, setCrewReady] = useState(false), [crewError, setCrewError] = useState<string | null>(null), [crewAttempt, setCrewAttempt] = useState(0);
-  const [newApp, setNewApp] = useState(""), [openingGrant, setOpeningGrant] = useState(false), [grantError, setGrantError] = useState<string | null>(null), inputId = useId();
+  const [newApp, setNewApp] = useState(""), [appError, setAppError] = useState<string | null>(null), [openingGrant, setOpeningGrant] = useState(false), [grantError, setGrantError] = useState<string | null>(null), inputId = useId();
   const addAppInputRef = useRef<HTMLInputElement>(null);
   const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pendingRemoveFocus = useRef<{ app: string; index: number } | null>(null);
@@ -98,10 +99,26 @@ export function PermissionsSafetySection() {
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
   const screenRecordingGranted = tccStatus?.screen_recording ?? permissions?.screen_recording ?? false;
   const addProtectedApp = () => {
-    const trimmed = newApp.trim().slice(0, 255);
-    if (!trimmed || excludedApps.length >= 64) return;
-    if (!excludedApps.some((entry) => entry.toLowerCase() === trimmed.toLowerCase())) setPrefs({ snapshotExcludedApps: [...excludedApps, trimmed] });
+    const trimmed = newApp.trim();
+    if (!trimmed) {
+      setAppError("Enter an app name or bundle ID.");
+      return;
+    }
+    if (trimmed.length > MAX_EXCLUDED_APP_LENGTH) {
+      setAppError(`Protected app identifiers can be at most ${MAX_EXCLUDED_APP_LENGTH} characters (entered ${trimmed.length}).`);
+      return;
+    }
+    if (excludedApps.some((entry) => entry.toLowerCase() === trimmed.toLowerCase())) {
+      setAppError("That app is already on the protected list.");
+      return;
+    }
+    if (excludedApps.length >= MAX_EXCLUDED_APPS) {
+      setAppError(`You can add at most ${MAX_EXCLUDED_APPS} protected apps. Remove an app before adding another.`);
+      return;
+    }
+    setPrefs({ snapshotExcludedApps: [...excludedApps, trimmed] });
     setNewApp("");
+    setAppError(null);
   };
 
   return (
@@ -138,13 +155,14 @@ export function PermissionsSafetySection() {
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
       <SettingGroup ariaLabel="Protected apps blocklist">
-        <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Point and Chat screen capture (system keychains remain protected; up to 64 apps)." stacked>
+        <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description={`Excluded from Point and Chat screen capture (system keychains remain protected; up to ${MAX_EXCLUDED_APPS} apps).`} stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
-            <input ref={addAppInputRef} id={inputId} type="text" aria-label="Add protected app" aria-describedby={`${inputId}-hint`} placeholder="e.g. 1Password" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
+            <input ref={addAppInputRef} id={inputId} type="text" aria-label="Add protected app" aria-invalid={appError ? true : undefined} aria-describedby={appError ? `${inputId}-error ${inputId}-hint` : `${inputId}-hint`} placeholder="e.g. 1Password" value={newApp} onChange={(e) => { setNewApp(e.target.value); setAppError(null); }} />
             <NativeButton type="submit" size="sm" variant="secondary" icon={<Plus size={13} aria-hidden />}>Add app</NativeButton>
           </form>
-          <p id={`${inputId}-hint`} className="setting-line-desc">Enter an app name or full bundle ID, e.g. 1Password or <code>com.agilebits.onepassword7</code>.</p>
-          {excludedApps.length > 0 ? <ul className="settings-tag-list" aria-label="Protected apps">{excludedApps.map((app, index) => <li key={app} className="settings-tag-item"><span>{app}</span><NativeButton ref={(el) => { if (el) removeBtnRefs.current.set(app, el); else removeBtnRefs.current.delete(app); }} size="sm" variant="ghost" aria-label={`Remove protected app ${app}`} icon={<Trash2 size={12} aria-hidden />} onClick={(event) => { if (event.currentTarget.contains(document.activeElement)) pendingRemoveFocus.current = { app, index }; setPrefs({ snapshotExcludedApps: excludedApps.filter((x) => x !== app) }); }} /></li>)}</ul> : <p className="setting-line-desc">No extra apps excluded yet (system keychains remain protected).</p>}
+          {appError ? <p id={`${inputId}-error`} className="field-error" role="alert">{appError}</p> : null}
+          <p id={`${inputId}-hint`} className="setting-line-desc">Enter an app name or full bundle ID, e.g. 1Password or <code>com.agilebits.onepassword7</code>. {excludedApps.length} of {MAX_EXCLUDED_APPS} added.</p>
+          {excludedApps.length > 0 ? <ul className="settings-tag-list" aria-label="Protected apps">{excludedApps.map((app, index) => <li key={app} className="settings-tag-item"><span>{app}</span><NativeButton ref={(el) => { if (el) removeBtnRefs.current.set(app, el); else removeBtnRefs.current.delete(app); }} size="sm" variant="ghost" aria-label={`Remove protected app ${app}`} icon={<Trash2 size={12} aria-hidden />} onClick={(event) => { if (event.currentTarget.contains(document.activeElement)) pendingRemoveFocus.current = { app, index }; setAppError(null); setPrefs({ snapshotExcludedApps: excludedApps.filter((x) => x !== app) }); }} /></li>)}</ul> : <p className="setting-line-desc">No extra apps excluded yet (system keychains remain protected).</p>}
         </SettingRow>
       </SettingGroup>
       <SettingGroup title="Safety guardrails">

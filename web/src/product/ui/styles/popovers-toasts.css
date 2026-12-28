@@ -162,12 +162,11 @@
   }
 }
 .hover-card-title {
-  overflow: hidden;
+  margin: 0;
   color: var(--color-text);
   font-weight: 500;
   line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .hover-card-rows {
   display: grid;
@@ -177,22 +176,25 @@
 }
 .hover-card-rows > div {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
 .hover-card-rows svg {
   flex: none;
+  margin-top: 2px;
 }
 .hover-card-rows span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hover-card .badge,
 .hover-card .engine-glyph {
+  flex: none;
   width: 12px;
   height: 12px;
+  margin-top: 2px;
 }
 .toasts {
   position: fixed;
