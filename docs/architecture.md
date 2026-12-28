@@ -664,7 +664,12 @@ and tier, filled from the catalog when unset, and Standard is a `null` tier. A m
 default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
 never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
-thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
+thread. Each accepted driver start records `CUSTOM engine.selection` and
+`engine.routing` together on the run. Routing records the attempt (1 or 2 after
+session loss), requested and driver model/effort IDs when available, and
+`model_unavailable` only for a verified catalog fallback. This describes the
+driver input. It cannot establish what the provider received or served.
+Older thread-only selections have no attempt attribution. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
 session record.
 
@@ -4224,7 +4229,7 @@ Activity types are `approval` (content is the `Approval`), `plan`
 (`{steps: [{title, status}]}`), `diff` (`{files: [{path, additions, deletions}]}`)
 and `unmanaged`. `question` (content is the `QuestionRequest`), and `CUSTOM` carries `tool.output`,
 `tool.finished`, `subagent.activity`, `usage`, `goal.updated`, `engine.warning`,
-`engine.retrying`, `engine.selection`, `engine.sign_in_required`,
+`engine.retrying`, `engine.selection`, `engine.routing`, `engine.sign_in_required`,
 `engine.session_lost`, `run.force_stopped` and `permission.updated`. A run copies its
 permission mode when it starts, so a mode changed while a run is starting, running or
 waiting on an approval applies from the next run; the change then logs

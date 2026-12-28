@@ -823,6 +823,7 @@ async fn pi_default_model_and_thinking_defaults_are_sent_and_non_active_models_l
 #[tokio::test]
 async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigured_contract() {
     use orbyn_contracts::{CreateThread, RunState, UpdateThread};
+    use serde_json::json;
 
     let Some(rig) = standin_family("pi", &[], fast()) else {
         return;
@@ -855,20 +856,16 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
         )
         .unwrap();
 
+    let events = |name| thread_custom_events(&core, &thread, name);
     // Without fallback_model set, an unlisted model is left untouched (no silent override).
     assert_eq!(
         run_pi_turn(&core, &thread, "[pi] no-fallback").await,
         RunState::Completed
     );
-    assert!(thread_custom_events(&core, &thread, "engine.warning").is_empty());
+    assert!(events("engine.warning").is_empty());
     assert_eq!(
-        thread_custom_events(&core, &thread, "engine.selection")
-            .last()
-            .unwrap(),
-        &serde_json::json!({
-            "model": "retired/model",
-            "effort": "high"
-        })
+        events("engine.selection").last().unwrap(),
+        &json!({"model":"retired/model","effort":"high"})
     );
 
     // With fallback_model set to Pi's default reasoning model, the turn runs on it with its defaultEffort.
@@ -876,7 +873,7 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
         Some(&project_id),
         &std::collections::BTreeMap::from([(
             "fallback_model".into(),
-            serde_json::json!("anthropic/claude-sonnet-4"),
+            json!("anthropic/claude-sonnet-4"),
         )]),
     )
     .unwrap();
@@ -884,21 +881,31 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
         run_pi_turn(&core, &thread, "[pi] fallback-default").await,
         RunState::Completed
     );
-    let warnings = thread_custom_events(&core, &thread, "engine.warning");
+    let warnings = events("engine.warning");
     assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["attempt"], 1);
+    let routes = events("engine.routing");
+    assert_eq!(routes[0]["requested"], routes[0]["driver"]);
+    assert_eq!(routes[0]["attempt"], 1);
+    assert_eq!(routes.len(), 2);
+    assert!(routes[0].get("fallback").is_none());
+    assert_eq!(
+        routes[1],
+        json!({
+            "attempt": 1,
+            "requested": {"model":"retired/model","effort":"high"},
+            "driver": {"model":"anthropic/claude-sonnet-4","effort":"medium"},
+            "fallback": "model_unavailable"
+        })
+    );
     let warning = warnings[0]["message"].as_str().unwrap();
     assert!(
         warning.contains("retired/model") && warning.contains("anthropic/claude-sonnet-4"),
         "{warning}"
     );
     assert_eq!(
-        thread_custom_events(&core, &thread, "engine.selection")
-            .last()
-            .unwrap(),
-        &serde_json::json!({
-            "model": "anthropic/claude-sonnet-4",
-            "effort": "medium"
-        })
+        events("engine.selection").last().unwrap(),
+        &json!({"model":"anthropic/claude-sonnet-4","effort":"medium"})
     );
     let requests = raw_requests(&rig);
     let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
@@ -911,10 +918,7 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
     // With fallback_model set to a model with no defaultEffort, old effort is dropped and effort stays unset.
     core.set_preferences(
         Some(&project_id),
-        &std::collections::BTreeMap::from([(
-            "fallback_model".into(),
-            serde_json::json!("openrouter/plain"),
-        )]),
+        &std::collections::BTreeMap::from([("fallback_model".into(), json!("openrouter/plain"))]),
     )
     .unwrap();
     assert_eq!(
@@ -922,12 +926,8 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
         RunState::Completed
     );
     assert_eq!(
-        thread_custom_events(&core, &thread, "engine.selection")
-            .last()
-            .unwrap(),
-        &serde_json::json!({
-            "model": "openrouter/plain"
-        })
+        events("engine.selection").last().unwrap(),
+        &json!({"model":"openrouter/plain"})
     );
     let requests = raw_requests(&rig);
     let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
