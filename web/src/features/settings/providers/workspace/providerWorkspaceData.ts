@@ -36,7 +36,7 @@ export const PRIORITY_PROVIDERS = [
   { id: "pi", name: "Pi", kind: "External CLI" },
   { id: "deepseek", name: "DeepSeek Harness", kind: "External CLI" },
   { id: "antigravity", name: "Antigravity", kind: "External CLI" },
-  { id: "opencode", name: "OpenCode", kind: "External server" },
+  { id: "opencode", name: "OpenCode", kind: "Local CLI or external server" },
 ] as const;
 
 export const PROVIDER_TABS = ["Account & Connection", "Models", "Advanced"] as const;

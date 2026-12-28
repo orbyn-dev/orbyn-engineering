@@ -150,7 +150,7 @@ export function ProviderPage(props: ProviderPageProps) {
     if (next) moveTab(next);
   };
 
-  const runtimeKind = family === "opencode" ? "External server" : "External CLI";
+  const runtimeKind = family === "opencode" ? "Local CLI or external server" : "External CLI";
   const version = engine.version ?? record?.runtime.version;
   const path = record?.runtime.path ?? engine.path;
   let subtitle: string;

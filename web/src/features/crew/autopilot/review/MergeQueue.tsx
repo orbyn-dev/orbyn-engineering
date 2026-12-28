@@ -1,10 +1,65 @@
 import "../../shared/design.css";
 import "./review.css";
+import { plural } from "../../../../lib/format";
 import { CrewFrame } from "./CrewFrame";
-import { Box, EmptyState, RiskChip, Status, type StatusTone } from "./Parts";
-import type { ForecastData, MergeQueueData, MergeQueueRow, RowState } from "./model";
+import { Box, EmptyState, RiskChip, Status, Tag, type StatusTone } from "./Parts";
+import type { ForecastData, MergeQueueConflict, MergeQueueData, MergeQueueForecast, MergeQueueRow, RowState } from "./model";
 
 const TONE: Record<RowState, StatusTone> = { merged: "ok", running: "info", waiting: "neutral", removed: "err" };
+
+function ForecastBar({ forecast, reloading }: { forecast: MergeQueueForecast; reloading?: boolean }) {
+  let detail: string;
+  if (forecast.state === "conflicting") {
+    const scope = forecast.partial
+      ? `of ${forecast.checked} of ${forecast.candidates} candidates`
+      : forecast.checked > 0
+        ? `of ${plural(forecast.checked, "candidate", "candidates")}`
+        : "";
+    detail = `Provisional dry-run${scope ? ` ${scope}` : ""} — queue order and risk are unchanged.`;
+  } else if (forecast.state === "clear") {
+    const base = `${plural(forecast.checked, "candidate", "candidates")} dry-run checked`;
+    detail = forecast.partial ? `${base} of ${forecast.candidates} candidates` : base;
+  } else {
+    detail = forecast.candidates === 0 ? "No queued candidates to check." : "No dry-run conflict check yet for queued candidates.";
+  }
+  return (
+    <div className="crew-mq-fc" role="status">
+      {forecast.state === "conflicting" ? (
+        <Tag tone="am">
+          {forecast.conflictCount > 0
+            ? `Conflict forecast · ${plural(forecast.conflictCount, "conflict", "conflicts")}`
+            : "Conflict forecast"}
+        </Tag>
+      ) : forecast.state === "clear" ? (
+        <Status tone="ok">{forecast.partial ? "Forecast clear (partial)" : "Forecast clear"}</Status>
+      ) : (
+        <Tag tone="lo">Forecast unchecked</Tag>
+      )}
+      <span className="crew-mq-fc-text">{detail}</span>
+      {reloading ? <Tag tone="lo">Refreshing…</Tag> : null}
+    </div>
+  );
+}
+
+function ConflictDetail({ conflict }: { conflict: MergeQueueConflict }) {
+  const shown = conflict.paths.slice(0, 3);
+  const extra = conflict.paths.length - shown.length;
+  return (
+    <span className="crew-mq-conflict">
+      <Tag tone="am">Provisional conflict</Tag>
+      {shown.length > 0 ? (
+        <span className="crew-mq-paths">
+          {shown.map((path, index) => (
+            <code key={`${path}-${index}`} className="crew-mq-path">{path}</code>
+          ))}
+          {extra > 0 ? <span>+{extra} more</span> : null}
+        </span>
+      ) : (
+        <span className="crew-mq-paths">Conflicting paths not reported</span>
+      )}
+    </span>
+  );
+}
 
 function Row({ row }: { row: MergeQueueRow }) {
   return (
@@ -15,6 +70,7 @@ function Row({ row }: { row: MergeQueueRow }) {
       <div>
         <b>{row.title}</b>
         <small>{row.detail}</small>
+        {row.conflict ? <ConflictDetail conflict={row.conflict} /> : null}
       </div>
       <Status tone={TONE[row.state]} working={row.state === "running"}>
         {row.status}
@@ -39,6 +95,7 @@ function CompactCard({ row, onOpenInCrew }: { row: MergeQueueRow; onOpenInCrew?(
       </span>
       <b>{row.title}</b>
       {row.detail ? <small>{row.detail}</small> : null}
+      {row.conflict ? <ConflictDetail conflict={row.conflict} /> : null}
     </>
   );
   return (
@@ -57,10 +114,12 @@ function CompactCard({ row, onOpenInCrew }: { row: MergeQueueRow; onOpenInCrew?(
 export function MergeQueueList({
   data,
   compact,
+  reloading,
   onOpenInCrew,
 }: {
   data: MergeQueueData;
   compact?: boolean;
+  reloading?: boolean;
   onOpenInCrew?(row?: MergeQueueRow): void;
 }) {
   if (compact) {
@@ -69,6 +128,7 @@ export function MergeQueueList({
         <div className="crew-mq-compact-head">
           <span>{data.summary}</span>
         </div>
+        {data.forecast ? <ForecastBar forecast={data.forecast} reloading={reloading} /> : null}
         <ol className="crew-mq-cards" aria-label={data.heading}>
           {data.rows.map((row) => (
             <CompactCard key={row.n} row={row} onOpenInCrew={onOpenInCrew} />
@@ -85,6 +145,7 @@ export function MergeQueueList({
             <b>{data.heading}</b>
             <span>{data.summary}</span>
           </div>
+          {data.forecast ? <ForecastBar forecast={data.forecast} reloading={reloading} /> : null}
           <ol>
             {data.rows.map((row) => (
               <Row key={row.n} row={row} />

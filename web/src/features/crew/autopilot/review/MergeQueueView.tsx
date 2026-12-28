@@ -53,7 +53,7 @@ export function MergeQueueView({
           </Button>
         </div>
       ) : null}
-      <MergeQueueList data={data} compact={compact} onOpenInCrew={onOpenInCrew} />
+      <MergeQueueList data={data} compact={compact} reloading={read.refreshing} onOpenInCrew={onOpenInCrew} />
     </>
   );
 }
