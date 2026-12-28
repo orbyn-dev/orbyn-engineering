@@ -1,5 +1,5 @@
 import { Check, CloudOff, GitPullRequest, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { ApiFailure } from "../api";
 import { pullsApi } from "../api";
@@ -467,12 +467,43 @@ export function PullsRow({ thread }: { thread: Thread }) {
   // A pull request linked from the empty row turns it into the count row: focus goes there.
   const linkedFromEmpty = useRef(false);
   const rowButton = useRef<HTMLDivElement>(null);
+  const emptyActions = useRef<HTMLSpanElement>(null);
+  const pendingRetryFocus = useRef<{ threadId: string; trigger: HTMLElement | null; seenBusy: boolean } | null>(null);
   useEffect(() => {
     if (count > 0 && linkedFromEmpty.current) {
       linkedFromEmpty.current = false;
       captureFocusReturn(rowButton.current?.querySelector("button") ?? null).restore();
     }
   }, [count]);
+  useLayoutEffect(() => {
+    const pending = pendingRetryFocus.current;
+    if (!pending) return;
+    if (pending.threadId !== thread.id) {
+      pendingRetryFocus.current = null;
+      return;
+    }
+    if (entry.busy || loading) {
+      pending.seenBusy = true;
+      return;
+    }
+    const triggerGone = !pending.trigger || !pending.trigger.isConnected;
+    if (!pending.seenBusy && !triggerGone) return;
+    pendingRetryFocus.current = null;
+    if (!triggerGone) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+    const target =
+      rowButton.current?.querySelector<HTMLElement>('button[aria-label="Pull requests"]') ??
+      emptyActions.current?.querySelector<HTMLElement>("button");
+    target?.focus();
+  }, [thread.id, entry.busy, loading, failed, count]);
+  const retryPulls = (trigger: HTMLElement) => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === trigger || trigger.contains(active)) {
+      pendingRetryFocus.current = { threadId: thread.id, trigger, seenBusy: false };
+    }
+    void load(thread);
+  };
   const icon = <GitPullRequest size={16} aria-hidden />;
   if (loading) return <DRow icon={icon} label="Pull requests" loading waited={waited} skeleton={70} />;
   if (failed) {
@@ -483,7 +514,7 @@ export function PullsRow({ thread }: { thread: Thread }) {
         value={<span className="t3">{offline ? "Offline" : `${forgeName(undefined)} didn’t answer`}</span>}
         extra={
           offline ? null : (
-            <Button small tone="quiet" onClick={() => void load(thread)}>
+            <Button small tone="quiet" onClick={(event) => retryPulls(event.currentTarget)}>
               Try again
             </Button>
           )
@@ -499,7 +530,7 @@ export function PullsRow({ thread }: { thread: Thread }) {
           label="Pull requests"
           value={<span className="t3">No pull request yet</span>}
           sub={
-            <span className="dlinks">
+            <span ref={emptyActions} className="dlinks">
               {gitAvailable ? (
                 <>
                   <button type="button" className="dlink" onClick={() => setCreating(true)}>

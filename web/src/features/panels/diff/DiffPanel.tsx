@@ -83,6 +83,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const root = useRef<HTMLDivElement>(null);
   const findReturnFocus = useRef<HTMLElement | null>(null);
   const restoreFindFocus = useRef(false);
+  const pendingActionFocus = useRef<{ kind: "retry" | "scope"; seenLoading: boolean; trigger: HTMLElement | null } | null>(null);
 
   useLayoutEffect(() => {
     if (findOpen || !restoreFindFocus.current) return;
@@ -108,6 +109,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   };
   // Choosing Turn or Commit in the scope menu changes the scope and opens the list to pick which one.
   const pickSource = (next: DiffSource) => {
+    pendingActionFocus.current = null;
     setSource(next);
     setPickerAt(null);
     if (next === "turn" || next === "commit") placePicker(next);
@@ -222,6 +224,47 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
 
+  const isFocusLost = (active: Element | null) =>
+    !active || active === document.body || active === document.documentElement || !active.isConnected;
+  const armEmptyOrErrorFocus = (kind: "retry" | "scope") => {
+    const active = document.activeElement;
+    if (isFocusLost(active) || Boolean(root.current?.contains(active))) {
+      pendingActionFocus.current = {
+        kind,
+        seenLoading: false,
+        trigger: active instanceof HTMLElement ? active : null,
+      };
+    }
+  };
+  const retryDiff = () => {
+    armEmptyOrErrorFocus("retry");
+    reload();
+  };
+  const switchFromEmptyScope = (next: DiffSource) => {
+    armEmptyOrErrorFocus("scope");
+    setSource(next);
+  };
+
+  useLayoutEffect(() => {
+    const pending = pendingActionFocus.current;
+    if (!pending) return;
+    if (loading || diff.refreshing) {
+      pending.seenLoading = true;
+      return;
+    }
+    const triggerGone = !pending.trigger || !pending.trigger.isConnected;
+    if (pending.kind === "scope" ? !pending.seenLoading : !pending.seenLoading && !triggerGone) return;
+    pendingActionFocus.current = null;
+    if (!triggerGone || !isFocusLost(document.activeElement)) return;
+    const target =
+      root.current?.querySelector<HTMLElement>(".x2empty button.linkish") ??
+      root.current?.querySelector<HTMLElement>('[role="group"][aria-label="Patch"]') ??
+      root.current?.querySelector<HTMLElement>('input[aria-label="Filter files"]') ??
+      root.current?.querySelector<HTMLElement>(".x2banner.err button") ??
+      root.current?.querySelector<HTMLElement>('button[aria-label^="Scope:"]');
+    target?.focus();
+  }, [loading, diff.refreshing, failed, untrusted, source, files.length, selectedPath, viewMode]);
+
   useDiffBookmark({
     bookmark, root, settled: threadRepos.settled, threadId, repoId, scope, source,
     pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully, filter, allFiles, collapsed,
@@ -333,7 +376,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
           lineFileCount={(diff.data ?? []).length} onModeChange={setViewMode} onJumpToLine={jumpToLine} onFallbackToLine={() => setViewMode("line")} />
       ) : loading || untrusted || failed || files.length === 0 ? (
         <DiffEmptyOrError loading={loading} untrusted={untrusted} failed={failed} errorMessage={failed ? diff.error.message : undefined}
-          scopeLabel={scopeLabel} source={source} onReload={reload} onSource={setSource} />
+          scopeLabel={scopeLabel} source={source} onReload={retryDiff} onSource={switchFromEmptyScope} />
       ) : (
         <>
           <DiffConflictBanner conflicts={conflicts} threadId={threadId} />
