@@ -52,6 +52,27 @@ afterEach(() => {
 const view = () => render(<><SnapshotRuntime /><DraftView projectId="p-app" /></>);
 
 describe("the new-thread composer", () => {
+  it("keeps the draft caret after cancelling a pointer capture and respects keyboard focus", async () => {
+    const user = userEvent.setup();
+    view();
+    const button = await screen.findByRole("button", { name: "Point and Chat" });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    await user.click(field);
+    field.setSelectionRange(5, 5);
+    await user.click(button);
+    await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
+    act(() => mock.emit("snapshot://cancelled", { id: useSnapshot.getState().capture!.id }));
+    expect(field).toHaveFocus();
+    await user.keyboard("only ");
+    expect(field).toHaveValue("Send only this shot");
+
+    button.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
+    act(() => mock.emit("snapshot://cancelled", { id: useSnapshot.getState().capture!.id }));
+    expect(button).toHaveFocus();
+  });
+
   it("holds a capture as a draft chip and uploads and sources it only when the person sends", async () => {
     useUi.setState({ snapshotIncludeAccessibility: true });
     mock.setTake(takeOf({ source: sourceOf({ accessible_text: "private" }) }));

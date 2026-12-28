@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Scan } from "lucide-react";
 import { NativeButton } from "../../ui/native";
 import { shortcutText, type SnapShotShortcut } from "./types";
@@ -9,6 +10,7 @@ import "./snapshot.css";
  */
 export function SnapshotButton({
   onClick,
+  composerField,
   capturing,
   platform,
   shortcut,
@@ -16,6 +18,7 @@ export function SnapshotButton({
   menu = false,
 }: {
   onClick(): void;
+  composerField?: RefObject<HTMLTextAreaElement | null>;
   capturing: boolean;
   platform: "macos" | "windows";
   shortcut: SnapShotShortcut;
@@ -50,6 +53,10 @@ export function SnapshotButton({
       title={`Point and Chat · ${hint}`}
       data-thread={threadId ?? "new"}
       icon={<Scan size={16} aria-hidden />}
+      onMouseDown={(event) => {
+        // Preserve the active draft's caret before the native picker takes focus.
+        if (event.button === 0 && composerField?.current === document.activeElement) event.preventDefault();
+      }}
       onClick={onClick}
     >
       <span className="snapshot-button-hint" aria-hidden>{hint}</span>
