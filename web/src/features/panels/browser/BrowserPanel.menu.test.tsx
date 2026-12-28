@@ -61,6 +61,28 @@ it("leaves an incoming preview for its destination while the outgoing thread is 
   }
 });
 
+it("navigates only when the mounted thread requests the same URL for itself", async () => {
+  const { calls } = serve();
+  const previous = useUi.getState();
+  const url = "https://example.test/preview";
+  const navigations = () => calls.filter((call) => call.method === "POST" && call.path.endsWith("/navigate"));
+  try {
+    useUi.getState().setLayoutKey("other");
+    useUi.getState().showInBrowser(url);
+    useUi.getState().setLayoutKey("t");
+    render(<BrowserPanel threadId="t" />);
+    await screen.findByRole("tab", { name: "first", selected: true });
+    expect(useUi.getState().previewRequest).toBe(url);
+    expect(navigations()).toHaveLength(0);
+
+    act(() => useUi.getState().showInBrowser(url));
+    await waitFor(() => expect(navigations()).toHaveLength(1));
+    expect(useUi.getState().previewRequest).toBeNull();
+  } finally {
+    act(() => useUi.setState(previous));
+  }
+});
+
 it("preview-more-moved: moves the selected live tab between two panels without opening or deleting a browser", async () => {
   const { calls } = serve();
   const user = userEvent.setup();

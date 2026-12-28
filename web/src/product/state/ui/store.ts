@@ -118,6 +118,8 @@ interface UiState extends Prefs {
   resetPanelTabs(): void;
   /** A URL to open, or an existing tab to reveal in the Browser panel. */
   previewRequest: PreviewRequest | null;
+  /** Captured at enqueue time, before another thread can mount its browser. */
+  previewThreadId: string | null;
   showInBrowser(url: PreviewRequest | null): void;
   consumePreview(threadId: string, request: PreviewRequest): boolean;
   closePanel(): void;
@@ -276,20 +278,24 @@ export const useUi = create<UiState>((set, get) => {
       set((state) => state.fileReveal?.nonce === nonce ? { fileReveal: null } : state);
     },
     previewRequest: null,
+    previewThreadId: null,
     consumePreview(threadId, request) {
-      if (get().previewRequest !== request) return false;
-      if (typeof request === "object" && request.threadId !== undefined && request.threadId !== threadId) return false;
-      set({ previewRequest: null });
+      const { previewRequest, previewThreadId } = get();
+      if (previewRequest !== request || (previewThreadId !== null && previewThreadId !== threadId)) return false;
+      set({ previewRequest: null, previewThreadId: null });
       return true;
     },
     showInBrowser(url) {
       if (url === null) {
-        set({ previewRequest: null });
+        set({ previewRequest: null, previewThreadId: null });
         return;
       }
+      const state = get();
+      const destination = typeof url === "object" ? url.threadId : undefined;
       set({
         previewRequest: url,
-        ...focusTabFields(get(), "browser"),
+        previewThreadId: destination ?? state.layoutKey,
+        ...focusTabFields(state, "browser"),
       });
     },
     togglePanel(tab) {
@@ -417,6 +423,7 @@ export const useUi = create<UiState>((set, get) => {
       set({
         layouts: hasFiles ? withLayout(others, DRAFT_LAYOUT, currentLayout(state)) : others,
         layoutKey: threadId,
+        ...(state.previewThreadId === DRAFT_LAYOUT ? { previewThreadId: threadId } : {}),
         ...(hasFiles ? {
           panelTabOrder: state.panelTabOrder.filter((id) => !isFileTab(id)),
           panelTab: isFileTab(state.panelTab) ? null : state.panelTab,
