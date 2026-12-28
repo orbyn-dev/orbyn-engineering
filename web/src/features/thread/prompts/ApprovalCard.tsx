@@ -33,6 +33,14 @@ function securityWarningOf(detail: JsonValue): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function explicitRuleTargetOf(detail: JsonValue): string | null {
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return null;
+  const raw = detail.target;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /** An approval as a work row: what it would do, then Stop run, Always allow, Deny and Allow. */
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
   const connection = useConnectionKind();
@@ -43,18 +51,31 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timestampFormat = useUi((state) => state.timestampFormat);
-  const touches = touchesOf(approval.detail)
-    .filter((touch) => touch.label !== "Address" && touch.label !== "Folder")
-    .flatMap((touch) => touch.values);
-  const targets = touches.length > 0 ? touches : [approval.summary];
-  const commandText = targets[0] ?? approval.summary;
+  const allTouches = touchesOf(approval.detail);
+  const explicitRuleTarget = explicitRuleTargetOf(approval.detail);
+  const scopeTouches = [
+    ...new Set(
+      allTouches
+        .filter((touch) => touch.label !== "Address" && touch.label !== "Folder" && !(explicitRuleTarget && touch.label === "Target"))
+        .flatMap((touch) => touch.values),
+    ),
+  ];
+  const targets = scopeTouches.length > 0 ? scopeTouches : explicitRuleTarget ? [explicitRuleTarget] : [approval.summary];
+  const multiTarget = targets.length > 1;
+  const savedRuleTarget = multiTarget ? explicitRuleTarget : (explicitRuleTarget ?? targets[0] ?? approval.summary);
   const thread = useWorkspace((state) => state.threads[approval.thread_id]);
   const engine = thread?.engine ?? "this engine";
   const scope = { approval: { ...approval, via: null }, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
   const [confirming, setConfirming] = useState<typeof scope | null>(null);
-  const foreverText = `Allow ${commandText} for ${engine} in every project from now on`;
   const Icon = kindIcon(approval.kind);
   const noun = kindLabel[approval.kind] ?? "tool";
+  const itemUnit = approval.kind === "file_change" ? "files" : "targets";
+  const foreverText = multiTarget
+    ? savedRuleTarget
+      ? `Allow these ${targets.length} ${itemUnit} now and save a rule for ${savedRuleTarget} (${engine}, every project)`
+      : `Allow these ${targets.length} ${itemUnit} now and save a matching rule for ${engine} in every project`
+    : `Allow ${savedRuleTarget} for ${engine} in every project from now on`;
+  const confirmTitle = multiTarget ? `Always allow this ${noun}?` : `Always allow ${savedRuleTarget}?`;
   // Set when an inner call of a Code Mode script asked. Display only: no decision below reads it.
   const via = viaOf(approval);
   const queue = useViaQueue(approval, via);
@@ -211,13 +232,31 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
       ) : null}
       {confirming && !connection && !decided ? (
         <ConfirmDialog
-          title={`Always allow ${commandText}?`}
+          title={confirmTitle}
           confirmLabel="Always allow"
           cancelFocus
           onConfirm={() => decide(true, true)}
           onClose={() => setConfirming(null)}
         >
-          <p>Applies in every project.</p>
+          {multiTarget ? (
+            <>
+              <p>This request covers {targets.length} {itemUnit}:</p>
+              <ul className="approval-confirm-targets">
+                {targets.map((value) => (
+                  <li key={value}><code>{value}</code></li>
+                ))}
+              </ul>
+              <p>
+                {savedRuleTarget ? (
+                  <>Saved rule target: <code>{savedRuleTarget}</code>. Applies in every project for {engine}.</>
+                ) : (
+                  <>Applies in every project for {engine}. The saved rule matches {engine}’s stored target for this {noun}, not each path separately.</>
+                )}
+              </p>
+            </>
+          ) : (
+            <p>Applies in every project.</p>
+          )}
         </ConfirmDialog>
       ) : null}
       {error ? (

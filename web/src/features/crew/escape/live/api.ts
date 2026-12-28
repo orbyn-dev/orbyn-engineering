@@ -26,10 +26,22 @@ const path = (id: string): string => {
   return `/api/crew/escapes/${encodeURIComponent(id)}`;
 };
 
+export interface EscapePage {
+  limit?: number;
+  offset?: number;
+}
+
 export const escapeApi = {
   /** One project's escape log: counts by engine for the stored window, and one page of rows, newest found first. `state` filters the rows. */
-  log: (project: string, state?: EscapeState, signal?: AbortSignal) =>
-    request<EscapeLog>("GET", `/api/crew/escapes?${query(project)}${state ? `&state=${state}` : ""}`, undefined, signal),
+  log: (project: string, state?: EscapeState, signal?: AbortSignal, page?: EscapePage) => {
+    const params = [
+      query(project),
+      state ? `state=${state}` : "",
+      page?.limit !== undefined ? `limit=${page.limit}` : "",
+      page?.offset ? `offset=${page.offset}` : "",
+    ].filter(Boolean);
+    return request<EscapeLog>("GET", `/api/crew/escapes?${params.join("&")}`, undefined, signal);
+  },
   /** What Crew's scan found and nobody has decided. A read never writes: the scan runs on the service's own tick. */
   possible: (project: string, signal?: AbortSignal) =>
     request<EscapePossible>("GET", `/api/crew/escapes/possible?${query(project)}`, undefined, signal),

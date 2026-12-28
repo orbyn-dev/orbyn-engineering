@@ -274,4 +274,44 @@ describe("ApprovalCard", () => {
     rerender(<ApprovalCard approval={{ ...approval, detail: { command: "cargo test", security_warning: "   " } }} />);
     expect(screen.queryByRole("note")).toBeNull();
   });
+
+  it("UX-560: discloses all paths separately from saved-rule scope for multi-file approvals without singling out the first file", async () => {
+    const user = userEvent.setup();
+    const threads = useWorkspace.getState().threads;
+    useWorkspace.setState({ threads: { ...threads, t: makeThread({ id: "t", engine: "claude" }) } });
+    const multiFile: Approval = {
+      ...approval,
+      id: "ap-multi",
+      kind: "file_change",
+      summary: "Edit 2 files in crates/orbyn-core",
+      detail: { paths: ["crates/orbyn-core/src/approvals.rs", "crates/orbyn-core/src/run_owner.rs"] },
+    };
+    try {
+      const { rerender } = render(<ApprovalCard approval={multiFile} />);
+      const allowOnce = screen.getByRole("button", { name: "Allow" });
+      expect(allowOnce).toHaveAttribute("title", "Allow once");
+      expect(allowOnce).toHaveAccessibleDescription("Only for this request");
+
+      const always = screen.getByRole("button", { name: "Always allow this file change" });
+      expect(always.getAttribute("title")).not.toContain("approvals.rs");
+      expect(always).toHaveAccessibleDescription(/2 files.*claude.*every project/i);
+
+      await user.click(always);
+      const dialog = await screen.findByRole("dialog", { name: "Always allow this file change?" });
+      expect(dialog).toHaveTextContent("This request covers 2 files:");
+      expect(dialog).toHaveTextContent("crates/orbyn-core/src/approvals.rs");
+      expect(dialog).toHaveTextContent("crates/orbyn-core/src/run_owner.rs");
+      expect(dialog).toHaveTextContent(/Applies in every project for claude\..*not each path separately/i);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      // When an authoritative saved rule target IS supplied, disclose it separately from the 2 request files.
+      rerender(<ApprovalCard approval={{ ...multiFile, detail: { paths: ["a.rs", "b.rs"], target: "a.rs, b.rs" } }} />);
+      await user.click(screen.getByRole("button", { name: "Always allow this file change" }));
+      const targeted = await screen.findByRole("dialog", { name: "Always allow this file change?" });
+      expect(targeted).toHaveTextContent("This request covers 2 files:");
+      expect(targeted).toHaveTextContent("Saved rule target: a.rs, b.rs.");
+    } finally {
+      act(() => useWorkspace.setState({ threads }));
+    }
+  });
 });
