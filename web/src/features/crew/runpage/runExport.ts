@@ -6,7 +6,7 @@
 import type {
   Include, RunPageAddedCheck, RunPageCheck, RunPageDiff, RunPageDiffFile, RunPageModel, RunPageProof, RunPagePull, RunPageStep,
 } from "./proof/reportTypes";
-import { runReportSummary } from "./proof/runReport";
+import { reportTitle, runReportSummary } from "./proof/runReport";
 export type * from "./proof/reportTypes";
 import type { FlowRunAddedCheck } from "../../../generated/FlowRunAddedCheck";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
@@ -328,6 +328,7 @@ function reportFacts(report: ReturnType<typeof runReportSummary>): [string, stri
 /** One self-contained page: inline style, no script, no remote resource, no link. Every value is escaped. */
 export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL): string {
   const e = escapeHtml;
+  const title = e(reportTitle(model, include));
   const report = runReportSummary(model);
   const head = model.tone === "fail" ? `<p class="banner bad" role="alert">${e(model.stateWord)}: this run did not pass. Read the checks and the findings before relying on it.</p>` : "";
   const findings = model.findings.length === 0 ? `<p class="mute">No findings.</p>` : `<ul>${model.findings.map((one) => li(`<strong>${e(one.claim)}</strong> <code>${e(one.where)}</code><br><span class="mute">${e(one.who)} · ${e(one.severity)}</span> <span class="chip">${e(one.check)}</span> <span class="chip">${e(one.status)}</span>${one.blocks ? ` <span class="chip bad">Blocks</span>` : ""}`)).join("")}</ul>${model.findingsOmitted > 0 ? `<p class="mute">${model.findingsOmitted} more findings are not listed.</p>` : ""}`;
@@ -364,14 +365,14 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="referrer" content="no-referrer">
-<title>${e(model.title)} · run page</title><style>${CSS}</style></head><body><main>
-<h1>${e(model.title)}</h1>
+<title>${title} · run page</title><style>${CSS}</style></head><body><main>
+<h1>${title}</h1>
 <p><span class="chip ${report.outcome === "Passed" ? "ok" : model.tone === "fail" ? "bad" : ""}">${e(report.outcome)}</span> <span class="mute">Crew ${e(model.crew)} · round ${model.round} · ${e(model.madeAt)}</span></p>
 ${head}
 ${runMeta}
 ${notVerified}
 <p class="mute">This page is a snapshot made on the device that ran the crew, on ${e(model.generatedAt)}. It does not update, and nothing was uploaded.</p>
-<h2>Brief</h2><p>${e(model.purpose)}</p>
+<h2>Brief</h2>
 <dl><dt>Files</dt><dd>${model.files.length === 0 ? "None" : e(model.files.join(", "))}</dd><dt>Budget</dt><dd>${e(model.budget)}</dd>${include.route ? `<dt>Route</dt><dd>${model.route ? e(model.route) : "Not routed yet"}</dd>` : ""}</dl>
 ${prompt}
 ${plan}
@@ -437,7 +438,7 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
   }
   const count = !include.findings ? "" : `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`;
   const head = [
-    `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(model.title)}`,
+    `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(reportTitle(model, include))}`,
     `Result: **${m(report.outcome)}** · round ${model.round} · ${m(model.madeAt)}`,
     ...reportFacts(report).map(([label, value]) => `${label}: ${m(value)}`),
     ...(!model.hasRun ? ["Not verified: no run recorded."] : []),

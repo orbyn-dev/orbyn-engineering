@@ -12,6 +12,7 @@ import { AddCheckDialog } from "./AddCheckDialog";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
 import { isClickableCrewPath, openCrewPathInCode } from "./link";
 import { PlanSteps } from "./PlanSteps";
+import { reportTitle } from "./proof/runReport";
 import { PublishDialog } from "./PublishDialog";
 import {
   fileNameOf,
@@ -127,7 +128,7 @@ export function RunPage({
     setLastChosen(chosen);
     const made = runPageModel(detail, new Date().toISOString(), run, artifacts, currentHead);
     const outcome = await savePage(
-      fileNameOf(made.title),
+      fileNameOf(reportTitle(made, chosen)),
       runPageHtml(made, chosen),
     );
     if (outcome.kind === "cancelled") return;
