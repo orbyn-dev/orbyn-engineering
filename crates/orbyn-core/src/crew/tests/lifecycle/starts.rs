@@ -444,7 +444,7 @@ async fn a_crew_that_spent_its_turn_budget_refuses_a_new_start() {
     assert_eq!(refusal["code"], "not_authorized");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     assert_eq!(count(&w, "crew_tasks"), 2, "a refused start stores nothing");
     assert_eq!(
@@ -503,7 +503,7 @@ async fn an_in_flight_task_is_not_killed_by_the_crew_budget() {
     assert!(error, "the start was not refused: {refusal}");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     let task = w.task(&id);
     assert_eq!(
@@ -700,7 +700,7 @@ async fn one_turn_under_the_crew_turn_budget_still_starts_a_task() {
     assert!(error, "the start at the limit was not refused: {refusal}");
     assert_eq!(
         refusal["message"],
-        "The crew has spent its turn budget, so no new task can start."
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced."
     );
     assert_eq!(count(&w, "crew_tasks"), 3, "a refused start stores nothing");
 }
