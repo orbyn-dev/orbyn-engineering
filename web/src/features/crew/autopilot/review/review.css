@@ -1075,12 +1075,14 @@ button.crew-risk {
   color: var(--color-muted);
   font-size: var(--text-label);
 }
-.crew-mq-run {
-  background: var(--color-infoSoft);
-}
-.crew-mq-out {
-  background: var(--color-dangerSoft);
-}
+.crew-mq-run { background: var(--color-infoSoft); }
+.crew-mq-out { background: var(--color-dangerSoft); }
+.crew-mq-fc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; padding: 8px 14px; border-bottom: 1px solid var(--color-divider); background: var(--color-sunken); color: var(--color-muted); font-size: var(--text-label); }
+.crew-mq-fc-text { min-width: 0; flex: 1 1 180px; overflow-wrap: anywhere; }
+.crew-mq-compact .crew-mq-fc { padding: 7px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-9); }
+.crew-mq-conflict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 4px; min-width: 0; max-width: 100%; font-size: var(--text-caption); color: var(--color-textSoft); }
+.crew-mq-paths { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px; min-width: 0; max-width: 100%; color: var(--color-muted); overflow-wrap: anywhere; }
+.crew-mq-path { font-family: var(--font-mono, ui-monospace, monospace); color: var(--color-textSoft); overflow-wrap: anywhere; }
 .crew-n {
   display: grid;
   place-items: center;
@@ -1287,9 +1289,7 @@ button.crew-mq-card {
 .crew-mq-card.crew-mq-run {
   background: var(--color-infoSoft);
 }
-.crew-mq-card.crew-mq-out {
-  background: var(--color-dangerSoft);
-}
+.crew-mq-card.crew-mq-out { background: var(--color-dangerSoft); }
 
 @container (max-width: 640px) {
   .crew-claims li {

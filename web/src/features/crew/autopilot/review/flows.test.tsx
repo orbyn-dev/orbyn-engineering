@@ -3,9 +3,14 @@ import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { forgetKept, writeKept } from "../../../../lib/keptData";
+import { needsApi } from "../../needsyou/api";
 import { renderPreviewFrame } from "../../shared/test-support";
 import { Act, UNAVAILABLE_REASON } from "./Parts";
 import { BatchReview } from "./Batch";
+import { mergeQueueOf } from "./liveMergeQueue";
+import { MergeQueueList } from "./MergeQueue";
+import { MergeQueueView } from "./MergeQueueView";
 import { ReviewItem } from "./ReviewItem";
 import { ReviewQueue, queueCounts } from "./ReviewQueue";
 import { placeRiskPopover } from "./Risk";
@@ -285,5 +290,126 @@ describe("keyboard and roles", () => {
     expect(narrowBarRule).toMatch(/overflow-x:\s*auto;/);
     expect(narrowBarRule).toMatch(/scrollbar-width:\s*none;/);
     expect(narrowContainer).not.toMatch(/\.crew-tabs\s*\{[^}]*overflow:\s*hidden;/);
+  });
+});
+
+describe("UX-513: merge queue provisional conflict forecast", () => {
+  const entry = (over: { task_id: string; state: string; ahead: number; files: number; lines: number; risk: "low" | "medium" | "high"; engine: string; note?: string | null }) => ({
+    crew_id: "crew-1", reasons: [], areas: [], samples: [], mode: "autopilot", released: false, queued_unix: 1_700_000_000, note: null, ...over,
+  });
+  const baseEntries = [
+    entry({ task_id: "task-alpha", state: "merging", ahead: 0, files: 2, lines: 34, risk: "low", engine: "codex" }),
+    entry({ task_id: "task-beta", state: "queued", ahead: 1, files: 5, lines: 120, risk: "medium", engine: "claude" }),
+    entry({ task_id: "task-gamma", state: "blocked", ahead: 2, files: 3, lines: 88, risk: "high", engine: "codex", note: "Waiting on CI" }),
+  ];
+
+  it("wires conflicting partial forecast strictly by task_id without changing queue order, positions, or risk tiers", () => {
+    const data = mergeQueueOf({
+      total: 3,
+      entries: baseEntries,
+      forecast: {
+        next_task_id: "task-beta",
+        queued: 2,
+        blocked: 1,
+        waiting_for_person: 0,
+        checked: 2,
+        conflict_forecast: true,
+        conflicts: [
+          { task_id: "task-beta", merge_commit: "abc1234", paths: ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"] },
+          { task_id: "task-gamma", merge_commit: "def5678", paths: [] },
+          { task_id: "task-unmatched", merge_commit: "fff0000", paths: ["src/orphan.ts"] },
+        ],
+      },
+    });
+    expect(data.forecast).toEqual({ state: "conflicting", checked: 2, candidates: 3, conflictCount: 3, partial: true });
+    expect(data.rows.map((r) => [r.n, r.title, r.tier])).toEqual([
+      [1, "Alpha", "low"],
+      [2, "Beta", "medium"],
+      [3, "Gamma", "high"],
+    ]);
+
+    const { rerender } = render(<MergeQueueList data={data} reloading />);
+    const bar = screen.getByRole("status");
+    expect(bar).toHaveTextContent("Conflict forecast · 3 conflicts");
+    expect(bar).toHaveTextContent("Provisional dry-run of 2 of 3 candidates — queue order and risk are unchanged.");
+    expect(bar).toHaveTextContent("Refreshing…");
+
+    const items = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(within(items[0]!).queryByText("Provisional conflict")).toBeNull();
+    expect(within(items[1]!).getByText("Provisional conflict")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("src/a.ts")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("src/c.ts")).toBeInTheDocument();
+    expect(within(items[1]!).queryByText("src/d.ts")).toBeNull();
+    expect(within(items[1]!).getByText("+1 more")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("Medium")).toBeInTheDocument();
+    expect(within(items[2]!).getByText("Conflicting paths not reported")).toBeInTheDocument();
+    expect(within(items[2]!).getByText("High")).toBeInTheDocument();
+    expect(screen.queryByText("src/orphan.ts")).toBeNull();
+
+    // Compact / phone card view renders the same forecast status bar and provisional conflicts safely inside buttons.
+    rerender(<MergeQueueList data={data} compact onOpenInCrew={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Conflict forecast · 3 conflicts");
+    expect(screen.getAllByText("Provisional conflict")).toHaveLength(2);
+    expect(screen.getByText("+1 more")).toBeInTheDocument();
+    expect(screen.getByText("Conflicting paths not reported")).toBeInTheDocument();
+  });
+
+  it("renders clear (full & partial), unchecked, flag-only conflict, and MergeQueueView refreshing state cleanly", () => {
+    const clearFull = mergeQueueOf({
+      total: 2,
+      entries: baseEntries.slice(0, 2),
+      forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 2, conflict_forecast: false, conflicts: [] },
+    });
+    const { rerender, unmount } = render(<MergeQueueList data={clearFull} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast clear");
+    expect(screen.getByRole("status")).toHaveTextContent("2 candidates dry-run checked");
+
+    const clearPartial = mergeQueueOf({
+      total: 3,
+      entries: baseEntries,
+      forecast: { queued: 2, blocked: 1, waiting_for_person: 0, checked: 1, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={clearPartial} compact />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast clear (partial)");
+    expect(screen.getByRole("status")).toHaveTextContent("1 candidate dry-run checked of 3 candidates");
+
+    const flagOnly = mergeQueueOf({
+      total: 1, entries: baseEntries.slice(0, 1),
+      forecast: { queued: 0, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: true, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={flagOnly} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Conflict forecastProvisional dry-run — queue order and risk are unchanged.");
+
+    const unchecked = mergeQueueOf({
+      total: 2, entries: baseEntries.slice(0, 2),
+      forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={unchecked} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast unchecked");
+    expect(screen.getByRole("status")).toHaveTextContent("No dry-run conflict check yet for queued candidates.");
+
+    const noneQueued = mergeQueueOf({
+      total: 1, entries: baseEntries.slice(0, 1),
+      forecast: { queued: 0, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={noneQueued} />);
+    expect(screen.getByRole("status")).toHaveTextContent("No queued candidates to check.");
+    unmount();
+
+    const keptRead = { total: 2, entries: baseEntries.slice(0, 2), forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 2, conflict_forecast: false, conflicts: [] } };
+    writeKept("review-merge-queue-live", keptRead);
+    vi.spyOn(needsApi, "mergeQueue").mockReturnValue(new Promise(() => undefined));
+    try {
+      render(<MergeQueueView compact />);
+      expect(screen.getByRole("status")).toHaveTextContent("Refreshing…");
+    } finally {
+      forgetKept("review-merge-queue-live");
+      vi.restoreAllMocks();
+    }
+
+    const css = readFileSync(join(__dirname, "review.css"), "utf8");
+    expect(css).toMatch(/\.crew-mq-fc\s*\{[^}]*min-width:\s*0;/);
+    expect(css).toMatch(/\.crew-mq-paths\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/\.crew-mq-path\s*\{[^}]*overflow-wrap:\s*anywhere;/);
   });
 });

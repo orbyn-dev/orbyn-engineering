@@ -403,7 +403,9 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         disabled={saving}
       />
     </Dialog>
-    {binding ? (
+    {binding ? (() => {
+      const plural = binding.aliases.length > 1;
+      return (
       <Dialog
         title={`Send ${binding.aliases.join(", ")} to a new endpoint?`}
         onClose={() => setBinding(null)}
@@ -418,13 +420,14 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         </>}
       >
         <p>
-          The credential <b>{binding.aliases.join(", ")}</b> is bound to {binding.oldHost}. The new endpoint is {binding.newHost}. Orbyn
-          will not send the credential to the new address until you bind it explicitly.
+          {plural ? "The credentials " : "The credential "}
+          <b>{binding.aliases.join(", ")}</b> {plural ? "are" : "is"} bound to {binding.oldHost}. The new endpoint is {binding.newHost}. Orbyn
+          will not send {plural ? "the credentials" : "the credential"} to the new address until you bind {plural ? "them" : "it"} explicitly.
         </p>
         <div className="pw-facts">
           <div className="pw-fact"><small>Saved binding</small><b>{binding.oldEndpoint} · {binding.oldHost}</b></div>
           <div className="pw-fact"><small>Entered endpoint</small><b>{binding.newEndpoint} · {binding.newHost}</b></div>
-          <div className="pw-fact"><small>Credential alias</small><b>{binding.aliases.join(", ")} · saved for this account</b></div>
+          <div className="pw-fact"><small>{plural ? "Credential aliases" : "Credential alias"}</small><b>{binding.aliases.join(", ")} · saved for this account</b></div>
           <div className="pw-fact"><small>Scope</small><b>This account only; other accounts keep their bindings</b></div>
           <div className="pw-fact"><small>Money spent</small><b>None: binding sends no paid model traffic</b></div>
         </div>
@@ -433,7 +436,8 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
           explicitly through the service; the next request may then use it. A failed request never falls back to another credential or endpoint.
         </p>
       </Dialog>
-    ) : null}
+      );
+    })() : null}
     </>
   );
 }

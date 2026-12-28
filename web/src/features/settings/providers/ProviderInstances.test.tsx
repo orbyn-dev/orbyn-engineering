@@ -571,4 +571,28 @@ describe("extended instance editor fields", () => {
       gcp_location: "us-central1",
     }));
   });
+
+  it("pluralizes credential alias copy in the rebind dialog when multiple aliases are saved", async () => {
+    const user = userEvent.setup();
+    seedPreference(mock, "provider_instances", [
+      { id: "oc_team", driver: "opencode", name: "Team", enabled: true, server_url: "https://old.example.com/v1" },
+    ]);
+    mock.handle("PUT", "/api/settings/provider-instances/oc_team/secrets/OPENAI_API_KEY", { value: "k1" });
+    mock.handle("PUT", "/api/settings/provider-instances/oc_team/secrets/ANTHROPIC_API_KEY", { value: "k2" });
+    await report([
+      engine({ id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode" }),
+      engine({ id: "oc_team", name: "OpenCode · Team", tier: "acp", path: "/opt/opencode", instance_of: "opencode" }),
+    ]);
+    render(<ProvidersSection />);
+    await openAccounts(user, "OpenCode");
+    await user.click(await screen.findByRole("button", { name: "Change endpoint: OpenCode · Team" }));
+    const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Team" });
+    const url = within(editor).getByRole("textbox", { name: "Server URL" });
+    await user.clear(url);
+    await user.type(url, "https://new.example.com/v1");
+    await user.click(within(editor).getByRole("button", { name: "Save" }));
+    const bind = await screen.findByRole("dialog", { name: /Send .* to a new endpoint\?/ });
+    expect(within(bind).getByText("Credential aliases")).toBeVisible();
+    expect(bind.textContent).toMatch(/The credentials .* are bound to old\.example\.com\.[\s\S]*will not send the credentials[\s\S]*until you bind them explicitly\./);
+  });
 });
