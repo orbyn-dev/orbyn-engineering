@@ -36,6 +36,8 @@ pub struct ResponsesStreamParser {
     item_id_to_index: HashMap<String, usize>,
     opaque_items: BTreeMap<usize, (String, Value)>,
     usage: Option<ResponsesUsage>,
+    reported_model: Option<String>,
+    reported_effort: Option<String>,
     terminal: bool,
 }
 
@@ -74,6 +76,15 @@ impl ResponsesStreamParser {
 
     pub fn usage(&self) -> Option<&ResponsesUsage> {
         self.usage.as_ref()
+    }
+
+    /// Only the completed response may report settings. Usage and deltas are
+    /// not readback, and either field may be absent.
+    pub fn reported_settings(&self) -> (Option<&str>, Option<&str>) {
+        (
+            self.reported_model.as_deref(),
+            self.reported_effort.as_deref(),
+        )
     }
 
     pub fn is_terminal(&self) -> bool {
@@ -342,6 +353,18 @@ impl ResponsesStreamParser {
                 name: fc.name.clone(),
                 arguments,
             });
+        }
+        if !self.terminal
+            && p.pointer("/response/status")
+                .is_none_or(|value| value == "completed")
+        {
+            let field = |path| {
+                ptr_str(p, path)
+                    .filter(|s| s.len() <= 256)
+                    .map(str::to_owned)
+            };
+            self.reported_model = field("/response/model");
+            self.reported_effort = field("/response/reasoning/effort");
         }
         out.extend(proposals.into_iter().map(ModelChunk::ToolCall));
         out.push(ModelChunk::Complete);

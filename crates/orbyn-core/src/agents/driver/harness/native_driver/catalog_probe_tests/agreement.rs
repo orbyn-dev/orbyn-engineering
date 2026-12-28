@@ -153,3 +153,106 @@ async fn saved_catalog_choices_match_recorded_turns_after_restart() {
     stop.cancel();
     task.abort();
 }
+
+#[tokio::test]
+async fn responses_receipt_belongs_to_the_selected_run_and_survives_restart() {
+    use crate::{Core, CoreConfig};
+    use orbyn_contracts::{AgUiEvent, CreateThread, RunState, WorkspaceSetup};
+
+    let (port, seen, stop, task) = recorder().await;
+    let dir = TempDir::new();
+    let open = || {
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.harness_coding_mode = false;
+        Core::open(config).unwrap()
+    };
+    let (thread, run) = {
+        let core = open();
+        let root = crate::testing::library(&dir.path().join("library"));
+        core.workspace
+            .setup(WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let project = core.new_project("project", false, None).await.unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let mut profile = upsert_spec(
+            "east",
+            "east",
+            &format!("http://127.0.0.1:{port}/east/v1"),
+            AuthMode::NoneLocalTrusted,
+            None,
+            "alias",
+            None,
+        );
+        profile.protocol = ProviderProtocol::OpenAiResponses;
+        core.harness_connections.upsert_profile(profile).unwrap();
+        let thread = core
+            .create_thread(CreateThread {
+                project_id: Some(project.id),
+                engine: super::super::ORBYN_HARNESS_ENGINE_ID.into(),
+                model: Some("east:alias".into()),
+                title: None,
+                worktree: None,
+                skill_profile: None,
+                base_branch: None,
+                effort: None,
+                options: BTreeMap::new(),
+                branch_name_seed: None,
+            })
+            .await
+            .unwrap();
+        let run = core.runs.admit(&thread.id, "hello", "test").unwrap();
+        let state = crate::testing::poll_until(std::time::Duration::from_secs(15), || {
+            let state = core.store.run(&run.id).unwrap().state;
+            state.is_terminal().then_some(state)
+        })
+        .await;
+        assert_eq!(state, Some(RunState::Completed));
+        (thread.id, run.id)
+    };
+    stop.cancel();
+    task.abort();
+    let core = open();
+    let history = core.store.events_after(&thread, 0, 200).unwrap();
+    let route = history.windows(2).find_map(|pair| {
+        let [selection, routing] = pair else {return None;};
+        if selection.run_id.as_ref() == Some(&run)
+            && routing.run_id.as_ref() == Some(&run)
+            && matches!(&selection.event, AgUiEvent::Custom { name, .. } if name == "engine.selection")
+            && let AgUiEvent::Custom {name, value} = &routing.event
+            && name == "engine.routing"
+        {
+            assert_eq!(value["responses_settings"], true);
+            assert_eq!(value["attempt"], 1);
+            assert_eq!(value["driver"]["model"], "east:alias");
+            return Some(routing.seq);
+        }
+        None
+    }).expect("matched selection and routing marker");
+    let rows = history
+        .into_iter()
+        .filter_map(|entry| match entry.event {
+            AgUiEvent::Custom { name, value } if name == "engine.responses_settings" => {
+                assert!(entry.seq > route);
+                assert_eq!(entry.run_id.as_deref(), Some(run.as_str()));
+                Some(value)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["model"], "alias");
+    assert!(requests[0].body.get("reasoning").is_none());
+    assert_eq!(
+        rows,
+        [json!({
+            "attempt": 1, "sent": {"model":"alias"},
+            "reported": {"model":"served-v2","effort":"low"}
+        })]
+    );
+}

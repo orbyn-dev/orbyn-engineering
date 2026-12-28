@@ -673,6 +673,15 @@ Older thread-only selections have no attempt attribution. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
 session record.
 
+New Orbyn Harness starts mark `engine.routing` with `responses_settings: true`.
+Ignore evidence without that marker on the matching selection and routing pair.
+For completed turns using the Responses protocol, Core adds
+`engine.responses_settings` on that run and attempt. It records only the final
+request's model and reasoning effort IDs from the HTTP body (`sent`) and explicit
+values from `response.completed` (`reported`). Provider readback is a claim by
+that endpoint. Missing or unsafe fields stay absent. Usage, engine custom events
+and later selections cannot supply them.
+
 If Codex rejects `thread/resume` because the saved thread already has an active
 writer, Orbyn retries that same resume after 250 ms, 500 ms and 1 s. This happens
 before turn submission. If the writer remains active, Orbyn keeps the session and
@@ -4229,7 +4238,7 @@ Activity types are `approval` (content is the `Approval`), `plan`
 (`{steps: [{title, status}]}`), `diff` (`{files: [{path, additions, deletions}]}`)
 and `unmanaged`. `question` (content is the `QuestionRequest`), and `CUSTOM` carries `tool.output`,
 `tool.finished`, `subagent.activity`, `usage`, `goal.updated`, `engine.warning`,
-`engine.retrying`, `engine.selection`, `engine.routing`, `engine.sign_in_required`,
+`engine.retrying`, `engine.selection`, `engine.routing`, `engine.responses_settings`, `engine.sign_in_required`,
 `engine.session_lost`, `run.force_stopped` and `permission.updated`. A run copies its
 permission mode when it starts, so a mode changed while a run is starting, running or
 waiting on an approval applies from the next run; the change then logs

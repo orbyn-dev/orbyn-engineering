@@ -534,11 +534,12 @@ impl EngineDriver for OrbynHarnessDriver {
                 let is_terminal = matches!(event, HarnessEvent::Finished(_));
 
                 if is_completed {
-                    let thread_usage = routed_transport.take_thread_usage(max_context_tokens);
-                    if events.send(EngineEvent::Usage(thread_usage)).await.is_err() {
-                        task_cancel.cancel();
-                        loop_task.abort();
-                        return;
+                    for report in routed_transport.thread_events(max_context_tokens) {
+                        if events.send(report).await.is_err() {
+                            task_cancel.cancel();
+                            loop_task.abort();
+                            return;
+                        }
                     }
                 }
 

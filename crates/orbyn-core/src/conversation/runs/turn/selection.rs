@@ -126,6 +126,11 @@ impl RunManager {
         if fallback {
             route["fallback"] = json!("model_unavailable");
         }
+        // A custom event predating Core's reservation of the name is not evidence.
+        // This marker permits a later receipt, without promising readback.
+        if thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID {
+            route["responses_settings"] = json!(true);
+        }
         // Preserve the exact selection shape for resume and handoff readers.
         let events = [
             AgUiEvent::Custom {
@@ -143,6 +148,22 @@ impl RunManager {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+pub(super) fn responses_event(
+    settings: crate::agents::driver::harness::responses_transport::ResponsesSettings,
+    retry: bool,
+) -> AgUiEvent {
+    let (sent, reported) = settings.into_choices();
+    let choice = |s: ModelSelection| identifiers(s.model.as_deref(), s.effort.as_deref());
+    AgUiEvent::Custom {
+        name: "engine.responses_settings".into(),
+        value: json!({
+            "attempt": if retry { 2 } else { 1 },
+            "sent": choice(sent),
+            "reported": choice(reported),
+        }),
     }
 }
 
