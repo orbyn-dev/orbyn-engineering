@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -516,5 +518,25 @@ describe("contextual links from Activity rows", () => {
     expect(within(longItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
     expect(within(longItem).queryByRole("button", { name: "Tools & connectors" })).toBeNull();
     expect(within(longItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
+  });
+
+  it("UX-545: reserves vertical focus-outline clearance inside the horizontal Activity section scroller", async () => {
+    const user = userEvent.setup();
+    render(
+      <ActivityDestination
+        threadId="t"
+        sections={{ workLog: <p>Work log body</p>, details: <p>Details body</p>, linked: <p>Linked body</p> }}
+      />,
+    );
+    const strip = screen.getByRole("group", { name: "Activity section" });
+    expect(strip).toHaveClass("segment", "activity-sections");
+    const detailsBtn = within(strip).getByRole("button", { name: "Details" });
+    await user.click(detailsBtn);
+    expect(detailsBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Details body")).toBeVisible();
+
+    const css = readFileSync(resolve(process.cwd(), "src/features/panels/activity/ActivityPanel.css"), "utf8");
+    expect(css).toMatch(/\.segment\.activity-sections\s*\{[^}]*padding:\s*4px;[^}]*overflow-x:\s*auto;/s);
+    expect(css).toMatch(/\.segment\.activity-sections button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);[^}]*outline-offset:\s*1px;/s);
   });
 });

@@ -50,14 +50,18 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       title = `Stuck on one to-do${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} Ask for a checkpoint; never cancel work solely on elapsed time.`;
       break;
-    case "verification_pending":
-      title = `Checklist complete · Verification pending${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
-      body = `${reason} Dependent work stays held until the required check arrives; the checklist alone is not Verified.`;
+    case "verification_pending": {
+      const taskCompleted = !task || task.state === "completed";
+      title = `${taskCompleted ? "Checklist complete · Verification pending" : "Verification pending"}${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
+      body = `${reason} Dependent work stays held until the required check arrives; ${taskCompleted ? "the checklist alone is not Verified." : "the task is not Verified."}`;
       break;
-    case "verification_unknown":
-      title = `Completed · Verification unknown${taskTitle ? ` · ${taskTitle}` : ""}`;
+    }
+    case "verification_unknown": {
+      const taskCompleted = !task || task.state === "completed";
+      title = `${taskCompleted ? "Completed · Verification unknown" : "Verification unknown"}${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} No evidence arrived for the current candidate, so the task is not shown as Verified.`;
       break;
+    }
     case "write_overlap":
       title = `Unexpected overlap${workerName ? ` · ${workerName}` : ""}`;
       body = `${reason} Only competing writes are reported. Intentional review and shared reads are not overlap; nothing was deleted or stopped by this notice.`;
@@ -176,7 +180,7 @@ export function taskDetailModel(
     title: task.title,
     stateLabel: row?.meta ?? task.state,
     stateTone: row?.tone ?? "muted",
-    verification: verificationCopyOf(task.verification),
+    verification: verificationCopyOf(task.verification, task.state),
     brief,
     briefSource: taskBrief ? "task" : goalObjective ? "goal" : null,
     acceptance,

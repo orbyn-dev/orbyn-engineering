@@ -196,7 +196,8 @@ describe("SessionPanel", () => {
     expect(detail).toHaveTextContent("Unavailable");
     expect(detail).toHaveTextContent("Actual owner");
     expect(detail).toHaveTextContent("Git candidate e421c7a");
-    expect(detail).toHaveTextContent("Checklist complete · Verification pending");
+    expect(detail).toHaveTextContent("Verification pending");
+    expect(detail).not.toHaveTextContent("Checklist complete");
     expect(detail).toHaveTextContent("No evidence recorded");
     expect(detail).toHaveTextContent("Task revision");
   });
@@ -246,7 +247,7 @@ describe("SessionPanel", () => {
   it("renders coalesced monitoring notices and the truthful recovery surface", async () => {
     panel();
     const notices = await screen.findByRole("region", { name: "Monitoring notices" });
-    expect(within(notices).getByText(/Checklist complete · Verification pending · U2 · Builder · Shared controls/)).toBeInTheDocument();
+    expect(within(notices).getByText(/^Verification pending · U2 · Builder · Shared controls$/)).toBeInTheDocument();
     expect(within(notices).getByText(/Dependent work stays held until the required check arrives/)).toBeInTheDocument();
     expect(within(notices).queryByText(/checkpoint was requested/i)).toBeNull();
     expect(screen.queryByRole("group", { name: "Recovery" })).toBeNull();
