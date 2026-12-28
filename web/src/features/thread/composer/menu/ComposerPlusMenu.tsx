@@ -1,4 +1,4 @@
-import { Archive, BookOpen, Crosshair, Paperclip, Repeat, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Archive, BookOpen, Crosshair, Paperclip, Repeat, Search, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { snapshotShortcutLabel } from "../../../../product/shell/shortcutLabels";
 import { useUi } from "../../../../product/state/ui";
@@ -30,6 +30,7 @@ export function ComposerPlusMenu({
   onOpenAccess,
   stashCount,
   onOpenStash,
+  onSearchHistory,
   children,
 }: {
   id: string;
@@ -54,6 +55,7 @@ export function ComposerPlusMenu({
   onOpenAccess(trigger: HTMLElement): void;
   stashCount: number;
   onOpenStash(): void;
+  onSearchHistory(): void;
   /** The action contributions, in their registered order. */
   children?: ReactNode;
 }) {
@@ -233,6 +235,10 @@ export function ComposerPlusMenu({
           <span className="composer-plus-val">{stashCount}</span>
         </button>
       ) : null}
+      <button type="button" role="menuitem" className="composer-plus-item" aria-haspopup="dialog" onClick={onSearchHistory}>
+        <Search size={17} aria-hidden />
+        <span className="composer-plus-label">Search previous prompts</span>
+      </button>
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { ContextMeter } from "./view/ComposerExtras";
 import type { AccessView, useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
 import { ModelPopover } from "./models/ModelPicker";
+import { usePromptHistory } from "./history/PromptHistory";
 import "./composerBar.css";
 
 /** The single composer pill: + menu, message field and send (or stop). */
@@ -86,6 +87,7 @@ export function ComposerBar({
   /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
 }) {
+  const history = usePromptHistory(thread, fieldRef, draft);
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
@@ -261,7 +263,9 @@ export function ComposerBar({
           </span>
         </div>
       </div>
+      {history.dialog}
       <ComposerPlusMenu
+        onSearchHistory={history.open}
         id={menuId}
         open={menuOpen}
         panelRef={menuRef}

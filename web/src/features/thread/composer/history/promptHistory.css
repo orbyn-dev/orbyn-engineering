@@ -1,0 +1,22 @@
+.prompt-history .dialog-body { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px 18px; }
+.prompt-history [role=listbox] { max-height: 36dvh; overflow-y: auto; }
+.prompt-history [role=option] {
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.prompt-history [role=option]:hover { background: var(--color-hover); }
+.prompt-history [aria-selected=true] {
+  background: var(--color-selected);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt-history [role=status] { color: var(--color-muted); padding: 12px; text-align: center; }
+.prompt-history .dialog-foot button { min-height: 34px; min-width: 76px; }
+@media (max-width: 480px) {
+  .prompt-history .dialog-body { padding: 10px 12px 12px; }
+  .prompt-history [role=option] { padding: 12px 8px; }
+}

@@ -77,7 +77,7 @@
   flex-direction: column;
   gap: 1px;
   width: min(296px, calc(100% - 4px));
-  max-height: min(60dvh, 480px);
+  max-height: min(64dvh, 440px);
   padding: 6px;
   overflow-y: auto;
   border: 1px solid var(--color-btn-border);
@@ -85,6 +85,7 @@
   background: var(--color-surface);
   box-shadow: var(--shadow-composer);
 }
+.composer-plus-menu > * { flex-shrink: 0; }
 .composer-plus-menu[hidden] {
   display: none;
 }
