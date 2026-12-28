@@ -34,4 +34,31 @@ describe("checksTone and checksSummary", () => {
     expect(checksTone(pull({ checks: undefined, checks_state: "fail" }))).toBe("fail");
     expect(checksSummary(pull({ checks: undefined, checks_state: "fail" }))).toBeNull();
   });
+
+  it("UX-173: uses singular check for a single total check while keeping plural for multiple", () => {
+    expect(checksSummary(pull({ checks: { total: 1, passing: 0, failing: 1, running: 0, failing_names: ["ci"] } }))).toEqual({
+      tone: "fail",
+      text: "1 of 1 check failed",
+    });
+    expect(checksSummary(pull({ checks: { total: 1, passing: 1, failing: 0, running: 0, failing_names: [] } }))).toEqual({
+      tone: "pass",
+      text: "1 of 1 check passed",
+    });
+    expect(checksSummary(pull({ checks: { total: 1, passing: 0, failing: 0, running: 1, failing_names: [] } }))).toEqual({
+      tone: "running",
+      text: "0 of 1 check done",
+    });
+    expect(checksSummary(pull({ checks: { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["ci"] } }))).toEqual({
+      tone: "fail",
+      text: "1 of 4 checks failed",
+    });
+    expect(checksSummary(pull({ checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] } }))).toEqual({
+      tone: "pass",
+      text: "4 of 4 checks passed",
+    });
+    expect(checksSummary(pull({ checks: { total: 4, passing: 2, failing: 0, running: 2, failing_names: [] } }))).toEqual({
+      tone: "running",
+      text: "2 of 4 checks done",
+    });
+  });
 });

@@ -14,7 +14,9 @@ function EvidencePill({ label, tone }: { label: string; tone: string }) {
 function sourceMeta(row: ContextSourceRow): string {
   const parts = [row.origin];
   if (row.bytes !== null) parts.push(row.bytes.toLocaleString("en-US") + " bytes");
-  if (row.count !== null) parts.push(row.count + (row.kind === "skills" ? " selected" : " items"));
+  if (row.count !== null) {
+    parts.push(row.count + (row.kind === "skills" ? " selected" : row.count === 1 ? " item" : " items"));
+  }
   if (row.included === true) parts.push("included");
   else if (row.included === false) parts.push("not included");
   if (row.required.length > 0) {

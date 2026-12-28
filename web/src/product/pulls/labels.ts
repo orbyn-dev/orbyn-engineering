@@ -30,10 +30,11 @@ export function checksSummary(pull: PullRequest): { tone: ReturnType<typeof chec
   if (tone === "unknown") return { tone, text: "Checks unavailable" };
   if (tone === "none") return { tone, text: "No checks" };
   if (!counts) return null;
-  if (tone === "fail") return { tone, text: `${counts.failing} of ${counts.total} checks failed` };
-  if (tone === "running") return { tone, text: `${counts.total - counts.running} of ${counts.total} checks done` };
+  const noun = counts.total === 1 ? "check" : "checks";
+  if (tone === "fail") return { tone, text: `${counts.failing} of ${counts.total} ${noun} failed` };
+  if (tone === "running") return { tone, text: `${counts.total - counts.running} of ${counts.total} ${noun} done` };
   if (tone === "skipped") return { tone, text: "No checks ran" };
-  return { tone, text: `${counts.passing} of ${counts.total} checks passed` };
+  return { tone, text: `${counts.passing} of ${counts.total} ${noun} passed` };
 }
 
 /** Open, not a draft, checks passing and mergeable: the Pull requests list's own rule. */
