@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type OrgBillingProviderSupport } from "../api";
-import { apiError, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
+import { api, type OrgBillingOverview, type OrgBillingProviderSupport } from "../api";
+import { apiError, createFakeUsageServer, deferredResponse, type FakeUsageServer } from "../support/fakeUsageServer";
+import { OrgBilling } from "../orgBilling/OrgBilling";
+import { useOrgBilling } from "../orgBilling/useOrgBilling";
 import { ConnectOrgBillingDialog, DisconnectOrgBillingDialog } from "../orgBilling/OrgBillingDialogs";
 
 let server: FakeUsageServer;
@@ -110,4 +112,64 @@ describe("disconnect organization billing dialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onConfirm).toHaveBeenCalledTimes(2);
   });
+});
+
+function BillingWithController() {
+  const org = useOrgBilling();
+  return <><button onClick={() => void org.load()}>Refresh overview</button><OrgBilling org={org} /></>;
+}
+
+it.each(["Disconnect", "Reconnect"])("retires a stale %s dialog when a delayed retry replaces the organization", async (action) => {
+  const retry = deferredResponse<OrgBillingOverview>();
+  const original = { ...connection, status: "keychain_blocked" };
+  server.setOrgBilling({ connections: [original], providers });
+  render(<BillingWithController />);
+  const button = await screen.findByRole("button", { name: "Retry" });
+  server.onOrgBilling(() => retry.promise);
+  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button", { name: action }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toBeVisible();
+  const replacement = { ...original, org_id: "org-beta", label: "Beta Example Org" };
+  retry.resolve({ connections: [replacement], providers });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(server.orgDisconnectCalls).toHaveLength(0);
+  expect(server.orgConnectCalls).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: action }));
+  const reopened = screen.getByRole("dialog");
+  if (action === "Disconnect") expect(reopened).toHaveTextContent("Beta Example Org");
+  else expect(within(reopened).getByLabelText("Organization ID")).toHaveValue("org-beta");
+});
+
+it("retires initial setup when the provider connects during an overview refresh", async () => {
+  const retry = deferredResponse<OrgBillingOverview>();
+  server.setOrgBilling({ connections: [], providers });
+  render(<BillingWithController />);
+  const button = await screen.findByRole("button", { name: "Connect OpenAI" });
+  server.onOrgBilling(() => retry.promise);
+  server.onOrgBillingReconcile(() => apiError("org_billing_rate_limited", "Retry later", 429));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh overview" }));
+  await userEvent.click(button);
+  const dialog = screen.getByRole("dialog");
+  retry.resolve({ connections: [connection], providers });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(await screen.findByRole("button", { name: "Disconnect" })).toBeVisible();
+  expect(server.orgConnectCalls).toHaveLength(0);
+});
+
+it("keeps the same confirmation across a sync-only refresh", async () => {
+  const retry = deferredResponse<OrgBillingOverview>();
+  const original = { ...connection, status: "keychain_blocked" };
+  server.setOrgBilling({ connections: [original], providers });
+  render(<BillingWithController />);
+  const button = await screen.findByRole("button", { name: "Retry" });
+  server.onOrgBilling(() => retry.promise);
+  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  const dialog = screen.getByRole("dialog");
+  await act(async () => {
+    retry.resolve({ connections: [{ ...original, last_synced_at: "2026-12-18T12:04:00Z" }], providers });
+    await retry.promise;
+  });
+  expect(dialog).toBeVisible();
 });
