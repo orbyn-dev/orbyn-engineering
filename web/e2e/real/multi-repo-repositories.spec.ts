@@ -280,8 +280,16 @@ test("a narrow window stacks each repository row into one column with no sideway
   const wide = await boxes();
   for (const part of [wide.path, wide.branch, wide.state]) expect(Math.abs(part.top - wide.name.top)).toBeLessThan(24);
 
-  // Narrow: one column, the parts stack name, folder, branch, state, and nothing scrolls sideways.
+  // The list, not the window, controls stacking. At 700px it still fits four columns.
+  const listWidth = () => section.locator(".repos-list").evaluate((list) => list.clientWidth);
   await page.setViewportSize(NARROW);
+  await expect.poll(listWidth).toBeGreaterThan(560);
+  await expect.poll(columns).toBe(4);
+  expect(await section.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+  // Below the container breakpoint the parts stack name, folder, branch, state.
+  await page.setViewportSize({ ...NARROW, width: 560 });
+  await expect.poll(listWidth).toBeLessThanOrEqual(560);
   await expect.poll(columns).toBe(1);
   const stacked = await boxes();
   expect(stacked.path.top).toBeGreaterThan(stacked.name.bottom - 1);
