@@ -267,6 +267,9 @@ export interface TurnRoute {
   requested: RoutingChoice;
   driver: RoutingChoice;
   fallback?: "model_unavailable";
+  responsesSettings?: true;
+  sent?: RoutingChoice;
+  reported?: RoutingChoice;
 }
 
 /** One turn's span and how it ended, read from its own events. */

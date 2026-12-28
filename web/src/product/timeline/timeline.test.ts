@@ -80,6 +80,15 @@ it("keeps a plain model choice quiet while allowing a fallback without tool call
   const span = { startedAt: at(1), endedAt: at(2), outcome: "success" as const };
   const route = { attempt: 1 as const, requested: { model: "Atlas" }, driver: { model: "Atlas" } };
   expect(arrangeTimeline(items, { r: { ...span, routing: [route] } }, null)).toEqual(items);
+  const pending = { attempt: 2 as const, requested: {}, driver: {}, responsesSettings: true as const };
+  expect(arrangeTimeline(items, { r: { ...span, routing: [pending] } }, null)).toEqual(items);
+  const confirmed = { ...route, driver: { model: "east:Atlas" }, sent: { model: "Atlas", effort: "high" },
+    reported: { model: "Atlas" } };
+  expect(arrangeTimeline(items, { r: { ...span, routing: [confirmed] } }, null)).toEqual(items);
+  const changed = { ...confirmed, requested: {}, driver: {}, reported: { effort: "medium" } };
+  expect(arrangeTimeline(items, { r: { ...span, routing: [changed] } }, null)[1]).toMatchObject({
+    kind: "fold", routing: [changed],
+  });
   const fallback = { ...route, driver: { model: "Vega" }, fallback: "model_unavailable" as const };
   const rows = arrangeTimeline(items, { r: { ...span, routing: [fallback] } }, null);
   expect(rows.map(row => row.kind)).toEqual(["message", "fold", "message"]);
