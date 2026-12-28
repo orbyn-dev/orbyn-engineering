@@ -1,4 +1,4 @@
-import type { RunPageProof, RunPagePull } from "./runExport";
+import type { RunPageModel, RunPageProof, RunPagePull } from "./runExport";
 
 /** A commit hash as the forge writes it: seven to sixty-four hex digits. Anything else is not a head the page can compare. */
 const HASH = /^[0-9a-f]{7,64}$/i;
@@ -45,4 +45,35 @@ export function provedOf(pull: RunPagePull | null, current: string | null | unde
   const proof = pull?.proof ?? null;
   if (proof === null || !isHead(current) || !isHead(proof.head)) return null;
   return sameHead(proof.head, current) ? proof : null;
+}
+
+/** Keep the pull request verdict before optional, length-capped report sections.
+ * A later proof replaces the displayed checks, never the run's original commit. */
+export function reportForHead(model: RunPageModel, current: string | null): RunPageModel {
+  if (!model.pull || !isHead(current)) return model;
+  const proof = provedOf(model.pull, current);
+  const published = isHead(model.pull.head) ? model.pull.head : null;
+  const original = "Run " + model.stateWord.toLowerCase() + (published ? " on " + published : "");
+  if (proof) {
+    const conclusive = model.finished && !proof.truncated && proof.checks.length > 0 && proof.checks.every((check) =>
+      check.outcome === "pass" && isHead(check.commit) && sameHead(check.commit, proof.head) && sameHead(check.commit, current),
+    );
+    const verdict = !proof.passed ? "failed" : conclusive ? "passed" : "inconclusive";
+    return {
+      ...model,
+      stateWord: "Checks " + verdict + " on " + current + " · " + original,
+      tone: model.tone === "fail" || verdict === "passed" ? model.tone : "stop",
+      checks: "Checks " + verdict + " on " + current,
+      checksFailed: verdict !== "passed",
+      checkList: proof.checks,
+      runTruncated: model.runTruncated || proof.truncated === true,
+    };
+  }
+  if (published && sameHead(published, current)) return model;
+  return {
+    ...model,
+    stateWord: (published ? "Stale" : "Unverified") + " · current head " + current + " · " + original,
+    tone: model.tone === "fail" ? "fail" : "stop",
+    checks: model.checks ? "Historical: " + model.checks : null,
+  };
 }

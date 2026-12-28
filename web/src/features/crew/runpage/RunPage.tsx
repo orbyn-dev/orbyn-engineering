@@ -18,12 +18,13 @@ import {
   runPageHtml,
   runPageMarkdown,
   runPageModel,
+  utc,
   type Include,
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
 import { ProofBanners, useProof } from "./ProofBanners";
 import { RunProofDetail } from "./proof/RunProofDetail";
-import { provedOf, shortHead, staleOf } from "./stale";
+import { provedOf, reportForHead, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
@@ -120,10 +121,11 @@ export function RunPage({
   } | null>(null);
   const [lastChosen, setLastChosen] = useState<Include | null>(null);
   const [addCheckOpen, setAddCheckOpen] = useState(false);
+  const report = useMemo(() => reportForHead(model, currentHead), [model, currentHead]);
   const save = async (chosen: Include) => {
     setPanel(false);
     setLastChosen(chosen);
-    const made = runPageModel(detail, new Date().toISOString(), run, artifacts);
+    const made = { ...report, generatedAt: utc(new Date().toISOString()) };
     const outcome = await savePage(
       fileNameOf(made.title),
       runPageHtml(made, chosen),
@@ -172,7 +174,7 @@ export function RunPage({
   const copyComment = async (chosen: Include) => {
     setPanel(false);
     const text = runPageMarkdown(
-      runPageModel(detail, new Date().toISOString(), run, artifacts),
+      report,
       pull,
       saved,
       chosen,
@@ -249,7 +251,7 @@ export function RunPage({
       </p>
       {panel ? (
         <PublishDialog
-          model={model}
+          model={report}
           pull={pull}
           saved={saved}
           onSave={(chosen) => void save(chosen)}

@@ -92,6 +92,7 @@ export interface RunPageProof {
   passed: boolean;
   /** The checks of that run, in the page's order. */
   checks: RunPageCheck[];
+  truncated?: boolean;
 }
 
 /** One step of the worker's own plan, cleaned again. `status` is one of the three words the service sends; anything else waits. */
@@ -280,6 +281,7 @@ export function proofOf(proof: FlowRunProof | null | undefined, finished: boolea
   return {
     head: proof.head.toLowerCase(),
     passed: proof.outcome === "passed",
+    ...(checks.length > LIST_CAP ? { truncated: true } : {}),
     checks: brokeFirst(checks.slice(0, LIST_CAP).map((check) => checkOf(check, finished))),
   };
 }
