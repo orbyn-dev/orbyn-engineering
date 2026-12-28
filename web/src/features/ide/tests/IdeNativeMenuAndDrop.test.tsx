@@ -225,6 +225,42 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     expect(menuCalls.at(-1)).toEqual(["set_code_menu_state", { active: false }]);
   });
 
+  it("keeps a dirty draft while the person key is unavailable and restores desktop menu actions on recovery", async () => {
+    const session = sessionFor({ projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" });
+    await session.open("draft.ts", true);
+    session.update("draft.ts", { text: "unsaved draft" });
+    const workspace = () => (
+      <Workbench session={session} row={worktreeAtlas} git refreshed={0} refreshCheckout={vi.fn()} />
+    );
+    const run = (command: "ide.save" | "ide.saveAll" | "ide.reveal" | "ide.toggleTerminal" | "ide.find") =>
+      act(() => onShellEvent({ type: "command", command }));
+
+    mocks.personKey = false;
+    const { rerender } = render(workspace());
+    await screen.findByLabelText("draft.ts");
+    run("ide.find");
+    expect(mocks.editorRuns).toEqual([{ path: "draft.ts", command: "find" }]);
+    run("ide.save");
+    run("ide.saveAll");
+    run("ide.reveal");
+    run("ide.toggleTerminal");
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.openOutside).not.toHaveBeenCalled();
+    expect(session.store.getState().terminal).toBe(false);
+    expect(session.find("draft.ts")?.text).toBe("unsaved draft");
+
+    mocks.personKey = true;
+    rerender(workspace());
+    run("ide.reveal");
+    run("ide.toggleTerminal");
+    run("ide.save");
+    expect(mocks.openOutside).toHaveBeenCalledExactlyOnceWith({ path: "draft.ts", reveal: true });
+    expect(session.store.getState().terminal).toBe(true);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+      path: "draft.ts", content: "unsaved draft", base_revision: "r1",
+    }));
+  });
+
   it("executes every File, Edit, View, and Go ide.* menu command on live Workbench and IdeWorkspace", async () => {
     const root = { projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" };
     const session = sessionFor(root);
