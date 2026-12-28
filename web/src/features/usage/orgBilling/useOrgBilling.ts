@@ -88,7 +88,7 @@ export function useOrgBilling(): OrgBillingController {
     };
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (retryProvider?: string) => {
     const read = ++overviewRead.current;
     const atStart = new Map(bindings.current);
     setLoading(true);
@@ -107,7 +107,8 @@ export function useOrgBilling(): OrgBillingController {
       const nextBindings = new Map(connections.map((entry) => [entry.provider, entry]));
       for (const [provider, previous] of bindings.current) {
         const updated = nextBindings.get(provider);
-        if (!updated || binding(updated) !== binding(previous)) invalidate(provider);
+        // A rotated key can leave every public connection field unchanged.
+        if (provider === retryProvider || !updated || binding(updated) !== binding(previous)) invalidate(provider);
       }
       bindings.current = nextBindings;
       setOverview({ ...next, connections });
@@ -161,6 +162,7 @@ export function useOrgBilling(): OrgBillingController {
           connections: current.connections.map((entry) => (entry.provider === provider ? replacement : entry)),
         } : current);
       } else {
+        if (issue.code === "org_billing_connection_changed") setReports((current) => without(current, provider));
         setReconcileErrors((current) => ({ ...current, [provider]: { code: issue.code, message: issue.message } }));
       }
     } finally {
@@ -219,9 +221,11 @@ export function useOrgBilling(): OrgBillingController {
     load,
     connect,
     disconnect,
-    // Only a confirmed binding change restarts reconciliation after an ID mismatch.
-    reconcile: (provider) => reconcileErrors[provider]?.code === "organization_changed"
-      ? load()
-      : reconcile(provider),
+    reconcile: (provider) => {
+      const code = reconcileErrors[provider]?.code;
+      if (code === "org_billing_connection_changed") return load(provider);
+      // Only a confirmed binding change restarts reconciliation after an ID mismatch.
+      return code === "organization_changed" ? load() : reconcile(provider);
+    },
   };
 }

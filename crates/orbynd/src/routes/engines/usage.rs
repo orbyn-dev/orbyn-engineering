@@ -281,6 +281,9 @@ fn map_org_billing_error(error: OrgBillingError) -> ApiFailure {
         | OrgBillingError::InvalidBaseUrl(_)
         | OrgBillingError::InvalidWindow(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
         OrgBillingError::NotConnected(_) => (StatusCode::NOT_FOUND, "not_connected"),
+        OrgBillingError::ConnectionChanged => {
+            (StatusCode::CONFLICT, "org_billing_connection_changed")
+        }
         OrgBillingError::KeyBindingMismatch(_) => (StatusCode::CONFLICT, "key_binding_mismatch"),
         OrgBillingError::KeychainUnavailable => {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")

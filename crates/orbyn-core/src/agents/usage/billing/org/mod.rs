@@ -130,6 +130,8 @@ pub enum OrgBillingError {
     InvalidWindow(String),
     #[error("organization billing is not connected for provider `{0}`")]
     NotConnected(String),
+    #[error("Organization billing connection changed. Retry to refresh the connection.")]
+    ConnectionChanged,
     #[error(
         "stored organization billing key binding does not match connection metadata for `{0}`; reconnect to rebind"
     )]
