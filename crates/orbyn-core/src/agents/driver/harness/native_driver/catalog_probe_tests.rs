@@ -304,7 +304,13 @@ async fn recorder() -> (
                     headers,
                     body: json_body,
                 });
-                let sse = if path.ends_with("/responses") {
+                let sse = if path == "/east/v1/responses" {
+                    r#"data: {"type":"response.output_text.delta","output_index":0,"delta":"ok"}
+
+data: {"type":"response.completed","response":{"model":"served-v2","reasoning":{"effort":"low"}}}
+
+"#
+                } else if path.ends_with("/responses") {
                     "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"ok\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"
                 } else if path.ends_with("/messages") {
                     "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\ndata: {\"type\":\"message_stop\"}\n\n"

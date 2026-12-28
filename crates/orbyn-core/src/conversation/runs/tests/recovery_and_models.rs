@@ -450,7 +450,11 @@ fn routing(f: &Fixture) -> Vec<(String, Value)> {
 async fn a_driver_cannot_supply_a_second_selection_or_confirm_its_own_route() {
     let f = fixture(Arc::new(|_, events, _| {
         tokio::spawn(async move {
-            for name in ["engine.selection", "engine.routing"] {
+            for name in [
+                "engine.selection",
+                "engine.routing",
+                "engine.responses_settings",
+            ] {
                 let value = json!({"confirmed":"fake", "attempt":42});
                 events
                     .send(
@@ -473,6 +477,9 @@ async fn a_driver_cannot_supply_a_second_selection_or_confirm_its_own_route() {
     .await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    assert!(!f.core.store.events_after(&f.thread, 0, 200).unwrap().iter().any(|entry| {
+        matches!(&entry.event, AgUiEvent::Custom { name, .. } if name == "engine.responses_settings")
+    }));
     assert_eq!(
         routing(&f),
         vec![(run.id, json!({"attempt":1, "requested":{}, "driver":{}}))]
