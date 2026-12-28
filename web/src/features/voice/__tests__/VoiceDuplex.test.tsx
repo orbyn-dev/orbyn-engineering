@@ -324,7 +324,7 @@ describe("Phase 4B Full-Duplex Voice Frontend (#4639)", () => {
     await waitFor(() => expect(muteSpy).toHaveBeenCalledWith({ muted: true }));
     expect(within(overlay).getByRole("button", { name: "Unmute microphone" })).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(within(overlay).getByRole("button", { name: "Switch voice" }));
+    await user.click(within(overlay).getByRole("button", { name: "Switch voice, current: Sage" }));
     const popover = within(overlay).getByTestId("voice-picker-popover");
     expect(within(popover).getByText("Cove")).toBeVisible();
 

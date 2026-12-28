@@ -220,4 +220,31 @@ describe("LiveVoiceCallOverlay honest captions, turn notices & smart Esc (#4892)
     expect(stopSpy).not.toHaveBeenCalled();
     expect(useLiveVoiceCallStore.getState().active).toBe(true);
   });
+
+  it.each([
+    { label: "thread", threadId: "t-voice", voiceId: "sage", before: "Sage" },
+    { label: "draft", threadId: undefined, voiceId: "sage", before: "Sage" },
+    { label: "missing-preset", threadId: "t-voice", voiceId: "missing-synthetic-id", before: "missing-synthetic-id" },
+  ])("UX-490: includes selected voice in accessible name and returns focus on keyboard selection ($label)", async ({ threadId, voiceId, before }) => {
+    const user = userEvent.setup();
+    useLiveVoiceCallStore.setState({
+      active: true, status: "listening", sessionId: "lv-label", threadId: threadId ?? null,
+      catalogLoaded: true, pickerOpen: false, voiceId, micMuted: true,
+    });
+    render(<LiveVoiceCallOverlay threadId={threadId} projectId="p-voice" />);
+    const trigger = screen.getByRole("button", { name: `Switch voice, current: ${before}` });
+    expect(trigger).toBeVisible();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const atlas = screen.getByRole("button", { name: /^Atlas/ });
+    atlas.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(useLiveVoiceCallStore.getState().voiceId).toBe("atlas"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(useLiveVoiceCallStore.getState().pickerOpen).toBe(false));
+    const updated = screen.getByRole("button", { name: "Switch voice, current: Atlas" });
+    expect(updated).toBe(trigger);
+    expect(updated).toHaveFocus();
+    expect(useLiveVoiceCallStore.getState().active).toBe(true);
+  });
 });
