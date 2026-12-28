@@ -1,0 +1,175 @@
+import { RefreshCw } from "lucide-react";
+import { useEffect, type MouseEvent, type ReactNode } from "react";
+import type { EngineStatus } from "../../../api/types";
+import type { AccountConnectState } from "../../../generated/AccountConnectState";
+import type { AccountSyncView } from "../../../generated/AccountSyncView";
+import type { AccountView } from "../../../generated/AccountView";
+import { navigate, routeHref, type Route } from "../../../product/state/route";
+import { useWorkspace } from "../../../product/state/workspace";
+import { Button, LinkButton } from "../../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
+import { syncLine, useAccount } from "../../account";
+import { useEngineHosts, type HostRow } from "../../enginehost";
+import { TRACKER_NAMES, useTrackers } from "../../issues";
+
+const FORGES_ROUTE: Route = { name: "settings", section: "providers", tab: "forges" };
+const PROVIDERS_ROUTE: Route = { name: "settings", section: "providers" };
+type Pill = { tone: StatusPillTone; label: string };
+
+const HOST_PILLS: Record<string, Pill> = {
+  running: { tone: "done", label: "Host running" },
+  stopped: { tone: "idle", label: "Host stopped" },
+  not_started: { tone: "idle", label: "Host not started" },
+  starting: { tone: "waiting", label: "Host starting" },
+  restarting: { tone: "waiting", label: "Host starting" },
+  crashed: { tone: "failed", label: "Host error" },
+  cant_start: { tone: "failed", label: "Host error" },
+  version_mismatch: { tone: "failed", label: "Host error" },
+  not_used: { tone: "idle", label: "Host not used" },
+};
+
+function maskAccount(raw: string): string {
+  const value = raw.trim();
+  if (!value) return "";
+  const at = value.lastIndexOf("@");
+  if (at > 0) return `${at > 1 ? `${value[0]}***` : "*"}@${value.slice(at + 1)}`;
+  return value.length <= 2 ? "***" : `${value[0]}***${value[value.length - 1]}`;
+}
+
+function authStatus(engine: EngineStatus): Pill {
+  if (!engine.installed) return { tone: "idle", label: "Not installed" };
+  if (engine.auth === "logged_in") return { tone: "done", label: "Signed in" };
+  if (engine.auth === "logged_out") return { tone: "idle", label: "Signed out" };
+  return { tone: "idle", label: engine.auth === "not_applicable" ? "No sign-in required" : "Unknown" };
+}
+
+function hostStatus(hosts: HostRow[] | null, engine: EngineStatus): Pill {
+  const host = hosts?.find((row) => row.id === (engine.instance_of ?? engine.id));
+  return (host && HOST_PILLS[host.state]) || { tone: "idle", label: "Host status unavailable" };
+}
+
+const connectCopy = (state: AccountConnectState) =>
+  state === "connected" ? "Settings connected" : state === "needed" ? "Connect pending" : "Local only";
+
+function syncTone(sync: AccountSyncView, line: ReturnType<typeof syncLine>): StatusPillTone {
+  if (line.done) return "done";
+  if (line.tone === "bad") return "failed";
+  const active = sync.kind === "syncing" || sync.kind === "signing_in" || sync.kind === "throttled" || (sync.kind === "online" && sync.waiting > 0);
+  return active ? "waiting" : "idle";
+}
+
+function accountRow(view: AccountView): { title: string; detail: string; pill: Pill } {
+  if (view.session) {
+    const line = syncLine(view.sync);
+    return { title: view.session.email, detail: `${view.session.device_name} · ${connectCopy(view.connect)}`, pill: { tone: syncTone(view.sync, line), label: line.label } };
+  }
+  if (view.approval) return { title: "Orbyn account", detail: "Waiting for device approval.", pill: { tone: "waiting", label: "Approval needed" } };
+  if (view.needs_second_factor) return { title: "Orbyn account", detail: "Second-factor verification required.", pill: { tone: "waiting", label: "2FA needed" } };
+  return { title: "Orbyn account", detail: "Not signed in on this device.", pill: { tone: "idle", label: "Signed out" } };
+}
+
+function openRoute(event: MouseEvent<HTMLAnchorElement>, route: Route) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(route);
+}
+
+const StatusRow = ({ title, detail, pills }: { title?: string; detail?: string; pills: ReactNode }) => (
+  <div className="plugins-grant-row">
+    <div className="plugins-grant-meta">
+      {title ? <strong>{title}</strong> : null}
+      {detail ? <span>{detail}</span> : null}
+    </div>
+    <div className="plugins-status-pills">{pills}</div>
+  </div>
+);
+
+const InlineAlert = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
+  <div className="plugins-banner plugins-banner-err" role="alert">
+    <span>{message}</span>
+    <Button small onClick={onRetry}>Retry</Button>
+  </div>
+);
+
+/** Authoritative host and account status card for Connectors. Never derives Connected from plugin.enabled. */
+export function ConnectorsStatusCard() {
+  const trackers = useTrackers();
+  const enginesState = useWorkspace((state) => state.engines);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const { hosts, reload: reloadHosts } = useEngineHosts();
+  const account = useAccount();
+
+  useEffect(() => {
+    if (!enginesState.data && !enginesState.loading && !enginesState.error) void refreshEngines();
+  }, [enginesState.data, enginesState.loading, enginesState.error, refreshEngines]);
+
+  const refreshAll = () => {
+    trackers.reload();
+    void refreshEngines();
+    reloadHosts();
+    account.reloadNow();
+  };
+
+  const engines = enginesState.data ?? [];
+  const accountSummary = account.data?.available === true ? accountRow(account.data) : null;
+
+  return (
+    <section className="plugins-detail-card" aria-label="Host and account status">
+      <div className="plugins-card-head">
+        <h2>Host and account status</h2>
+        <div className="plugins-grant-actions">
+          <LinkButton small href={routeHref(FORGES_ROUTE)} onClick={(e) => openRoute(e, FORGES_ROUTE)}>Settings → Forges</LinkButton>
+          <LinkButton small href={routeHref(PROVIDERS_ROUTE)} onClick={(e) => openRoute(e, PROVIDERS_ROUTE)}>Settings → Providers</LinkButton>
+          <Button small icon={<RefreshCw size={13} aria-hidden />} onClick={refreshAll}>Refresh</Button>
+        </div>
+      </div>
+
+      <div className="plugins-status-group">
+        <h3>Issue trackers</h3>
+        {trackers.status === "loading" ? (
+          <p className="plugins-subtitle">Checking issue trackers…</p>
+        ) : trackers.status === "error" ? (
+          <InlineAlert message={trackers.error?.message ?? "Couldn’t load issue tracker status."} onRetry={() => trackers.reload()} />
+        ) : trackers.rows === null ? (
+          <StatusRow detail="Issue tracker status is not available on this service." pills={<StatusPill tone="idle" label="Unavailable" />} />
+        ) : trackers.rows.length === 0 ? (
+          <p className="plugins-subtitle">No issue trackers configured.</p>
+        ) : (
+          trackers.rows.map((row) => (
+            <StatusRow
+              key={`${row.tracker}:${row.host ?? ""}:${row.scope ?? ""}`}
+              title={row.host?.trim() || TRACKER_NAMES[row.tracker] || row.tracker}
+              detail={[row.scope, row.detail].filter(Boolean).join(" · ") || undefined}
+              pills={<StatusPill tone={row.connected ? "done" : "idle"} label={row.connected ? "Connected" : "Disconnected"} />}
+            />
+          ))
+        )}
+      </div>
+
+      <div className="plugins-status-group">
+        <h3>Provider accounts &amp; engine hosts</h3>
+        {enginesState.error ? <InlineAlert message={enginesState.error.message} onRetry={() => void refreshEngines()} /> : null}
+        {enginesState.loading && !enginesState.data ? (
+          <p className="plugins-subtitle">Checking provider accounts…</p>
+        ) : engines.length === 0 && !enginesState.error ? (
+          <p className="plugins-subtitle">No provider accounts reported yet.</p>
+        ) : (
+          engines.map((engine) => {
+            const auth = authStatus(engine);
+            const host = hostStatus(hosts, engine);
+            const detail = engine.installed && engine.auth === "logged_in" && engine.account ? maskAccount(engine.account) : undefined;
+            return <StatusRow key={engine.id} title={engine.name} detail={detail} pills={<><StatusPill tone={auth.tone} label={auth.label} /><StatusPill tone={host.tone} label={host.label} /></>} />;
+          })
+        )}
+      </div>
+
+      {accountSummary ? (
+        <div className="plugins-status-group">
+          <h3>Orbyn account</h3>
+          {account.status === "error" ? <InlineAlert message={account.error?.message ?? "Account status could not be refreshed."} onRetry={() => account.reloadNow()} /> : null}
+          <StatusRow title={accountSummary.title} detail={accountSummary.detail} pills={<StatusPill tone={accountSummary.pill.tone} label={accountSummary.pill.label} />} />
+        </div>
+      ) : null}
+    </section>
+  );
+}

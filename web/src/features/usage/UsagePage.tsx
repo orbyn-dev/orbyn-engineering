@@ -436,6 +436,7 @@ export function UsagePage() {
                           only={only}
                           now={now}
                           nameOf={nameOf}
+                          onSelectTab={setMetric}
                         />
                       )}
                       <UsageView
