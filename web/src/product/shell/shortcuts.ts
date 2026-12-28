@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { KeybindingRule } from "../../api/types";
+import type { KeybindingRule, KeybindingsView } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
 import { clientPlatform, isAltGraphInput, isMacClient, isMacPlatform } from "../../lib/platform";
 
@@ -247,6 +247,15 @@ export function closeTabShortcut(rules: KeybindingRule[] | null | undefined, des
   const key = known ? commandShortcut(rules, "rightPanel.close") : "mod+w";
   if (!key) return undefined;
   return formatShortcut((desktop ? null : browserAlternate(key)) ?? key);
+}
+
+export const KEYMAP_RELOADED_EVENT = "orbyn:keymap-reloaded";
+
+/** Notifies mounted settings views when the shell accepts an external keymap reload. */
+export function notifyKeybindingsReloaded(view: KeybindingsView): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<KeybindingsView>(KEYMAP_RELOADED_EVENT, { detail: view }));
+  }
 }
 
 let activeRules: KeybindingRule[] | null = null;

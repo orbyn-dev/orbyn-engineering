@@ -17,7 +17,7 @@ import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey } from "../../features/voice/a
 import { useDictationStore } from "../../features/voice/state/dictationStore";
 // eslint-disable-next-line architecture/boundaries -- keep the voice runtime lazy
 import { isNativeVoiceHotkeyRegistered, useVoiceStore } from "../../features/voice/state/voiceStore";
-import { FALLBACK_RULES, actionIdFromCommand, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
+import { FALLBACK_RULES, actionIdFromCommand, actionShortcutAllowed, isReservedCloseEvent, matchesKey, notifyKeybindingsReloaded, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";
 
@@ -169,9 +169,11 @@ export function useGlobalKeys(route: Route) {
     const data = keymap.data;
     if (!data) return;
     const signature = JSON.stringify([data.rules, data.issues]);
+    const changed = seenFile.current !== null && signature !== seenFile.current;
     if (data.issues.length > 0 && signature !== seenFile.current) pushToast(`The keybindings file has a problem. ${data.issues[0] ?? ""}`);
-    else if (seenFile.current !== null && signature !== seenFile.current && !lastLoadSilentRef.current) pushToast("Keybindings reloaded");
+    else if (changed && !lastLoadSilentRef.current) pushToast("Keybindings reloaded");
     seenFile.current = signature;
+    if (changed && !lastLoadSilentRef.current) notifyKeybindingsReloaded(data);
   }, [keymap.data, pushToast]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
