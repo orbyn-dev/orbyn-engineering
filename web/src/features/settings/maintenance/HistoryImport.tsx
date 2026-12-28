@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, importHistorySession, scanHistory } from "../api";
 import type { HistoryScan } from "../../../generated/HistoryScan";
 import type { HistorySession } from "../../../generated/HistorySession";
@@ -22,6 +22,10 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
   const [scan, setScan] = useState<HistoryScan | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  // Import belongs to the service. Only the initiating view may open its result.
+  const pendingNavigation = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { pendingNavigation.current = null; }, []);
+
   const find = async () => {
     setBusy("scan");
     try {
@@ -33,11 +37,16 @@ export function HistoryImport({ inSettings = false }: { inSettings?: boolean } =
     }
   };
   const importSession = async (session: HistorySession) => {
+    const request = Symbol();
+    const route = window.location.hash;
+    pendingNavigation.current = request;
     setBusy(`${session.engine}:${session.session_id}`);
     try {
       const done = await importHistorySession(session.engine, session.session_id);
       await useWorkspace.getState().refreshAll();
-      navigate({ name: "thread", id: done.thread_id });
+      if (pendingNavigation.current === request && window.location.hash === route) {
+        navigate({ name: "thread", id: done.thread_id });
+      }
     } catch (failure) {
       pushToast(`Couldn't import the session: ${toFailure(failure).message}`);
     } finally {
