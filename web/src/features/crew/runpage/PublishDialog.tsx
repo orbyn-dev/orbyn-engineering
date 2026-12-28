@@ -95,7 +95,7 @@ export function PublishDialog({ taskId, model, pull, saved, onSave, onCopy, onBa
     if (!dialog) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement && active !== dialog && dialog.contains(active)) return;
-    const target = view === "preview" ? ".dialog-foot button" : ".rp-preview-open";
+    const target = view === "preview" ? ".dialog-foot button" : "[data-report-preview-open]";
     (dialog.querySelector<HTMLElement>(target) ?? tabbables(dialog)[0])?.focus();
   }, [dialogId, view]);
   const hasPlan = model.plan != null && model.plan.length > 0;
@@ -203,7 +203,7 @@ export function PublishDialog({ taskId, model, pull, saved, onSave, onCopy, onBa
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
       </ul>
-      <div><Button small className="rp-preview-open" onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
+      <div><Button small data-report-preview-open="" onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>
     </Dialog>
   );
 }
