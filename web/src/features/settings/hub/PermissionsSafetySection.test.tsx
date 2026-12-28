@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
@@ -107,6 +107,62 @@ describe("PermissionsSafetySection", () => {
     await user.type(input, "com.agilebits.onepassword7");
     await user.click(screen.getByRole("button", { name: "Add app" }));
     expect(useUi.getState().snapshotExcludedApps).toEqual(["com.agilebits.onepassword7"]);
+  });
+
+  it("UX-531: rejects protected app identifiers over 255 characters without silently truncating", async () => {
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    const input = screen.getByRole("textbox", { name: "Add protected app" });
+    const tooLong = `com.audit.${"a".repeat(246)}`;
+    expect(tooLong.length).toBe(256);
+    fireEvent.change(input, { target: { value: tooLong } });
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+
+    expect(useUi.getState().snapshotExcludedApps).toEqual([]);
+    expect(input).toHaveValue(tooLong);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/at most 255 characters/i);
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+
+    const exact = tooLong.slice(0, 255);
+    fireEvent.change(input, { target: { value: exact } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toEqual([exact]);
+    expect(input).toHaveValue("");
+  });
+
+  it("UX-532: announces capacity feedback at 64 apps, keeps the attempted entry, and allows adding after removing one", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ snapshotExcludedApps: Array.from({ length: 63 }, (_, i) => `com.audit.app${i}`) });
+    render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    const input = screen.getByRole("textbox", { name: "Add protected app" });
+    await user.type(input, "com.audit.app63");
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toHaveLength(64);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.type(input, "com.audit.overflow");
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toHaveLength(64);
+    expect(input).toHaveValue("com.audit.overflow");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent(/at most 64 protected apps/i);
+
+    await user.click(screen.getByRole("button", { name: "Remove protected app com.audit.app0" }));
+    expect(useUi.getState().snapshotExcludedApps).toHaveLength(63);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input).toHaveValue("com.audit.overflow");
+
+    await user.click(screen.getByRole("button", { name: "Add app" }));
+    expect(useUi.getState().snapshotExcludedApps).toHaveLength(64);
+    expect(useUi.getState().snapshotExcludedApps).toContain("com.audit.overflow");
+    expect(input).toHaveValue("");
   });
 
   it("UX-138: announces one actionable alert when Grant Computer Access fails, keeps mode/grants unchanged, clears on retry, and separates unavailable vs unsupported", async () => {

@@ -14,6 +14,7 @@ export function SnapshotButton({
   capturing,
   platform,
   shortcut,
+  shortcutRegistered = true,
   threadId,
   menu = false,
 }: {
@@ -22,11 +23,14 @@ export function SnapshotButton({
   capturing: boolean;
   platform: "macos" | "windows";
   shortcut: SnapShotShortcut;
+  /** Whether the global shortcut is currently registered with the OS; unregistered chords are not advertised. */
+  shortcutRegistered?: boolean;
   threadId: string | null;
   /** Draws as a composer + menu row instead of a bar icon button. */
   menu?: boolean;
 }) {
-  const hint = shortcutText(shortcut, platform);
+  const hint = shortcutRegistered ? shortcutText(shortcut, platform) : null;
+  const title = hint ? `Point and Chat · ${hint}` : "Point and Chat";
   if (menu) {
     return (
       <button
@@ -34,13 +38,13 @@ export function SnapshotButton({
         role="menuitem"
         className={capturing ? "composer-plus-item on" : "composer-plus-item"}
         aria-label="Point and Chat"
-        title={`Point and Chat · ${hint}`}
+        title={title}
         data-thread={threadId ?? "new"}
         onClick={onClick}
       >
         <Scan size={17} aria-hidden />
         <span className="composer-plus-label">Point and Chat</span>
-        <kbd className="composer-plus-kbd">{hint}</kbd>
+        {hint ? <kbd className="composer-plus-kbd">{hint}</kbd> : null}
       </button>
     );
   }
@@ -50,7 +54,7 @@ export function SnapshotButton({
       size="sm"
       className={capturing ? "icon-btn snapshot-button on" : "icon-btn snapshot-button"}
       aria-label="Point and Chat"
-      title={`Point and Chat · ${hint}`}
+      title={title}
       data-thread={threadId ?? "new"}
       icon={<Scan size={16} aria-hidden />}
       onMouseDown={(event) => {
@@ -59,7 +63,7 @@ export function SnapshotButton({
       }}
       onClick={onClick}
     >
-      <span className="snapshot-button-hint" aria-hidden>{hint}</span>
+      {hint ? <span className="snapshot-button-hint" aria-hidden>{hint}</span> : null}
     </NativeButton>
   );
 }

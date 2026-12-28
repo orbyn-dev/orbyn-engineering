@@ -7,6 +7,7 @@ import { wire, wireWrites } from "../../../../wire.test-support";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { DRAFT_KEY, useDraftStore } from "../../../../product/state/draftStore";
+import { sourceOf } from "../../../snapshot/snapshotFixture.test-support";
 import { DraftView } from "../index";
 
 const created = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/threads");
@@ -85,5 +86,42 @@ describe("clipboard attachments in the new-thread composer", () => {
     expect(within(shelf).getByText("IMG_4021.HEIC")).toBeVisible();
     expect(within(shelf).queryByRole("presentation")).toBeNull();
     expect(within(shelf).getByRole("listitem")).not.toHaveAttribute("data-photo");
+  });
+
+  it("UX-505: restores focus to Message with caret preserved on last Point and Chat chip removal, moves to neighbor chip, and preserves deliberate focus", async () => {
+    const user = userEvent.setup();
+    const makeShot = (id: string, app: string) => ({
+      key: id,
+      captureId: id,
+      file: new File(["png"], `${app}.png`, { type: "image/png" }),
+      name: `${app}.png`,
+      preview: `blob:${id}`,
+      source: sourceOf({ app_name: app }),
+    });
+    useDraftStore.setState({ snapShots: [makeShot("s1", "Safari")] });
+    render(<DraftView projectId="p-app" />);
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    field.focus();
+    field.setSelectionRange(5, 5);
+    const removeOnly = screen.getByRole("button", { name: "Remove Point and Chat · Safari" });
+    removeOnly.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("Send this shot");
+    expect([field.selectionStart, field.selectionEnd]).toEqual([5, 5]);
+
+    useDraftStore.setState({ snapShots: [makeShot("s1", "Safari"), makeShot("s2", "Finder")] });
+    const removeFirst = await screen.findByRole("button", { name: "Remove Point and Chat · Safari" });
+    removeFirst.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Point and Chat · Safari")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show Point and Chat details" })).toHaveFocus();
+
+    const attachBtn = screen.getByRole("button", { name: "Attach files" });
+    attachBtn.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Point and Chat · Finder" }));
+    expect(screen.queryByText("Point and Chat · Finder")).toBeNull();
+    expect(attachBtn).toHaveFocus();
   });
 });

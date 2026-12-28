@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import {
   BUILT_IN_EXCLUDED_APPS,
-  MAX_EXCLUDED_APP_LENGTH,
   MAX_EXCLUDED_APPS,
   excludedAppProblem,
   shortcutKeys,
@@ -113,6 +112,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
   const setPrefs = useUi((state) => state.setPrefs);
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const removeRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const pendingFocusRef = useRef<string | "input" | null>(null);
@@ -142,6 +142,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
     const nextList = excluded.filter((entry) => entry !== id);
     const nextTarget = nextList[index] ?? nextList[index - 1] ?? null;
     pendingFocusRef.current = nextTarget ?? "input";
+    setProblem(null);
     setPrefs({ snapshotExcludedApps: nextList });
   };
   return (
@@ -171,12 +172,12 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
         </ul>
       )}
       <form className="snapshot-excluded-add" onSubmit={(event) => { event.preventDefault(); add(); }}>
-        <input ref={inputRef} aria-label="App id" placeholder="App id, for example com.example.app" value={value}
-          maxLength={MAX_EXCLUDED_APP_LENGTH + 1} onChange={(event) => { setValue(event.target.value); setProblem(null); }} />
+        <input ref={inputRef} aria-label="App id" aria-invalid={problem ? true : undefined} aria-describedby={problem ? errorId : undefined} placeholder="App id, for example com.example.app" value={value}
+          onChange={(event) => { setValue(event.target.value); setProblem(null); }} />
         <NativeButton type="submit">Add</NativeButton>
       </form>
       <p className="snapshot-excluded-count">{excluded.length} of {MAX_EXCLUDED_APPS} added. The built-in apps stay on the list.</p>
-      {problem ? <p className="snapshot-excluded-error" role="alert">{problem}</p> : null}
+      {problem ? <p id={errorId} className="snapshot-excluded-error" role="alert">{problem}</p> : null}
     </Dialog>
   );
 }

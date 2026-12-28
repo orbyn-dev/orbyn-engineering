@@ -1,6 +1,6 @@
 import { useNow } from "../../../lib/useNow";
 import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, Users, X } from "lucide-react";
-import { memo, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { compactAge } from "../../../lib/format";
@@ -14,11 +14,13 @@ import type { DropVerb, SidebarSection } from "./groups";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./groups";
-import { useRowHover } from "./sidebarHooks";
+import { placeHoverCard, useHoverCardLayout, useRowHover } from "./sidebarHooks";
 import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
 import { delegatedSubtitle, deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
+
+export { placeHoverCard };
 
 const LazyIssueMark = lazy(() => import("../../issues").then((module) => ({ default: module.IssueMark })));
 
@@ -130,51 +132,18 @@ function useRowStatus(thread: Thread): RowStatus {
   };
 }
 
-/** Keep the thread hover card inside the viewport on both axes, falling back below/above the row on narrow screens. */
-export function placeHoverCard(
-  anchor: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
-  viewport: { width: number; height: number },
-  size?: { width: number; height: number },
-): { left: number; top: number } {
-  const edge = 8, gap = 4;
-  if (viewport.width <= 0 || viewport.height <= 0) return { left: anchor.right + gap, top: anchor.top };
-  const cardWidth = Math.min(size?.width || 320, Math.max(0, viewport.width - edge * 2));
-  const cardHeight = Math.min(size?.height || 160, Math.max(0, viewport.height - edge * 2));
-  const maxLeft = Math.max(edge, viewport.width - cardWidth - edge);
-  const maxTop = Math.max(edge, viewport.height - cardHeight - edge);
-  const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-  const besideLeft = anchor.right + gap;
-  if (besideLeft >= edge && besideLeft + cardWidth <= viewport.width - edge) {
-    return { left: besideLeft, top: clamp(anchor.top, edge, maxTop) };
-  }
-  const belowTop = anchor.bottom + gap;
-  const aboveTop = anchor.top - gap - cardHeight;
-  const top = belowTop + cardHeight <= viewport.height - edge ? belowTop : aboveTop >= edge ? aboveTop : clamp(belowTop, edge, maxTop);
-  return { left: clamp(anchor.left, edge, maxLeft), top };
-}
-
-/** Details for a row, beside it, after a short delay. Pointer only. */
+/** Details for a row, beside it or clamped to the visual viewport under zoom, after a short delay. */
 function ThreadHoverCard({
-  thread, projectName, project, branch, engine, engineName, subtitle, anchor,
+  thread, projectName, project, branch, engine, engineName, subtitle, anchor, anchorEl,
 }: {
   thread: Thread; projectName: string; project?: Project; branch: string | null;
-  engine?: EngineStatus | null; engineName: string; subtitle?: string | null; anchor: DOMRect;
+  engine?: EngineStatus | null; engineName: string; subtitle?: string | null; anchor: DOMRect; anchorEl?: RefObject<HTMLElement | null>;
 }) {
   const state = threadRunState(thread);
   const cardRef = useRef<HTMLDivElement>(null);
-  const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
-  const [pos, setPos] = useState(() => placeHoverCard(anchor, viewport()));
-  useLayoutEffect(() => {
-    const el = cardRef.current;
-    const next = placeHoverCard(
-      anchor,
-      viewport(),
-      el && el.offsetWidth > 0 && el.offsetHeight > 0 ? { width: el.offsetWidth, height: el.offsetHeight } : undefined,
-    );
-    setPos((prev) => (prev.left === next.left && prev.top === next.top ? prev : next));
-  }, [anchor]);
+  const layout = useHoverCardLayout(cardRef, anchor, anchorEl);
   return createPortal(
-    <div ref={cardRef} className="hover-card" role="tooltip" style={{ left: pos.left, top: pos.top }}>
+    <div ref={cardRef} className="hover-card" role="tooltip" style={layout}>
       <p className="hover-card-title">{thread.title}</p>
       <div className="hover-card-rows">
         <div><ProjectBadge name={projectName} project={thread.scratch ? undefined : project} /><span>{projectName}</span></div>
@@ -564,6 +533,7 @@ export const ThreadRow = memo(function ThreadRow({
           engineName={engineName}
           subtitle={subtitle}
           anchor={rowHover.hover}
+          anchorEl={rowEl}
         />
       ) : null}
     </li>
