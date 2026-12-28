@@ -78,15 +78,18 @@ describe("an approval asked for by a script", () => {
   });
 
   it("allows and denies exactly as an ordinary approval: one click, one decision, and the decision never carries via", async () => {
-    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ ...base, state: "allowed" });
-    render(<ApprovalCard approval={withVia()} />);
+    const first = withVia();
+    const second = withVia({ id: "a6" }, 6);
+    const decide = vi.spyOn(api, "decideApproval").mockResolvedValueOnce({ ...first, state: "allowed" })
+      .mockResolvedValueOnce({ ...second, state: "denied", via: null });
+    const { rerender } = render(<ApprovalCard approval={first} />);
     await userEvent.click(screen.getByRole("button", { name: "Allow" }));
-    expect(decide).toHaveBeenCalledTimes(1);
-    expect(decide).toHaveBeenCalledWith("a5", true, false);
-    decide.mockResolvedValue({ ...base, state: "denied" });
     await userEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(decide).toHaveBeenLastCalledWith("a5", false, false);
-    expect(decide).toHaveBeenCalledTimes(2);
+    expect(decide).toHaveBeenCalledExactlyOnceWith("a5", true, false);
+    rerender(<ApprovalCard approval={second} />);
+    await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(decide.mock.calls).toEqual([["a5", true, false], ["a6", false, false]]);
+    expect(useWorkspace.getState().receipts.a6?.state).toBe("denied");
   });
 
   it("an ordinary approval is unchanged by the same fields being absent", () => {

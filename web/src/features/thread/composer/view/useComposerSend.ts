@@ -199,6 +199,12 @@ export function useComposerSend({
       setError("Review the pending requests individually before sending. Your message is kept.");
       return false;
     }
+    const request = pendingHere[0];
+    const checkStatus = "Check the decision status before sending. Your draft is kept.";
+    if (request && useWorkspace.getState().decisions[request.id]) {
+      setError(checkStatus);
+      return false;
+    }
     const includeText = useUi.getState().snapshotIncludeAccessibility;
     const snapshots = attachments.filter((entry) => entry.snapshot);
     if (snapshots.length && pendingHere.length > 0) {
@@ -244,15 +250,21 @@ export function useComposerSend({
       const routeOutcome = submission?.replay ? "admit" : await routeChannelPost(prompt.trim(), capture);
       if (routeOutcome === "blocked") return false;
       if (!submission?.replay) await beforeSend?.();
-      // Claude hears a typed reply as the reason it was declined, so nothing is queued.
-      if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {
-        await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false, typed.trim())));
-        setDraft(thread.id, "");
-        void refreshThread(thread.id);
-        recordUserPrompt();
-        return true;
+      if (request) {
+        const feedback = engine?.capabilities.decline_feedback;
+        const result = await useWorkspace.getState().decideRequest(request, false, false, feedback ? typed.trim() : undefined);
+        if (result !== "confirmed") {
+          setError(result === "already" ? "Already decided. Your draft is kept." : checkStatus);
+          return false;
+        }
+        // Claude hears a typed reply as the reason it was declined, so nothing is queued.
+        if (feedback) {
+          if (useUi.getState().drafts[thread.id] === typed) setDraft(thread.id, "");
+          void refreshThread(thread.id);
+          recordUserPrompt();
+          return true;
+        }
       }
-      await Promise.all(pendingHere.map((approval) => api.decideApproval(approval.id, false, false)));
       // A retry can be the first request to reach the service. Check it outside
       // upload cleanup because a previous attempt may already own the files.
       if (submission?.replay && recipients.length) await verifyRecipient();

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { Approval } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
@@ -26,6 +26,10 @@ const approval: Approval = {
 };
 
 describe("ApprovalCard", () => {
+  beforeEach(() => {
+    useWorkspace.setState({ decisions: {}, receipts: {}, approvals: { data: null, loading: false, error: null } });
+  });
+
   it("allows one decision at a time and moves between requests without deciding them", async () => {
     const requests: Approval[] = [approval, { ...approval, id: "a2", summary: "Review second command" }];
     const decide = vi.spyOn(api, "decideApproval");
@@ -145,6 +149,79 @@ describe("ApprovalCard", () => {
     finish({ ...approval, state: "allowed" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled());
     decide.mockRestore();
+  });
+
+  it("keeps a lost decision locked across remount, failed reads and an absent request until the receipt arrives", async () => {
+    const request = { ...approval, id: "lost" };
+    const decide = vi.spyOn(api, "decideApproval").mockRejectedValue(new ApiFailure("network_error", "Lost reply", 0));
+    const read = vi.spyOn(api, "recentApprovals").mockRejectedValueOnce(new Error()).mockResolvedValueOnce([])
+      .mockResolvedValue([{ ...request, state: "allowed" }]);
+    const original = useWorkspace.getState();
+    try {
+      const view = render(<ApprovalCard approval={request} />);
+      await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(await screen.findByText("Decision not confirmed.")).toBeVisible();
+      view.unmount();
+      const next = render(<ApprovalCard approval={request} />);
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await userEvent.click(screen.getByRole("button", { name: "Check status" }));
+        expect(read).toHaveBeenCalledTimes(attempt);
+        expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+      }
+      await userEvent.click(screen.getByRole("button", { name: "Check status" }));
+      const receipt = useWorkspace.getState().receipts.lost!;
+      expect(receipt.state).toBe("allowed");
+      next.rerender(<ApprovalCard approval={receipt} />);
+      expect(screen.getByText("Approved")).toBeVisible();
+      expect(decide).toHaveBeenCalledTimes(1);
+    } finally {
+      decide.mockRestore();
+      read.mockRestore();
+      act(() => useWorkspace.setState(original));
+    }
+  });
+
+  it("checks a lost denial without replay and requires an explicit new decision on a matching pending read", async () => {
+    const request = { ...approval, id: "unaccepted" };
+    const decide = vi.spyOn(api, "decideApproval").mockRejectedValueOnce(new ApiFailure("bad_gateway", "Lost", 502))
+      .mockResolvedValue({ ...request, state: "denied" });
+    let finish!: (value: Approval[]) => void;
+    const read = vi.spyOn(api, "recentApprovals").mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const original = useWorkspace.getState();
+    try {
+      render(<ApprovalCard approval={request} />);
+      await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Check status" }));
+      expect(screen.getByText("Checking status…")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+      finish([{ ...request }]);
+      const deny = await screen.findByRole("button", { name: "Deny" });
+      expect(decide).toHaveBeenCalledTimes(1);
+      await userEvent.click(deny);
+      expect(decide).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      decide.mockRestore();
+      read.mockRestore();
+      act(() => useWorkspace.setState(original));
+    }
+  });
+
+  it.each([
+    ["allowed", "once", "camera", true],
+    ["allowed", "thread", "camera", true],
+    ["denied", "deny", "camera", true],
+    ["denied", "once", "camera", false],
+    ["allowed", "once", "other", false],
+  ] as const)("checks the device receipt scope for %s, %s, %s", async (state, answer, target, valid) => {
+    const request = { ...approval, kind: "device" as const, detail: { target: "camera" } };
+    const receipt = JSON.parse(JSON.stringify({ ...request, via: undefined, state, detail: { target, answer } }));
+    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue(receipt);
+    try {
+      const result = await useWorkspace.getState().decideRequest(request, state === "allowed", false);
+      expect(result).toBe(valid ? "confirmed" : "unknown");
+      expect(Boolean(useWorkspace.getState().receipts.a1)).toBe(valid);
+    } finally { decide.mockRestore(); }
   });
 
   it("says so when another decision already won", async () => {

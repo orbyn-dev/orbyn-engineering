@@ -11,7 +11,6 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ForgeIdentityBanner, isForgeIdentityBlocked, parseApprovalForgeIdentity } from "../../../product/ui/forge-identity/ForgeIdentityBanner";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { touchesOf } from "./approvalDetail";
-import { approvalFromContent } from "../../../product/timeline/projection";
 import { ViaAlways, ViaClosed, ViaContext, ViaDone, ViaFacts, useViaQueue, viaOf } from "../../codemode";
 import { ComputerConsentCard } from "../../computer";
 
@@ -38,11 +37,12 @@ function securityWarningOf(detail: JsonValue): string | null {
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
   const connection = useConnectionKind();
   const pending = useApprovalQueue();
-  const [busy, setBusy] = useState(false);
+  const decision = useWorkspace((state) => state.decisions[approval.id]);
+  const busy = decision !== undefined;
+  const uncertain = decision?.phase === "unknown";
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timestampFormat = useUi((state) => state.timestampFormat);
-  const putReceipt = useWorkspace((state) => state.putReceipt);
-  const refreshApprovals = useWorkspace((state) => state.refreshApprovals);
   const touches = touchesOf(approval.detail)
     .filter((touch) => touch.label !== "Address" && touch.label !== "Folder")
     .flatMap((touch) => touch.values);
@@ -50,7 +50,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const commandText = targets[0] ?? approval.summary;
   const thread = useWorkspace((state) => state.threads[approval.thread_id]);
   const engine = thread?.engine ?? "this engine";
-  const scope = { approval, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
+  const scope = { approval: { ...approval, via: null }, engine, project: thread?.project_id, cwd: thread?.cwd, worktree: thread?.worktree };
   const [confirming, setConfirming] = useState<typeof scope | null>(null);
   const foreverText = `Allow ${commandText} for ${engine} in every project from now on`;
   const Icon = kindIcon(approval.kind);
@@ -62,35 +62,19 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const forgeIdentity = parseApprovalForgeIdentity(approval.detail);
   const identityBlocked = isForgeIdentityBlocked(forgeIdentity);
   // A refresh may replace the scope without changing the visible command. Never revive that confirmation.
-  if (confirming && (connection || identityBlocked || (pending && pending.current !== approval.id)
+  if (confirming && (busy || connection || identityBlocked || (pending && pending.current !== approval.id)
     || !sameJson(confirming, scope))) {
     setConfirming(null);
   }
 
   const decide = async (allow: boolean, remember: boolean) => {
     if (connection || busy || approval.state !== "pending" || (allow && identityBlocked)) return;
-    setBusy(true);
     setError(null);
     try {
-      putReceipt(await api.decideApproval(approval.id, allow, remember));
+      const result = await useWorkspace.getState().decideRequest(approval, allow, remember);
+      if (result === "already") setError("Already decided.");
     } catch (failure) {
-      const known = toFailure(failure);
-      // The first decision won. The server returns that outcome with the refusal.
-      if (known.code === "already_decided") {
-        const existing = approvalFromContent(
-          (known.detail ?? null) as JsonValue,
-          approval.thread_id,
-          approval.run_id,
-          approval.created_at,
-        );
-        if (existing) putReceipt(existing);
-        setError("Already decided.");
-        void refreshApprovals();
-      } else {
-        setError(`${known.message} Try again.`);
-      }
-    } finally {
-      setBusy(false);
+      setError(`${toFailure(failure).message} Try again.`);
     }
   };
 
@@ -134,10 +118,10 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
             {via && queue.total > 1 ? ` · ${queue.index + 1} of ${queue.total}` : ""}
           </p>
           {pending ? (
-            <button type="button" className="text-action approval-wait" disabled={busy} onClick={pending.next}>
+            <button type="button" className="text-action approval-wait" disabled={busy && !uncertain} onClick={pending.next}>
               Next request · {pending.total} pending
             </button>
-          ) : <span className="approval-wait">Waiting for approval</span>}
+          ) : uncertain ? null : <span className="approval-wait">Waiting for approval</span>}
         </div>
       )}
       {via ? (
@@ -183,6 +167,14 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           {decided.label}
           {approval.decided_at && clockTime(approval.decided_at, timestampFormat) ? <span className="approval-time"> · {clockTime(approval.decided_at, timestampFormat)}</span> : null}
         </p>
+      ) : uncertain ? (
+        <div className="approval-line approval-recovery">
+          <span role="status">{checking ? "Checking status…" : "Decision not confirmed."}</span>
+          <button type="button" disabled={checking || !!connection} onClick={() => {
+            setChecking(true);
+            void useWorkspace.getState().checkDecision(approval).finally(() => setChecking(false));
+          }}>Check status</button>
+        </div>
       ) : (
         <div className="approval-line">
           <button

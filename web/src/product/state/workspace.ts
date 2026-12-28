@@ -1,3 +1,4 @@
+import { approvalState, type ApprovalState } from "./workspace/approvals";
 import { readProjects } from "../../lib/async/readProjects";
 import { forgetProjectImages, invalidateProjectImages } from "../projects/projectImages";
 import { useMemo } from "react";
@@ -40,15 +41,12 @@ interface ReadOptions {
   quiet?: boolean;
 }
 
-interface WorkspaceState {
+interface WorkspaceState extends ApprovalState {
   projects: Loadable<Project[]>;
   /** Thread ids per project, in server order. */
   threadIds: Record<string, Loadable<string[]>>;
   threads: Record<string, Thread>;
   missingThreads: Record<string, ApiFailure>;
-  approvals: Loadable<Approval[]>;
-  /** Decisions this client received, so a card shows its outcome at once. */
-  receipts: Record<string, Approval>;
   engines: Loadable<EngineStatus[]>;
   managed: Loadable<WorkspaceStatus>;
   /** The service predates the workspace API, so there's nothing to set up. */
@@ -74,7 +72,6 @@ interface WorkspaceState {
     onFailure?: () => void,
     signal?: AbortSignal,
   ): Promise<boolean>;
-  refreshApprovals(): Promise<void>;
   refreshEngines(signal?: AbortSignal): Promise<void>;
   prefetchBoot(signal?: AbortSignal): void;
   /**
@@ -86,7 +83,6 @@ interface WorkspaceState {
   dropProject(projectId: string): void;
   putThread(thread: Thread): void;
   dropThread(thread: Thread): void;
-  putReceipt(approval: Approval): void;
 }
 
 /** Reads running per resource, and the ones an event asked for meanwhile. */
@@ -105,6 +101,7 @@ let bootEngines: { fetchRef: typeof globalThis.fetch; signal?: AbortSignal; prom
 export function clearBootPrefetch(): void {
   bootPrefetch = null;
   bootEngines = null;
+  useWorkspace.setState({ decisions: {} });
 }
 
 const PROGRESS_POLL_MS = 1000;
@@ -130,8 +127,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   threadIds: {},
   threads: {},
   missingThreads: {},
-  approvals: idle(),
-  receipts: {},
+  ...approvalState(set, get),
   engines: idle(),
   managed: idle(),
   managedUnsupported: false,
@@ -412,35 +408,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  async refreshApprovals() {
-    const current = claim("approvals");
-    const before = get().receipts;
-    if (!get().approvals.data) set((state) => ({ approvals: { ...state.approvals, loading: true } }));
-    try {
-      const pending = await api.pendingApprovals();
-      if (!current()) return;
-      // A decision can finish while this read is in flight. Keep unrelated requests from the same response.
-      const receipts = get().receipts;
-      const data = pending.filter((item) => {
-        const receipt = receipts[item.id];
-        return !receipt || receipt === before[item.id] || receipt.state === "pending"
-          || receipt.thread_id !== item.thread_id || receipt.run_id !== item.run_id;
-      });
-      const previous = get().approvals;
-      if (previous.data && sameData(previous.data, data)) {
-        if (previous.error || previous.loading) set({ approvals: { data: previous.data, error: null, loading: false } });
-        return;
-      }
-      set({ approvals: { data, error: null, loading: false } });
-    } catch (error) {
-      if (current()) {
-        set((state) => ({
-          approvals: { data: state.approvals.data, error: toFailure(error), loading: false },
-        }));
-      }
-    }
-  },
-
   async refreshEngines(signal) {
     if (!signal && bootEngines && bootEngines.fetchRef === globalThis.fetch && !bootEngines.signal?.aborted) {
       const pending = bootEngines.promise;
@@ -560,16 +527,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           : state.threadIds,
       };
     });
-  },
-
-  putReceipt(approval) {
-    set((state) => ({
-      receipts: { ...state.receipts, [approval.id]: approval },
-      approvals: {
-        ...state.approvals,
-        data: (state.approvals.data ?? []).filter((a) => a.id !== approval.id),
-      },
-    }));
   },
 }));
 
