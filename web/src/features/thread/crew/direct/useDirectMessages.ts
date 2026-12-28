@@ -59,6 +59,9 @@ export function useDirectMessages(threadId: string, botId: string, refreshToken?
         if (failure instanceof DOMException && failure.name === "AbortError") return;
         setStatus((previous) => (previous === "ready" ? "ready" : "unavailable"));
         setError(failure instanceof ApiFailure ? failure.message : "Couldn't read delivery status.");
+      })
+      .finally(() => {
+        if (abortRef.current === abort) abortRef.current = null;
       });
   }, [threadId, botId]);
 
@@ -70,7 +73,8 @@ export function useDirectMessages(threadId: string, botId: string, refreshToken?
   useEffect(() => {
     if (!pending) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
+      // Only an explicit refresh or a scope change should supersede a slow read.
+      if (document.visibilityState === "visible" && !abortRef.current) refresh();
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [pending, refresh]);
