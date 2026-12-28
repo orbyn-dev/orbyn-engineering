@@ -107,7 +107,9 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   /** The clear in flight, read by a Try again from an older render. */
   const clearRunning = useRef(false);
   const recent = useUi((state) => state.recentUrls);
-  const waiting = useUi((state) => state.previewRequest);
+  const waiting = useUi((state) =>
+    state.previewThreadId === null || state.previewThreadId === threadId ? state.previewRequest : null,
+  );
   const searchEngine = useUi((state) => state.previewSearchEngine);
   const searchAddress = useUi((state) => state.previewSearchAddress);
   const setPrefs = useUi((state) => state.setPrefs);
