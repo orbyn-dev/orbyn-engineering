@@ -22,10 +22,12 @@ $result = @(foreach ($p in $rows) {
             elseif (!$p.CommandLine) { 'unknown' }
             elseif ($p.CommandLine -match '(?:^|\s)"?--type=renderer"?(?:\s|$)') { 'renderer' }
             else { 'other' }
+    # Windows PowerShell 5.1 cannot parse an inline if here as a hash value.
+    $born = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { $null }
     [pscustomobject]@{
         pid = $p.ProcessId
         parent = $p.ParentProcessId
-        born = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() }
+        born = $born
         role = $role
         bytes = $p.WorkingSetSize
     }
