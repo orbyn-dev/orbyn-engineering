@@ -139,7 +139,7 @@ for (const width of [390, 1440]) {
     });
     if (width === 390) await box.fill(draft);
     else await box.pressSequentially(draft);
-    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 10));
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 10, "backward"));
     const input = page.getByRole("combobox", { name: "Search this chat" });
     const open = async () => {
       await page.getByRole("button", { name: "Composer actions" }).first().click();
@@ -153,6 +153,7 @@ for (const width of [390, 1440]) {
     await input.press("Escape");
     await expect(box).toBeFocused();
     await expect(box).toHaveValue(draft);
+    expect(await box.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection])).toEqual([5, 10, "backward"]);
     await open();
     await input.fill("RECONNECT");
     await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
@@ -185,7 +186,7 @@ test("previous prompts without native insertion support leave later edits alone"
   const box = page.locator(".composer-box textarea").first();
   await box.fill("Keep this.");
   await box.evaluate((el: HTMLTextAreaElement) => {
-    el.setSelectionRange(5, 9);
+    el.setSelectionRange(5, 9, "backward");
     Object.defineProperty(document, "execCommand", { configurable: true, value: undefined });
   });
   await page.getByRole("button", { name: "Composer actions" }).first().click();
@@ -196,6 +197,7 @@ test("previous prompts without native insertion support leave later edits alone"
   await expect(box).toHaveValue(result);
   await box.press("ControlOrMeta+z");
   await expect(box).toHaveValue("Keep this.");
+  expect(await box.evaluate((el: HTMLTextAreaElement) => el.selectionDirection)).toBe("backward");
   await box.press("ControlOrMeta+Shift+z");
   await expect(box).toHaveValue(result);
   expect(await box.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(result.length - 1);
