@@ -226,3 +226,35 @@ test("Back dismisses prompt history without inserting into either chat", async (
   await expect(box).toHaveValue("Keep my draft");
   await expect(input).toHaveCount(0);
 });
+
+test("a call leaves room for approvals and a scrollable draft", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-approval");
+  const draft = "Keep this draft.\n".repeat(12);
+  const input = page.locator(".composer-box textarea:visible");
+  const approval = page.locator("article.approval[data-pending]:visible").first();
+  await expect(approval).toBeVisible();
+  await input.fill(draft);
+  // Drive the mock UI without starting audio capture.
+  await page.evaluate(async () => {
+    const path = "/src/features/voice/state/liveVoiceCallStore.ts";
+    const { useLiveVoiceCallStore } = await import(path);
+    useLiveVoiceCallStore.setState({
+      active: true, status: "speaking", threadId: "t-approval", startedAt: Date.now(),
+      provider: "local_hybrid", userCaption: "Check the latest change.",
+      assistantCaption: "The review is ready. ".repeat(9),
+    });
+  });
+  const controls = page.locator(".lvo-controls button");
+  await expect(controls).toHaveCount(4);
+  await expect(page.locator(".transcript")).toBeVisible();
+  await expect(page.getByTestId("live-call-assistant-caption")).toBeInViewport({ ratio: 1 });
+  for (const button of await controls.all()) await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".composer-box")).toBeInViewport({ ratio: 1 });
+  expect(await input.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  const allow = approval.getByRole("button", { name: "Allow", exact: true });
+  await expect(allow).toBeInViewport({ ratio: 1 });
+  await allow.click({ trial: true });
+  await expect(input).toHaveValue(draft);
+});
