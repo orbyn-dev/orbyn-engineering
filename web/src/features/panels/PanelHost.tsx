@@ -2,7 +2,7 @@ import { CloudOff, Maximize2, Minimize2, X } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { IconButton } from "../../ui/controls";
@@ -123,7 +123,30 @@ export function PanelHost({
   const reading = useUi((state) => state.workspaceLayout === "reading");
   const readingDrawer = reading && mode === "docked";
 
+  const asideRef = useRef<HTMLElement>(null);
+  const focusInsidePanelRef = useRef(false);
+  const prevTabRef = useRef<RightTab | null>(tab);
   const sheetTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (closing) {
+      focusInsidePanelRef.current = false;
+      return;
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      focusInsidePanelRef.current = Boolean(asideRef.current?.contains(event.target as Node | null));
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !asideRef.current?.contains(event.target)) {
+        focusInsidePanelRef.current = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [closing]);
   useLayoutEffect(() => {
     // The phone sheet hides the thread pane (and whatever opened the sheet). Move focus into the
     // sheet when focus dropped to the document or stayed inside the hidden thread pane, without
@@ -248,9 +271,18 @@ export function PanelHost({
   }, [refit]);
   useLayoutEffect(refit, [count, mode, maximized, reading, refit]);
   useLayoutEffect(() => {
+    const prevTab = prevTabRef.current;
+    prevTabRef.current = tab;
     if (!tab) return;
     list.current?.querySelector<HTMLElement>(tabItemSelector(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [tab]);
+    if (closing || prevTab === null || prevTab === tab || !focusInsidePanelRef.current) return;
+    const active = document.activeElement;
+    // Recover focus to the newly selected tab when switching tabs unmounted the trigger (e.g. Open conversation).
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const tabButton = list.current?.querySelector<HTMLElement>(tabSelector(tab));
+    if (tabButton) tabButton.focus({ preventScroll: true });
+    else sheetTitle.current?.focus({ preventScroll: true });
+  }, [tab, closing]);
   const { drag, start: startDrag, wasDrag } = useTabDrag({
     list,
     shown: rowIds,
@@ -390,6 +422,7 @@ export function PanelHost({
     <>
       {mode === "overlay" && !maximized ? <button type="button" className="context-scrim" tabIndex={-1} aria-label="Dismiss side panel" data-closing={closing || undefined} onClick={onReturn} /> : null}
       <aside
+        ref={asideRef}
         className="context"
         inert={closing}
         aria-label="Thread context"
@@ -397,6 +430,8 @@ export function PanelHost({
         data-moves={moves || undefined}
         data-maximized={maximized || undefined}
         data-mode={mode}
+        onFocusCapture={() => { focusInsidePanelRef.current = true; }}
+        onPointerDownCapture={() => { focusInsidePanelRef.current = true; }}
         style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
       {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}

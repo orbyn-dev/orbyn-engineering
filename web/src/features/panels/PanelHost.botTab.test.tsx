@@ -1,8 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/types";
-import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../product/state/ui";
+import { useConnection } from "../../product/state/connection";
+import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, SESSION_TAB, useUi } from "../../product/state/ui";
 import { PanelHost } from "./PanelHost";
 
 const THREAD: Thread = {
@@ -69,5 +70,57 @@ describe("PanelHost bot:<botId> tabs", () => {
     expect(screen.queryByRole("tab", { name: "Researcher" })).toBeNull();
     expect(useUi.getState().panelTabOrder).not.toContain(tabId);
     expect(useUi.getState().panelTab).toBe("diff");
+  });
+
+  it("UX-542: moves focus to the selected worker tab when Open conversation leaves Session, without stealing external focus", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    useUi.setState({
+      panelOpen: true,
+      panelTab: SESSION_TAB,
+      panelTabOrder: [...RIGHT_TAB_IDS, SESSION_TAB],
+      panelTabsClosed: [...RIGHT_TAB_IDS],
+    });
+
+    render(
+      <>
+        <button type="button">Main thread control</button>
+        <PanelHost
+          thread={THREAD}
+          mode="docked"
+          closing={false}
+          moves={false}
+          maximized={false}
+          botTabMeta={(botId) => (botId === "builder" ? { label: "Builder", icon: null } : null)}
+          renderSessionPanel={() => (
+            <button
+              type="button"
+              onClick={() => useUi.getState().openPanelTab(botTabId("builder"))}
+            >
+              Open conversation
+            </button>
+          )}
+          renderBotTab={(botId) => <div data-testid={`bot-body-${botId}`}>Worker {botId}</div>}
+          onToggleMaximize={() => undefined}
+          onReturn={() => undefined}
+        />
+      </>,
+    );
+
+    const openConversation = screen.getByRole("button", { name: "Open conversation" });
+    openConversation.focus();
+    await user.keyboard("{Enter}");
+
+    const builderTab = await screen.findByRole("tab", { name: "Builder" });
+    expect(builderTab).toHaveAttribute("aria-selected", "true");
+    expect(builderTab).toHaveFocus();
+
+    // Switching tabs from outside the panel must not steal deliberate external focus.
+    const outside = screen.getByRole("button", { name: "Main thread control" });
+    outside.focus();
+    act(() => {
+      useUi.getState().openPanelTab(SESSION_TAB);
+    });
+    expect(outside).toHaveFocus();
   });
 });
