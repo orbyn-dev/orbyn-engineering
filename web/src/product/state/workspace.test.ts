@@ -4,7 +4,7 @@ import * as projectImages from "../projects/projectImages";
 import { projects } from "../../../mock/fixtures";
 import type { Approval, Project, Thread } from "../../api/types";
 import { sameData } from "./workspaceThreadMerge";
-import { useWorkspace } from "./workspace";
+import { clearBootPrefetch, useWorkspace } from "./workspace";
 
 const approval = (id: string) => ({ id }) as Approval;
 
@@ -15,6 +15,58 @@ function deferred<T>() {
 }
 
 describe("workspace store", () => {
+  it("never unlocks a lost decision from a stale, background or different approval read", async () => {
+    const request = { ...approval("held"), state: "pending" as const, thread_id: "t", run_id: "r" };
+    const original = useWorkspace.getState();
+    const write = vi.spyOn(api, "decideApproval").mockRejectedValue(new Error());
+    const stale = deferred<Approval[]>();
+    const read = vi.spyOn(api, "recentApprovals").mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce([{ ...request, run_id: "other" }]).mockResolvedValue([request]);
+    try {
+      const firstWrite = original.decideRequest(request, true, false);
+      await original.decideRequest(request, false, false);
+      expect(write).toHaveBeenCalledTimes(1);
+      await firstWrite;
+      const first = original.checkDecision(request);
+      await original.checkDecision(request);
+      stale.resolve([request]);
+      await first;
+      const overlapping = original.checkDecision(request);
+      useWorkspace.setState({ approvals: { data: [{ ...request, detail: { command: "other" } }], loading: false, error: null } });
+      await overlapping;
+      const background = vi.spyOn(api, "pendingApprovals").mockResolvedValue([request]);
+      try { await original.refreshApprovals(); } finally { background.mockRestore(); }
+      expect(useWorkspace.getState().decisions.held?.phase).toBe("unknown");
+      await original.checkDecision(request);
+      expect(useWorkspace.getState().decisions.held).toBeUndefined();
+      const lost = original.decideRequest(request, true, false);
+      original.putReceipt({ ...request, state: "denied" });
+      await lost;
+      expect(useWorkspace.getState().decisions.held).toBeUndefined();
+    } finally {
+      write.mockRestore();
+      read.mockRestore();
+      useWorkspace.setState(original);
+    }
+  });
+
+  it("does not accept a different receipt or a previous session’s completion", async () => {
+    const request = { ...approval("session"), state: "pending" as const, thread_id: "t", run_id: "r" };
+    const original = useWorkspace.getState();
+    const write = vi.spyOn(api, "decideApproval").mockResolvedValueOnce({ ...request, state: "allowed", run_id: "other" })
+      .mockResolvedValue({ ...request, state: "allowed" });
+    try {
+      await original.decideRequest(request, true, false);
+      expect(useWorkspace.getState().decisions.session?.phase).toBe("unknown");
+      clearBootPrefetch();
+      expect(useWorkspace.getState().decisions.session).toBeUndefined();
+      const stale = original.decideRequest(request, true, false);
+      clearBootPrefetch();
+      await stale;
+      expect(useWorkspace.getState().receipts.session).toBeUndefined();
+    } finally { write.mockRestore(); useWorkspace.setState(original); }
+  });
+
   it.each(["icon", "name"] as const)("keeps a committed %s edit when an older project refresh arrives", async (field) => {
     const original: Project = { ...projects[0]!, name: "Before commit", metadata_revision: "4", project_icon: null };
     const peer: Project = { ...original, id: "peer", path: "/peer", name: "Peer" };

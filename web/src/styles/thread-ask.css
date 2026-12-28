@@ -91,6 +91,15 @@
   margin-top: 6px;
   padding-left: 0;
 }
+.approval[data-pending] .approval-recovery {
+  align-items: center;
+  gap: 8px 12px;
+}
+@media (max-width: 640px) {
+  .approval[data-pending] .approval-recovery [role="status"] {
+    flex-basis: 100%;
+  }
+}
 .approval-top {
   margin-bottom: 4px;
 }
