@@ -21,8 +21,8 @@ export function GapChip({ gap, by }: { gap: EscapeGap | null; by: EscapeRow["gap
 
 /** The project chip. With several projects it opens a short menu: the one shown is checked, and choosing another reads that project. */
 export function ProjectChip({ name, projects, current, onPick }: { name: string; projects: readonly Project[]; current: string; onPick(id: string): void }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  if (projects.length < 2) return <span className="cx-t10sel"><Ic n="folder" sm />{name}</span>;
+  const [at, setAt] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  if (projects.length < 2) return <span className="cx-t10sel"><Ic n="folder" sm /><span className="cx-t10lbl">{name}</span></span>;
   const items: MenuItem[] = projects.map((entry) => ({
     label: entry.name,
     icon: <Ic n="folder" sm />,
@@ -38,15 +38,16 @@ export function ProjectChip({ name, projects, current, onPick }: { name: string;
         aria-haspopup="menu"
         aria-expanded={at !== null}
         onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setAt(at ? null : { x: rect.left, y: rect.bottom + 4 });
+          const trigger = event.currentTarget;
+          const rect = trigger.getBoundingClientRect();
+          setAt(at ? null : { x: rect.left, y: rect.bottom + 4, trigger });
         }}
       >
         <Ic n="folder" sm />
-        {name}
+        <span className="cx-t10lbl">{name}</span>
         <Ic n="down" sm />
       </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Project" items={items} minWidth={230} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>{at ? <Menu x={at.x} y={at.y} trigger={at.trigger} label="Project" items={items} minWidth={230} onClose={() => setAt(null)} /> : null}</Presence>
     </>
   );
 }
