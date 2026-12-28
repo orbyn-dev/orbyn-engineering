@@ -7,7 +7,8 @@ import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { failureWantsResend } from "../prompts/runFailures";
 import { Brain, Check, ChevronRight, Info, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
-import { memo, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ReturningWorkerCall } from "../background/workerReturn";
+import { memo, use, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { clockTime, elapsed, usageLimitCopy } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
 import { EngineGlyph } from "../../../product/ui/badges";
@@ -362,7 +363,8 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
   const threadId = useThreadOfTimeline();
   const [focus, setFocus] = useState<{ copy: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const call = use(ReturningWorkerCall);
+  const [showAll, setShowAll] = useState(() => !!call && group.items.some((item) => item.kind === "tool" && item.callId === call));
   const sectionRef = useRef<HTMLElement>(null);
   // Reasoning stands where it happened; the calls between are read as rows by kind, once per change.
   const segments = useMemo(() => workSegments(group.items), [group.items]);
@@ -445,8 +447,9 @@ export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) 
  */
 function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
   const threadId = useThreadOfTimeline();
-  const [open, setOpen] = useOpenState(`fold:${fold.key}`, false);
-  const [showAll, setShowAll] = useState(false);
+  const returning = use(ReturningWorkerCall) !== null;
+  const [open, setOpen] = useOpenState(`fold:${fold.key}`, returning);
+  const [showAll, setShowAll] = useState(returning);
   const workRef = useRef<HTMLDivElement>(null);
   const tools = useMemo(() => foldTools(fold.entries), [fold.entries]);
   const hiddenCount = !showAll && fold.entries.length > FOLD_ENTRY_WINDOW ? fold.entries.length - FOLD_ENTRY_WINDOW : 0;

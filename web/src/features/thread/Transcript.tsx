@@ -31,6 +31,7 @@ import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
+import { ReturningWorkerCall, useWorkerReturn } from "./background/workerReturn";
 import { useHeldRows } from "./timeline/useHeldRows";
 import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
@@ -205,7 +206,8 @@ export function Transcript({
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [restore] = useState(() => scrollMemory.get(threadId) ?? null);
+  const workerReturn = useWorkerReturn(threadId, scroller);
+  const [restore] = useState(() => workerReturn?.anchor ?? scrollMemory.get(threadId) ?? null);
   const pinned = useRef(restore === null);
   const [following, setFollowing] = useState(restore === null);
   const setPinned = useCallback((value: boolean) => {
@@ -472,6 +474,7 @@ export function Transcript({
       <div
         ref={scroller}
         className="transcript"
+        data-worker-parent={threadId}
         data-following={following ? "true" : "false"}
         onScroll={onScroll}
         tabIndex={0}
@@ -512,7 +515,9 @@ export function Transcript({
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
-                      <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
+                      <ReturningWorkerCall value={!workerReturn?.live && workerReturn?.anchor?.key === entry.key ? workerReturn.callId : null}>
+                        <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
+                      </ReturningWorkerCall>
                       {delegatedWork && replyTarget && entry.key === replyEntryKey ? (
                         <G11ReplyFooter status={delegatedWork} replyKey={replyTarget.itemKey} replyRunId={replyTarget.runId} onOpenSession={onOpenSession} />
                       ) : null}
