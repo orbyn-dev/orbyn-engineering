@@ -2,6 +2,7 @@
 //! distinct independent verifier from the Ready roster.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use orbyn_contracts::{
     Confidence, CounterexampleFixture, FindingState, NeedsYouKind, RunStatus, ScenarioRunStart,
@@ -14,14 +15,24 @@ use super::test_support::{
 use crate::Core;
 use crate::testing::TempDir;
 
-pub(super) async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
-    for _ in 0..40_000 {
-        if check() {
-            return;
+// The worker performs real file and store operations. A fixed number of scheduler
+// turns can elapse before it finishes, especially on Windows. Keep polling through
+// yields so we can also observe short-lived intermediate dispatch states.
+async fn wait_for<T>(mut check: impl FnMut() -> Option<T>, what: &str) -> T {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(value) = check() {
+                return value;
+            }
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
-    }
-    panic!("timed out waiting for {what}");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+pub(super) async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
+    wait_for(|| check().then_some(()), what).await;
 }
 
 pub(super) async fn setup_team(dir: &TempDir) -> (Arc<Core>, String, orbyn_contracts::Thread) {
@@ -54,15 +65,14 @@ pub(super) async fn wait_run(
     project: &str,
     id: &str,
 ) -> orbyn_contracts::CounterexampleRun {
-    let mut run = core.crew_counterexample_run(project, id).unwrap();
-    for _ in 0..40_000 {
-        run = core.crew_counterexample_run(project, id).unwrap();
-        if !matches!(run.status, RunStatus::Running | RunStatus::Proposed) {
-            return run;
-        }
-        tokio::task::yield_now().await;
-    }
-    run
+    wait_for(
+        || {
+            let run = core.crew_counterexample_run(project, id).unwrap();
+            (!matches!(run.status, RunStatus::Running | RunStatus::Proposed)).then_some(run)
+        },
+        &format!("scenario run {id} to finish"),
+    )
+    .await
 }
 
 pub(super) fn has_pending_batches(core: &Arc<Core>, thread_id: &str) -> bool {
