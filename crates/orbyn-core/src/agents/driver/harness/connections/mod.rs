@@ -12,6 +12,8 @@ mod secrets;
 mod types;
 
 #[cfg(test)]
+mod acl_recovery_tests;
+#[cfg(test)]
 mod secret_tests;
 #[cfg(test)]
 mod security_tests;

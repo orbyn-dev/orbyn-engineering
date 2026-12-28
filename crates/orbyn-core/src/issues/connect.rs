@@ -61,6 +61,9 @@ impl Core {
                 CredentialError::Blocked => {
                     not_connected("The keychain refused for now. Unlock it and try again.".into())
                 }
+                CredentialError::AccessDenied => {
+                    not_connected(crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE.into())
+                }
                 _ => not_connected(format!("The saved {label} token could not be read.")),
             })?
             .ok_or_else(|| not_connected("No token is saved".into()))?;

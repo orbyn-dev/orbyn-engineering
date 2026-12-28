@@ -283,4 +283,37 @@ mod tests {
             .unwrap();
         assert_eq!(bindings.get("claude-work"), Err(Failure::Other));
     }
+
+    #[test]
+    fn access_denied_binding_is_read_only_on_get_and_recovers_on_explicit_set() {
+        let backend = Arc::new(MemoryBackend::default());
+        let bindings = ConnectionBindings::new(backend.clone(), CONNECTION_BINDING_DEV_SERVICE);
+        bindings
+            .set(
+                "harness:acl",
+                Some("https://a.example.com"),
+                &["API_KEY".into()],
+            )
+            .unwrap();
+        backend.deny_item_access(CONNECTION_BINDING_DEV_SERVICE, "harness:acl");
+
+        assert_eq!(bindings.get("harness:acl"), Err(Failure::AccessDenied));
+        assert!(backend.is_item_acl_denied(CONNECTION_BINDING_DEV_SERVICE, "harness:acl"));
+        assert!(
+            backend
+                .bytes(CONNECTION_BINDING_DEV_SERVICE, "harness:acl")
+                .is_some()
+        );
+
+        let updated = bindings
+            .set(
+                "harness:acl",
+                Some("https://b.example.com"),
+                &["API_KEY".into()],
+            )
+            .unwrap();
+        assert_eq!(updated.endpoint.as_deref(), Some("https://b.example.com"));
+        assert!(!backend.is_item_acl_denied(CONNECTION_BINDING_DEV_SERVICE, "harness:acl"));
+        assert_eq!(bindings.get("harness:acl").unwrap(), Some(updated));
+    }
 }

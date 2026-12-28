@@ -63,6 +63,12 @@ fn keychain_error(failure: Failure) -> CoreError {
             message: "The keychain refused for now. Unlock it and try again.".into(),
             detail: serde_json::Value::Null,
         },
+        Failure::AccessDenied => CoreError::Refused {
+            status: 409,
+            code: "keychain_access_denied",
+            message: crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE.into(),
+            detail: serde_json::Value::Null,
+        },
         Failure::Other => CoreError::Refused {
             status: 503,
             code: "keychain_failed",
@@ -105,6 +111,11 @@ fn secret_error(error: InstanceSecretError) -> CoreError {
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
         ),
+        InstanceSecretError::KeychainAccessDenied => (
+            409,
+            "keychain_access_denied",
+            crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         InstanceSecretError::Failed => (
             503,
             "keychain_failed",
@@ -141,6 +152,11 @@ fn credential_error(error: CredentialError) -> CoreError {
             409,
             "keychain_blocked",
             "The keychain refused for now. Unlock it and try again.",
+        ),
+        CredentialError::AccessDenied => (
+            409,
+            "keychain_access_denied",
+            crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
         ),
         CredentialError::Failed => (
             503,
@@ -508,4 +524,6 @@ impl Core {
     }
 }
 
+#[cfg(test)]
+mod acl_tests;
 mod secrets;

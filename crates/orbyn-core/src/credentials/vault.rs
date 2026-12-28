@@ -109,6 +109,12 @@ impl KeychainOrFileKeyProvider {
                 message: "OS Keychain is locked or denied access to the local Vault key.".into(),
                 detail: serde_json::Value::Null,
             }),
+            Failure::AccessDenied => Err(CoreError::Refused {
+                status: 409,
+                code: "keychain_access_denied",
+                message: "macOS refused this build access to the local vault key in Keychain; allow Orbyn in Keychain Access and try again.".into(),
+                detail: serde_json::Value::Null,
+            }),
             Failure::Other => Err(err_int(
                 "OS Keychain failed accessing the Vault master key.",
             )),
@@ -145,7 +151,9 @@ impl VaultKeyProvider for KeychainOrFileKeyProvider {
             return k;
         }
         match self.backend.get(&self.service, ACCOUNT) {
-            Ok(_) | Err(Failure::Blocked | Failure::Other) => VaultStorageBackend::Keychain,
+            Ok(_) | Err(Failure::Blocked | Failure::AccessDenied | Failure::Other) => {
+                VaultStorageBackend::Keychain
+            }
             Err(Failure::Unusable) => VaultStorageBackend::LocalKeyfile,
         }
     }

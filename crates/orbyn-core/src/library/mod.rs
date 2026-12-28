@@ -83,6 +83,11 @@ pub(crate) fn keychain_error(error: EnvError) -> CoreError {
             "keychain_blocked",
             "The keychain refused for now (locked, or a prompt was cancelled). Try again.",
         ),
+        EnvError::KeychainAccessDenied => refused(
+            409,
+            "keychain_access_denied",
+            crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE,
+        ),
         EnvError::Failed => refused(
             502,
             "keychain_failed",
@@ -412,7 +417,7 @@ impl Core {
                                 state = EnvKeychain::Unavailable;
                                 false
                             }
-                            Err(EnvError::Blocked) => {
+                            Err(EnvError::Blocked | EnvError::KeychainAccessDenied) => {
                                 state = EnvKeychain::Blocked;
                                 false
                             }

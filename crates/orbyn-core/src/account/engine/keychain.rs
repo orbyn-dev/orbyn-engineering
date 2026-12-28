@@ -55,6 +55,8 @@ pub(crate) enum Failure {
     Unusable,
     /// There is one and it said no for now: locked, interaction not allowed, a refused prompt.
     Blocked,
+    /// The login keychain is unlocked, but macOS refused this build ACL access to the item.
+    AccessDenied,
     /// Anything else, which may pass.
     Other,
 }
@@ -83,48 +85,35 @@ pub struct SystemKeychain;
 #[cfg(target_os = "macos")]
 impl SecretBackend for SystemKeychain {
     fn get(&self, service: &str, account: &str) -> Result<Option<dc::Zeroizing<Vec<u8>>>, Failure> {
-        use security_framework::passwords::{PasswordOptions, generic_password};
-        match crate::credentials::with_macos_keychain_non_interactive(|| {
-            generic_password(PasswordOptions::new_generic_password(service, account))
-        }) {
-            Ok(bytes) => Ok(Some(dc::Zeroizing::new(bytes))),
-            Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(None),
-            Err(code) => Err(failure_of(code)),
-        }
+        use crate::credentials::SecretBackend as _;
+        crate::credentials::SystemKeychain
+            .get(service, account)
+            .map(|opt| opt.map(|bytes| dc::Zeroizing::new(bytes.to_vec())))
+            .map_err(from_cred_failure)
     }
 
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
-        crate::credentials::with_macos_keychain_non_interactive(|| {
-            security_framework::passwords::set_generic_password(service, account, bytes)
-        })
-        .map_err(failure_of)
+        use crate::credentials::SecretBackend as _;
+        crate::credentials::SystemKeychain
+            .set(service, account, bytes)
+            .map_err(from_cred_failure)
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
-        match crate::credentials::with_macos_keychain_non_interactive(|| {
-            security_framework::passwords::delete_generic_password(service, account)
-        }) {
-            Ok(()) | Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(()),
-            Err(code) => Err(failure_of(code)),
-        }
+        use crate::credentials::SecretBackend as _;
+        crate::credentials::SystemKeychain
+            .delete(service, account)
+            .map_err(from_cred_failure)
     }
 }
 
-/// `errSecItemNotFound`.
 #[cfg(target_os = "macos")]
-const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
-
-/// The Security framework's status, as the decision it drives: no keychain at all
-/// (`errSecNotAvailable` -25291, `errSecNoSuchKeychain` -25294, `errSecNoDefaultKeychain` -25307), a
-/// keychain that exists and said no for now (`errSecInteractionNotAllowed` -25308,
-/// `errSecAuthFailed` -25293, `errSecUserCanceled` -128, `errSecInvalidKeychain` -25295,
-/// `errSecReadOnly` -25292, `errSecWrPerm` -61), or something else, which may pass.
-#[cfg(target_os = "macos")]
-fn failure_of(code: i32) -> Failure {
-    match code {
-        -25291 | -25294 | -25307 => Failure::Unusable,
-        -25308 | -25293 | -128 | -25295 | -25292 | -61 => Failure::Blocked,
-        _ => Failure::Other,
+fn from_cred_failure(failure: crate::credentials::Failure) -> Failure {
+    match failure {
+        crate::credentials::Failure::Unusable => Failure::Unusable,
+        crate::credentials::Failure::Blocked => Failure::Blocked,
+        crate::credentials::Failure::AccessDenied => Failure::AccessDenied,
+        crate::credentials::Failure::Other => Failure::Other,
     }
 }
 

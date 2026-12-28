@@ -4,6 +4,74 @@
 use super::*;
 
 impl Core {
+    /// Saved readable aliases (skips ACL-denied stores, fails closed on other keychain errors).
+    fn inspect_aliases_before_save(&self, instance_id: &str, claude: bool) -> Result<Vec<String>> {
+        let mut aliases = match self.instance_secret_keys(instance_id) {
+            Ok(status) => {
+                if !status.available {
+                    return Err(keychain_error(Failure::Unusable));
+                }
+                status.keys
+            }
+            Err(InstanceSecretError::KeychainAccessDenied) => Vec::new(),
+            Err(err) => return Err(secret_error(err)),
+        };
+        if claude {
+            match self.claude_router_token_saved(instance_id) {
+                Ok(true) => aliases.push(ROUTER_TOKEN_ALIAS.to_owned()),
+                Ok(false) | Err(CredentialError::AccessDenied) => {}
+                Err(err) => return Err(credential_error(err)),
+            }
+        }
+        aliases.sort();
+        aliases.dedup();
+        Ok(aliases)
+    }
+
+    fn verify_binding_before_explicit_save(
+        &self,
+        instance_id: &str,
+        claude: bool,
+        target_alias: &str,
+        endpoint: Option<&str>,
+    ) -> Result<()> {
+        let readable_before = self.inspect_aliases_before_save(instance_id, claude)?;
+        match self.bindings().get(instance_id) {
+            Ok(record) => {
+                if !readable_before.is_empty()
+                    && !readable_before
+                        .iter()
+                        .all(|alias| binding_allows(record.as_ref(), endpoint, alias))
+                {
+                    return Err(binding_required(&[], &readable_before, endpoint));
+                }
+                Ok(())
+            }
+            // Never silently rebind *other* readable credentials when the binding is unreadable.
+            Err(Failure::AccessDenied)
+                if !readable_before.iter().any(|alias| alias != target_alias) =>
+            {
+                Ok(())
+            }
+            Err(failure) => Err(keychain_error(failure)),
+        }
+    }
+
+    fn aliases_to_bind_after_save(
+        &self,
+        instance_id: &str,
+        claude: bool,
+        newly_saved_alias: &str,
+    ) -> Result<Vec<String>> {
+        let mut aliases = self.inspect_aliases_before_save(instance_id, claude)?;
+        if !aliases.iter().any(|alias| alias == newly_saved_alias) {
+            aliases.push(newly_saved_alias.to_owned());
+        }
+        aliases.sort();
+        aliases.dedup();
+        Ok(aliases)
+    }
+
     /// Saves a write-only secret environment variable for a connection and binds it to the
     /// connection's current endpoint. A stale or missing binding on existing credentials is
     /// refused so saving one credential never silently moves the others.
@@ -22,19 +90,12 @@ impl Core {
                 .map_err(secret_error);
         };
         let endpoint = instance_store::declared_endpoint(&instance);
-        let saved_before = self.saved_aliases_for(&instance)?;
-        let record = self.bindings().get(instance_id).map_err(keychain_error)?;
-        if !saved_before.is_empty()
-            && !saved_before
-                .iter()
-                .all(|alias| binding_allows(record.as_ref(), endpoint.as_deref(), alias))
-        {
-            return Err(binding_required(&[], &saved_before, endpoint.as_deref()));
-        }
+        let claude = instance.driver == "claude";
+        self.verify_binding_before_explicit_save(instance_id, claude, key, endpoint.as_deref())?;
         let status = self
             .save_instance_secret(instance_id, key, value)
             .map_err(secret_error)?;
-        let saved_after = self.saved_aliases_for(&instance)?;
+        let saved_after = self.aliases_to_bind_after_save(instance_id, claude, key)?;
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
@@ -75,8 +136,14 @@ impl Core {
     }
 
     fn sync_binding_aliases(&self, instance_id: &str, saved: &[String]) -> Result<()> {
-        let Some(record) = self.bindings().get(instance_id).map_err(keychain_error)? else {
-            return Ok(());
+        let record = match self.bindings().get(instance_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok(()),
+            Err(Failure::AccessDenied) if saved.is_empty() => {
+                self.bindings().clear(instance_id).map_err(keychain_error)?;
+                return Ok(());
+            }
+            Err(failure) => return Err(keychain_error(failure)),
         };
         if saved.is_empty() {
             self.bindings().clear(instance_id).map_err(keychain_error)?;
@@ -100,18 +167,15 @@ impl Core {
     /// Saves a Claude router token and binds it to the connection's current `base_url`.
     pub fn save_claude_router_token(&self, instance_id: &str, token: &str) -> Result<()> {
         let endpoint = self.engines.claude_instance_config(instance_id)?.2;
-        let saved_before = self.saved_aliases(instance_id, true)?;
-        let record = self.bindings().get(instance_id).map_err(keychain_error)?;
-        if !saved_before.is_empty()
-            && !saved_before
-                .iter()
-                .all(|alias| binding_allows(record.as_ref(), endpoint.as_deref(), alias))
-        {
-            return Err(binding_required(&[], &saved_before, endpoint.as_deref()));
-        }
+        self.verify_binding_before_explicit_save(
+            instance_id,
+            true,
+            ROUTER_TOKEN_ALIAS,
+            endpoint.as_deref(),
+        )?;
         self.claude_router_token_save(instance_id, token)
             .map_err(credential_error)?;
-        let saved_after = self.saved_aliases(instance_id, true)?;
+        let saved_after = self.aliases_to_bind_after_save(instance_id, true, ROUTER_TOKEN_ALIAS)?;
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
@@ -248,6 +312,10 @@ mod tests {
     async fn saved_aliases_propagates_keychain_errors_instead_of_skipping_binding_checks() {
         for (failure, expected_code) in [
             (crate::credentials::Failure::Blocked, "keychain_blocked"),
+            (
+                crate::credentials::Failure::AccessDenied,
+                "keychain_access_denied",
+            ),
             (
                 crate::credentials::Failure::Unusable,
                 "keychain_unavailable",

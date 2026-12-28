@@ -504,6 +504,7 @@ pub(super) fn map_credential_error(error: CredentialError) -> HarnessConnectionE
             "the API key is empty, too long, or contains invalid characters".into(),
         ),
         CredentialError::Blocked(_) => HarnessConnectionError::CredentialBlocked,
+        CredentialError::AccessDenied(_) => HarnessConnectionError::KeychainAccessDenied,
         CredentialError::StoreUnavailable(ref msg) if msg.contains("unavailable") => {
             HarnessConnectionError::CredentialUnavailable
         }

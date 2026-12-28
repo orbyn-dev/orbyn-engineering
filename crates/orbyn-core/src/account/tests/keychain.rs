@@ -210,15 +210,14 @@ fn the_probe_tells_a_working_keychain_a_missing_one_and_one_that_said_no() {
     assert!(fake.items().is_empty(), "the probe leaves nothing");
     fake.down(Some(Failure::Unusable));
     assert_eq!(keys.probe(), Probe::Unusable);
-    // Locked, interaction not allowed, a refused prompt: the keychain exists and may hold the identity.
-    fake.down(Some(Failure::Blocked));
-    assert_eq!(keys.probe(), Probe::Blocked);
+    // Locked, interaction not allowed, a refused prompt, or ACL denial: the keychain exists and
+    // may hold the identity.
+    for failure in [Failure::Blocked, Failure::AccessDenied] {
+        fake.down(Some(failure));
+        assert_eq!(keys.probe(), Probe::Blocked, "{failure:?}");
+    }
     fake.down(Some(Failure::Other));
-    assert_eq!(
-        keys.probe(),
-        Probe::Blocked,
-        "a transient error is not an absent keychain"
-    );
+    assert_eq!(keys.probe(), Probe::Blocked, "transient error");
     fake.down(None);
     fake.fail_set.store(true, Ordering::SeqCst);
     assert_eq!(keys.probe(), Probe::Blocked);
@@ -244,7 +243,7 @@ fn marker_text(dir: &std::path::Path, profile: &str) -> Option<String> {
 
 #[test]
 fn a_keychain_that_is_locked_or_failing_never_switches_the_profile_to_the_file_store() {
-    for failure in [Failure::Blocked, Failure::Other] {
+    for failure in [Failure::Blocked, Failure::AccessDenied, Failure::Other] {
         let dir = TempDir::new();
         let fake = Arc::new(Fake::default());
         let keys = store(&fake, "p");
@@ -300,7 +299,8 @@ fn the_marker_is_final_in_both_directions() {
         Ok(Kind::Keychain)
     );
     // The keychain goes away, even for good: the profile is unavailable, not moved to a file.
-    for failure in [Failure::Unusable, Failure::Blocked, Failure::Other] {
+    use Failure::{AccessDenied, Blocked, Other, Unusable};
+    for failure in [Unusable, Blocked, AccessDenied, Other] {
         fake.down(Some(failure));
         assert!(
             choose(dir.path(), "p", Some(&keys), false).is_err(),
