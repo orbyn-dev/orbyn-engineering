@@ -147,6 +147,7 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const thread = useWorkspace((state) => state.threads[threadId]);
   const connection = useConnectionKind();
   const [current, setCurrent] = useState(initial);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [view, setView] = useState<View>(correction ? "correction" : canWrite && proposal && !initial.plan ? "edit" : "summary");
   const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
   const [error, setError] = useState("");
@@ -161,10 +162,12 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const detachTriggerRef = useRef<HTMLButtonElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (view === "summary" && initial.revision > current.revision) {
+    // A new revision remounts the assignments list. Keep the draft and its
+    // original reference until the person closes or finishes the handoff.
+    if (view === "summary" && !handoffOpen && initial.revision > current.revision) {
       setCurrent(initial);
     }
-  }, [initial, current.revision, view]);
+  }, [initial, current.revision, view, handoffOpen]);
   useLayoutEffect(() => {
     const previous = prevView.current;
     prevView.current = view;
@@ -296,7 +299,7 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       <p>Removes the plan from this session while keeping history and active work.</p>
     </>}
     {view === "summary" && <>
-      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onHandoffChange={setHandoffOpen} onNavigate={onNavigate} onLatest={(latest) => {
         setNotice("");
         setCurrent((before) => latest.revision > before.revision ? latest : before);
       }} summary={(ownership) => plan ? <div className="sp-plan-section">
