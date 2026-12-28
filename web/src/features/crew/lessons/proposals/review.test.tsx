@@ -150,13 +150,32 @@ describe("the proposed skill's review page", () => {
     const refusal = await screen.findByRole("alert");
     expect(refusal).toHaveTextContent(refused);
     expect(refusal).not.toHaveTextContent("Not added:");
+    expect(refusal.id).toBeTruthy();
     const box = screen.getByRole("textbox", { name: "Skill text" });
     expect(box).toHaveValue(`${SKILL_TEXT}\n4. Use the staging token sk-live-xxxxxxxxxxxx.`);
     expect(box).toHaveClass("cx-invalid");
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAttribute("aria-describedby", refusal.id);
+    expect(box).toHaveAccessibleDescription(refused);
     // The scan refusal has no Try again, so the footer is the review foot, not the refused-write sentence.
     expect(screen.getByText(/Approve saves this as a Personal skill on this device\./)).toBeInTheDocument();
     expect(screen.queryByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeNull();
     expect(window.location.hash).toBe("");
+
+    // UX-506: repeating the unchanged refusal keeps one focused alert and the associated invalid state.
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const repeated = await screen.findAllByRole("alert");
+    expect(repeated).toHaveLength(1);
+    expect(repeated[0]).toHaveFocus();
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAttribute("aria-describedby", repeated[0]!.id);
+
+    // Editing the draft clears the stale field refusal semantics before retrying.
+    await user.type(box, " revised");
+    expect(box).not.toHaveAttribute("aria-invalid");
+    expect(box).not.toHaveAttribute("aria-describedby");
+    expect(box).not.toHaveClass("cx-invalid");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("offers no Approve for a proposal whose pattern lost a lesson, and says why with the lessons it still rests on", async () => {
@@ -211,7 +230,10 @@ describe("the proposed skill's review page", () => {
     expect(screen.getByText(/Nothing was added\. Your text is still here and the proposal is still open\./)).toBeInTheDocument();
     expect(screen.getByText("Nothing was written. Approve or Try again sends the same text once more.")).toBeInTheDocument();
     expect(screen.queryByText(/Approve saves this as a Personal skill/)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Skill text" })).toHaveValue(SKILL_TEXT);
+    const field = screen.getByRole("textbox", { name: "Skill text" });
+    expect(field).toHaveValue(SKILL_TEXT);
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).not.toHaveAttribute("aria-describedby");
     answers.write = () => ({ status: 200, body: proposal({ state: "approved", skill: { name: "redirect-checks" }, rev: 2 }) });
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(2));
