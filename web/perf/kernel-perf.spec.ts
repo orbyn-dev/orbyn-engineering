@@ -1,4 +1,5 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,7 +197,12 @@ test.afterAll(() => {
   report.page_errors = pageErrors;
   report.memory_note = "daemon_rss_mb is Linux /proc for the service data dir; browser_tree sums all headless-shell processes on the shared host and may include other runs; browser heap/DOM is this context only";
   report.memory_end = { daemon_rss_mb: daemonRssMb(service.dataDir), browser_tree: browserTreeMemory() };
-  writeFileSync(OUT, JSON.stringify(report, null, 2));
+  // The single-worker matrix restarts after a failure. Each replacement
+  // seeds a different daemon, so never merge its samples or overwrite the first.
+  const { workerIndex } = test.info();
+  const output = workerIndex === 0 ? OUT : `${OUT}.worker-${workerIndex}-${randomUUID()}.json`;
+  writeFileSync(output, JSON.stringify(report, null, 2));
+  if (workerIndex !== 0) console.info(`Replacement worker report: ${output}`);
   expect(pageErrors, "no page errors during the journey matrix").toEqual([]);
 });
 
