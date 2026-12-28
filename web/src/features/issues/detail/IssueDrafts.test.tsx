@@ -113,3 +113,36 @@ it.each([false, true])("settles a pending title write once after remount (failur
   expect(screen.queryByLabelText("Title")).toBeNull();
   expect(save).toHaveBeenCalledTimes(fail ? 2 : 1);
 });
+
+it("focuses Picker filter on open and restores trigger focus on close without stealing external focus", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<div><button type="button">Outside</button>{view()}</div>);
+  await user.click(await screen.findByRole("button", { name: "Edit title" }));
+  expect(screen.getByLabelText("Title")).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Edit title" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Edit description" }));
+  expect(screen.getByLabelText("Description")).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Edit description" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Change labels" }));
+  expect(await screen.findByRole("searchbox", { name: "Filter labels" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Change labels" })).toHaveFocus();
+
+  let release!: () => void;
+  const update = mock.update.bind(mock);
+  vi.spyOn(mock, "update").mockImplementationOnce(async (...args) => { await new Promise<void>((r) => { release = r; }); return update(...args); });
+  await user.click(screen.getByRole("button", { name: "Edit title" }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Updated title" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const outside = screen.getByRole("button", { name: "Outside" });
+  outside.focus();
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Updated title" })).toBeVisible());
+  expect(outside).toHaveFocus();
+});

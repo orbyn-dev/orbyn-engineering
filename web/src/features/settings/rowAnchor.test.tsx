@@ -126,4 +126,24 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     await waitFor(() => expect(ringed()?.id).toBe("safety-protected-apps"));
     expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
   });
+
+  it("UX-223: aligns anchored wrappers taller than the scroll viewport to their start", async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("settings-scroll")) {
+        return { top: 0, bottom: 500, left: 0, right: 390, width: 390, height: 500, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.id === "chat-word-wrap") {
+        return { top: 0, bottom: 960, left: 0, right: 358, width: 358, height: 960, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      render(<SettingsPage section="general" row="word-wrap" onClose={() => undefined} />);
+      await waitFor(() => expect(ringed()?.id).toBe("chat-word-wrap"));
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+      expect(ringed()).toHaveFocus();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });

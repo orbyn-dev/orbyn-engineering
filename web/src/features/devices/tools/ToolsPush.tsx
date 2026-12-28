@@ -84,7 +84,9 @@ function PushEditor({ state, busy, canWrite, onSendPush }: PushProps) {
             <NativeButton size="sm" disabled={disabled || over || apps.length === 0} onClick={() => void send()}>Send</NativeButton>
           </div>
         </>
-      ) : null}
+      ) : (
+        <p className="dt-note">Sending test notifications requires the desktop app.</p>
+      )}
       {error ? <p className="dt-error" role="alert">{error}</p> : null}
       {result ? <p className="dt-ok" role="status">{result}</p> : null}
     </>

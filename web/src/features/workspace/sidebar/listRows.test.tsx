@@ -110,8 +110,10 @@ describe("DraftRow", () => {
     });
     const file = new File(["x"], "x.txt");
     setDraft("Keep these words", [file]);
-    render(<DraftRow route={{ name: "thread", id: "t1" }} />);
+    const linkClick = vi.fn();
+    render(<div onClick={linkClick}><DraftRow route={{ name: "thread", id: "t1" }} /></div>);
     fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(linkClick).not.toHaveBeenCalled();
     expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
     expect(useDraftStore.getState().files).toEqual([]);
     expect(useUndoNotice.getState().notice).toEqual({ action: "Discarded", count: 1 });

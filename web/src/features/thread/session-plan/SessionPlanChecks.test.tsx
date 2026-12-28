@@ -125,3 +125,15 @@ it("clears stale dependent notes but preserves fresh notes, explicit clears and 
   }
   expect(checkProblem([{ ...first, title: "New task", completed: true }], [first])).toBeNull();
 });
+
+it("restores focus to the next step or Add step when a focused step is removed", async () => {
+  const user = await revise([first, { id: "two", title: "Second step", completed: false }]);
+  const removeFirst = button("Remove step 1");
+  removeFirst.focus();
+  await user.click(removeFirst);
+  expect(document.activeElement).not.toBe(document.body);
+  const removeLast = button("Remove step 1");
+  removeLast.focus();
+  await user.click(removeLast);
+  expect(button("Add step")).toHaveFocus();
+});

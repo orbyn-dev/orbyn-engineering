@@ -21,6 +21,7 @@ interface Props {
   canWrite: boolean;
   detaching?: boolean;
   onNavigate(): void;
+  onHandoffChange?(open: boolean): void;
   onLatest(next: SessionPlanState): void;
 }
 
@@ -47,7 +48,7 @@ export function PlanAssignments(props: Props) {
   </>;
 }
 
-function AssignmentList({ threadId, project, summary, current, detaching, canWrite, onNavigate, onLatest, choice, choose, onReceipt }: Props & {
+function AssignmentList({ threadId, project, summary, current, detaching, canWrite, onNavigate, onLatest, onHandoffChange, choice, choose, onReceipt }: Props & {
   onReceipt(receipt: HandoffReceipt): void;
   project: string | null; choice: string | undefined; choose(id: string): void;
 }) {
@@ -79,7 +80,7 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
         <p className="sp-note">Dispatch and acceptance don’t mark a step verified.</p>
         {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
       </section>}
-      {!detaching && canWrite && plan && data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
+      {!detaching && canWrite && plan && data && <PlanHandoff onHandoffChange={onHandoffChange} choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
         onLatest={(latest) => {
           if (latest.revision === revision) void read.reloadNow();
           onLatest(latest);

@@ -111,6 +111,15 @@ export function PageView({
   };
   const onKey = (event: KeyboardEvent) => {
     if (!human || event.nativeEvent.isComposing) return;
+    // Standard keyboard navigation must be able to leave the preview frame (WCAG 2.1.2).
+    if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
+    if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      const target = area.current?.closest(".browser-panel")?.querySelector<HTMLElement>("[data-preview-address]:not([disabled])");
+      if (target) target.focus();
+      else stage.current?.blur();
+      return;
+    }
     const shortcut = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
     const letter = event.key.toLowerCase();
     // Pasting arrives as its own event, with the text the person chose to paste.

@@ -103,7 +103,13 @@ export function MemoryView({
   );
   const savedEntries = entries.filter((entry) => entry.status !== "pending");
   const totalCount = data?.total_count ?? 0;
-  const countLabel = totalCount === 1 ? "1 memory" : `${totalCount} memories`;
+  const isFiltered = scope !== "all" || search.trim() !== "";
+  const countLabel =
+    totalCount > 0 && (isFiltered || entries.length !== totalCount)
+      ? `${entries.length} shown · ${totalCount} total`
+      : totalCount === 1
+        ? "1 memory"
+        : `${totalCount} memories`;
   const emptyList = Boolean(data && entries.length === 0 && totalCount === 0);
 
   const runPendingAction = async (entry: MemoryEntry, action: (item: MemoryEntry) => Promise<void>) => {
@@ -199,7 +205,9 @@ export function MemoryView({
                   <StatusPill tone="waiting" label={String(pendingEntries.length)} />
                 </div>
                 <ul className="mem-pending-list" aria-label="Pending memory suggestions">
-                  {pendingEntries.map((entry) => (
+                  {pendingEntries.map((entry) => {
+                    const cardLabel = entry.title.trim() || entry.id;
+                    return (
                     <li key={entry.id} className="mem-pending-card">
                       <button
                         type="button"
@@ -220,6 +228,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="secondary"
+                          aria-label={`Discard: ${cardLabel}`}
                           disabled={readOnly || busyId !== null}
                           onClick={() => void runPendingAction(entry, onDiscard)}
                         >
@@ -228,6 +237,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="primary"
+                          aria-label={`Save: ${cardLabel}`}
                           disabled={readOnly || busyId !== null}
                           busy={busyId === entry.id}
                           onClick={() => void runPendingAction(entry, onApprove)}
@@ -236,7 +246,8 @@ export function MemoryView({
                         </NativeButton>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}

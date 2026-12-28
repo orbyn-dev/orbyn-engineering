@@ -18,7 +18,7 @@ it("turns a host off from its More menu and back on with Turn on, with no confir
   await waitFor(() => expect(off.getByText("Off")).toBeVisible());
   expect(off.queryByRole("button", { name: /More for/ })).toBeNull();
   expect(off.queryByText("Signed in")).toBeNull();
-  await user.click(off.getByRole("button", { name: "Turn on" }));
+  await user.click(off.getByRole("button", { name: "Turn on GitHub" }));
   await waitFor(() => expect(screen.getByText("Signed in")).toBeVisible());
   expect(screen.getByRole("button", { name: "More for GitHub" })).toBeVisible();
 });

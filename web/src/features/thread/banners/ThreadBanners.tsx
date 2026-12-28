@@ -19,6 +19,7 @@ import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, NoticeItem, ThreadItem } from "../../../product/timeline/types";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { useComposerCrew } from "../crew/useComposerCrew";
+import { findThreadFallback, useHideFocusRestore } from "../focus/focusRestore";
 
 const dismissed = new Set<string>();
 const activeFailureKeys = new Map<string, number>();
@@ -116,11 +117,14 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   // One write at a time: a second press while one is in flight sends nothing. The buttons are marked, not disabled, so focus stays on the one pressed.
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const resetsAt = limit?.resets_at ? Date.parse(limit.resets_at) : Number.NaN;
   // The clock ticks only while a wait is still ahead, and stops once it is over.
   const now = useNow(!Number.isNaN(resetsAt) && Date.now() < resetsAt + 1000);
-  if (!limit || thread.active_run || isHistoricalRecord(thread)) return null;
-  const failed = (error: unknown) => pushToast(`Couldn't do that. ${toFailure(error).message}`);
+  const hidden = !limit || Boolean(thread.active_run) || isHistoricalRecord(thread);
+  const focusRestore = useHideFocusRestore(hidden, thread.id);
+  if (hidden) return null;
+  const failed = (error: unknown) => { focusRestore.clear(); pushToast(`Couldn't do that. ${toFailure(error).message}`); };
   const once = (write: () => Promise<unknown>) => {
     if (pending.current) return;
     pending.current = true;
@@ -135,7 +139,7 @@ export function LimitBanner({ thread }: { thread: Thread }) {
     Date.parse(thread.lifecycle.snoozed_until) === resetsAt;
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   return (
-    <div className="thread-error thread-limit" data-waiting={future || undefined} role="group" aria-label="Limited">
+    <div ref={bannerRef} className="thread-error thread-limit" data-waiting={future || undefined} role="group" aria-label="Limited">
       <div className="limit-head">
         <Gauge size={14} aria-hidden />
         {/* Only text that does not change each second is announced; the countdown itself is not. */}
@@ -154,7 +158,10 @@ export function LimitBanner({ thread }: { thread: Thread }) {
             tone="quiet"
             icon={<RotateCcw size={12} aria-hidden />}
             aria-disabled={held}
-            onClick={() => once(() => api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed))}
+            onClick={() => once(() => {
+              focusRestore.arm(bannerRef.current);
+              return api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed);
+            })}
           >
             Resume
           </Button>
@@ -209,10 +216,13 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   activeThreadId.current = thread.id;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const share = usageShare(usage);
   const percent = share ? Math.min((share.used / share.window) * 100, 100) : 0;
   const nearlyFull = share !== null && percent >= CONTEXT_FULL_PERCENT;
   const inProgress = busy || compacting;
+  const progressFocus = useHideFocusRestore(inProgress, thread.id);
+  const dismissFocus = useHideFocusRestore(dismissed, thread.id);
 
   useEffect(() => {
     activeThreadId.current = thread.id;
@@ -238,6 +248,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   const compact = () => {
     if (pending.current) return;
     const targetThreadId = thread.id;
+    progressFocus.arm(bannerRef.current);
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -265,6 +276,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
 
   return (
     <div
+      ref={bannerRef}
       className="thread-error thread-context-full"
       role={error && !inProgress ? "alert" : "status"}
       data-error={error && !inProgress ? "" : undefined}
@@ -286,6 +298,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
             <IconButton
               label="Dismiss"
               onClick={() => {
+                dismissFocus.arm(bannerRef.current);
                 setDismissed(true);
                 setError(null);
               }}
@@ -314,6 +327,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const [, redraw] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const pending = useRef(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
   const engines = useWorkspace((state) => state.engines.data);
@@ -344,9 +358,13 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
     };
   }, [activeKey]);
 
+  const focusRestore = useHideFocusRestore(bannerHidden, thread.id);
   if (!failure || bannerHidden) return null;
   if (sessionBusy && busyDismissKey && failure.runId) {
-    return <SessionBusyBanner key={busyDismissKey} threadId={thread.id} runId={failure.runId} dismissKey={busyDismissKey} onDismiss={() => redraw((c) => c + 1)} />;
+    return (
+      <SessionBusyBanner key={busyDismissKey} threadId={thread.id} runId={failure.runId} dismissKey={busyDismissKey}
+        onDismiss={(fallback) => { if (fallback !== undefined) focusRestore.armWith(fallback); redraw((c) => c + 1); }} />
+    );
   }
   if (sessionBusy) {
     return (
@@ -369,32 +387,37 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
     const startDirect = () =>
       (attachmentIds.length > 0 ? api.startRun(thread.id, text, attachmentIds) : api.startRun(thread.id, text)).then(
         () => void refreshThread(thread.id),
-        (error: unknown) => pushToast(`Couldn't retry. ${toFailure(error).message}`),
+        (error: unknown) => { focusRestore.clear(); pushToast(`Couldn't retry. ${toFailure(error).message}`); },
       );
+    focusRestore.arm(bannerRef.current);
     pending.current = true;
     setRetrying(true);
     if (!crew.crewEnabled) {
       void startDirect().finally(() => { pending.current = false; setRetrying(false); });
       return;
     }
-    void crew.routeChannelPost(text.trim()).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
-      .finally(() => { pending.current = false; setRetrying(false); });
+    void crew.routeChannelPost(text.trim()).then((outcome) => {
+      if (outcome === "blocked") { focusRestore.clear(); return undefined; }
+      return startDirect();
+    }).finally(() => { pending.current = false; setRetrying(false); });
   };
   const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
   const disabledHarness = thread.engine === "orbyn-harness" && engines !== null && (!harnessEngine || !harnessEngine.installed);
   const showProviderSettings = copy.bundledSignIn || (failure.signIn && !failure.signIn.command) || disabledHarness;
   return (
-    <div className="thread-error" role="alert">
+    <div ref={bannerRef} className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>{copy.text}</span>
-      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: disabledHarness ? "harness" : "providers" })}>Open provider settings</Button> : null}
-      {!isHistoricalRecord(thread) && !disabledHarness && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
-      {!isHistoricalRecord(thread) && !disabledHarness && prompt && !resend && !refusal ? (
-        <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
-      ) : null}
-      <IconButton label="Dismiss error" onClick={() => { if (scopedFailureKey) dismissed.add(scopedFailureKey); notifyBannerListeners(); redraw((c) => c + 1); }}>
-        <X size={14} aria-hidden />
-      </IconButton>
+      <div className="thread-error-actions">
+        {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: disabledHarness ? "harness" : "providers" })}>Open provider settings</Button> : null}
+        {!isHistoricalRecord(thread) && !disabledHarness && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
+        {!isHistoricalRecord(thread) && !disabledHarness && prompt && !resend && !refusal ? (
+          <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
+        ) : null}
+        <IconButton label="Dismiss error" onClick={() => { focusRestore.arm(bannerRef.current); if (scopedFailureKey) dismissed.add(scopedFailureKey); notifyBannerListeners(); redraw((c) => c + 1); }}>
+          <X size={14} aria-hidden />
+        </IconButton>
+      </div>
     </div>
   );
 }
@@ -403,19 +426,21 @@ function SessionBusyBanner({ threadId, runId, dismissKey, onDismiss }: {
   threadId: string;
   runId: string;
   dismissKey: string;
-  onDismiss(): void;
+  onDismiss(fallback?: HTMLElement | null): void;
 }) {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const recover = (fresh: boolean) => {
     if (pending.current) return;
+    const fallback = bannerRef.current?.contains(document.activeElement) ? findThreadFallback(bannerRef.current) : undefined;
     pending.current = true;
     setBusy(true);
     void api.recoverSession(threadId, runId, fresh).then(
       () => {
         dismissed.add(dismissKey);
         notifyBannerListeners();
-        onDismiss();
+        onDismiss(fallback);
         void useWorkspace.getState().refreshThread(threadId);
       },
       (error: unknown) => useUi.getState().pushToast(`Couldn't recover. ${toFailure(error).message}`),
@@ -425,12 +450,17 @@ function SessionBusyBanner({ threadId, runId, dismissKey, onDismiss }: {
     });
   };
   return (
-    <div className="thread-error" role="alert">
+    <div ref={bannerRef} className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>This conversation is being used by another Codex session. Your message and completed Crew results have been preserved.</span>
       <Button small tone="quiet" disabled={busy} onClick={() => recover(false)}>Retry connection</Button>
       <Button small tone="quiet" disabled={busy} onClick={() => recover(true)}>Continue in new session</Button>
-      <Button small tone="quiet" disabled={busy} onClick={() => { dismissed.add(dismissKey); notifyBannerListeners(); onDismiss(); }}>Cancel</Button>
+      <Button small tone="quiet" disabled={busy} onClick={() => {
+        const fallback = bannerRef.current?.contains(document.activeElement) ? findThreadFallback(bannerRef.current) : undefined;
+        dismissed.add(dismissKey);
+        notifyBannerListeners();
+        onDismiss(fallback);
+      }}>Cancel</Button>
     </div>
   );
 }
@@ -505,24 +535,28 @@ export function PreparationRetryButton({ threadId, runId }: { threadId: string; 
   const pushToast = useUi((state) => state.pushToast);
   const [retrying, setRetrying] = useState(false);
   const pending = useRef(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
   const candidate = useAsync(
     `preparation:${threadId}:${thread?.active_run?.id ?? "idle"}:${thread?.last_run_state}:${thread?.updated_at}`,
     (signal) => api.preparationRetry(threadId, signal),
   );
-  if (thread?.active_run || candidate.data?.run_id !== runId) return null;
+  const hidden = Boolean(thread?.active_run) || candidate.data?.run_id !== runId;
+  const focusRestore = useHideFocusRestore(hidden, threadId);
+  if (hidden) return null;
   const retry = () => {
     if (pending.current) return;
+    focusRestore.arm(btnRef.current);
     pending.current = true;
     setRetrying(true);
     api.retryPreparation(threadId, runId).then(
       () => refreshThread(threadId),
-      (error: unknown) => pushToast(`Couldn't retry. ${toFailure(error).message}`),
+      (error: unknown) => { focusRestore.clear(); pushToast(`Couldn't retry. ${toFailure(error).message}`); },
     ).finally(() => {
       pending.current = false;
       setRetrying(false);
     });
   };
-  return <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>;
+  return <Button ref={btnRef} small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>;
 }
 
 /** "Try again in 2m 14s", counting down, with a bar for how much of the wait has passed. Not a live region. */

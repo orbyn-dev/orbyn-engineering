@@ -61,14 +61,14 @@
 }
 .thread-main > .topbar {
   max-width: 100%;
-  height: var(--topbar-h);
+  height: auto;
   min-height: var(--topbar-h);
-  /* Paint the divider inside the bar so overflow clipping keeps all 44px of touch targets. */
-  padding: 0 12px 0 20px;
+  /* Paint the divider inside the bar so wrapping keeps touch targets intact. */
+  padding: 4px 12px 4px 20px;
   box-shadow: inset 0 -1px var(--color-border);
   flex-wrap: nowrap;
-  gap: 10px;
-  overflow: hidden;
+  gap: 6px 10px;
+  overflow: visible;
 }
 .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-main > .topbar {
   padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
@@ -82,9 +82,10 @@
 }
 .thread-main > .topbar .crumbs {
   flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  overflow: hidden;
+  gap: 4px 8px;
+  overflow: visible;
 }
 .thread-main > .topbar .page-sub:empty,
 .thread-main > .topbar .topbar-branch-group:empty {
@@ -101,7 +102,7 @@
   white-space: nowrap;
 }
 .thread-main > .topbar .crumbs h1 {
-  min-width: 8ch;
+  min-width: min(10ch, 100%);
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0;
@@ -133,11 +134,12 @@
 }
 .page-sub {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  /* The meta line gives way first: its items ellipsize, and it wraps under the title only if it must. */
+  /* The meta line gives way first: its items wrap rather than clipping trust marks. */
   flex: 0 1 auto;
-  gap: 12px;
-  overflow: hidden;
+  gap: 4px 12px;
+  overflow: visible;
   min-width: 0;
   max-width: 100%;
   color: var(--color-muted);
@@ -155,11 +157,16 @@
 }
 /* The engine an Unmanaged thread runs on: its pills must not be clipped, and the history sentence reads in the normal text colour. */
 .page-sub-item.thread-engine {
+  flex-wrap: wrap;
   max-width: none;
   overflow: visible;
+  white-space: normal;
 }
 .page-sub-item.thread-ran-on {
+  flex-wrap: wrap;
   max-width: none;
+  overflow: visible;
+  white-space: normal;
   color: var(--color-text);
 }
 .thread-main > .topbar .session-follow-title[data-follow] {
@@ -170,13 +177,14 @@
   line-height: 24px;
   margin-block: -3px;
 }
+@container (width > 720px) {
+  /* Reserve the readable title minimum when wrapping, then grow into space left by metadata. */
+  .thread-main > .topbar .crumbs h1 { flex: 1 1 10ch; max-width: max-content; }
+}
 @container (max-width: 720px) {
   .thread-main > .topbar {
-    gap: 8px;
-  }
-  .thread-main > .topbar .crumbs h1,
-  .thread-main > .topbar .session-follow-title[data-follow] {
-    min-width: 0;
+    padding-block: 6px;
+    gap: 6px 8px;
   }
   .thread-main > .topbar .topbar-project,
   .thread-main > .topbar .crumb-slash {
@@ -184,6 +192,31 @@
   }
   .thread-main > .topbar .git-trigger {
     max-width: min(14ch, 120px);
+  }
+}
+@container (min-width: 600px) and (max-width: 720px) {
+  .thread-main > .topbar {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .thread-main > .topbar .crumbs {
+    flex: 1 1 min(180px, 100%);
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .thread-main > .topbar .crumbs h1,
+  .thread-main > .topbar .session-follow-title[data-follow] {
+    flex: 1 1 min(14ch, 100%);
+    min-width: min(10ch, 100%);
+  }
+}
+@media (max-width: 599px) {
+  .thread-main > .topbar {
+    overflow: hidden;
+  }
+  .thread-main > .topbar .crumbs h1,
+  .thread-main > .topbar .session-follow-title[data-follow] {
+    min-width: 0;
   }
 }
 @container (max-width: 620px) {

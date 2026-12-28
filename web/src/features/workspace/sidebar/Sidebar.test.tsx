@@ -66,8 +66,8 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
     const actions = row.querySelector(".row-actions")!;
     expect(rest.querySelector("time")).not.toBeNull();
     expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Snooze chat" })).toHaveAttribute("title", "Snooze");
-    expect(within(row).getByRole("button", { name: "Settle chat" })).toHaveAttribute("title", "Settle");
+    expect(within(row).getByRole("button", { name: /^Snooze chat:/ })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: /^Settle chat:/ })).toHaveAttribute("title", "Settle");
   }
 });
 

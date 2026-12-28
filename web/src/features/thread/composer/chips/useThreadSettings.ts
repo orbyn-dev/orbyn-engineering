@@ -54,8 +54,8 @@ export function useThreadSettings(thread: Thread, setError: (message: string | n
       if (kind === "model" || isOrbynHarnessEngine(thread.engine)) {
         finish = beginModelWrite(thread.id);
         release = await useLiveVoiceCallStore.getState().holdChiefInput(thread.id);
+        ensureCurrent(thread);
       }
-      if (isOrbynHarnessEngine(thread.engine)) ensureCurrent(thread);
       const updated = await write();
       if (kind === "model") remember(thread);
       remember(updated);

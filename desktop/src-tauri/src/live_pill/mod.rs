@@ -5,6 +5,7 @@
 //! focus, is excluded from `window-state.json` and screen capture, and tears down cleanly on
 //! `orbynd` restart and `RunEvent::Exit`.
 
+pub mod focus;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod types;
@@ -16,9 +17,11 @@ use std::sync::Mutex;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow};
 
+pub use self::focus::{on_window_blur, release_keyboard_focus};
 pub use self::types::{
-    LivePillAction, LivePillBoundsInput, LivePillMode, LivePillShowOptions, LivePillStateSnapshot,
-    LivePillSyncPayload, LogicalBounds,
+    FocusRelease, KeyboardFocusState, LivePillAction, LivePillBoundsInput, LivePillMode,
+    LivePillShowOptions, LivePillStateSnapshot, LivePillSyncPayload, LogicalBounds,
+    ShowFocusAction, focus_release_for_action, resolve_restore_target,
 };
 
 /// Window label for the always-on-top floating pill.
@@ -47,8 +50,11 @@ const EDGE_MARGIN_PX: f64 = 12.0;
 #[derive(Default)]
 pub struct LivePill {
     snapshot: Mutex<LivePillStateSnapshot>,
+    keyboard_focus: Mutex<KeyboardFocusState>,
     #[cfg(target_os = "macos")]
     mac_monitor: macos::MacLivePillMonitor,
+    #[cfg(windows)]
+    win_monitor: windows::native::WinLivePillMonitor,
 }
 
 /// Returns the default logical `(width, height)` for each compact/expanded pill mode.
@@ -148,7 +154,7 @@ fn read_window_logical_position(window: &WebviewWindow) -> Option<(f64, f64)> {
     Some((f64::from(pos.x) / scale, f64::from(pos.y) / scale))
 }
 
-fn emit_state(app: &AppHandle, snapshot: &LivePillStateSnapshot) {
+pub(super) fn emit_state(app: &AppHandle, snapshot: &LivePillStateSnapshot) {
     let _ = app.emit_to(LIVE_PILL_WINDOW, LIVE_PILL_STATE_EVENT, snapshot);
     let _ = app.emit_to("main", LIVE_PILL_STATE_EVENT, snapshot);
 }
@@ -169,11 +175,11 @@ fn apply_platform_window_config(
     }
     #[cfg(windows)]
     {
-        let _ = app;
-        if let Ok(status) = windows::native::configure_window(window) {
+        let pill = app.state::<LivePill>();
+        if let Ok(status) = windows::native::configure_window(window, &pill.win_monitor) {
             snapshot.non_activating = status.non_activating;
             snapshot.screen_capture_excluded = status.screen_capture_excluded;
-            snapshot.anti_self_click_installed = false;
+            snapshot.anti_self_click_installed = status.anti_self_click_installed;
         }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -182,18 +188,34 @@ fn apply_platform_window_config(
     }
 }
 
-fn show_window_no_activate(window: &WebviewWindow) {
+pub(super) fn show_window_no_activate(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    anti_self_click_installed: bool,
+) -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
-        macos::show_no_activate(window);
+        let pill = app.state::<LivePill>();
+        Some(macos::show_no_activate(
+            window,
+            &pill.mac_monitor,
+            anti_self_click_installed,
+        ))
     }
     #[cfg(windows)]
     {
-        windows::native::show_no_activate(window);
+        let pill = app.state::<LivePill>();
+        Some(windows::native::show_no_activate(
+            window,
+            &pill.win_monitor,
+            anti_self_click_installed,
+        ))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        let _ = (app, anti_self_click_installed);
         let _ = window.show();
+        None
     }
 }
 
@@ -264,9 +286,16 @@ fn show_on_main(
     let _ = window.set_size(LogicalSize::new(width, height));
     let _ = window.set_position(LogicalPosition::new(x, y));
 
+    let (focus_action, skip_config) = {
+        let focus = pill.keyboard_focus.lock().map_err(|_| UNAVAILABLE)?;
+        let action = focus.action_for_show(options.focus);
+        (action, focus.should_skip_non_activating_config(action))
+    };
     let snapshot = {
         let mut guard = pill.snapshot.lock().map_err(|_| UNAVAILABLE)?;
-        apply_platform_window_config(app, &window, &mut guard);
+        if !guard.visible || !skip_config {
+            apply_platform_window_config(app, &window, &mut guard);
+        }
         guard.visible = true;
         guard.mode = mode;
         guard.x = x;
@@ -276,12 +305,13 @@ fn show_on_main(
         guard.clone()
     };
 
-    show_window_no_activate(&window);
-    emit_state(app, &snapshot);
-    Ok(snapshot)
+    focus::finish_show_focus(app, &window, focus_action, snapshot)
 }
 
 fn hide_on_main(app: &AppHandle) -> Result<LivePillStateSnapshot, &'static str> {
+    let _ = release_keyboard_focus(app, true);
+    #[cfg(windows)]
+    app.state::<LivePill>().win_monitor.clear_target();
     if let Some(window) = app.get_webview_window(LIVE_PILL_WINDOW) {
         let _ = window.hide();
     }
@@ -289,6 +319,7 @@ fn hide_on_main(app: &AppHandle) -> Result<LivePillStateSnapshot, &'static str> 
         let pill = app.state::<LivePill>();
         let mut guard = pill.snapshot.lock().map_err(|_| UNAVAILABLE)?;
         guard.visible = false;
+        guard.keyboard_focused = false;
         guard.clone()
     };
     emit_state(app, &snapshot);
@@ -352,13 +383,19 @@ pub fn on_window_moved(app: &AppHandle, x: f64, y: f64) {
     }
 }
 
-/// Removes the macOS anti-self-click monitor and clears visibility state when the window is destroyed.
+/// Removes native anti-self-click monitors and clears visibility state when the window is destroyed.
 pub fn on_window_destroyed(app: &AppHandle) {
     if let Some(pill) = app.try_state::<LivePill>() {
         #[cfg(target_os = "macos")]
         pill.mac_monitor.remove();
+        #[cfg(windows)]
+        pill.win_monitor.remove();
+        if let Ok(mut focus) = pill.keyboard_focus.lock() {
+            let _ = focus.leave();
+        }
         if let Ok(mut guard) = pill.snapshot.lock() {
             guard.visible = false;
+            guard.keyboard_focused = false;
             guard.anti_self_click_installed = false;
         }
     }
@@ -393,7 +430,14 @@ pub fn shutdown(app: &AppHandle) {
     let removed_sync = app
         .try_state::<LivePill>()
         .is_some_and(|pill| pill.mac_monitor.remove_if_on_main_thread());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let removed_sync = {
+        if let Some(pill) = app.try_state::<LivePill>() {
+            pill.win_monitor.remove();
+        }
+        false
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
     let removed_sync = false;
 
     if removed_sync {
@@ -539,8 +583,13 @@ pub fn live_pill_action(
     action: LivePillAction,
 ) -> Result<(), &'static str> {
     require_live_pill_only_caller(&window)?;
-    app.emit_to("main", LIVE_PILL_ACTION_EVENT, &action)
-        .map_err(|_| UNAVAILABLE)
+    let release = focus_release_for_action(&action);
+    if !matches!(action, LivePillAction::ReleaseFocus) {
+        app.emit_to("main", LIVE_PILL_ACTION_EVENT, &action)
+            .map_err(|_| UNAVAILABLE)?;
+    }
+    focus::dispatch_action_release(&app, release);
+    Ok(())
 }
 
 #[cfg(test)]

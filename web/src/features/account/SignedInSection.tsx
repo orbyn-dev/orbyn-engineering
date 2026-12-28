@@ -16,6 +16,9 @@ type Dialog = "sign-out" | "everywhere" | null;
 /** Everything shown while signed in: the Account page, its Devices page and the sign-out dialogs. */
 export function SignedInSection({ view, stale, reload, onSignedOut }: { view: AccountView; stale: boolean; reload(): void; onSignedOut(notice: string): void }) {
   const [page, setPage] = useState<"account" | "devices">("account");
+  const returnFocusRef = useRef(false);
+  const syncHeadingRef = useRef<HTMLHeadingElement>(null);
+  const manageDevicesRef = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Opened by hand after "Not now"; the first time the service asks by itself.
@@ -38,10 +41,22 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
   useVisibilityPoll(waitingForSummary && !live, 2000, () => reloadRef.current());
   const devices = useDevices();
 
+  useEffect(() => {
+    if (page !== "account" || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    if (manageDevicesRef.current && !manageDevicesRef.current.disabled) {
+      manageDevicesRef.current.focus();
+    } else {
+      syncHeadingRef.current?.focus();
+    }
+  }, [page]);
+
   if (page === "devices") {
     return (
       <>
-        <BackLink onClick={() => setPage("account")} />
+        <BackLink onClick={() => { returnFocusRef.current = true; setPage("account"); }} />
         <DevicesPage view={view} />
       </>
     );
@@ -60,6 +75,8 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
           onConnect={() => setChoosing(true)}
           onSignOut={() => setDialog("sign-out")}
           onSignOutEverywhere={() => setDialog("everywhere")}
+          syncHeadingRef={syncHeadingRef}
+          manageDevicesRef={manageDevicesRef}
         />
       </div>
       {view.connect !== "connected" && !joined && (choosing || view.connect === "needed") ? (

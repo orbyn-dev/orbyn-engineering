@@ -184,7 +184,7 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible({ timeout: 30_000 });
   const header = page.locator("header.topbar");
-  const gitButton = header.getByRole("button", { name: "Git", exact: true });
+  const gitButton = header.getByRole("button", { name: /^Git(:|$)/ });
   await expect(gitButton).toBeVisible();
   await expect(header.getByRole("button", { name: `Repository: ${primaryName}`, exact: true })).toBeVisible({ timeout: 30_000 });
 

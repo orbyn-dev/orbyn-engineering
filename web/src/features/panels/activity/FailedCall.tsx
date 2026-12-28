@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fullTime, workDuration } from "../../../lib/format";
 import { useAsync } from "../../../lib/useAsync";
 import { useThreadLogs } from "../../../product/state/threadLogs";
@@ -29,6 +29,16 @@ function StoredItem({ threadId, tool }: { threadId: string; tool: ToolItem }) {
 
 export function CallEvidence({ tool, threadId, label, readOnly = false }: { tool: ToolItem; threadId: string; label: string; readOnly?: boolean }) {
   const [inspect, setInspect] = useState(false);
+  const storedRef = useRef<HTMLDivElement>(null);
+  const pendingInspectFocus = useRef(false);
+  useEffect(() => {
+    if (!inspect || !pendingInspectFocus.current) return;
+    pendingInspectFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      storedRef.current?.focus({ preventScroll: true });
+    }
+  }, [inspect]);
   const evidence = evidenceFor(tool);
   const elapsed = Date.parse(tool.endedAt ?? "") - Date.parse(tool.ts);
   const exit = tool.exitCode ?? (evidence.kind === "summary" ? evidence.exitCode : null);
@@ -76,8 +86,13 @@ export function CallEvidence({ tool, threadId, label, readOnly = false }: { tool
       ) : <p>{evidence.kind === "redacted" ? "Output redacted." : evidence.kind === "missing"
         ? "Output wasn’t kept for this call. Cause unknown." : "No output recorded for this call."}</p>}
       {!readOnly && tool.runId && tool.callId && evidence.kind !== "redacted" ? (
-        inspect ? <StoredItem threadId={threadId} tool={tool} /> :
-          <Button small tone="quiet" onClick={() => setInspect(true)}>Inspect stored item</Button>
+        inspect ? (
+          <div ref={storedRef} tabIndex={-1} role="region" aria-label="Stored item">
+            <StoredItem threadId={threadId} tool={tool} />
+          </div>
+        ) : (
+          <Button small tone="quiet" onClick={() => { pendingInspectFocus.current = true; setInspect(true); }}>Inspect stored item</Button>
+        )
       ) : null}
     </section>
   );

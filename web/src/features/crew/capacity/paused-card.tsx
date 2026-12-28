@@ -111,7 +111,7 @@ export function CapacityPausedCard() {
         </div>
         <div className="cx-cwov">
           <div>
-            <div className="cx-cwdlg" style={{ width: "600px" }}>
+            <div className="cx-cwdlg" style={{ width: "min(600px, calc(100vw - 24px))" }}>
               <h4>Paused: your review queue is over its limit</h4>
               <p>
                 “Map every use of returnTo in the app” is a Low-priority task that Crew started itself, as a cleanup. New Low-priority starts wait while more changes are waiting for your review than your limit.

@@ -165,22 +165,27 @@ export function NativeSessions({ engine }: { engine: EngineStatus }) {
       </SettingRow>
       {sessions.length > 0 ? (
         <ul className="native-session-list">
-          {sessions.map((session) => (
+          {sessions.map((session) => {
+            const sessionLabel = session.title ?? session.session_id;
+            const importLabel = session.imported_thread_id !== null ? "Imported" : busy === session.session_id ? "Importing" : "Import";
+            const deleteLabel = busy === session.session_id ? "Deleting" : "Delete";
+            return (
             <li key={session.session_id}>
               <div className="native-session-text">
-                <span>{session.title ?? session.session_id}</span>
+                <span>{sessionLabel}</span>
                 <code>{session.session_id}</code>
               </div>
-              <NativeButton size="sm" disabled={!canImport || session.imported_thread_id !== null || busy !== null} onClick={() => void importSession(session)}>
-                {session.imported_thread_id !== null ? "Imported" : busy === session.session_id ? "Importing" : "Import"}
+              <NativeButton size="sm" disabled={!canImport || session.imported_thread_id !== null || busy !== null} aria-label={`${importLabel} ${sessionLabel}`} onClick={() => void importSession(session)}>
+                {importLabel}
               </NativeButton>
               {caps.can_delete ? (
-                <NativeButton size="sm" variant="danger" disabled={session.imported_thread_id !== null || busy !== null} onClick={() => setDeleting(session)}>
-                  {busy === session.session_id ? "Deleting" : "Delete"}
+                <NativeButton size="sm" variant="danger" disabled={session.imported_thread_id !== null || busy !== null} aria-label={`${deleteLabel} ${sessionLabel}`} onClick={() => setDeleting(session)}>
+                  {deleteLabel}
                 </NativeButton>
               ) : null}
             </li>
-          ))}
+            );
+          })}
         </ul>
       ) : null}
       {next !== null ? <NativeButton size="sm" disabled={busy !== null} onClick={() => void load(next)}>{busy === "list" ? "Loading" : "Load more"}</NativeButton> : null}

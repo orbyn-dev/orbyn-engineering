@@ -1,4 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { expect, it } from "vitest";
 import type { FileDiff } from "../../../api/types";
 import { ChangedFiles, fileKey } from "./ChangedFiles";
@@ -87,4 +89,39 @@ it("says nothing of a cap for 199 files or an untrusted repository", () => {
   const files = Array.from({ length: 199 }, (_, at) => `src/f${at}.ts`);
   draw([file("src/f1.ts")], [repo("engineering", files), { ...repo("planner"), trusted: false, files: null as never }]);
   expect(screen.queryByText("200 shown")).toBeNull();
+});
+
+it("SA-PAN-14: focuses the first newly revealed row on Show more without stealing external focus", async () => {
+  const all = [file("a.ts"), file("b.ts"), file("c.ts"), file("d.ts")];
+  function Harness() {
+    const [shown, setShown] = useState(2);
+    return (
+      <ChangedFiles
+        files={all.slice(0, shown)}
+        more={all.length - shown}
+        selected={null}
+        filter=""
+        onFilter={() => {}}
+        onPick={() => {}}
+        onMore={() => setShown(all.length)}
+      />
+    );
+  }
+  const user = userEvent.setup();
+  const view = render(<Harness />);
+  await user.click(screen.getByRole("button", { name: "Show 2 more files" }));
+  expect(screen.getByRole("button", { name: /Modified c\.ts/ })).toHaveFocus();
+  view.unmount();
+
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  try {
+    render(<Harness />);
+    outside.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more files" }));
+    expect(outside).toHaveFocus();
+  } finally {
+    outside.remove();
+  }
 });

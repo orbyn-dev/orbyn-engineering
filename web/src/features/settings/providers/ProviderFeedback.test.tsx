@@ -24,7 +24,9 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Codex");
 
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    const trigger = await screen.findByRole("button", { name: "Open send feedback" });
+    expect(trigger).toHaveTextContent("Open");
+    await user.click(trigger);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/goes to OpenAI through Codex/)).toBeVisible();
     const logs = within(dialog).getByRole("switch", { name: "Include Codex logs" });
@@ -51,7 +53,7 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Codex");
 
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    await user.click(await screen.findByRole("button", { name: "Open send feedback" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Send feedback" }));
 
@@ -65,7 +67,7 @@ describe("codex feedback", () => {
     const slow = holdFetch("POST", "/api/engines/codex/feedback");
     render(<ProvidersSection />);
     await openProvider("Codex");
-    await user.click(await screen.findByRole("button", { name: "Send feedback" }));
+    await user.click(await screen.findByRole("button", { name: "Open send feedback" }));
     const dialog = await screen.findByRole("dialog");
     const send = within(dialog).getByRole("button", { name: "Send feedback" });
     await user.click(send);
@@ -86,7 +88,7 @@ describe("codex feedback", () => {
     await openProvider("Claude");
 
     expect(await screen.findByRole("heading", { name: /^Claude/ })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Send feedback" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open send feedback" })).toBeNull();
   });
 });
 
@@ -135,12 +137,12 @@ describe("update all", () => {
     expect(within(dialog).getByText("Skipped: Gemini CLI has no installer Orbyn recognises.")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Update 2 engines" }));
 
-    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await user.click(await screen.findByRole("button", { name: "Try again for Claude" }));
     expect(engineWrites()).toEqual([
       { method: "POST", path: "/api/engines/update-all" },
       { method: "POST", path: "/api/engines/claude/update" },
     ]);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again for Claude" })).toBeNull());
     expect(screen.queryByText("1 of 2 engines couldn’t be updated.")).toBeNull();
   });
 

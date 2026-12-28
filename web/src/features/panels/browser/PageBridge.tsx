@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { authHeaders, choosePreviewFiles, copyPreview } from "../api";
 import { serviceUrl } from "../api";
 import type { PreviewDownload } from "../../../generated/PreviewDownload";
@@ -86,9 +86,40 @@ export function PageBridge({ threadId, tab, onChanged }: { threadId: string; tab
   const picker = useRef<HTMLInputElement>(null);
   const pushToast = useUi((state) => state.pushToast);
   const downloads = tab.downloads ?? [];
+  const [answering, setAnswering] = useState(false);
+  const answeringRef = useRef(false);
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const savingRef = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const failed = (what: string) => (failure: unknown) => pushToast(`${what} ${toFailure(failure).message}`);
-  const answer = (files: File[]) =>
-    answerChooser(threadId, tab.id, files).then(onChanged, failed("Couldn't give the page that file."));
+  const answer = async (files: File[]) => {
+    if (answeringRef.current) return;
+    answeringRef.current = true;
+    setAnswering(true);
+    try {
+      await answerChooser(threadId, tab.id, files);
+      onChanged();
+    } catch (failure) {
+      failed("Couldn't give the page that file.")(failure);
+    } finally {
+      answeringRef.current = false;
+      if (mounted.current) setAnswering(false);
+    }
+  };
+  const save = async (download: PreviewDownload) => {
+    if (savingRef.current.has(download.id)) return;
+    savingRef.current.add(download.id);
+    setSavingIds(new Set(savingRef.current));
+    try {
+      await saveDownload(threadId, tab.id, download);
+    } catch (failure) {
+      failed("Couldn't save the download.")(failure);
+    } finally {
+      savingRef.current.delete(download.id);
+      if (mounted.current) setSavingIds(new Set(savingRef.current));
+    }
+  };
   if (!tab.file_chooser && downloads.length === 0) return null;
   return (
     <div className="browser-bridge">
@@ -99,6 +130,7 @@ export function PageBridge({ threadId, tab, onChanged }: { threadId: string; tab
             ref={picker}
             type="file"
             hidden
+            disabled={answering}
             aria-label="Files for the page"
             multiple={tab.file_chooser === "many"}
             onChange={(event) => {
@@ -107,10 +139,10 @@ export function PageBridge({ threadId, tab, onChanged }: { threadId: string; tab
               if (files.length > 0) void answer(files);
             }}
           />
-          <button type="button" onClick={() => picker.current?.click()}>
+          <button type="button" disabled={answering} aria-busy={answering || undefined} onClick={() => picker.current?.click()}>
             Choose {tab.file_chooser === "many" ? "files" : "file"}
           </button>
-          <button type="button" onClick={() => void answer([])}>
+          <button type="button" disabled={answering} aria-busy={answering || undefined} onClick={() => void answer([])}>
             Cancel
           </button>
         </div>
@@ -126,7 +158,10 @@ export function PageBridge({ threadId, tab, onChanged }: { threadId: string; tab
               {download.state === "done" ? (
                 <button
                   type="button"
-                  onClick={() => void saveDownload(threadId, tab.id, download).catch(failed("Couldn't save the download."))}
+                  aria-label={`Save ${download.name}`}
+                  disabled={savingIds.has(download.id)}
+                  aria-busy={savingIds.has(download.id) || undefined}
+                  onClick={() => void save(download)}
                 >
                   Save
                 </button>

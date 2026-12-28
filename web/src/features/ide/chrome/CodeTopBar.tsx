@@ -34,6 +34,7 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRafRef = useRef<number | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
 
   const isNarrow = narrow || layout === "phone" || layout === "small";
@@ -53,6 +54,33 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
     const left = Math.max(8, Math.min(rect?.left ?? 12, vw - 276));
     const top = (rect?.bottom ?? 40) + 6;
     return { left, top };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (restoreFocusRafRef.current !== null) {
+        cancelAnimationFrame(restoreFocusRafRef.current);
+      }
+    },
+    [],
+  );
+
+  const restoreTriggerFocus = useCallback(() => {
+    if (restoreFocusRafRef.current !== null) {
+      cancelAnimationFrame(restoreFocusRafRef.current);
+    }
+    restoreFocusRafRef.current = requestAnimationFrame(() => {
+      restoreFocusRafRef.current = null;
+      const active = document.activeElement;
+      if (
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        !active.isConnected
+      ) {
+        triggerRef.current?.focus();
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -103,6 +131,8 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
   const threadShortcut = mac ? "⌘⌥B" : "Ctrl+Alt+B";
   const openFolderShortcut = mac ? "⌘O" : "Ctrl+O";
 
+  const pillAriaLabel = [pill.project, pill.branch, pill.badge].filter(Boolean).join(" · ");
+
   return (
     <>
       <div className="code-topbar-start">
@@ -123,7 +153,7 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
           className="code-checkout-pill"
           aria-haspopup={chrome?.projectId ? "dialog" : undefined}
           aria-expanded={chrome?.projectId ? switcherOpen : undefined}
-          aria-label={pill.branch ? `${pill.project} · ${pill.branch}` : pill.project}
+          aria-label={pillAriaLabel}
           title={chrome?.projectPath ?? pill.project}
           onClick={toggleSwitcher}
         >
@@ -224,6 +254,7 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
                   onClick={() => {
                     setSwitcherOpen(false);
                     chrome.refreshCheckout();
+                    restoreTriggerFocus();
                   }}
                 >
                   <RotateCw size={14} aria-hidden />
@@ -248,6 +279,7 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
                           onClick={() => {
                             setSwitcherOpen(false);
                             chrome.selectRepo(repo.id === chrome.projectId ? undefined : repo.id);
+                            restoreTriggerFocus();
                           }}
                         >
                           <span className="code-switcher-check" aria-hidden>
@@ -288,6 +320,7 @@ export function CodeTopBar({ layout, narrow = false }: CodeTopBarProps) {
                           onClick={() => {
                             setSwitcherOpen(false);
                             chrome.selectCheckout(checkout.id);
+                            restoreTriggerFocus();
                           }}
                         >
                           <span className="code-switcher-check" aria-hidden>

@@ -384,7 +384,7 @@ it("honors ScopeSentence for IssueTrackersSettings without spooky mutation from 
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await waitFor(() => expect(within(screen.getByRole("region", { name: "Repository access" })).queryByRole("button", { name: "Project" })).toBeNull());
   expect(await screen.findByText("None chosen")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Choose…" }));
+  await user.click(screen.getByRole("button", { name: "Choose… Linear repository" }));
   await user.click(await screen.findByRole("radio", { name: "Orbyn team" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(issues.writes).toContain("bind:p-app:linear:Orbyn team"));

@@ -62,6 +62,19 @@ it("x-chat-message-menu: keeps assistant forks and whole-checkpoint restore", as
   await user.click(screen.getByRole("button", { name: "Restore files" }));
   await waitFor(() => expect(restore).toHaveBeenCalledExactlyOnceWith("t", "r", "start"));
 });
+it("SA-THR-13: disables Fork from this response while in flight and ignores double clicks", async () => {
+  let resolveFork!: (child: Thread) => void;
+  const fork = vi.spyOn(api, "forkThread").mockReturnValue(new Promise<Thread>((resolve) => { resolveFork = resolve; }));
+  render(<ThreadScope value="t"><MessageActions text="Answer" runId="r" role="assistant" /></ThreadScope>);
+  const btn = screen.getByRole("button", { name: "Fork from this response" });
+  fireEvent.click(btn);
+  fireEvent.click(btn);
+  expect(fork).toHaveBeenCalledTimes(1);
+  expect(btn).toBeDisabled();
+  expect(btn).toHaveAttribute("aria-busy", "true");
+  await act(async () => { resolveFork({ ...thread, id: "child-2" }); });
+  await waitFor(() => expect(btn).toBeEnabled());
+});
 it("holds the dialog while a rewind is in flight", async () => {
   useUi.setState({ drafts: {} });
   let finish!: (value: Awaited<ReturnType<typeof api.rewindThread>>) => void;

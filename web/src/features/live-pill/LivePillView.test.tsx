@@ -281,7 +281,9 @@ describe("LivePillView", () => {
     fireEvent.mouseDown(screen.getByRole("button", { name: "Move floating pill" }), { button: 0 });
     expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging", undefined);
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop computer use (Esc×2)" }));
+    const panicStopBtn = screen.getByRole("button", { name: "Esc×2 Stop — stop computer use" });
+    expect(panicStopBtn).toHaveTextContent("Esc×2 Stop");
+    fireEvent.click(panicStopBtn);
     expect(invoke).toHaveBeenCalledWith("computer_safety_panic_stop", undefined);
     expect(invoke).toHaveBeenCalledWith("live_pill_action", {
       action: { kind: "computer_panic_stop" },
@@ -368,7 +370,7 @@ describe("LivePillView", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop computer use (Esc×2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Esc×2 Stop — stop computer use" }));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -378,7 +380,7 @@ describe("LivePillView", () => {
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent("Couldn't send panic stop. Try pressing Esc twice.");
     expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "approval");
-    expect(screen.getByRole("button", { name: "Stop computer use (Esc×2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Esc×2 Stop — stop computer use" })).toBeInTheDocument();
     errorSpy.mockRestore();
   });
 
@@ -422,5 +424,14 @@ describe("LivePillView", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Submit form")).toBeInTheDocument();
     errorSpy.mockRestore();
+  });
+
+  it("releases keyboard focus on Escape without dismissing the pill", () => {
+    const { invoke } = installMockTauriBridge();
+    render(<LivePillView initialState={{ mode: "ready" }} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(invoke).toHaveBeenCalledWith("live_pill_action", {
+      action: { kind: "release_focus" },
+    });
   });
 });

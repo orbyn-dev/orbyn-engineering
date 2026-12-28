@@ -3,6 +3,9 @@
 //! (`finding_check`) and its standing comes from comparing the rounds of its lane by fingerprint. Only a finding a
 //! check confirmed, and that is still open, blocks; an unconfirmed or unchecked finding never does.
 
+mod measurement;
+
+use measurement::{LaneCost, finding_checks};
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
@@ -42,53 +45,6 @@ impl FindingStatus {
             Self::Regressed => "regressed",
             Self::Superseded => "superseded",
         }
-    }
-}
-
-/// What a review run spent, read from the usage its own stored result carries (`crew::settle` writes it from the
-/// run's worker thread): turns, wall-clock minutes and the tokens the engine itself reported.
-///
-/// A fake engine reports no tokens, so `tokens_reported` stays false and a test's number cannot pass for a
-/// measurement. `None` is never a zero: a run that has not ended, or an engine that reports nothing, says nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct LaneCost {
-    runs: u64,
-    turns: Option<u64>,
-    minutes: Option<u64>,
-    tokens_in: Option<u64>,
-    tokens_out: Option<u64>,
-}
-
-impl LaneCost {
-    fn add(&mut self, cost: Self) {
-        self.runs = self.runs.saturating_add(cost.runs);
-        for (into, from) in [
-            (&mut self.turns, cost.turns),
-            (&mut self.minutes, cost.minutes),
-            (&mut self.tokens_in, cost.tokens_in),
-            (&mut self.tokens_out, cost.tokens_out),
-        ] {
-            if let Some(value) = from {
-                *into = Some(into.unwrap_or(0).saturating_add(value));
-            }
-        }
-    }
-
-    /// Whether any run in the total was told a token count by its engine. Only then is a token total a
-    /// measurement rather than a test's stand-in.
-    fn tokens_reported(self) -> bool {
-        self.tokens_in.is_some() || self.tokens_out.is_some()
-    }
-
-    fn value(self) -> Value {
-        json!({
-            "runs": self.runs,
-            "turns": self.turns,
-            "minutes": self.minutes,
-            "tokens_in": self.tokens_in,
-            "tokens_out": self.tokens_out,
-            "tokens_reported": self.tokens_reported(),
-        })
     }
 }
 
@@ -133,20 +89,6 @@ struct ReviewBatch {
     runs: BTreeMap<String, CrewRun>,
     routes: BTreeMap<String, Vec<RouteDecision>>,
     repros: BTreeMap<String, FindingRepro>,
-}
-
-fn spent_on_review_batch(results: Option<&Vec<CrewResult>>) -> LaneCost {
-    let base = LaneCost {
-        runs: 1,
-        ..LaneCost::default()
-    };
-    results.and_then(|rs| rs.last()).map_or(base, |r| LaneCost {
-        runs: 1,
-        turns: r.usage.turns,
-        minutes: r.usage.minutes,
-        tokens_in: r.usage.tokens_in,
-        tokens_out: r.usage.tokens_out,
-    })
 }
 
 fn slice<'a, T>(m: &'a BTreeMap<String, Vec<T>>, k: &str) -> &'a [T] {
@@ -391,6 +333,9 @@ impl Core {
                 .tasks
                 .get(&review.task_id)
                 .map_or_else(|| "gone".to_owned(), |t| t.state.clone());
+            let usage = slice(&batch.results, &review.task_id)
+                .last()
+                .map(|result| &result.usage);
             if review.role == "finding_check" {
                 if review
                     .check_of
@@ -399,23 +344,21 @@ impl Core {
                 {
                     continue;
                 }
-                let cost = spent_on_review_batch(batch.results.get(&review.task_id));
-                second_cost.add(cost);
+                second_cost.record(usage);
                 seconds.push(json!({
                     "finding": review.check_of, "lane": review.lane, "task": review.task_id, "state": state,
-                    "cost": cost.value(),
+                    "cost": LaneCost::row(usage),
                 }));
                 continue;
             }
             let cancelled_added = is_cancelled_added(&review.task_id);
-            let cost = spent_on_review_batch(batch.results.get(&review.task_id));
             if !cancelled_added {
-                lane_cost.add(cost);
+                lane_cost.record(usage);
             }
             lanes.entry(review.lane.clone()).or_default().push(json!({
                 "round": review.round, "task": review.task_id, "state": state, "commit": review.commit,
                 "cancelled_added": cancelled_added,
-                "cost": cost.value(),
+                "cost": LaneCost::row(usage),
                 "same_engine_as_author": batch.runs.get(&review.task_id)
                     .is_some_and(|r| r.worker_thread_id.is_some())
                     && batch.routes.get(&review.task_id)
@@ -507,12 +450,8 @@ impl Core {
             });
             let blocks_place = confirmed && (fix_round.is_none() || !proven || reappeared);
             let own = decision(stored.finding.id.as_str());
-            let check = match (own, confirmed) {
-                (Some(GateDecision::Confirmed), _) | (None, true) => "confirmed",
-                (Some(_), _) => "unconfirmed",
-                (None, false) if waiting(stored.finding.id.as_str()) => "pending",
-                (None, false) => "unchecked",
-            };
+            let (own_check, check) =
+                finding_checks(own, confirmed, || waiting(stored.finding.id.as_str()));
             let status = status_of(
                 finished.get(&stored.lane).map_or(&[][..], Vec::as_slice),
                 stored.round,
@@ -543,7 +482,7 @@ impl Core {
                 "id": stored.finding.id, "lane": stored.lane, "round": stored.round,
                 "severity": stored.finding.severity, "path": stored.finding.path,
                 "line": stored.finding.line, "claim": stored.finding.claim,
-                "check": check, "status": status_name, "blocks": blocks,
+                "check": check, "own_check": own_check, "status": status_name, "blocks": blocks,
                 "fix_task": fix.map(|f| &f.fix_task_id), "loop_stopped": loop_stopped,
                 "dismissed": dismissed.map_or(Value::Null, |d| json!({
                     "reason": d.reason, "at": d.created_unix,

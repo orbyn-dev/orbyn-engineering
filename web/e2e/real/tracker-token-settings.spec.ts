@@ -319,7 +319,7 @@ test.describe("Forgejo token flows in Settings", () => {
     const repository = page.locator('.trk-repo[data-tracker="forgejo"]');
     await expect(repository).toContainText("None chosen");
     await repository
-      .getByRole("button", { name: "Choose…", exact: true })
+      .getByRole("button", { name: /^Choose…/ })
       .click();
     await repository.getByRole("radio", { name: SCOPE, exact: true }).check();
     const bound = answered(page, "POST", bindingPath(projectId));

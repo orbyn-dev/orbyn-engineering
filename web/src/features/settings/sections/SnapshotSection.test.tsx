@@ -5,8 +5,8 @@ import { createSnapshotMock } from "../../../../mock/snapshot";
 import { useUi } from "../../../product/state/ui";
 import { installSnapshotTransport } from "../../snapshot/shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "../../snapshot/runtime";
-import { SnapshotRuntime, SnapshotSettingsSection } from "../../snapshot";
-import { DEFAULT_SETTINGS, macState } from "../../snapshot/snapshotFixture.test-support";
+import { SnapshotDraftChip, SnapshotRuntime, SnapshotSettingsSection } from "../../snapshot";
+import { DEFAULT_SETTINGS, macState, sourceOf } from "../../snapshot/snapshotFixture.test-support";
 
 import { searchSettings } from "../settingsSearch";
 
@@ -182,6 +182,35 @@ describe("the shortcut recorder", () => {
     fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+  });
+
+  it("lets Tab reach Cancel and restores focus to Change on Cancel or recorded chord", async () => {
+    mock.setState(macState({ supported: true }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    const recorder = screen.getByRole("group", { name: "Shortcut recorder" });
+    expect(recorder).toHaveFocus();
+
+    await user.tab();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "Shortcut recorder" }), {
+      key: "(",
+      code: "Digit9",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(screen.queryByRole("group", { name: "Shortcut recorder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toHaveFocus();
   });
 
   it("omits unimplemented modifier-only shortcut stubs when recording", async () => {
@@ -229,6 +258,26 @@ describe("the exclusion list", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Remove com.example.vault" }));
     expect(useUi.getState().snapshotExcludedApps).toEqual([]);
+    expect(within(dialog).getByLabelText("App id")).toHaveFocus();
+  });
+
+  it("submits App id on Enter and moves focus to the next row or input when removing", async () => {
+    mock.setState(macState({ supported: true }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Edit list…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Apps to skip" });
+    const input = within(dialog).getByLabelText("App id");
+
+    await user.type(input, "com.example.one{Enter}");
+    await user.type(input, "com.example.two{Enter}");
+    expect(useUi.getState().snapshotExcludedApps).toEqual(["com.example.one", "com.example.two"]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove com.example.one" }));
+    expect(within(dialog).getByRole("button", { name: "Remove com.example.two" })).toHaveFocus();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove com.example.two" }));
+    expect(input).toHaveFocus();
   });
 
   it("refuses a 65th entry and one over 255 characters", async () => {
@@ -247,5 +296,24 @@ describe("the exclusion list", () => {
     fireEvent.change(input, { target: { value: "a".repeat(256) } });
     await user.click(within(dialog).getByRole("button", { name: "Add" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("An app id can be at most 255 characters.");
+  });
+});
+
+describe("the draft chip details dialog", () => {
+  it("focuses Done after Remove text unmounts the accessibility section", async () => {
+    const user = userEvent.setup();
+    render(
+      <SnapshotDraftChip
+        name="Snap Shot · Safari.png"
+        preview={null}
+        source={sourceOf({ accessible_text: "Sign in to continue" })}
+        onRemove={() => undefined}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Show Point and Chat details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Point and Chat details" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
+    expect(within(dialog).queryByText("Accessibility text")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
   });
 });

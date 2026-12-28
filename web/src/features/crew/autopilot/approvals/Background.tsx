@@ -90,7 +90,7 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
           </span>
           <span role="cell">
             {/* aria-disabled, not disabled: the switch keeps focus while its write is in flight. */}
-            <button type="button" role="switch" aria-checked={crew.enabled} aria-label={`${crew.name} on`} className="ap-switch" disabled={!onToggle} aria-disabled={busy?.has(crew.id) || undefined} onClick={() => { if (!busy?.has(crew.id)) onToggle?.(crew, !crew.enabled); }}>
+            <button type="button" role="switch" aria-checked={crew.enabled} aria-label={`${crew.name}, ${crew.enabled ? "On" : "Off"}`} className="ap-switch" disabled={!onToggle} aria-disabled={busy?.has(crew.id) || undefined} onClick={() => { if (!busy?.has(crew.id)) onToggle?.(crew, !crew.enabled); }}>
               {crew.enabled ? "On" : "Off"}
             </button>
           </span>

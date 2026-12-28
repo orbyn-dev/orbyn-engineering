@@ -1,11 +1,19 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewportWidth } from "../../../../test-support";
 import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { RunProofDetail } from "./RunProofDetail";
+
+const openFollowUp = vi.hoisted(() => vi.fn(() => true));
+vi.mock("./followUp", () => ({
+  useOpenFollowUp: () => openFollowUp,
+  useFollowUpAvailable: () => true,
+  returningFinding: () => undefined,
+  restoreFollowUp: () => undefined,
+}));
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -21,6 +29,7 @@ const renderDetail = (props: Partial<Parameters<typeof RunProofDetail>[0]> = {})
   );
 
 beforeEach(() => {
+  openFollowUp.mockClear();
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (init?.method === "POST" && String(url).endsWith("/verify")) {
       return Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
@@ -69,6 +78,57 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(screen.getByText("Run proof", { selector: ".rp-proof-pill-good" })).toBeVisible();
     expect(screen.getByText("Verified on current head a41c9e2")).toBeVisible();
     expect(screen.getByText("Fresh on the current head a41c9e2.")).toBeVisible();
+  });
+
+  it("keeps verification across a reread but never transfers it to a replacement receipt", async () => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified on current head a41c9e2")).toBeVisible();
+    const show = (head: string) => (
+      <RunProofDetail taskId="task-redirect" detail={taskDetail()} run={withProof(head)} currentHead={head} />
+    );
+    rerender(show(HEAD));
+    expect(container.querySelector(".rp-proof-green")).not.toBeNull();
+    rerender(show(NOW));
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["checks", "state"])("retires verification when run %s change under the same pull proof", async (field) => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(container.querySelector(".rp-proof-green")).not.toBeNull();
+    const next = withProof(HEAD);
+    if (field === "checks") next.checks = next.checks.slice(0, 1);
+    else next.state = "failed";
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={next} currentHead={HEAD} />);
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a late verification after the same task gets a new proof on the same head", async () => {
+    let resolve!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    const next = withProof(HEAD);
+    next.pull!.proof!.at = "2026-11-07T16:10:00Z";
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={next} currentHead={HEAD} />);
+    await act(async () => resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" })));
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByText("Not verified on this device yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retires verification when the live task disappears", async () => {
+    const { container, rerender } = renderDetail();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified on current head a41c9e2")).toBeVisible();
+    rerender(<RunProofDetail taskId="task-redirect" detail={taskDetail()} run={withProof(HEAD)} currentHead={HEAD} liveTaskAbsent />);
+    expect(container.querySelector(".rp-proof-green")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
   });
 
   it("renders stale/historical with no green, no Fresh, and a verified historical receipt stays muted", async () => {
@@ -172,5 +232,108 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(container.querySelector(".rp-proof")).toHaveAttribute("data-proof-state", "fresh");
     // Detail rows remain grouped for a reader even when CSS stacks them at 420 px.
     expect(within(screen.getByRole("region", { name: "Run proof" })).getByText("Freshness")).toBeVisible();
+  });
+});
+
+describe("recorded review evidence", () => {
+  function recorded() {
+    const detail = taskDetail();
+    detail.findings[0]!.commit = HEAD;
+    detail.findings[0]!.evidence = "Missing redirect guard token=example /Users/test/private";
+    detail.findings[1]!.commit = "1234567";
+    return detail;
+  }
+
+  it("visits recorded items without reading files, requesting verification or linking missing previews", async () => {
+    const user = userEvent.setup();
+    renderDetail({ detail: recorded() });
+    const evidence = within(screen.getByRole("region", { name: "Review evidence" }));
+    expect(evidence.getByText("Missing redirect guard token=[hidden] [path hidden]")).toBeVisible();
+    expect(evidence.getByText("Saved preview · auth/redirect.ts · line 18")).toBeVisible();
+    expect(evidence.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await user.click(evidence.getByText("Open check"));
+    expect(evidence.getByText(/security · Round 1 · a41c9e2/)).toBeVisible();
+    await user.click(evidence.getByRole("button", { name: "Next" }));
+    expect(evidence.getByText("2 of 2")).toBeVisible();
+    expect(evidence.getByText("Preview unavailable.")).toBeVisible();
+    expect(evidence.queryByRole("link")).toBeNull();
+    expect(evidence.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.click(evidence.getByRole("button", { name: "Previous" }));
+    expect(evidence.getByText("1 of 2")).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("tracks the finding through reorder and retires replaced or mismatched records", () => {
+    const detail = recorded();
+    const show = () => <RunProofDetail taskId={detail.row.id} detail={detail} run={withProof(HEAD)} />;
+    const view = render(show());
+    detail.findings.reverse();
+    view.rerender(show());
+    expect(screen.getByText("2 of 2")).toBeVisible();
+    detail.findings[1]!.commit = "1111111";
+    view.rerender(show());
+    expect(screen.queryByText(/Missing redirect guard/)).toBeNull();
+    expect(screen.getByText("This finding is no longer available.")).toBeVisible();
+    detail.crew = "another-crew";
+    view.rerender(show());
+    expect(screen.queryByRole("region", { name: "Review evidence" })).toBeNull();
+  });
+});
+
+it("skips blank and ambiguous finding IDs without trapping the reader", () => {
+  const detail = taskDetail();
+  const first = detail.findings[0]!;
+  detail.findings = [{ ...first, id: " " }, first, first, { ...detail.findings[1]!, evidence: "Only valid preview" }];
+  renderDetail({ detail });
+  expect(screen.getByText("Only valid preview")).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "Check evidence" })).toBeNull();
+});
+
+describe("follow-up revalidation", () => {
+  const run = withProof(HEAD, true, { follow_up: { project_id: "project", thread_id: "source" } });
+  const detail = taskDetail();
+  detail.findings[0]!.commit = HEAD;
+  const button = () => screen.getByRole("button", { name: "Draft follow-up" });
+
+  it.each(["target", "receipt", "finding", "duplicate", "access"])("rejects changed %s before opening a draft", async (change) => {
+    const fresh = structuredClone(run);
+    const task = structuredClone(detail);
+    if (change === "target") fresh.follow_up!.thread_id = "other";
+    if (change === "receipt") fresh.pull!.proof!.at = "2026-11-07T16:10:00Z";
+    if (change === "finding") task.findings[0]!.status = "regressed";
+    if (change === "duplicate") task.findings.push(task.findings[0]!);
+    vi.mocked(fetch).mockResolvedValueOnce(answer(task, change === "access" ? 403 : 200)).mockResolvedValueOnce(answer(fresh));
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+    expect(openFollowUp).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused handoff after both records match", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(answer(detail)).mockResolvedValueOnce(answer(run));
+    openFollowUp.mockReturnValueOnce(false);
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+    expect(openFollowUp).toHaveBeenCalledTimes(1);
+    expect(button()).toBeEnabled();
+  });
+
+  it("ignores a late read after selecting another finding", async () => {
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { finish = done; })).mockResolvedValueOnce(answer(run));
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(button()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => finish(answer(detail)));
+    expect(openFollowUp).not.toHaveBeenCalled();
+    expect(button()).toBeEnabled();
+  });
+
+  it("keeps archives read-only even when their original chat still exists", () => {
+    renderDetail({ run, detail, readOnly: true });
+    expect(screen.queryByRole("button", { name: "Draft follow-up" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

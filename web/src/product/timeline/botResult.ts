@@ -13,6 +13,37 @@ function normalizeStatus(raw: string | null): BotResultStatus {
   return "Done";
 }
 
+// Core currently sends a string, with no separate worker failure code.
+// Only return fixed copy. Neither text nor a model summary grants an action.
+export function workerFailure(error: string | null): { cause: string; detail?: string } {
+  if (error === "Read-only access blocked this action." || (error?.startsWith("Read-only Crew bot cannot invoke tool '") && error.endsWith("'."))) {
+    return { cause: "Read-only access blocked this action.", detail: "The worker requested a tool outside its allowed set." };
+  }
+  if (error === "This connection needs sign-in." || error?.startsWith("This engine is not signed in.")) return { cause: "This connection needs sign-in." };
+  if (error === "The worker lost its connection." || error?.startsWith("Could not reach the model provider")) return { cause: "The worker lost its connection." };
+  if (error === "We couldn’t confirm whether the task stopped. Check the task’s state before trying again." ||
+      error === "The change hasn’t been confirmed.") return { cause: "The change hasn’t been confirmed." };
+  if (error === "Couldn’t refresh the worker’s status.") return { cause: error };
+  const spent = "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.";
+  if (error === "The crew has spent its turn budget, so no new task can start." || error === spent) {
+    return { cause: spent };
+  }
+  return { cause: "The worker couldn’t finish this task." };
+}
+
+// The review gate may append a provider error to its unverified notice.
+function failedReviewWarning(note: string | null): string | null {
+  switch (note) {
+    case null:
+    case "No independent reviewer available. Work remains unverified.":
+    case "IndependentReviewGate: unverified. The checkout verification timed out.":
+    case "Unverified. A parallel builder failed. Review the surviving work separately and resolve the failed task.":
+      return note;
+    default:
+      return "No verified review decision was recorded.";
+  }
+}
+
 /** Defensively parses a `crew.bot_result` custom event payload into a `BotResultItem`. */
 export function readBotResult(
   value: JsonValue | undefined,
@@ -28,6 +59,10 @@ export function readBotResult(
   const taskId = str("taskId");
   if (!botId || !taskId) return null;
   const rawStatus = str("status");
+  const status = normalizeStatus(rawStatus);
+  const warning = str("reviewWarning");
+  const unverified = status === "Failed" && str("role") === "reviewer" &&
+    body.reviewRequired !== true && str("summary")?.trimStart().startsWith("{");
   const normalizedRaw = (rawStatus ?? "").trim().toLowerCase();
   const needsPerson =
     body.needsPerson === true
@@ -44,13 +79,16 @@ export function readBotResult(
     taskId,
     workerThreadId: str("workerThreadId"),
     worktree: str("worktree"),
-    status: normalizeStatus(rawStatus),
-    summary: str("summary"),
-    error: str("error"),
+    status,
+    // The same record also feeds Activity and work-log search. Keep raw provider
+    // text out of every projection of a failed result.
+    summary: status === "Failed" ? null : str("summary"),
+    error: status === "Failed" ? workerFailure(str("error")).cause : str("error"),
     fallbackMessageId: str("messageId"),
     reviewRequired: body.reviewRequired === true,
-    reviewerBotId: str("reviewerBotId"),
-    reviewWarning: str("reviewWarning"),
+    reviewerBotId: status === "Failed" ? null : str("reviewerBotId"),
+    reviewWarning: status === "Failed" ? failedReviewWarning(warning) ??
+      (unverified ? "No verified review decision was recorded." : null) : warning,
     // Legacy status normalization defaults to Done. Never infer review success from it.
     reviewDecision: normalizedRaw === "done" ? str("reviewDecision") : null,
     ...(str("callerRunId") ? { callerRunId: str("callerRunId") } : {}),

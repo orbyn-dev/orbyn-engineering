@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toFailure } from "../../../../lib/useAsync";
 import { NativeButton, NativeSelect } from "../../../../ui/native";
 import { SettingsBanner } from "../../rows/SettingsBanner";
@@ -35,6 +35,9 @@ function StorageHygieneCardBody() {
   const [confirming, setConfirming] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [lastPrune, setLastPrune] = useState<ToolCallHygieneReport | null>(null);
+  const pruneTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<"cancel" | "trigger" | null>(null);
 
   const loadPreview = useCallback(async (days: RetentionWindowDays, signal?: AbortSignal) => {
     setLoading(true);
@@ -61,12 +64,33 @@ function StorageHygieneCardBody() {
 
   const candidateRows = report ? report.candidate_events + report.candidate_items : 0;
 
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    const active = document.activeElement;
+    const droppedToBody = !active || active === document.body || active === document.documentElement;
+    if (pending === "cancel") {
+      if (!confirming) return;
+      pendingFocusRef.current = null;
+      if (droppedToBody && cancelButtonRef.current && !cancelButtonRef.current.disabled) {
+        cancelButtonRef.current.focus();
+      }
+      return;
+    }
+    if (confirming || loading || pruning) return;
+    pendingFocusRef.current = null;
+    if (droppedToBody && pruneTriggerRef.current && !pruneTriggerRef.current.disabled) {
+      pruneTriggerRef.current.focus();
+    }
+  }, [confirming, loading, pruning, candidateRows]);
+
   const handlePrune = async () => {
     if (pruning) return;
     setPruning(true);
     setError(null);
     try {
       const result = await pruneStorageHygiene(retentionDays, false);
+      pendingFocusRef.current = "trigger";
       setLastPrune(result);
       setConfirming(false);
       await loadPreview(retentionDays);
@@ -94,6 +118,7 @@ function StorageHygieneCardBody() {
           }))}
           onChange={(value) => {
             const next = Number(value) as RetentionWindowDays;
+            pendingFocusRef.current = null;
             setRetentionDays(next);
             setConfirming(false);
             setLastPrune(null);
@@ -123,7 +148,19 @@ function StorageHygieneCardBody() {
         }
       >
         {confirming ? (
-          <div className="unit-field" role="group" aria-label="Confirm tool-call prune">
+          <div
+            className="unit-field"
+            role="group"
+            aria-label="Confirm tool-call prune"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (pruning) return;
+              pendingFocusRef.current = "trigger";
+              setConfirming(false);
+            }}
+          >
             <NativeButton
               size="sm"
               variant="primary"
@@ -133,18 +170,26 @@ function StorageHygieneCardBody() {
               {pruning ? "Pruning…" : "Confirm prune"}
             </NativeButton>
             <NativeButton
+              ref={cancelButtonRef}
               size="sm"
               disabled={pruning}
-              onClick={() => setConfirming(false)}
+              onClick={() => {
+                pendingFocusRef.current = "trigger";
+                setConfirming(false);
+              }}
             >
               Cancel
             </NativeButton>
           </div>
         ) : (
           <NativeButton
+            ref={pruneTriggerRef}
             size="sm"
             disabled={loading || pruning || !report || candidateRows === 0}
-            onClick={() => setConfirming(true)}
+            onClick={() => {
+              pendingFocusRef.current = "cancel";
+              setConfirming(true);
+            }}
           >
             Prune old tool calls
           </NativeButton>

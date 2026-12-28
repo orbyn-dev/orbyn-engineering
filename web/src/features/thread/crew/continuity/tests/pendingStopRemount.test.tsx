@@ -160,25 +160,25 @@ describe("pending stop remount and dual-instance guards", () => {
     const onRefresh = vi.fn();
 
     const first = render(<JobSection rows={[jobRow("job-42")]} threadId="t-a" threadTasks={{}} onRefresh={onRefresh} />);
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Cargo test" }));
     expect(stopJobSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stopping… Cargo test" })).toBeDisabled();
     first.unmount();
 
     // Another thread with the same task_id is NOT locked.
     const other = render(<JobSection rows={[jobRow("job-42")]} threadId="t-b" threadTasks={{}} onRefresh={onRefresh} />);
-    expect(screen.getByRole("button", { name: "Stop" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop Cargo test" })).not.toBeDisabled();
     other.unmount();
 
     // Switching back to thread t-a keeps Stop disabled and blocks duplicates.
     render(<JobSection rows={[jobRow("job-42")]} threadId="t-a" threadTasks={{}} onRefresh={onRefresh} />);
-    const remounted = screen.getByRole("button", { name: "Stopping…" });
+    const remounted = screen.getByRole("button", { name: "Stopping… Cargo test" });
     expect(remounted).toBeDisabled();
     fireEvent.click(remounted);
     expect(stopJobSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => { resolve(); });
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Stop" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop Cargo test" })).not.toBeDisabled();
   });
 });

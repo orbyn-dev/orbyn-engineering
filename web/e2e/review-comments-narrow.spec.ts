@@ -77,12 +77,12 @@ test("review-comments-narrow: at 320 px the actions wrap under the text, the pat
   const text = await boxOf(draft.locator(".review-comment"));
   const actions = await boxOf(draft.locator(".review-actions"));
   expect(actions.y, "the actions block starts below the text block").toBeGreaterThanOrEqual(text.y + text.height - 1);
-  for (const name of ["Edit comment", "Delete comment"]) {
+  for (const name of [`Edit comment on ${LONG}:1`, `Delete comment on ${LONG}:1`]) {
     const button = await boxOf(draft.getByRole("button", { name, exact: true }));
     expect(button.y, `${name} is below the text`).toBeGreaterThanOrEqual(text.y + text.height - 1);
     expect(button.x + button.width, `${name} is inside the window`).toBeLessThanOrEqual(320 + 1);
   }
-  await expect(open.getByRole("button", { name: /^(Edit|Delete) comment$/ })).toHaveCount(0);
+  await expect(open.getByRole("button", { name: /^(Edit|Delete) comment\b/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 

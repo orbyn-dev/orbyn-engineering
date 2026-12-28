@@ -356,6 +356,17 @@ async fn a_failed_start_leaves_only_the_prepared_receipt() {
     release.notify_one();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
     assert_eq!(receipts(&f, &run.id), expected[..1]);
+    assert!(
+        !f.core
+            .store
+            .events_after(&f.thread, 0, 200)
+            .unwrap()
+            .iter()
+            .any(|e| {
+                matches!(&e.event, AgUiEvent::Custom { name, .. }
+            if name == "engine.selection" || name == "engine.routing")
+            })
+    );
 }
 
 #[tokio::test]

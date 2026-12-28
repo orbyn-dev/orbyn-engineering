@@ -107,3 +107,39 @@ it("opens another exact event in a mounted panel even when the engine reuses an 
     expect(screen.getByRole("button", { name: "Activity scope" })).toHaveTextContent("This run");
   }
 });
+
+it("relocates focus on Clear filter, Jump to live, and Inspect stored item without stealing external focus", async () => {
+  const read = vi.spyOn(api, "threadItem").mockResolvedValue({ item_id: "70", run_id: "r", raw: "stored" });
+  const user = userEvent.setup();
+  load(Array.from({ length: 70 }, (_, i) => tool(String(i + 1), { exitCode: i === 69 ? 1 : 0, result: dropped })));
+  render(<ActivityPanel threadId="t" initialSeq={1} />);
+
+  const jump = screen.getByRole("button", { name: "Jump to live" });
+  jump.focus();
+  await user.click(jump);
+  expect(document.querySelector("ol.timeline")).toHaveFocus();
+
+  await user.type(screen.getByRole("searchbox", { name: "Search activity" }), "Bash");
+  const external = document.createElement("button");
+  document.body.append(external);
+  try {
+    external.focus();
+    act(() => { screen.getByRole("button", { name: "Clear filter" }).click(); });
+    expect(external).toHaveFocus();
+  } finally {
+    external.remove();
+  }
+
+  await user.type(screen.getByRole("searchbox", { name: "Search activity" }), "Bash");
+  const clear = screen.getByRole("button", { name: "Clear filter" });
+  clear.focus();
+  await user.click(clear);
+  expect(screen.getByRole("searchbox", { name: "Search activity" })).toHaveFocus();
+
+  await user.click(screen.getAllByText("Show details")[0]!);
+  const inspect = await screen.findByRole("button", { name: "Inspect stored item" });
+  inspect.focus();
+  await user.click(inspect);
+  expect(read).toHaveBeenCalled();
+  expect(screen.getByRole("region", { name: "Stored item" })).toHaveFocus();
+});

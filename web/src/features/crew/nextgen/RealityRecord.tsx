@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type JSX } from "react";
+import { useRef, useState, type FormEvent, type JSX } from "react";
 import type { CrewRealityCandidate } from "../../../generated/CrewRealityCandidate";
 import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
@@ -9,7 +9,7 @@ import { crewNextGenApi } from "./api";
 import { RealityCompareCard } from "./RealityCompareCard";
 import "./nextgen.css";
 
-type Write = (action: () => Promise<unknown>) => void;
+type Write = (action: () => Promise<unknown>) => unknown | Promise<unknown>;
 const splitInputs = (form: FormData, key: string) => form.getAll(key).map((value) => String(value).trim());
 const gateText = (value: boolean | undefined) => value === undefined ? "N/A" : value ? "Pass" : "Fail";
 const RUN_FIELDS = [
@@ -26,10 +26,13 @@ const CANDIDATE_FIELDS = [
 
 function StartRealityForm({ projectId, write, busy }: { projectId: string; write: Write; busy: boolean }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const submittingRef = useRef(false);
   const api = crewNextGenApi(projectId);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    if (busy || submittingRef.current) return;
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
     const labels = splitInputs(form, "candidateLabel");
     const branches = splitInputs(form, "candidateBranch");
     const paths = splitInputs(form, "candidatePath");
@@ -43,9 +46,22 @@ function StartRealityForm({ projectId, write, busy }: { projectId: string; write
       timeBudgetSecs: Number(form.get("timeBudgetSecs") ?? 600), spendBudgetCents: Number(form.get("spendBudgetCents") ?? 0),
       candidates,
     };
-    write(() => api.startRealityRun(body));
-    event.currentTarget.reset();
-    setOpen(false);
+    submittingRef.current = true;
+    let result: unknown;
+    try {
+      result = write(() => api.startRealityRun(body));
+    } catch {
+      submittingRef.current = false;
+      return;
+    }
+    void Promise.resolve(result).then((ok) => {
+      if (ok !== false && formEl.isConnected) {
+        formEl.reset();
+        setOpen(false);
+      }
+    }, () => undefined).finally(() => {
+      submittingRef.current = false;
+    });
   };
   return (
     <div className="cng-card cng-card-surface">

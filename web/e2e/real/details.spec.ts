@@ -197,7 +197,7 @@ test("a watched pull stays checked when its active chat is reopened", async ({ p
   await row(page, id).getByRole("link").first().click();
   await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
   await page.locator(".pr-chip").click();
-  await expect(page.getByRole("dialog", { name: "Pull requests" }).getByRole("switch", { name: "Watch", exact: true })).toBeChecked();
+  await expect(page.getByRole("dialog", { name: "Pull requests" }).getByRole("switch", { name: "Watch #77", exact: true })).toBeChecked();
 });
 
 test("user messages keep same-thread editing and assistant responses keep forks", async ({ page }) => {

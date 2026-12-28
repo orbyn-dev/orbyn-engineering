@@ -22,8 +22,8 @@ const failure = (error: unknown): string => {
 
 /**
  * Show elements (H26). On Android the tab lists what the screen shows now, one row for each labelled element in the
- * service's screen-tree order, and nothing reads by itself: the first read and every later one is the person pressing
- * Read again. A read in flight disables the button (and a ref stops a second click in the same tick); an earlier list
+ * service's screen-tree order, and nothing reads by itself: the first read is pressing Read screen and every later one
+ * is Read again. A read in flight disables the button (and a ref stops a second click in the same tick); an earlier list
  * stays dimmed under the working line. The service's own sentence is drawn in red under the header on a failure.
  * On iOS the tab keeps one disabled, dimmed Show elements row with its reason, and never asks the service.
  */
@@ -104,7 +104,9 @@ function ElementsList({ deviceId }: { deviceId: string }) {
           <b>Elements on screen</b>
           <small role="status">{summary}</small>
         </div>
-        <NativeButton size="sm" disabled={reading} onClick={() => void readAgain()}>Read again</NativeButton>
+        <NativeButton size="sm" disabled={reading} onClick={() => void readAgain()}>
+          {list === null ? "Read screen" : "Read again"}
+        </NativeButton>
       </div>
       {error ? <p className="dt-error" role="alert">{error}</p> : null}
       {reading ? (

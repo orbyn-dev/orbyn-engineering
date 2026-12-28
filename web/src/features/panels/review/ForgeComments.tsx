@@ -50,24 +50,26 @@ export function ForgeComments({ threadId, cwd, file, read, onRetry }: {
   const [resolvedShown, setResolvedShown] = useState(false);
   const groups = forgeGroups(read.data);
   const matching = (threads: PullThread[]) => threads.filter((thread) => file === "" || thread.path === file);
+  const openThreads = matching(groups.open);
+  const resolvedThreads = matching(groups.resolved);
   return <>
     {read.status === "error" ? <div className="review-forge-error" role="status">
       <p>Pull request comments could not be read.</p>
       <Button small tone="quiet" onClick={onRetry}>Try again</Button>
     </div> : null}
-    {groups.open.length > 0 ? <section aria-label="On the pull request">
-      <div className="review-group-head"><h4>On the pull request · {groups.open.length}</h4></div>
-      <ul className="review-list">{matching(groups.open).map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul>
+    {openThreads.length > 0 ? <section aria-label="On the pull request">
+      <div className="review-group-head"><h4>On the pull request · {openThreads.length}</h4></div>
+      <ul className="review-list">{openThreads.map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul>
     </section> : null}
-    {groups.resolved.length > 0 ? <section aria-label="Resolved">
+    {resolvedThreads.length > 0 ? <section aria-label="Resolved">
       <div className="review-group-head">
         <h4><button type="button" className="review-disclosure" aria-expanded={resolvedShown}
           onClick={() => setResolvedShown((shown) => !shown)}>
           {resolvedShown ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
-          Resolved · {groups.resolved.length}
+          Resolved · {resolvedThreads.length}
         </button></h4>
       </div>
-      {resolvedShown ? <ul className="review-list">{matching(groups.resolved).map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul> : null}
+      {resolvedShown ? <ul className="review-list">{resolvedThreads.map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul> : null}
     </section> : null}
   </>;
 }

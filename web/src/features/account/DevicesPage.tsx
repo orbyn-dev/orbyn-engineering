@@ -52,7 +52,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
         </div>
       ) : null}
       {removed ? <p className="ac-done" role="status" tabIndex={-1} ref={notice}><b>{removed} was removed.</b> It was signed out and stopped syncing.</p> : null}
-      <ApprovalRequests />
+      <ApprovalRequests fallbackFocusRef={title} />
       <h3 className="ac-devices-label">Signed in{view.session ? ` · ${view.session.email}` : ""}</h3>
       {list ? (
         <div className="ac-last" data-stale={failed || undefined}>
@@ -81,7 +81,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
           }
         >
           <p><b>{appLabel(asking)}</b> · {asking.platform}</p>
-          <p>It will be signed out of your account and stop syncing. Threads, code and settings already on it stay on that computer.</p>
+          <p>It will be signed out of your account and stop syncing. Threads, code and settings already on it stay on {asking.name.trim() || "that device"}.</p>
         </Dialog>
       ) : null}
       {confirming ? (

@@ -64,23 +64,28 @@ export function LocationPane({ state, busy, canWrite, onChange }: PaneProps) {
         <div className="dt-row-label">
           <b>Coordinates</b>
           {unknown ? <ValueText value={null} /> : null}
+          {canWrite && place !== NONE ? <small>Choose None in Place to enter coordinates.</small> : null}
         </div>
         {canWrite ? (
           <div className="dt-row-side dt-coords">
-            <input
-              className="dt-input dt-input-coord"
-              aria-label="Latitude"
-              value={latitude}
-              disabled={busy || place !== NONE}
-              onChange={(event) => setLatitude(event.target.value)}
-            />
-            <input
-              className="dt-input dt-input-coord"
-              aria-label="Longitude"
-              value={longitude}
-              disabled={busy || place !== NONE}
-              onChange={(event) => setLongitude(event.target.value)}
-            />
+            <label className="dt-coord-field">
+              <span>Latitude</span>
+              <input
+                className="dt-input dt-input-coord"
+                value={latitude}
+                disabled={busy || place !== NONE}
+                onChange={(event) => setLatitude(event.target.value)}
+              />
+            </label>
+            <label className="dt-coord-field">
+              <span>Longitude</span>
+              <input
+                className="dt-input dt-input-coord"
+                value={longitude}
+                disabled={busy || place !== NONE}
+                onChange={(event) => setLongitude(event.target.value)}
+              />
+            </label>
             <NativeButton
               size="sm"
               variant="ghost"

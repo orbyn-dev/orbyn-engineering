@@ -67,6 +67,40 @@ describe("Order 5 S2 stop queue wiring", () => {
     expect(liveHumanStopOf("t1", "chief")).toBe(false);
   });
 
+  it.each([
+    ["all finished", []],
+    ["finish", [bot("dormant", "build"), bots[1]!]],
+    ["replacement", [{ ...bots[0]!, active_task_id: "next" }, bots[1]!]],
+    ["retry", [{ ...bots[0]!, attempt_id: "retry" }, bots[1]!]],
+    ["arrival", [...bots, bot("queued", "new")]],
+  ] as const)("retires Stop all after a live bot %s, even if the original list returns", async (_, changed) => {
+    const stopAll = vi.fn(async () => ({}));
+    const { result, rerender } = renderHook((rows: readonly DelegatedBotSummary[]) => useCrewStopQueue({
+      threadId: "t1", bots: rows, policy: continuous(), stopBot: vi.fn(), stopAll,
+    }), { initialProps: bots });
+    act(() => { result.current.requestStopAll(); });
+    const old = result.current.pendingStop!;
+    rerender([...changed]);
+    rerender(bots);
+    expect(result.current.pendingStop).toBeNull();
+    await old.run();
+    expect(stopAll).not.toHaveBeenCalled();
+    expect(liveHumanStopOf("t1", "build")).toBe(false);
+  });
+
+  it("keeps Stop all across reordering, status updates and unrelated bot changes", async () => {
+    const stopAll = vi.fn(async () => ({}));
+    const { result, rerender } = renderHook((rows: DelegatedBotSummary[]) => useCrewStopQueue({
+      threadId: "t1", bots: rows, policy: continuous(), stopBot: vi.fn(), stopAll,
+    }), { initialProps: bots });
+    act(() => { result.current.requestStopAll(); });
+    const pending = result.current.pendingStop!;
+    rerender([bots[1]!, { ...bots[0]!, status_label: "Progress" }, bot("dormant", "other")]);
+    expect(result.current.pendingStop).toBe(pending);
+    await act(async () => { await pending.run(); });
+    expect(stopAll).toHaveBeenCalledTimes(1);
+  });
+
   it("Stop all under unknown policy stops directly and marks live without a pending confirm", async () => {
     const { result, stopAll } = setup(null);
     await act(async () => { await result.current.requestStopAll(); });
@@ -183,6 +217,23 @@ describe("Bot Stop delivery", () => {
     } finally {
       read.mockRestore();
     }
+  });
+
+  it("keeps a single stop through status changes but retires it on a new attempt of the same task", async () => {
+    const stopBot = vi.fn(async () => {});
+    const first = { ...bot("executing", "build"), active_task_id: "task", attempt_id: "first" };
+    const { result, rerender } = renderHook((row: DelegatedBotSummary) => useCrewStopQueue({
+      threadId: "t1", bots: [row], policy: continuous(), stopBot, stopAll: vi.fn(),
+    }), { initialProps: first });
+    act(() => { result.current.requestStopBot("build"); });
+    const old = result.current.pendingStop!;
+    rerender({ ...first, state: "compacting", status_label: "Compacting" });
+    expect(result.current.pendingStop).toBe(old);
+    rerender({ ...first, attempt_id: "second" });
+    rerender(first);
+    expect(result.current.pendingStop).toBeNull();
+    await old.run();
+    expect(stopBot).not.toHaveBeenCalled();
   });
 
   it("retires a confirmation when the bot moves to a different task, even if it returns", async () => {

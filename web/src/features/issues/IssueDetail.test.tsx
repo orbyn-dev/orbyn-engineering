@@ -51,7 +51,7 @@ it("lists the linked threads, counts them in the header and offers to start or l
   expect(await within(card).findByRole("link", { name: /Fix login redirect/ })).toHaveAttribute("href", "#/threads/thread-1");
   expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
+  expect(screen.getByRole("button", { name: "Linked from 1 thread" })).not.toHaveAttribute("aria-label");
 });
 
 it("says nothing is linked yet, draws no header chip and offers the two actions", async () => {
@@ -61,14 +61,14 @@ it("says nothing is linked yet, draws no header chip and offers the two actions"
   expect(await within(card).findByText("No thread is linked to this issue yet.")).toBeVisible();
   expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Linked from / })).toBeNull();
 });
 
 it("opens the served linked threads from the header chip, read only, and follows one to its thread", async () => {
   setIssuesApi(createIssuesMock());
   const user = userEvent.setup();
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
-  const chip = await screen.findByRole("button", { name: "Linked threads" });
+  const chip = await screen.findByRole("button", { name: "Linked from 1 thread" });
   expect(chip).toHaveTextContent("Linked from 1 thread");
   await user.click(chip);
   const pop = await screen.findByRole("dialog", { name: "Linked threads" });
@@ -87,7 +87,7 @@ it("counts and lists every linked thread the issue's read carries, in its order"
   setIssuesApi(createIssuesMock({ links: { "thread-1": [refOf("412")], "thread-2": [refOf("412")], "thread-3": [refOf("412")] } }));
   const user = userEvent.setup();
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
-  const chip = await screen.findByRole("button", { name: "Linked threads" });
+  const chip = await screen.findByRole("button", { name: "Linked from 3 threads" });
   expect(chip).toHaveTextContent("Linked from 3 threads");
   await user.click(chip);
   const pop = await screen.findByRole("dialog", { name: "Linked threads" });
@@ -99,7 +99,7 @@ it("keeps a linked thread the app has not loaded in the count and opens it by it
   setIssuesApi(createIssuesMock({ links: { "thread-1": [refOf("412")], "thread-gone": [refOf("412")] } }));
   const user = userEvent.setup();
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
-  const chip = await screen.findByRole("button", { name: "Linked threads" });
+  const chip = await screen.findByRole("button", { name: "Linked from 2 threads" });
   expect(chip).toHaveTextContent("Linked from 2 threads");
   await user.click(chip);
   const pop = await screen.findByRole("dialog", { name: "Linked threads" });
@@ -122,7 +122,7 @@ it("links a thread from the card: choosing writes nothing, one Link is one write
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
   await waitFor(() => expect(mock.writes).toEqual(["link:thread-2:412"]));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Link a thread" })).toBeNull());
-  expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 2 threads");
+  expect(await screen.findByRole("button", { name: "Linked from 2 threads" })).toHaveTextContent("Linked from 2 threads");
   expect(await within(card).findByRole("link", { name: /Try cookie-based redirect/ })).toBeVisible();
 });
 
@@ -133,14 +133,14 @@ it("shows the first confirmed link in the header when the detail refresh fails",
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
   expect(await within(card).findByText("No thread is linked to this issue yet.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Linked from / })).toBeNull();
   await user.click(within(card).getByRole("button", { name: "Link to a thread…" }));
   const dialog = await screen.findByRole("dialog", { name: "Link a thread" });
   await user.click(within(dialog).getByRole("option", { name: /Fix login redirect/ }));
   mock.failNext("get");
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
   expect(await within(card).findByRole("link", { name: /Fix login redirect/ })).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
+  expect(await screen.findByRole("button", { name: "Linked from 1 thread" })).toHaveTextContent("Linked from 1 thread");
   expect(mock.writes).toEqual(["link:thread-1:412"]);
 });
 
@@ -151,14 +151,14 @@ it("increments the confirmed header count when the detail refresh fails", async 
   const user = userEvent.setup();
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
-  expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
+  expect(await screen.findByRole("button", { name: "Linked from 1 thread" })).toHaveTextContent("Linked from 1 thread");
   await user.click(within(card).getByRole("button", { name: "Link to a thread…" }));
   const dialog = await screen.findByRole("dialog", { name: "Link a thread" });
   await user.click(within(dialog).getByRole("option", { name: /Try cookie-based redirect/ }));
   mock.failNext("get");
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
   expect(await within(card).findByRole("link", { name: /Try cookie-based redirect/ })).toBeVisible();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 2 threads"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Linked from 2 threads" })).toHaveTextContent("Linked from 2 threads"));
   expect(mock.writes).toEqual(["link:thread-2:412"]);
 });
 
@@ -182,7 +182,7 @@ it("does not put a completed link on a different issue after navigation", async 
   expect(await screen.findByRole("heading", { name: next.title })).toBeVisible();
   await act(async () => { await finish(); });
   expect(screen.getByRole("heading", { name: next.title })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Linked from / })).toBeNull();
   expect(mock.writes).toEqual(["link:thread-1:412"]);
 });
 
@@ -277,7 +277,7 @@ it("keeps the link dialog open and says why when the link write fails", async ()
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t link it. Nothing changed. GitHub did not answer.");
   expect(within(dialog).getByRole("button", { name: "Link" })).toBeEnabled();
   expect(mock.writes).toEqual(["link:thread-2:412"]);
-  expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
+  expect(screen.getByRole("button", { name: "Linked from 1 thread" })).not.toHaveAttribute("aria-label");
 });
 
 it("walks the thread picker by arrow keys, boundaries included, and picks a row with Enter", async () => {
@@ -373,7 +373,7 @@ it("reads the links after the link, not an answer that was already in flight", a
   await user.click(within(dialog).getByRole("option", { name: /Try cookie-based redirect/ }));
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
   expect(await within(card).findByRole("link", { name: /Try cookie-based redirect/ })).toBeVisible();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 2 threads"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Linked from 2 threads" })).toHaveTextContent("Linked from 2 threads"));
   await act(async () => { release(); });
   expect(within(card).getAllByRole("link")).toHaveLength(2);
 });
@@ -393,7 +393,7 @@ it("keeps the listed threads visible and retries only the links read when the re
   // the thread the card has not listed yet, and the card says so rather than hiding the failure behind its known rows.
   mock.failNext("links");
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 2 threads"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Linked from 2 threads" })).toHaveTextContent("Linked from 2 threads"));
   expect(within(card).getAllByRole("link")).toHaveLength(1);
   expect(await within(card).findByRole("alert")).toHaveTextContent("Couldn’t refresh the linked threads. The list may be out of date.");
   // Retry reads the links again; the successful link write is not sent a second time.
@@ -812,7 +812,7 @@ it("says the thread links could not be read, offers Retry, and keeps the facts a
   expect(screen.getByRole("group", { name: "Facts" })).toBeVisible();
   expect(screen.getByRole("link", { name: /Return to the page people came from/ })).toBeVisible();
   // The count is the issue's own read, so the header still knows it even though the links read failed.
-  expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
+  expect(screen.getByRole("button", { name: "Linked from 1 thread" })).not.toHaveAttribute("aria-label");
   await user.dblClick(within(threads).getByRole("button", { name: "Retry" }));
   expect(await within(threads).findByRole("link", { name: /Fix login redirect/ })).toBeVisible();
   expect(within(threads).queryByRole("button", { name: "Retry" })).toBeNull();

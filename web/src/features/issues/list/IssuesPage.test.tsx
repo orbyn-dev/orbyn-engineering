@@ -54,7 +54,10 @@ it("scopes the list to one tracker from the picker and says which are not connec
   const menu = await screen.findByRole("dialog", { name: "Tracker" });
   expect(within(menu).getByText("3 connected")).toBeVisible();
   expect(within(menu).getByText("orbyn-dev/orbyn-engineering · Connected")).toBeVisible();
-  expect(within(menu).getAllByRole("button", { name: "Connect" })).toHaveLength(2);
+  expect(within(menu).getAllByRole("button", { name: /^Connect / }).map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Connect GitLab",
+    "Connect Azure DevOps",
+  ]);
   await user.click(within(menu).getByRole("button", { name: /Linear/ }));
   await waitFor(() => expect(rows()).toHaveLength(2));
   expect(screen.getByText("ORB-87 · Linear · opened by mika")).toBeVisible();
@@ -66,9 +69,9 @@ it("sends Connect to Settings, Source control, and picking a tracker that is not
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   await user.click(screen.getByRole("button", { name: /^Tracker/ }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Tracker" })).getByRole("button", { name: /GitLab/ }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Tracker" })).getByRole("button", { name: /^GitLab/ }));
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
-  await user.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
+  await user.click(screen.getByRole("button", { name: "Connect GitLab" }));
   expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
 });
 
@@ -76,7 +79,13 @@ it("shows the connect page, and no list, when no tracker is connected", async ()
   setIssuesApi(createIssuesMock({ trackers: trackerFixtures().map((row) => ({ ...row, connected: false, scope: null })) }));
   render(<IssuesPage />);
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
-  expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: /^Connect / }).map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Connect GitHub",
+    "Connect GitLab",
+    "Connect Azure DevOps",
+    "Connect Forgejo",
+    "Connect Linear",
+  ]);
   expect(screen.getByText("Orbyn needs one tracker to list issues. Nothing changes without you.")).toBeVisible();
   expect(rows()).toHaveLength(0);
 });
@@ -488,10 +497,16 @@ it("expands overflow and opens linked work without navigating to the issue", asy
   render(<IssuesPage />);
   expect(await screen.findByRole("link", { name: "Open thread" })).toHaveAttribute("href", "#/threads/thread-1");
   expect(screen.queryByText("five")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Show 2 more labels" }));
+  const moreLabels = screen.getByRole("button", { name: "+2 more labels" });
+  expect(moreLabels).toHaveTextContent("+2");
+  await user.click(moreLabels);
   expect(screen.getByText("five")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Show 1 more assignee" }));
+  expect(screen.getByRole("button", { name: "Show less (labels)" })).toHaveTextContent("Show less");
+  const moreAssignees = screen.getByRole("button", { name: "+1 more assignee" });
+  expect(moreAssignees).toHaveTextContent("+1");
+  await user.click(moreAssignees);
   expect(screen.getByTitle("devon")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show less (assignees)" })).toHaveTextContent("Show less");
   expect(window.location.hash).toBe("#/issues");
 });
 
@@ -549,10 +564,10 @@ it("opens the All trackers popover start-aligned rightward instead of leftward o
 
 it("omits a leading ' on ' when the only connected tracker has no scope", async () => {
   const mock = createIssuesMock({
-    trackers: [{ tracker: "linear", connected: true, scope: null }],
+    trackers: [{ tracker: "github", connected: true, scope: null }],
     issues: [],
   });
   setIssuesApi(mock);
   render(<IssuesPage />);
-  expect(await screen.findByText("Open issues from Linear show up here.")).toBeVisible();
+  expect(await screen.findByText("Open issues from GitHub show up here.")).toBeVisible();
 });

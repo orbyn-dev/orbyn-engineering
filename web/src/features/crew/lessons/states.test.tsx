@@ -226,3 +226,52 @@ describe("a lesson row's learned day", () => {
     expect(within(row).getByText(`Learned ${dayOf("2026-11-05T09:40:00Z")}`)).toBeInTheDocument();
   });
 });
+
+describe("UX-211 and UX-449: Off promotion copy and phone edit refusal focus", () => {
+  it("UX-211: clarifies that an Off lesson stays off across all repositories until turned on, and cancellation sends nothing", async () => {
+    mock.reset("crew-lessons");
+    const user = userEvent.setup();
+    render(<LessonCardPage id="les-session" repo="p-app" />);
+    await user.click(await screen.findByRole("button", { name: "Promote to all repositories" }));
+    const box = await screen.findByRole("dialog", { hidden: true });
+    expect(within(box).getByText(/stays off and out of briefs until you turn it on/)).toBeInTheDocument();
+    expect(within(box).getByText("Off: stays off across all repositories until turned on")).toBeInTheDocument();
+    await user.click(within(box).getByRole("button", { name: "Cancel" }));
+    expect(requests("POST", "/api/crew/lessons/les-session/promote")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Promote to all repositories" }));
+    await user.click(within(await screen.findByRole("dialog", { hidden: true })).getByRole("button", { name: "Promote lesson" }));
+    await waitFor(() => expect(requests("POST", "/api/crew/lessons/les-session/promote")).toHaveLength(1));
+    expect(await screen.findByText("All repositories", { selector: ".cx-apchip" })).toBeInTheDocument();
+    expect(screen.getByText("This lesson is off.")).toBeInTheDocument();
+  });
+
+  it("UX-449: scrolls and focuses SecretRefused and WriteFailure alerts in EditLesson so phone refusals stay in view", async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      for (const mode of ["secret", "failure"] as const) {
+        scrollIntoView.mockClear();
+        mock.reset(mode === "failure" ? "crew-lessons-save-fails" : "crew-lessons");
+        const user = userEvent.setup();
+        const { unmount } = render(<LessonCardPage id="les-returnto" repo="p-app" />);
+        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        const field = await screen.findByRole("textbox", { name: "Lesson text" });
+        await user.clear(field);
+        await user.type(field, "The token is sk-live-xxxx.");
+        if (mode === "secret") {
+          mock.fail("/api/crew/lessons/les-returnto", 1, 400, "secret_refused", "Not saved: this looks like it holds a secret. Edit it and save again.");
+        }
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        const alert = await screen.findByRole("alert");
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+        expect(document.activeElement).toBe(alert);
+        expect(field).toHaveValue("The token is sk-live-xxxx.");
+        unmount();
+      }
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});

@@ -40,7 +40,7 @@ import { SnapshotCapturingChip, SnapshotDraftChip, useSnapshot, useSnapshotDraft
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, removeSnapshotText, resolveDraftWorktreePurpose, spliceTextAt, useDefaultAccessMode, useReturnFocusOnClear, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -100,6 +100,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     ? `${project?.id ?? ""}:${fallback.defaultSelection.engine}:${fallback.defaultSelection.model ?? ""}`
     : null;
   const activeFallback = fallback && fallbackKey !== dismissedFallback ? fallback : null;
+  const focusAfterFallback = useReturnFocusOnClear(Boolean(activeFallback), field);
   const chiefMatchesDraft = Boolean(engine && engine.id === draftCrew.chief?.engine && pickedModel === (draftCrew.chief.model ?? null));
   const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel, draftCrew.chief?.options ?? null]);
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : (chiefMatchesDraft ? (draftCrew.chief?.options ?? {}) : {});
@@ -391,6 +392,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                 setPrompt(text);
                 field.current?.focus();
               }}
+              onDismissTipFocus={() => field.current?.focus({ preventScroll: true })}
             />
             <form
               className="composer"
@@ -413,8 +415,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   <DraftFallbackBanner
                     engineName={engine.name}
                     fallback={activeFallback}
-                    onUseDefault={() => setChoice(activeFallback.defaultSelection)}
-                    onDismiss={() => setDismissedFallback(fallbackKey)}
+                    onUseDefault={() => { focusAfterFallback(); setChoice(activeFallback.defaultSelection); }}
+                    onDismiss={() => { focusAfterFallback(); setDismissedFallback(fallbackKey); }}
                   />
                 ) : null}
                 {pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}

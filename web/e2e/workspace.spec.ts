@@ -341,7 +341,7 @@ test("the draft keeps its text and files through a project switch and adding a f
     buffer: Buffer.from("notes"),
   });
   await page.locator(".hero-project").click();
-  const search = page.getByRole("textbox", { name: "Search projects" });
+  const search = page.getByRole("combobox", { name: "Search projects" });
   await search.fill("market");
   await search.press("Enter");
   await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");

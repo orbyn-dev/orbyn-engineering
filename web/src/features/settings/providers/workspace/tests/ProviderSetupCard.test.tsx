@@ -36,7 +36,7 @@ describe("inline provider quick-fix actions", () => {
     expect(document.querySelector(".pw-setup-card")).toBeNull();
 
     const agyRow = row("Antigravity");
-    expect(await within(agyRow).findByRole("button", { name: "Locate" })).toBeVisible();
+    expect(await within(agyRow).findByRole("button", { name: "Locate Antigravity" })).toBeVisible();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled());
     expect(within(agyRow).getByRole("button", { name: "Open Antigravity" })).toBeEnabled();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Codex" })).toBeEnabled());
@@ -47,7 +47,7 @@ describe("inline provider quick-fix actions", () => {
     await user.click(within(actions).getByRole("button", { name: "Recheck" }));
     await waitFor(() => expect(wire().filter((call) => call.path.includes("/readiness") && call.path.includes("refresh=true")).length).toBeGreaterThan(beforeRefresh));
     await waitFor(() => expect(within(row("Antigravity")).getByText("Ready")).toBeVisible());
-    await waitFor(() => expect(within(row("Antigravity")).queryByRole("button", { name: "Locate" })).toBeNull());
+    await waitFor(() => expect(within(row("Antigravity")).queryByRole("button", { name: "Locate Antigravity" })).toBeNull());
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeEnabled());
     expect(writes()).toEqual([]);
   });
@@ -61,11 +61,11 @@ describe("inline provider quick-fix actions", () => {
     expect(document.querySelector(".pw-setup-card")).toBeNull();
 
     const agyRow = row("Antigravity");
-    expect(await within(agyRow).findByRole("button", { name: "Sign in" })).toBeVisible();
-    expect(within(agyRow).queryByRole("button", { name: "Locate" })).toBeNull();
+    expect(await within(agyRow).findByRole("button", { name: "Sign in to Antigravity" })).toBeVisible();
+    expect(within(agyRow).queryByRole("button", { name: "Locate Antigravity" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Use Antigravity" })).toBeDisabled();
 
-    await user.click(within(agyRow).getByRole("button", { name: "Sign in" }));
+    await user.click(within(agyRow).getByRole("button", { name: "Sign in to Antigravity" }));
     const heading = await screen.findByRole("heading", { level: 2, name: "Antigravity" });
     expect(heading).toBeVisible();
     expect(screen.getByRole("tab", { name: "Account & Connection", selected: true })).toBeVisible();
@@ -74,7 +74,7 @@ describe("inline provider quick-fix actions", () => {
     expect(heading).not.toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "All providers" }));
-    expect(await within(row("Antigravity")).findByRole("button", { name: "Sign in" })).toBeVisible();
+    expect(await within(row("Antigravity")).findByRole("button", { name: "Sign in to Antigravity" })).toBeVisible();
   });
 
   it("offers inline Add key for DeepSeek when an API key is missing and opens Account & Connection", async () => {
@@ -89,9 +89,9 @@ describe("inline provider quick-fix actions", () => {
     await screen.findByRole("table", { name: "Providers" });
 
     const dshRow = row("DeepSeek Harness");
-    expect(await within(dshRow).findByRole("button", { name: "Add key" })).toBeVisible();
+    expect(await within(dshRow).findByRole("button", { name: "Add key for DeepSeek Harness" })).toBeVisible();
     expect(dshRow).not.toHaveTextContent("Sign in required");
-    await user.click(within(dshRow).getByRole("button", { name: "Add key" }));
+    await user.click(within(dshRow).getByRole("button", { name: "Add key for DeepSeek Harness" }));
     expect(await screen.findByRole("heading", { level: 2, name: "DeepSeek Harness" })).toBeVisible();
     expect(await screen.findByText("API key required", { selector: ".pw-callout-title" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "API key settings" })).toBeNull();
@@ -111,7 +111,7 @@ describe("inline provider quick-fix actions", () => {
     await screen.findByRole("table", { name: "Providers" });
 
     const dshRow = row("DeepSeek Harness");
-    await user.click(await within(dshRow).findByRole("button", { name: "Locate" }));
+    await user.click(await within(dshRow).findByRole("button", { name: "Locate DeepSeek Harness" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Locate executable" })).toBeVisible());
     expect(screen.getByRole("heading", { name: /DeepSeek Harness/ })).toBeVisible();
   });
@@ -120,7 +120,7 @@ describe("inline provider quick-fix actions", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await screen.findByRole("table", { name: "Providers" });
-    await user.click(await within(row("Antigravity")).findByRole("button", { name: "Locate" }));
+    await user.click(await within(row("Antigravity")).findByRole("button", { name: "Locate Antigravity" }));
     expect(await screen.findByRole("dialog", { name: "Locate executable" })).toBeVisible();
     expect(screen.getByRole("heading", { name: /Antigravity/ })).toBeVisible();
   });

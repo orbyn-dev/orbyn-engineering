@@ -126,7 +126,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
     expect(within(rowOf("OpenCode")).getByText("Found", { selector: ".native-status-pill-label" })).toBeVisible();
-    expect(within(rowOf("OpenCode")).getByRole("button", { name: "Open" })).toBeVisible();
+    expect(within(rowOf("OpenCode")).getByRole("button", { name: "Open OpenCode" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Add instance for OpenCode" })).toBeVisible();
 
     const kiroRow = rowOf("Kiro");
@@ -444,7 +444,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
 
     const table = await screen.findByRole("table", { name: "Add provider" });
     const claudeRow = within(table).getByText("Claude Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-    await user.click(within(claudeRow).getByRole("button", { name: "Open" }));
+    await user.click(within(claudeRow).getByRole("button", { name: "Open Claude Code" }));
 
     expect(await screen.findByRole("button", { name: "All providers" })).toBeVisible();
     expect(screen.getByRole("heading", { level: 2, name: "Claude Code" })).toBeVisible();

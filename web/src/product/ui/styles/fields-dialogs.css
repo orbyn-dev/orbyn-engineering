@@ -217,6 +217,11 @@
 .dialog-body:not(:has(~ .dialog-foot)) {
   padding-bottom: 20px;
 }
+/* Keep focused inputs, focus rings, and inline field errors clear of the footer when scrolling. */
+.dialog-body:has(~ .dialog-foot) {
+  padding-bottom: 12px;
+  scroll-padding-bottom: 56px;
+}
 /* Dialog textareas keep their field chrome and focus ring even when a dialog mounts inside .composer. */
 .dialog .dialog-body textarea.dialog-field {
   display: block;

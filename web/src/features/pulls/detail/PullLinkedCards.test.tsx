@@ -126,9 +126,11 @@ describe("Linked threads card", () => {
     render(<LinkedThreadsCard projectId="p1" number={142} />);
     expect(await screen.findByText("Linked threads · 2")).toBeInTheDocument();
     expect(screen.queryByText("Old thread")).toBeNull();
-    const buttons = screen.getAllByRole("button", { name: "Archive thread" });
+    const buttons = screen.getAllByRole("button", { name: /^Archive thread:/ });
     expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toHaveAccessibleName("Archive thread: Running thread");
     expect(buttons[0]).toBeDisabled();
+    expect(buttons[1]).toHaveAccessibleName("Archive thread: Idle thread");
     expect(buttons[1]).toBeEnabled();
 
     await user.click(buttons[1]!);
@@ -152,7 +154,7 @@ describe("Linked threads card", () => {
     vi.spyOn(api, "patchThread").mockRejectedValue(new ApiFailure("forbidden", "Person key required.", 403));
     const user = userEvent.setup();
     render(<LinkedThreadsCard projectId="p1" number={142} />);
-    await user.click(await screen.findByRole("button", { name: "Archive thread" }));
+    await user.click(await screen.findByRole("button", { name: "Archive thread: Idle thread" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't archive the thread. Person key required."]),
     );

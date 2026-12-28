@@ -14,12 +14,13 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { NativeSelect } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
+import { tabKeys } from "../../../ui/tabKeys";
 import { SiteIcon } from "./SiteIcon";
 import { AgentControlBanner } from "./AgentControlBanner";
 import { BrowserRecording } from "./BrowserRecording";
 import { PreviewRecordings } from "./previewRecording";
 import { PageBridge } from "./PageBridge";
-import { useBrowserPanels } from "./browserPanels";
+import { focusIfOwned, useBrowserPanels, useTabCloseFocus } from "./browserPanels";
 import { inDesktopApp } from "../api";
 import { LoadFailed, LoadingBar } from "./LoadState";
 import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, addressPlaceholder, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
@@ -73,6 +74,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   inPanelHost?: boolean;
 }) {
   const chrome = useRef<HTMLDivElement>(null);
+  const consoleToggleRef = useRef<HTMLButtonElement>(null);
   const ownsFocus = () => Boolean(chrome.current?.contains(document.activeElement)) ||
     (document.activeElement === document.body && (!onlyTabId || detached));
   const tabs = useAsync(`previews:${threadId}`, (signal) => listPreviewTabs(threadId, signal));
@@ -105,7 +107,9 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   /** The clear in flight, read by a Try again from an older render. */
   const clearRunning = useRef(false);
   const recent = useUi((state) => state.recentUrls);
-  const waiting = useUi((state) => state.previewRequest);
+  const waiting = useUi((state) =>
+    state.previewThreadId === null || state.previewThreadId === threadId ? state.previewRequest : null,
+  );
   const searchEngine = useUi((state) => state.previewSearchEngine);
   const searchAddress = useUi((state) => state.previewSearchAddress);
   const setPrefs = useUi((state) => state.setPrefs);
@@ -163,14 +167,16 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const remember = (url: string) => {
     setPrefs({ recentUrls: addRecent(useUi.getState().recentUrls, url) });
   };
-  const act = async (work: () => Promise<unknown>, refused?: string) => {
+  const act = async (work: () => Promise<unknown>, refused?: string): Promise<boolean> => {
     setError(null);
     setBusy(true);
     try {
       await work();
       reload();
+      return true;
     } catch (failure) {
       setError(refused ? `${refused} ${toFailure(failure).message}` : toFailure(failure).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -387,6 +393,8 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   };
 
   const hideRedundantTabs = inPanelHost && !onlyTabId && list.length <= 1 && !draftTab;
+  const tabStopId = active?.id ?? list[0]?.id;
+  const closeTab = useTabCloseFocus(chrome, threadId, list, hideRedundantTabs, selectedId, (tabId) => act(() => closePreview(threadId, tabId)));
   const startNewTab = (priv: boolean) => {
     setAddress("");
     setProfile("");
@@ -396,30 +404,17 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
 
   return (
     <div ref={chrome} className="browser-panel" data-panel-host={inPanelHost ? "true" : undefined}>
-      {(waitsForNetwork && list.length === 0) || hideRedundantTabs ? null : <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
-        {list.map((tab) => (
-          <span key={tab.id} className="surface-tab" data-selected={tab.id === active?.id || undefined}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab.id === active?.id}
-              onClick={() => {
-                setDraftTab(false);
-                setPrivate(false);
-                setActiveId(tab.id);
-              }}
-            >
+      {(waitsForNetwork && list.length === 0) || hideRedundantTabs ? null : <div className="browser-tabs" role="tablist" aria-label="Browser tabs" onKeyDown={(event) => tabKeys(event, (index) => { const target = list[index]; if (!target) return; setDraftTab(false); setPrivate(false); setActiveId(target.id); })}>
+        {list.map((tab) => {
+          const tabName = tab.title || tab.url.replace(/^https?:\/\//, "") || "New tab";
+          return <span key={tab.id} className="surface-tab" data-selected={tab.id === active?.id || undefined}>
+            <button type="button" role="tab" data-tab-id={tab.id} tabIndex={tab.id === tabStopId ? 0 : -1} aria-selected={tab.id === active?.id} onClick={() => { setDraftTab(false); setPrivate(false); setActiveId(tab.id); }}>
               <SiteIcon tab={tab} />
-              {tab.title || tab.url.replace(/^https?:\/\//, "") || "New tab"}
+              {tabName}
             </button>
-            <IconButton
-              label="Close tab"
-              onClick={() => void act(() => closePreview(threadId, tab.id))}
-            >
-              <X size={12} aria-hidden />
-            </IconButton>
-          </span>
-        ))}
+            <IconButton label={`Close ${tabName}`} onClick={() => closeTab(tab.id)}><X size={12} aria-hidden /></IconButton>
+          </span>;
+        })}
         {!onlyTabId ? <><IconButton label="New tab" onClick={() => startNewTab(false)}>
           <Plus size={14} aria-hidden />
         </IconButton>
@@ -480,11 +475,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
             >
               <Hand size={14} aria-hidden />
             </IconButton>}
-            <ConsoleToggle
-              open={consoleOpen}
-              errorCount={consoleErrorCount}
-              onToggle={() => setConsoleOpen((open) => !open)}
-            />
+            <ConsoleToggle buttonRef={consoleToggleRef} open={consoleOpen} errorCount={consoleErrorCount} onToggle={() => setConsoleOpen((open) => !open)} />
             <IconButton
               label="More page actions"
               onClick={(event: MouseEvent<HTMLButtonElement>) => {
@@ -580,7 +571,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         <StartView threadId={threadId} onOpen={go} profile={profile} setProfile={setProfile} isPrivate={isPrivate} />
       )}
       {active && !toolbar && device !== "fit" ? (
-        <button type="button" className="browser-size-pill" onClick={() => setToolbar(true)}>
+        <button type="button" className="browser-size-pill" onClick={() => focusIfOwned(chrome, () => setToolbar(true), () => chrome.current?.querySelector<HTMLElement>(".browser-devices select, .browser-devices button, .browser-devices input"))}>
           {`${size.width} by ${size.height}`}<span> · Show device toolbar</span>
         </button>
       ) : null}
@@ -590,7 +581,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
           tab={active}
           entries={consoleEntries}
           onClear={clearConsoleForActive}
-          onClose={() => setConsoleOpen(false)}
+          onClose={() => focusIfOwned(chrome, () => setConsoleOpen(false), () => consoleToggleRef.current)}
         />
       ) : null}
       </>}

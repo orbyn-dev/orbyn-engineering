@@ -1,5 +1,5 @@
 import { AppWindow, Code2, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openThreadFileInBrowser, readThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -202,12 +202,17 @@ export function Viewer({
   const binaryPlain = plain && !!file.data && file.data.binary;
   const viewingCode = plain && !!file.data && !file.data.binary && !file.data.truncated;
   const bar = file.status !== "error" && !large && !binaryPlain && !(plain && file.status === "loading");
+  const previewOwner = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { previewOwner.current = null; }, [readKey, previewRepoId]);
   const openInBrowser = async () => {
+    const request = Symbol();
+    previewOwner.current = request;
+    const current = () => previewOwner.current === request && useUi.getState().layoutKey === threadId;
     try {
       await openThreadFileInBrowser(threadId, path, repoId ?? previewRepoId);
-      useUi.getState().showInBrowser("");
+      if (current()) useUi.getState().showInBrowser("");
     } catch (failure) {
-      pushToast(`Couldn't open it. ${toFailure(failure).message}`);
+      if (current()) pushToast(`Couldn't open it. ${toFailure(failure).message}`);
     }
   };
   return (

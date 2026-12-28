@@ -120,7 +120,7 @@ describe("the Preview's load state", () => {
 
       // Switch back to the non-private tab, then close it so StartView mounts again.
       await user.click(existingTab);
-      await user.click(screen.getByRole("button", { name: "Close tab" }));
+      await user.click(screen.getByRole("button", { name: "Close App" }));
 
       // Because isPrivate was reset on tab switch, StartView shows Recent pages and opens non-private.
       expect(await screen.findByRole("list", { name: "Recent pages" })).toBeVisible();
@@ -132,5 +132,42 @@ describe("the Preview's load state", () => {
     } finally {
       useUi.setState({ recentUrls: priorRecent });
     }
+  });
+
+  it("supports roving tabIndex, Arrow/Home/End nav, distinct Close labels, and focus return on browser tab close", async () => {
+    const mk = (id: string, title: string, url: string): PreviewTab => ({
+      id, thread_id: "t", url, title, control: "none", recording: false, viewers: 0, width: 1280, height: 800,
+      can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: false,
+      profile: null, opened_by: "person", crashed: false, load: "idle",
+    });
+    let tabs: PreviewTab[] = [mk("one", "Alpha", "http://localhost:4001/"), mk("two", "Beta", "http://localhost:4002/")];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "DELETE") {
+        tabs = tabs.filter((entry) => entry.id !== path.split("/").at(-1));
+        return new Response(null, { status: 204 });
+      }
+      const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? tabs : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+
+    const user = userEvent.setup();
+    render(<BrowserPanel threadId="t" />);
+    const alpha = await screen.findByRole("tab", { name: "Alpha" });
+    const beta = screen.getByRole("tab", { name: "Beta" });
+    expect(alpha).toHaveAttribute("tabindex", "0");
+    expect(beta).toHaveAttribute("tabindex", "-1");
+    alpha.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(beta).toHaveFocus();
+    expect(beta).toHaveAttribute("tabindex", "0");
+    await user.keyboard("{Home}");
+    expect(alpha).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(beta).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Close Alpha" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Beta" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Close Beta" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toHaveFocus());
   });
 });

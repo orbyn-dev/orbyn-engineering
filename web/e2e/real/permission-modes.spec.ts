@@ -102,7 +102,7 @@ async function readOfferedPermissionLabels(page: Page): Promise<string[]> {
   await expect(group).toBeVisible();
   const labels = await group
     .getByRole("menuitemradio")
-    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? ""));
+    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? ""));
   return labels;
 }
 
@@ -159,7 +159,7 @@ test("per-provider offered permission modes in the composer menu", async ({ page
   await openThreadPage(page, codexThread.id);
   expect(await readOfferedPermissionLabels(page)).toEqual([
     "Supervised",
-    "Auto-accept edits",
+    "Auto edits",
     "Auto",
     "Full access",
   ]);
@@ -168,7 +168,7 @@ test("per-provider offered permission modes in the composer menu", async ({ page
   await openThreadPage(page, opencodeThread.id);
   expect(await readOfferedPermissionLabels(page)).toEqual([
     "Supervised",
-    "Auto-accept edits",
+    "Auto edits",
     "Full access",
   ]);
   await expect(page.getByRole("menuitemradio", { name: "Auto", exact: true })).toHaveCount(0);

@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Project } from "../../../api/types";
+import { updateStatus } from "../../../../mock/fixtures/workspace";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { UpdatePill } from "../app-chrome/Updates";
+import { CustomSnoozeDialog } from "../sidebar/threadMenu";
 import { popupPlace, POPUP_HEIGHT, POPUP_WIDTH, ProjectFilter } from "./ProjectFilter";
 
 const window1280 = { width: 1280, height: 800 };
@@ -40,7 +44,7 @@ function open() {
   const trigger = screen.getByRole("button", { name: /filter chats by project/i });
   trigger.getBoundingClientRect = () => rect(100, 100);
   fireEvent.click(trigger);
-  return { trigger, input: screen.getByRole("searchbox", { name: "Search projects" }) };
+  return { trigger, input: screen.getByRole("combobox", { name: "Search projects" }) };
 }
 
 describe("popupPlace", () => {
@@ -95,7 +99,11 @@ describe("ProjectFilter", () => {
     const popup = document.querySelector<HTMLElement>(".filter-popup");
     expect(popup?.style.left).toBe("100px");
     expect(popup?.style.top).toBe("104px");
-    expect(screen.getByRole("listbox", { name: "Projects" })).toHaveAttribute("aria-multiselectable", "true");
+    const listbox = screen.getByRole("listbox", { name: "Projects" });
+    expect(listbox).toHaveAttribute("aria-multiselectable", "true");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveAttribute("aria-controls", listbox.id);
+    expect(input).toHaveAttribute("aria-activedescendant", option("All projects").id);
     expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(option("All projects")).toHaveAttribute("aria-selected", "true");
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
@@ -241,5 +249,30 @@ describe("ProjectFilter", () => {
     bottom = 340;
     act(() => void window.dispatchEvent(new Event("scroll")));
     expect(popup().style.top).toBe("344px");
+  });
+
+  it("wires roving tabIndex/tabKeys on CustomSnoozeDialog and restores focus on UpdatePill dismissal", () => {
+    const { unmount } = render(<CustomSnoozeDialog threads={[]} onClose={() => undefined} />);
+    const timeTab = screen.getByRole("tab", { name: "Date and time" });
+    const durationTab = screen.getByRole("tab", { name: "Duration" });
+    expect(timeTab).toHaveAttribute("tabindex", "0");
+    expect(durationTab).toHaveAttribute("tabindex", "-1");
+    timeTab.focus();
+    fireEvent.keyDown(timeTab, { key: "ArrowRight" });
+    expect(durationTab).toHaveFocus();
+    expect(durationTab).toHaveAttribute("aria-selected", "true");
+    unmount();
+
+    const base = updateStatus(0);
+    useWorkspace.setState({
+      updates: { data: { ...base, engines: [], library: { ...base.library, behind: 0, incoming: [] }, app: { ...base.app, latest: null, can_apply: false } }, error: null, loading: false },
+      updateRun: { running: false, steps: [{ target: "library", label: "Skills library", state: "failed", error: "boom" }], error: null },
+    });
+    render(<div><UpdatePill /><button type="button">Settings</button></div>);
+    const dismiss = screen.getByRole("button", { name: "Dismiss update failure" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
+    useWorkspace.setState({ updates: { data: null, error: null, loading: false }, updateRun: null });
   });
 });

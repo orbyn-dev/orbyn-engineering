@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
+import { ActivityRecords } from "./ActivityRecords";
 import {
   FeatureHealthCard,
   ProjectReturnBriefing,
@@ -250,10 +251,83 @@ it("approves a paused routine from the Activity briefing through the Person rout
   }) as never);
   render(<ProjectReturnBriefing projectId="p1" />);
   await screen.findByRole("region", { name: "Return Briefing" });
-  await user.click(screen.getByRole("button", { name: "Approve next step" }));
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
   await waitFor(() => expect(calls).toContainEqual([
     "POST", "/api/crew/projects/p1/routines/rt-1/approve", { sourceRevision: "rev-1" },
   ]));
+});
+
+it("UX-325: emits status confirmation, restores focus when approve unmounts, refreshes ActivityRecords, and preserves historical text", async () => {
+  const user = userEvent.setup();
+  let approved = false;
+  const onBriefingChanged = vi.fn();
+  const empty: Record<string, unknown> = {
+    "/api/crew/projects/p1/continuity": { projectId: "p1", checkpoints: [], activeHolds: [], policies: [] },
+    "/api/crew/projects/p1/profile": { project_id: "p1", roster: [] },
+    "/api/crew/projects/p1/workspaces": { projectId: "p1", workspaces: [], grants: [], takeovers: [] },
+    "/api/crew/projects/p1/always-on": { projectId: "p1", observations: [], runnerLeases: [] },
+    "/api/crew/projects/p1/reality": { projectId: "p1", runs: [] },
+    "/api/crew/projects/p1/maintenance": { projectId: "p1", features: [] },
+  };
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return {
+        ...sampleBriefing,
+        unresolvedBlockers: [{ id: "blk-1", source: "routine", title: "Approval needed", summary: "Historical pause record from earlier run.", severity: "warn", updatedAt: TS }],
+        pausedRoutineReceipts: approved ? [] : sampleBriefing.pausedRoutineReceipts,
+      };
+    }
+    if (method === "POST" && url === "/api/crew/projects/p1/routines/rt-1/approve") { approved = true; return {}; }
+    if (method === "GET" && url in empty) return empty[url];
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<><ActivityRecords projectId="p1" /><ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} /></>);
+  expect(await screen.findByText(/1 blocker · 1 approval needed/)).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "Approve next step for Deploy staging preview" }));
+
+  const status = await screen.findByTestId("routine-approval-status");
+  expect(status).toHaveAttribute("role", "status");
+  expect(status).toHaveTextContent("Approved next step for Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve next step for Deploy staging preview" })).toBeNull());
+  await waitFor(() => expect(status).toHaveFocus());
+  expect(screen.getByText(/Approval needed: Historical pause record from earlier run\./)).toBeVisible();
+  expect(onBriefingChanged).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByText(/1 approval needed/)).toBeNull());
+  expect(within(screen.getByRole("region", { name: "Project records" })).getByText(/1 blocker/)).toBeVisible();
+});
+
+it("UX-325: reports rejection with alert without false confirmation and never steals external focus", async () => {
+  const user = userEvent.setup();
+  let failApprove = true, approved = false;
+  let releaseApprove!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseApprove = resolve; });
+  const onBriefingChanged = vi.fn();
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return { ...sampleBriefing, pausedRoutineReceipts: approved ? [] : sampleBriefing.pausedRoutineReceipts };
+    }
+    if (method === "POST" && url === "/api/crew/projects/p1/routines/rt-1/approve") {
+      if (failApprove) throw new Error("approval rejected");
+      await gate; approved = true; return {};
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<><button type="button">Outside control</button><ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} /></>);
+  await user.click(await screen.findByRole("button", { name: "Approve next step for Deploy staging preview" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not approve routine.");
+  expect(screen.queryByTestId("routine-approval-status")).toBeNull();
+  expect(onBriefingChanged).not.toHaveBeenCalled();
+
+  failApprove = false;
+  await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  outside.focus();
+  await act(async () => { releaseApprove(); });
+  expect(await screen.findByTestId("routine-approval-status")).toHaveTextContent("Approved next step for Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Approve next step for Deploy staging preview" })).toBeNull());
+  expect(outside).toHaveFocus();
 });
 
   it("registers a feature watcher from the inline form", async () => {
@@ -274,6 +348,46 @@ it("approves a paused routine from the Activity briefing through the Person rout
       boundPaths: ["export/csv.ts"],
       boundDesignFrames: ["crew-activity"],
     });
+  });
+
+  it("preserves register-feature inputs when the async write fails and resets after it succeeds", async () => {
+    const user = userEvent.setup();
+    const onRegisterFeature = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(onRegisterFeature).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Feature key")).toHaveValue("csv-export");
+    expect(screen.getByLabelText("Title")).toHaveValue("Invoice CSV export");
+
+    await user.click(screen.getByRole("button", { name: "Register watcher" }));
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
+    expect(screen.getByLabelText("Title")).toHaveValue("");
+  });
+
+  it("blocks duplicate same-tick submits while a feature registration write is in flight", async () => {
+    const user = userEvent.setup();
+    let finish!: (ok: boolean) => void;
+    const onRegisterFeature = vi.fn(
+      () => new Promise<boolean>((resolve) => { finish = resolve; }),
+    );
+    render(<FeatureHealthCard state={{ projectId: "p1", features: [] }} onRegisterFeature={onRegisterFeature} />);
+    await user.click(screen.getByText("Register feature"));
+    await user.type(screen.getByLabelText("Feature key"), "csv-export");
+    await user.type(screen.getByLabelText("Title"), "Invoice CSV export");
+
+    const form = screen.getByRole("form", { name: "Register feature watcher" });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onRegisterFeature).toHaveBeenCalledTimes(1);
+
+    finish(true);
+    await waitFor(() => expect(screen.getByLabelText("Feature key")).toHaveValue(""));
   });
 
 it("uses the configured bounds and ignores optional checks in the hard gate count", () => {

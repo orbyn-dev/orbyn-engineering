@@ -116,9 +116,9 @@ it("draws each chip with copy and remove controls, and Copy all only for more th
   const list = screen.getByRole("list", { name: "Context chips" });
   expect(within(list).getByText("#7 Fix login")).toHaveAttribute("title", "#7 Fix login");
   expect(within(list).queryByRole("button", { name: "Copy all chips" })).toBeNull();
-  await user.click(within(list).getByRole("button", { name: "Copy pull chip" }));
+  await user.click(within(list).getByRole("button", { name: "Copy pull chip: #7 Fix login" }));
   expect(onCopy).toHaveBeenCalledWith([first]);
-  await user.click(within(list).getByRole("button", { name: "Remove pull chip" }));
+  await user.click(within(list).getByRole("button", { name: "Remove pull chip: #7 Fix login" }));
   expect(onRemove).toHaveBeenCalledWith("p1");
   one.unmount();
 

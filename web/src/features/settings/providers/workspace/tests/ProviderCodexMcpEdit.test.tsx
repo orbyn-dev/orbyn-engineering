@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -107,6 +109,7 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
     expect(screen.getByLabelText("Command")).toHaveValue("");
     expect(screen.getByLabelText("Arguments (one per line)")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit docs" })).toHaveFocus();
   });
 
   it("drops the preview when leaving Config discards write-only inputs", async () => {
@@ -292,5 +295,33 @@ describe("Codex MCP server editing in Config (Round-28)", () => {
     await waitFor(() => expect(resets()).toHaveLength(1));
     expect(JSON.stringify(resets()[0]?.body)).not.toContain("mcp_edits");
     expect(rows()).toEqual(["filesystem:stdio", "legacy:http"]);
+  });
+
+  it("marks MCP preview table for narrow card stacking with data-label attributes and uses non-repetitive pending copy for singular, plural, combined, and no-change previews (UX-176, UX-177)", async () => {
+    const user = await openMcp("providers-codex-mcp");
+    // Singular MCP change.
+    await fillAdd(user, { name: "docs", command: "docs-cli" });
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    const table = await screen.findByRole("table", { name: "MCP server changes" });
+    expect(table).toHaveClass("pw-preview-table");
+    const cells = table.querySelectorAll("tbody tr:first-child td");
+    expect(Array.from(cells).map((cell) => cell.getAttribute("data-label"))).toEqual(["Transport", "Action", "Connection"]);
+    expect(screen.getByText("1 MCP server change is pending. Nothing is written yet.")).toBeVisible();
+    expect(document.body.textContent).not.toContain("would change");
+
+    // Plural MCP changes.
+    await fillAdd(user, { name: "search", transport: "http", url: "https://search.example/mcp" });
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    expect(await screen.findByText("2 MCP server changes are pending. Nothing is written yet.")).toBeVisible();
+
+    // Combined managed key + MCP server changes.
+    const effort = await screen.findByRole("textbox", { name: "Reasoning effort value" });
+    await user.clear(effort);
+    await user.type(effort, "high");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    expect(await screen.findByText("1 managed key and 2 MCP server changes are pending. Nothing is written yet.")).toBeVisible();
+
+    const css = readFileSync(join(process.cwd(), "src/features/settings/providers/workspace/providerAreas.css"), "utf8");
+    expect(css).toMatch(/\.pw-table\.pw-preview-table tbody td:last-child:nth-child\(even\)\s*\{\s*grid-column:\s*1 \/ -1;\s*\}/);
   });
 });

@@ -276,8 +276,8 @@ export function groupedToolCalls(items: readonly ThreadItem[], live: boolean, ca
   const runs = callRuns(tools);
   const rows: ToolGroupRow[] = [];
   for (const run of runs) {
-    const running = run.items.some((item) => callState(item, live, cancelled) === "running");
-    const label = runLabel(run, running);
+    const runningCount = run.items.filter((item) => callState(item, live, cancelled) === "running").length;
+    const label = runLabel(run, runningCount);
     const heading = [label.verb, label.note].filter((part): part is string => Boolean(part && part.trim())).join(" ");
     const [one, many] = KIND_NOUN[run.kind];
     const outcomes = runOutcomes(run, live, cancelled);

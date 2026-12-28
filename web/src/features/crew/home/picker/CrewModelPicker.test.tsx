@@ -175,7 +175,7 @@ async function pickFromDialog(
   provider: string,
   optionLabel: string | RegExp,
 ) {
-  await user.click(screen.getByRole("button", { name: triggerLabel }));
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${triggerLabel}:`) }));
   const dialog = screen.getByRole("dialog", { name: triggerLabel });
   const group = within(dialog).getByRole("group", { name: provider });
   await user.click(within(group).getByRole("option", { name: optionLabel }));
@@ -222,7 +222,7 @@ describe("CrewModelPicker", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: "Chief of Staff model" });
+    const trigger = screen.getByRole("button", { name: "Chief of Staff model: legacy-pinned-model (unrecognized)" });
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveTextContent("legacy-pinned-model (unrecognized)");
@@ -328,7 +328,7 @@ describe("CrewModelPicker", () => {
     );
 
     expect(loadSpy).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Lazy load model" }));
+    await user.click(screen.getByRole("button", { name: /^Lazy load model:/ }));
     expect(loadSpy).toHaveBeenCalledWith("gemini");
     expect(loadSpy).not.toHaveBeenCalledWith("claude");
     loadSpy.mockRestore();
@@ -358,21 +358,21 @@ describe("CrewModelPicker", () => {
 
     // Chief starts on Claude SDK -> switch to Codex (GPT-5.3 Codex), pick Extra high effort.
     await pickFromDialog(user, "Chief of Staff model", "Codex", /GPT-5\.3 Codex/);
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Codex");
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "gpt-5.3-codex");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-provider", "Codex");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-model", "gpt-5.3-codex");
     await user.click(screen.getByLabelText("Chief of Staff effort"));
     await user.click(screen.getByRole("option", { name: "Extra high" }));
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Extra high");
 
     // Switch Chief from Codex (Extra high) to OpenCode (Big Pickle) -> effort resets to Default.
     await pickFromDialog(user, "Chief of Staff model", "OpenCode", "Big Pickle");
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "OpenCode");
+    expect(screen.getByRole("button", { name: "Chief of Staff model: Big Pickle" })).toHaveAttribute("data-provider", "OpenCode");
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Chief from OpenCode to Gemini CLI (Gemini 2.5 Pro) -> effort stays Default.
     await pickFromDialog(user, "Chief of Staff model", "Gemini CLI", /Gemini 2\.5 Pro/);
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Gemini CLI");
-    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "gemini-2.5-pro");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-provider", "Gemini CLI");
+    expect(screen.getByRole("button", { name: /^Chief of Staff model:/ })).toHaveAttribute("data-model", "gemini-2.5-pro");
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Builder from Codex to Claude SDK (Claude Opus 4.6) -> effort stays valid and Max is selectable.
@@ -446,7 +446,7 @@ describe("CrewModelPicker", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Fallback explanation model" }));
+    await user.click(screen.getByRole("button", { name: /^Fallback explanation model:/ }));
     const dialog = screen.getByRole("dialog", { name: "Fallback explanation model" });
 
     const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
@@ -481,7 +481,7 @@ describe("CrewModelPicker", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Custom model fallback" }));
+    await user.click(screen.getByRole("button", { name: /^Custom model fallback:/ }));
     const dialog = screen.getByRole("dialog", { name: "Custom model fallback" });
     const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("note")).toHaveTextContent(
@@ -522,11 +522,16 @@ describe("CrewModelPicker", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    await user.click(screen.getByRole("button", { name: /^Crew harness model:/ }));
     const dialog = screen.getByRole("dialog", { name: "Crew harness model" });
     const group = within(dialog).getByRole("group", { name: "Orbyn Harness" });
     const anthropicOpt = within(group).getByRole("option", { name: /claude-sonnet-4-6/i });
-    expect(anthropicOpt.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    expect(anthropicOpt.querySelector(".model-option-primary .model-option-name svg.provider-logo[data-provider='claude']")).not.toBeNull();
+    expect(anthropicOpt.querySelector(".model-option-primary .model-option-name b")).toHaveTextContent("claude-sonnet-4-6");
+    expect(anthropicOpt.querySelector(".model-option-primary .model-via-pill")).toBeNull();
+    const anthropicPill = anthropicOpt.querySelector(".model-option-meta .model-via-pill");
+    expect(anthropicPill).toHaveAttribute("title", "Anthropic");
+    expect(anthropicPill?.querySelector("span")).toHaveTextContent("Anthropic");
     await user.click(anthropicOpt);
     expect(onSelect).toHaveBeenCalledWith("Orbyn Harness", "anthropic:claude-sonnet-4-6");
 
@@ -547,7 +552,7 @@ describe("CrewModelPicker", () => {
         onSelect={onSelect}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    await user.click(screen.getByRole("button", { name: /^Crew harness model:/ }));
     const emptyDialog = screen.getByRole("dialog", { name: "Crew harness model" });
     expect(within(emptyDialog).getByRole("link", { name: "Set up API key" })).toHaveAttribute("href", "#/settings/harness");
 

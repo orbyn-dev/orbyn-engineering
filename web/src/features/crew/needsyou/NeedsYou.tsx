@@ -128,6 +128,16 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
   );
 }
 
+function disabledApprovalReasons(item: NeedsItem, handlers: NeedsActions): string[] {
+  if (item.kind !== "approval" || !handlers.act || !handlers.off) return [];
+  const seen = new Set<string>();
+  for (const action of item.actions) {
+    const reason = handlers.off(item, action)?.trim();
+    if (reason) seen.add(reason);
+  }
+  return [...seen];
+}
+
 /** One item of the inbox as a row: bot face, status, what it is, who asked, the risk in words, what waiting costs, and its actions. */
 export function NeedsRow({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
   const animated = useUi((state) => state.botAnimations);
@@ -138,6 +148,7 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; handlers: NeedsA
   const botRole = botRoleOf(item);
   const avatar = resolveConfiguredBotAvatar(global, projectProfile, botRole, item.workerRole);
   const fromText = scrubFrom(item.from, botRole);
+  const disabledReasons = disabledApprovalReasons(item, handlers);
   return (
     <li className="ny-item" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <BotFace role={botRole} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
@@ -160,6 +171,7 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; handlers: NeedsA
           {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
         </div>
       ) : null}
+      {disabledReasons.length > 0 ? <p className="ny-reason">{disabledReasons.join(" · ")}</p> : null}
     </li>
   );
 }
@@ -173,6 +185,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
   const botRole = botRoleOf(item);
   const avatar = resolveConfiguredBotAvatar(global, projectProfile, botRole, item.workerRole);
   const fromText = scrubFrom(item.engine ?? item.from, botRole);
+  const disabledReasons = disabledApprovalReasons(item, handlers);
   // A chip is drawn only for a review item, whose data has a risk and a reversibility.
   const chips = item.kind === "review";
   const kind = [KIND_ONE[item.kind], chips && item.risk ? RISK_WORD[item.risk] : null, chips && item.undo === "hard" ? "hard to undo" : null].filter(Boolean).join(" · ");
@@ -196,6 +209,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
           {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
         </div>
       ) : null}
+      {disabledReasons.length > 0 ? <p className="ny-reason">{disabledReasons.join(" · ")}</p> : null}
     </li>
   );
 }

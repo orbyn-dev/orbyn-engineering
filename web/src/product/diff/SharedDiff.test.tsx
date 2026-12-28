@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerChips } from "../state/composerChipStore";
 import { useUi } from "../state/ui";
@@ -192,5 +193,91 @@ describe("product/diff DiffPatch parity across Chat right-panel and Code IDE mod
     expect(buildSemDiffParams("t-1", "staged", "main", null)).toEqual({ threadId: "t-1", staged: true });
     expect(buildSemDiffParams("t-1", "branch", "main", null)).toEqual({ threadId: "t-1", range: "main..HEAD" });
     expect(buildSemDiffParams("t-1", "commit", "main", "abc123")).toEqual({ threadId: "t-1", range: "abc123^..abc123" });
+  });
+
+  it("restores focus to the row gutter after closing comment form, inline editor, or removing a pending comment chip", async () => {
+    const user = userEvent.setup();
+    const saveLine = vi.fn(async () => true);
+    render(
+      <>
+        <input aria-label="External diff input" />
+        <DiffPatch lines={parseDiffLinesSafe(SAMPLE_PATCH)} path="src/app.ts" threadId="t-focus" origin="rev-1"
+          needle="" current={null} full={false} split={false} onShowAll={vi.fn()} actions={{ revertible: false, saveLine }} />
+      </>,
+    );
+
+    const gut3 = screen.getByRole("button", { name: "Comment on line 3" });
+    await user.click(gut3);
+    screen.getByRole("textbox", { name: /Review comment/ }).focus();
+    await user.keyboard("{Escape}");
+    expect(gut3).toHaveFocus();
+
+    await user.click(gut3);
+    await user.type(screen.getByRole("textbox", { name: /Review comment/ }), "looks good");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    expect(gut3).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Remove comment" }));
+    expect(gut3).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Edit line 3" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Comment on line 3" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Edit line 3" }));
+    const field = screen.getByRole("textbox", { name: "Edit line 3" });
+    await user.clear(field);
+    await user.type(field, "export const b = 2;");
+    await user.click(screen.getByRole("button", { name: "Save line" }));
+    await waitFor(() => expect(saveLine).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Comment on line 3" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Comment on line 3" }));
+    const external = screen.getByRole("textbox", { name: "External diff input" });
+    external.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(external).toHaveFocus();
+  });
+
+  it("gates the gutter line-jump screen-reader hint on numbered patches (UX-422)", () => {
+    const renamePatch = ["diff --git a/old.ts b/new.ts", "similarity index 100%", "rename from old.ts", "rename to new.ts"].join("\n");
+    const { container, rerender } = render(
+      <DiffPatch
+        lines={parseDiffLinesSafe(renamePatch)}
+        path="new.ts"
+        threadId="t-hint"
+        origin="rev-1"
+        needle=""
+        current={null}
+        full={false}
+        split={false}
+        onShowAll={vi.fn()}
+        reviewComments={false}
+        onGutterLineActivate={vi.fn()}
+      />,
+    );
+    const getHint = () => {
+      const group = screen.getByRole("group", { name: "Patch" });
+      const hintId = group.getAttribute("aria-describedby");
+      return hintId ? container.querySelector(`#${CSS.escape(hintId)}`)?.textContent ?? "" : "";
+    };
+    expect(getHint()).toBe("Arrow keys move between lines.");
+    expect(getHint()).not.toMatch(/Enter or Space on a line number/);
+
+    rerender(
+      <DiffPatch
+        lines={parseDiffLinesSafe(SAMPLE_PATCH)}
+        path="src/app.ts"
+        threadId="t-hint"
+        origin="rev-1"
+        needle=""
+        current={null}
+        full={false}
+        split={false}
+        onShowAll={vi.fn()}
+        reviewComments={false}
+        onGutterLineActivate={vi.fn()}
+      />,
+    );
+    expect(getHint()).toContain("Enter or Space on a line number jumps to that line.");
   });
 });

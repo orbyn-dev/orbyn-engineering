@@ -19,13 +19,27 @@ export function ProjectMenu({ projects, current, days, client, onPick, open: ini
   const [open, setOpen] = useState(initialOpen === true);
   const counts = useMenuCounts(client, days, open);
   const root = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToTrigger = () => {
+    const active = document.activeElement;
+    if (
+      active === null
+      || active === document.body
+      || active === document.documentElement
+      || (active instanceof Node && root.current?.contains(active))
+    ) {
+      triggerRef.current?.focus();
+    }
+  };
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      returnFocusToTrigger();
     };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", escape);
@@ -37,11 +51,12 @@ export function ProjectMenu({ projects, current, days, client, onPick, open: ini
   const label = current === ALL ? "All projects" : text(projects.find((entry) => entry.id === current)?.name) || "Choose a project";
   const choose = (id: string) => {
     setOpen(false);
+    returnFocusToTrigger();
     if (id !== current) onPick(id);
   };
   return (
     <span ref={root} className="cx-t10pm">
-      <button type="button" className="cx-t10sel" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${label}`} onClick={() => setOpen(!open)}>
+      <button ref={triggerRef} type="button" className="cx-t10sel" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${label}`} onClick={() => setOpen(!open)}>
         <Ic n="folder" sm />
         <span className="cx-t10lbl">{label}</span>
         <Ic n="down" sm />

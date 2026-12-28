@@ -1,4 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { useThreadBotPanelTabs } from "./useThreadBotPanelTabs";
+import { useBotSessionFocus } from "../../crew";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgUiEvent, JsonValue, Thread, WireThreadEvent } from "../../../api/types";
@@ -42,6 +44,13 @@ function renderResult(fields: Record<string, JsonValue>) {
 }
 
 describe("Team review in the projected bot result", () => {
+  it.each([false, true])("retains the failed reviewer gate with required=%s", (reviewRequired) => {
+    const { result } = renderResult({ status: "Failed", reviewRequired, reviewerBotId: "/private/token" });
+    expect(screen.getByRole("status", { name: reviewRequired ? "Review required" : "Unverified" })).toBeVisible();
+    expect(result.summary).toBeNull();
+    expect(document.body.textContent).not.toMatch(/private|approve/);
+  });
+
   it("keeps a completed builder summary alongside the independent review requirement", () => {
     const {entry} = renderResult({
       botId: "build", botName: "Builder", role: "builder", summary: "Updated the project setting.",
@@ -73,7 +82,7 @@ describe("Team review in the projected bot result", () => {
     const {entry} = renderResult({reviewWarning: warning, reviewRequired: true, status: "Failed"});
     expect(screen.getByText("Failed")).toBeVisible();
     expect(screen.getByRole("status", {name: "Unverified"})).toHaveTextContent(warning);
-    expect(screen.getByText(rawReview)).not.toBeVisible();
+    expect(screen.queryByText(rawReview)).toBeNull();
     expect(entry).toMatchObject({detail: warning, tone: "error"});
   });
 
@@ -98,11 +107,12 @@ describe("Team review in the projected bot result", () => {
     expect(screen.getByText(rawReview)).not.toBeVisible();
   });
 
-  it("renders a warning as plain text and retains the failed builder’s separate error", () => {
+  it("keeps the review warning separate without repeating provider content", () => {
     const warning = "Unverified. Review [the result](https://example.org) separately.";
     renderResult({status: "Failed", role: "builder", summary: null, error: "Build interrupted.", reviewWarning: warning});
-    expect(screen.getByRole("alert")).toHaveTextContent("Build interrupted.");
-    expect(screen.getByRole("status", {name: "Unverified"})).toHaveTextContent(warning);
+    expect(screen.getByRole("alert")).toHaveTextContent("The worker couldn’t finish this task.");
+    expect(screen.getByRole("status", {name: "Unverified"})).toHaveTextContent("No verified review decision was recorded.");
+    expect(screen.queryByText(warning)).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
@@ -168,6 +178,96 @@ describe("Quote to {bot} from a bot result in the Chief transcript", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     clearDirectStoreForTest();
+  });
+
+  it.each([
+    ["This engine is not signed in. Run a command.", "This connection needs sign-in."],
+    ["Could not reach the model provider: Bearer private", "The worker lost its connection."],
+    ["We couldn’t confirm whether the task stopped. Check the task’s state before trying again.", "The change hasn’t been confirmed."],
+    ["Couldn’t refresh the worker’s status.", "Couldn’t refresh the worker’s status."],
+    ["The crew has spent its turn budget, so no new task can start.", "Review it in Settings › Crew & Bots › Advanced."],
+    ["<a href='/private'>Retry</a>", "The worker couldn’t finish this task."],
+  ])("keeps %s out of failed result actions", (error, cause) => {
+    const { result } = renderQuotable({ status: "Failed", error, summary: "Retry private command" }, { bots: [] });
+    expect(screen.getByRole("alert")).toHaveTextContent(cause);
+    expect(result.summary).toBeNull();
+    expect(result.error).not.toContain("private");
+    expect(screen.getByText("Session unavailable.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["403 clears roster", "new attempt", "close", "close tab", "switch chat", "switch bot"])("retires the failed session on %s", async (reason) => {
+    const item = projectedResult({ status: "Failed", workerThreadId: "worker", worktree: "/private" });
+    const bot = liveBot("U2", { attempt_id: "task1", worker_thread_id: "worker", worktree: "safe" });
+    const next = projectedResult({ status: "Failed", botId: "U3", taskId: "task2", workerThreadId: "other" });
+    function View({ bots }: { bots: DelegatedBotSummary[] }) {
+      useThreadBotPanelTabs({ threadId: "t", thread: parentThread, bots, onRefreshThread: async () => {} });
+      return <TimelineThread value="t">
+        <CrewQuoteContext.Provider value={{ threadId: "t", projectId: "p1", chosenBot: null, openBotTab: vi.fn(), bots }}>
+          <BotResultRow item={item} />
+          {reason === "switch bot" && <BotResultRow item={next} />}
+        </CrewQuoteContext.Provider>
+      </TimelineThread>;
+    }
+    const { rerender } = render(<View bots={[bot, liveBot("U3", { attempt_id: "task2", worker_thread_id: "other" })]} />);
+    const trigger = screen.getAllByRole("button", { name: "Open session" })[0]!;
+    await userEvent.click(trigger);
+    expect(useBotSessionFocus.getState().focused?.worktree).toBe("safe");
+    expect(useUi.getState().panelTabOrder).toContain("bot:U2");
+    trigger.blur();
+    if (reason === "switch bot") {
+      await userEvent.click(screen.getAllByRole("button", { name: "Open session" })[1]!);
+      expect(useUi.getState().panelTabOrder).not.toContain("bot:U2");
+      expect(useUi.getState().panelTab).toBe("bot:U3");
+      rerender(<View bots={[]} />);
+    } else if (reason === "switch chat") {
+      const key = useUi.getState().layoutKey;
+      act(() => useUi.getState().setLayoutKey("unrelated"));
+      act(() => useUi.getState().setLayoutKey(key));
+    } else if (reason === "close") act(() => useUi.getState().closePanel());
+    else if (reason === "close tab") act(() => {
+      useUi.getState().closePanelTab("bot:U2");
+      useUi.getState().reopenLastClosedPanelTab();
+    });
+    else rerender(<View bots={reason === "new attempt" ? [{ ...bot, attempt_id: "new" }] : []} />);
+    expect(useUi.getState().panelTabOrder).not.toContain("bot:U2");
+    expect(useBotSessionFocus.getState().focused).toBeNull();
+    if (!reason.startsWith("switch")) expect(reason.startsWith("close") ? trigger : screen.getByRole("article")).toHaveFocus();
+    act(() => { useUi.getState().reopenLastClosedPanelTab(); });
+    expect(useUi.getState().panelTabOrder).not.toContain("bot:U2");
+    expect(useUi.getState().panelTabOrder).not.toContain("bot:U3");
+    expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+  });
+
+  it("opens details only for the current attempt and retires them on lost access", async () => {
+    const user = userEvent.setup();
+    const item = projectedResult({ status: "Failed", workerThreadId: "worker",
+      error: "Read-only Crew bot cannot invoke tool '/Users/demo/" + "folder/".repeat(80) + "Bearer private'." });
+    const view = (changes: Partial<DelegatedBotSummary>) => (
+      <TimelineThread value="t">
+        <CrewQuoteContext.Provider value={{ threadId: "t", projectId: "p1", chosenBot: null, openBotTab: vi.fn(),
+          bots: [liveBot("U2", { attempt_id: "task1", worker_thread_id: "worker", ...changes })] }}>
+          <BotResultRow item={item} />
+        </CrewQuoteContext.Provider>
+      </TimelineThread>
+    );
+    const { rerender } = render(view({}));
+    expect(screen.getByRole("button", {name:"Open session"})).toBeVisible();
+    const details = screen.getByText("Details");
+    details.focus();
+    await user.click(details);
+    expect(details).toHaveFocus();
+    expect(screen.getByText("The worker requested a tool outside its allowed set.")).toBeVisible();
+    expect(screen.getByRole("article").textContent).not.toMatch(/private|Bearer|Users/);
+    for (const change of [{ attempt_id: "other" }, { worker_thread_id: "other" }, { state: "retired" as const }]) {
+      rerender(view(change));
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByText("Details")).toBeNull();
+      rerender(view({}));
+      expect(screen.getByText("Details").parentElement).not.toHaveAttribute("open");
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("opens/focuses that bot's pane and quotes only that bot's own direct draft, preserving text and the Chief draft", async () => {

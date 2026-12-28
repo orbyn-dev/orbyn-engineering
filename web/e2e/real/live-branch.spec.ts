@@ -29,7 +29,7 @@ test("an outside checkout and commit move the title bar, Code and the Changes pa
   });
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${id}`);
-  const branch = page.getByRole("button", { name: "Git", exact: true });
+  const branch = page.getByRole("button", { name: /^Git(:|$)/ });
   await expect(branch).toContainText(before, { timeout: 30_000 });
   const panel = await openPanelTab(page, "Diff");
   await expect(panel.locator("[data-diff-file]")).toHaveCount(0);

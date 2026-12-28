@@ -1,16 +1,21 @@
+import { WorkerTranscript } from "../trail/blocks/WorkerTranscript";
 import { useState } from "react";
 import { ArrowUpLeft, Check, Loader2, X } from "lucide-react";
 import type { Thread } from "../../../api/types";
 import { runStateLabels } from "../../../product/runs/stateLabels";
-import { navigate } from "../../../product/state/route";
+import { useWorkerParent } from "../background/workerReturn";
 import { Button } from "../../../ui/controls";
 import { threadRunState } from "../../workspace";
 import type { SubagentActivity } from "../../../product/timeline/types";
-import { pluralize } from "../tools/toolCalls";
+import { parsed } from "../../../product/timeline/toolTrace";
+import { useThreadLogs } from "../../../product/state/threadLogs";
+import { pluralize, subagentTask } from "../tools/toolCalls";
 import { Kvs } from "../trail/blocks/BlockParts";
 
 const DONE = /^(completed|done|finished|success)/i;
 const FAILED = /^(failed|errored|error|cancel)/i;
+
+const chipKey = (agent: SubagentActivity) => JSON.stringify([agent.id, agent.parentToolCallId, agent.agentThreadId]);
 
 const subagentName = (agent: SubagentActivity): string =>
   agent.agentPath?.split(/[/\\]/).filter(Boolean).pop() ?? agent.tool ?? "Subagent";
@@ -22,7 +27,7 @@ const hasDetail = (agent: SubagentActivity): boolean =>
     (agent.toolCount !== undefined && agent.toolCount > 0) ||
     (agent.recentTools && agent.recentTools.length > 0) ||
     agent.recentText ||
-    agent.transcriptPath,
+    agent.transcriptPath || agent.agentThreadId,
   );
 
 function detailRowsOf(agent: SubagentActivity): [string, string][] {
@@ -36,20 +41,26 @@ function detailRowsOf(agent: SubagentActivity): [string, string][] {
     rows.push(["Tools", agent.recentTools.join(", ")]);
   }
   if (agent.recentText) rows.push(["Activity", agent.recentText]);
-  if (agent.transcriptPath) rows.push(["Transcript", agent.transcriptPath]);
   return rows;
 }
 
 /** Delegated agents the engine reported on this turn, one chip each, above the composer. */
-export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] }) {
+export function SubagentChips({ agents, parentId = "" }: { parentId?: string; agents: readonly SubagentActivity[] }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId ? agents.find((agent) => chipKey(agent) === selectedId && hasDetail(agent)) ?? null : null;
+  const callId = selected?.parentToolCallId ?? selected?.id;
+  const args = useThreadLogs((state) => {
+    if (!callId) return null;
+    const item = state.logs[parentId]?.items.find((entry) => entry.kind === "tool" && entry.callId === callId);
+    return item?.kind === "tool" ? item.args : null;
+  });
   if (agents.length === 0) return null;
-  const selected = selectedId ? agents.find((agent) => agent.id === selectedId && hasDetail(agent)) ?? null : null;
   const detailRows = selected ? detailRowsOf(selected) : [];
   return (
     <>
       <ul className="subagent-chips" aria-label="Subagents">
         {agents.map((agent) => {
+          const key = chipKey(agent);
           const status = agent.status ?? "";
           const name = subagentName(agent);
           const state = DONE.test(status) ? "done" : FAILED.test(status) ? "failed" : "running";
@@ -73,13 +84,15 @@ export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] 
           );
           const inspectable = hasDetail(agent);
           return (
-            <li key={agent.id} className="subagent-chip" data-state={state}>
+            <li key={key} className="subagent-chip" data-state={state}>
               {inspectable ? (
                 <button
                   type="button"
                   className="subagent-chip-btn"
-                  aria-expanded={selected?.id === agent.id}
-                  onClick={() => setSelectedId((current) => (current === agent.id ? null : agent.id))}
+                  data-worker-chip={agent.parentToolCallId ?? agent.id}
+                  data-worker-child={agent.agentThreadId}
+                  aria-expanded={selected === agent}
+                  onClick={() => setSelectedId((current) => (current === key ? null : key))}
                 >
                   {content}
                 </button>
@@ -90,9 +103,13 @@ export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] 
           );
         })}
       </ul>
-      {selected && detailRows.length > 0 ? (
+      {selected ? (
         <div className="cb subagent-detail" role="region" aria-label={`${subagentName(selected)} details`}>
-          <Kvs rows={detailRows} />
+          {detailRows.length > 0 && <Kvs rows={detailRows} />}
+          <div className="cf">
+            <WorkerTranscript parentId={parentId} callId={callId ?? ""} agent={selected}
+              task={(args && subagentTask(parsed(args))) || subagentName(selected)} />
+          </div>
         </div>
       ) : null}
     </>
@@ -102,6 +119,7 @@ export function SubagentChips({ agents }: { agents: readonly SubagentActivity[] 
 /** A delegated thread runs by itself, so this stands where the composer would be. */
 export function SubagentBar({ thread }: { thread: Thread }) {
   const parent = thread.lifecycle?.parent_thread_id ?? null;
+  const openParent = useWorkerParent(thread.id, parent);
   const state = threadRunState(thread);
   return (
     <div className="subagent-bar" role="status">
@@ -109,9 +127,9 @@ export function SubagentBar({ thread }: { thread: Thread }) {
       {thread.effort ? <span>{thread.effort}</span> : null}
       <span>{state ? runStateLabels[state] : "Idle"}</span>
       <span className="composer-spacer" />
-      <span>Runs on its own</span>
+      <span className="subagent-bar-note">Runs on its own</span>
       {parent ? (
-        <Button small tone="quiet" icon={<ArrowUpLeft size={14} aria-hidden />} onClick={() => navigate({ name: "thread", id: parent })}>
+        <Button small tone="quiet" icon={<ArrowUpLeft size={14} aria-hidden />} onClick={openParent}>
           Open parent
         </Button>
       ) : null}

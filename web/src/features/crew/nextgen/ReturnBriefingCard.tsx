@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
@@ -209,6 +209,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-primary"
+                aria-label={`Approve next step for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onApproveRoutine(routine, receipt)}
               >
@@ -219,6 +220,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn"
+                aria-label={`Keep paused for ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onKeepRoutinePaused(routine, receipt)}
               >
@@ -229,6 +231,7 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-danger"
+                aria-label={`Stop routine ${routine.name}`}
                 disabled={disabled}
                 onClick={() => onStopRoutine(routine)}
               >
@@ -242,50 +245,104 @@ export function ReturnBriefingCard({
   );
 }
 
+const briefingListeners = new Map<string, Set<() => void>>();
+
+/** Subscribe to routine approval/stop mutations so mounted ActivityRecords refresh live. */
+export function subscribeBriefingChanged(projectId: string, listener: () => void): () => void {
+  let set = briefingListeners.get(projectId);
+  if (!set) { set = new Set(); briefingListeners.set(projectId, set); }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) briefingListeners.delete(projectId);
+  };
+}
+
+function notifyBriefingChanged(projectId: string): void {
+  briefingListeners.get(projectId)?.forEach((listener) => listener());
+}
+
 /** Destination view for the While you were away receipt; Back to Activity lives in RecordDestination. */
 export function ProjectReturnBriefing({
   projectId,
   proofRows = [],
   runRows = [],
   outcomeDigestFetcher,
+  onBriefingChanged,
 }: {
   projectId: string;
   proofRows?: readonly ProofRow[];
   runRows?: readonly ActivityRunRow[];
   outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+  onBriefingChanged?: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
   const [error, setError] = useState(false);
-  const [writeError, setWriteError] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const [version, setVersion] = useState(0);
-  useEffect(() => { setBriefing(null); setError(false); setWriteError(false); }, [projectId]);
+  const [loadedVersion, setLoadedVersion] = useState(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const restoreFocusRef = useRef(false);
+  useEffect(() => {
+    setBriefing(null);
+    setError(false);
+    setWriteError(null);
+    setStatusMessage(null);
+    setLoadedVersion(-1);
+    restoreFocusRef.current = false;
+  }, [projectId]);
   useEffect(() => {
     const controller = new AbortController();
     void getBriefing(projectId, controller.signal).then((value) => {
       if (controller.signal.aborted) return;
       if (value.projectId !== projectId) throw new Error("Wrong project");
-      setBriefing(value); setError(false);
+      setBriefing(value);
+      setError(false);
+      setLoadedVersion(version);
     }).catch(() => { if (!controller.signal.aborted) { setBriefing(null); setError(true); } });
     return () => controller.abort();
   }, [projectId, version]);
-  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
-  const write = (action: () => Promise<unknown>) => {
+  useEffect(() => {
+    if (!restoreFocusRef.current || pending > 0 || loadedVersion < version || !statusMessage) return;
+    restoreFocusRef.current = false;
+    const active = document.activeElement;
+    const droppedOrInside = !active || active === document.body || active === document.documentElement || Boolean(containerRef.current?.contains(active));
+    if (droppedOrInside) statusRef.current?.focus({ preventScroll: true });
+  }, [loadedVersion, version, statusMessage, pending]);
+  const retry = () => { setError(false); setWriteError(null); setStatusMessage(null); setVersion((count) => count + 1); };
+  const write = (action: () => Promise<unknown>, errorMessage: string, successMessage: string) => {
+    restoreFocusRef.current = true;
     setPending((count) => count + 1);
-    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; }).finally(() => { setPending((count) => count - 1); });
+    return action().then(() => {
+      setWriteError(null);
+      setStatusMessage(successMessage);
+      setVersion((count) => count + 1);
+      notifyBriefingChanged(projectId);
+      onBriefingChanged?.();
+      return true;
+    }, () => {
+      restoreFocusRef.current = false;
+      setStatusMessage(null);
+      setWriteError(errorMessage);
+      return false;
+    }).finally(() => { setPending((count) => count - 1); });
   };
   if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
   if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
-  return <>{writeError ? <p className="cng-rec-alert" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+  return <div ref={containerRef} className="cng-section">{writeError ? <p className="cng-rec-alert" role="alert">{writeError} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+    {statusMessage ? <p ref={statusRef} className="cng-card cng-card-surface cng-body" role="status" tabIndex={-1} data-testid="routine-approval-status">{statusMessage}</p> : null}
     {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
       <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
-        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
-        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))} />
+        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }), "Could not approve routine.", `Approved next step for ${routine.name}.`)}
+        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id), "Could not stop routine.", `Stopped routine ${routine.name}.`)} />
     ) : (
       <>
         <p>No updates yet.</p>
         {outcomeDigestFetcher ? <OutcomeDigestCard projectId={projectId} fetcher={outcomeDigestFetcher} /> : null}
       </>
-    )}</>;
+    )}</div>;
 }

@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import type { EngineStatus, UsageReport } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
+import { UsageDevices } from "./UsageDevices";
 import { UsagePage } from "./UsagePage";
 import { UsageView } from "./UsageView";
 
@@ -70,7 +72,7 @@ beforeEach(() => {
 it("usage-env-filter: the environment filter comes first, offers This computer and names No other computers synced with Relay ready when alone", async () => {
   render(<UsagePage />);
   await screen.findByRole("button", { name: "Scan again" });
-  const picker = screen.getByRole("button", { name: "Environment" });
+  const picker = screen.getByRole("button", { name: "Environment: This computer" });
   expect(picker).toHaveTextContent("This computer");
   const first = picker.parentElement!.firstElementChild;
   expect(first).toBe(picker);
@@ -145,7 +147,7 @@ it("usage-env-filter: multi-PC relay shows All computers, switches Environment t
     render(<UsagePage />);
     const line = await screen.findByRole("group", { name: "Scan status" });
     expect(line).toHaveTextContent(/All 2 computers · Scanned this computer at .* · 412 files read/);
-    const picker = screen.getByRole("button", { name: "Environment" });
+    const picker = screen.getByRole("button", { name: "Environment: All computers" });
     expect(picker).toHaveTextContent("All computers");
 
     await userEvent.click(picker);
@@ -156,7 +158,7 @@ it("usage-env-filter: multi-PC relay shows All computers, switches Environment t
 
     expect(api.usage).toHaveBeenCalledWith(30, expect.any(AbortSignal), peerId);
     expect(await screen.findByRole("row", { name: /peer-opus/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Studio Workstation");
+    expect(screen.getByRole("button", { name: "Environment: Studio Workstation" })).toHaveTextContent("Studio Workstation");
     expect(screen.getByRole("group", { name: "Scan status" })).toHaveTextContent(
       "Synced from Studio Workstation (10m ago) · 5 files read",
     );
@@ -423,4 +425,22 @@ it("UsageView computes period dates using its now prop rather than drifting to w
   expect(ticks).toContain(expectedTick("2025-01-12"));
   expect(ticks).toContain(expectedTick("2025-01-15"));
   expect(container.querySelectorAll("rect.usage-bar")).toHaveLength(1);
+});
+
+it("moves focus to the Connected computers heading when Show all computers unmounts", async () => {
+  const user = userEvent.setup();
+  const devices = [
+    { device_id: "self", device_name: "Mac Mini", os: "macos", is_self: true, scanned_at: "2025-01-15T12:00:00Z", engines: ["claude"], total_tokens: 100, total_cost: 1 },
+    { device_id: "peer", device_name: "Windows Rig", os: "windows", is_self: false, scanned_at: "2025-01-15T12:00:00Z", engines: ["codex"], total_tokens: 200, total_cost: 2 },
+  ];
+  function Harness() {
+    const [selected, setSelected] = useState("peer");
+    return <UsageDevices devices={devices} selectedDevice={selected} metric="tokens" now={Date.parse("2025-01-15T12:05:00Z")} nameOf={(id) => id} onSelectDevice={setSelected} />;
+  }
+  render(<Harness />);
+  const reset = screen.getByRole("button", { name: "Show all computers" });
+  reset.focus();
+  await user.click(reset);
+  expect(screen.queryByRole("button", { name: "Show all computers" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Connected computers" })).toHaveFocus();
 });

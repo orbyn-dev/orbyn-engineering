@@ -26,10 +26,10 @@ export function WatchChanges({ view }: { view: WatchChangesView }) {
         </div>
         {view.rows.map((row) => (
           <div key={row.id} className="ap-bg-row" role="row">
-            <span role="cell" className="ap-clip">{row.when}</span>
-            <span role="cell">{row.change}</span>
-            <span role="cell" className="ap-mono">{row.exit}</span>
-            <span role="cell">{row.did}</span>
+            <span role="cell" className="ap-clip" data-label="When">{row.when}</span>
+            <span role="cell" data-label="Change">{row.change}</span>
+            <span role="cell" className="ap-mono" data-label="Exit">{row.exit}</span>
+            <span role="cell" data-label="What it did">{row.did}</span>
           </div>
         ))}
       </div>
@@ -94,7 +94,7 @@ export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNe
         {view.banner.action === "run" && (onOpenRun || flowHref) ? (
           <div className="ap-acts">
             {onOpenRun ? <Button small onClick={onOpenRun}>Open the run</Button> : null}
-            {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
+            {flowHref ? <LinkButton small href={flowHref}>Open in Activity</LinkButton> : null}
           </div>
         ) : null}
       </div>

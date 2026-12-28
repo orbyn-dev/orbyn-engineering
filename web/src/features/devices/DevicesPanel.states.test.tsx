@@ -14,12 +14,37 @@ afterEach(() => { cleanup(); setAgentApi(null); setDevicesApi(null); setDevicesP
 const prefs = (open: string[], active: string | null = open[0] ?? null) =>
   useUi.setState({ devices: { open, active, names: {}, float: null } });
 
-it("shows the no-device state, without a Create a device button", async () => {
-  setDevicesApi(createDevicesMock({ devices: [], platforms: [{ platform: "android", available: true }, { platform: "ios", available: true }] }));
+it("shows the no-device state with Setup and tools and Refresh actions, without a Create a device button", async () => {
+  const mock = createDevicesMock({ devices: [], platforms: [{ platform: "android", available: true }, { platform: "ios", available: true }] });
+  setDevicesApi(mock);
   setDevicesPlannedApi(createDevicesPlannedMock());
+  const user = userEvent.setup();
   render(<DevicesPanel />);
   expect(await screen.findByText("No devices are listed.")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Create a device/i })).toBeNull();
+  const setup = screen.getByRole("button", { name: "Setup and tools…" });
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  expect(setup).toBeVisible();
+  expect(refresh).toBeVisible();
+
+  await user.click(setup);
+  expect(await screen.findByRole("heading", { name: "Choose a platform" })).toBeVisible();
+  await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
+  expect(await screen.findByText("No devices are listed.")).toBeVisible();
+
+  mock.setDevice(stateFixture("booted"));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("list", { name: "Devices" })).toBeVisible();
+});
+
+it("keeps a service list failure distinct from the empty device state", async () => {
+  const mock = createDevicesMock();
+  mock.list = async () => { throw new Error("Service unavailable."); };
+  setDevicesApi(mock);
+  render(<DevicesPanel />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+  expect(screen.queryByText("No devices are listed.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Setup and tools…" })).toBeNull();
 });
 
 it("shows a platform read failure beside the other platform's devices", async () => {
@@ -254,6 +279,44 @@ it("uses the app's own sentence for every failed actions read, whatever the serv
   expect(await screen.findByText("Could not read what this device can do.")).toBeVisible();
   expect(screen.queryByText("The device did not answer in time.")).toBeNull();
   expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
+});
+
+it("offers a local Try again button on capability read failure that retries and preserves the selected device tab", async () => {
+  const device = deviceFixtures()[1]!;
+  const mock = createDevicesMock({ devices: [device, deviceFixtures()[3]!] });
+  mock.failNextDetail("tool_failed");
+  setDevicesApi(mock);
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id, deviceFixtures()[3]!.id], device.id);
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not read what this device can do.");
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("toolbar", { name: "Device controls" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Pixel 8" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("handles repeated failure and device removal when retrying a failed capability read", async () => {
+  const [first, second] = deviceFixtures();
+  const mock = createDevicesMock({ devices: [first!, second!] });
+  mock.failNextDetail("tool_failed");
+  setDevicesApi(mock);
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([first!.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  const alert = await screen.findByRole("alert");
+  mock.failNextDetail("tool_timeout");
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" })).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not read what this device can do.");
+
+  mock.failNextDetail("device_not_found");
+  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("That device is no longer there.")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("tab", { name: first!.name })).toBeNull());
 });
 
 it("removes a device the detail read no longer knows and reads the list again", async () => {

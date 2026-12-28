@@ -42,6 +42,8 @@ export function ConflictResolverPane({
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [saveError, setSaveError] = useState("");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<"expand" | "more" | null>(null);
 
   useEffect(() => () => clearTimeout(copyTimer.current), []);
 
@@ -69,6 +71,18 @@ export function ConflictResolverPane({
   const shownRows = useMemo(() => filteredRows.slice(0, visibleLimit), [filteredRows, visibleLimit]);
   const remainingRows = Math.max(0, filteredRows.length - shownRows.length);
   const hasClampedDiff = useMemo(() => diff.rows.some((row) => row.differsBeyondClamp), [diff.rows]);
+
+  useEffect(() => {
+    const kind = pendingFocus.current;
+    if (!kind) return;
+    pendingFocus.current = null;
+    if (kind === "expand" && diff.truncated && diff.canExpand) return;
+    if (kind === "more" && remainingRows > 0) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      rowsRef.current?.focus({ preventScroll: true });
+    }
+  }, [expanded, visibleLimit, remainingRows, diff.truncated, diff.canExpand]);
 
   const cannotOverwrite = locked || browserReadOnly || current.file.read_only || conflict.read_only || conflict.binary;
   const overwriteBlockedReason = browserReadOnly
@@ -241,7 +255,7 @@ export function ConflictResolverPane({
               {diff.differsBeyondPreview ? " Changes begin after the preview window." : ""}
             </span>
             {diff.canExpand && (
-              <Button small tone="quiet" onClick={() => setExpanded(true)}>
+              <Button small tone="quiet" onClick={() => { pendingFocus.current = "expand"; setExpanded(true); }}>
                 Load more preview
               </Button>
             )}
@@ -265,7 +279,7 @@ export function ConflictResolverPane({
               </div>
             </div>
 
-            <div className="ide-conflict-rows">
+            <div className="ide-conflict-rows" ref={rowsRef} tabIndex={-1}>
               {shownRows.length === 0 ? (
                 <div className="ide-conflict-empty">
                   {filter === "changes"
@@ -304,7 +318,7 @@ export function ConflictResolverPane({
               {remainingRows > 0 && (
                 <div className="ide-conflict-more">
                   <span>{remainingRows.toLocaleString("en-US")} more preview rows hidden.</span>
-                  <Button small tone="quiet" onClick={() => setVisibleLimit((limit) => limit + PAGE_SIZE)}>
+                  <Button small tone="quiet" onClick={() => { pendingFocus.current = "more"; setVisibleLimit((limit) => limit + PAGE_SIZE); }}>
                     Show next {Math.min(PAGE_SIZE, remainingRows)} rows
                   </Button>
                 </div>

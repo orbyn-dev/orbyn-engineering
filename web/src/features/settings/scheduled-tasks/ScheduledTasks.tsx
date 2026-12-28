@@ -1,5 +1,4 @@
-import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
-export { ScheduledTaskDefaults };
+import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults"; export { ScheduledTaskDefaults };
 import "../rows/advancedGroup.css";
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
 import { AlertTriangle, Check, ChevronRight, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
@@ -12,8 +11,9 @@ import { toFailure } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
 import { taskStatus, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { submitTaskAction, useTaskActions } from "../../../product/tasks/taskActions";
 import { useTaskList } from "./manualRuns";
-import { ScheduleList, ScheduleScope } from "./ScheduleScope";
+import { ScheduleList, ScheduleScope, TaskRowScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
 import { TaskSelectField, TaskTargetFields, TaskView } from "./TaskView";
@@ -176,8 +176,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [minutes, setMinutes] = useState(String(task?.schedule.every_minutes ?? 60));
   const lastValidMinutes = useRef(intervalMinutes(String(task?.schedule.every_minutes ?? 60), 60));
   const [kind, setKind] = useState<TaskKind>((task?.schedule.kind as TaskKind | undefined) ?? "interval");
-  const [offset] = useState(() => task?.schedule.kind === "fixed_time"
-    ? task.schedule.utc_offset_minutes : -new Date().getTimezoneOffset());
+  const [fixedOffset, setFixedOffset] = useState(task?.schedule.kind === "fixed_time" ? task.schedule.utc_offset_minutes : null);
+  const offset = fixedOffset ?? -new Date().getTimezoneOffset();
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
@@ -344,15 +344,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           ...installedEngines.map((entry) => ({ value: entry.id, label: entry.name })),
         ]} onEngine={setEngine} onModel={setModel} onPermission={setPermissionMode} />
       <TaskSelectField
-        label="Schedule"
-        value={kind}
+        label="Schedule" value={kind}
         options={[
-          { value: "interval", label: "Every few minutes" },
-          { value: "fixed_time", label: "At a time" },
-          { value: "webhook", label: "From a webhook" },
-          { value: "after_thread", label: "After another thread" },
+          { value: "interval", label: "Every few minutes" }, { value: "fixed_time", label: "At a time" },
+          { value: "webhook", label: "From a webhook" }, { value: "after_thread", label: "After another thread" },
         ]}
-        onChange={(next) => setKind(next as typeof kind)}
+        onChange={(next) => {
+          if (next === "fixed_time" && fixedOffset === null) setFixedOffset(-new Date().getTimezoneOffset());
+          setKind(next as typeof kind);
+        }}
       />
       {kind === "interval" ? (
         <Field label="Every (minutes)">
@@ -489,22 +489,22 @@ export function ScheduledTasksPage() {
     if (linkedId !== undefined) select(deleted ? undefined : linkedId);
   };
 
-  const act = (work: Promise<unknown>) =>
-    work.then(tasks.reload, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`));
+  const pending = useTaskActions();
   const newTask = (
     <NativeButton size="sm" variant="primary" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>
       New task
     </NativeButton>
   );
-  // The empty state carries its own New task, so the header's waits until there are tasks.
   const empty = tasks.status === "ready" && tasks.data.length === 0;
   const content = linkedId !== undefined && tasks.status === "ready" && !openTask ? (
-    <Empty title="Task unavailable">
-      <p role="status">This task was removed or is no longer available.</p>
-      <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
-    </Empty>
+    <div className="tasks-body tasks-missing">
+      <Empty title="Task unavailable">
+        <p role="status">This task was removed or is no longer available.</p>
+        <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
+      </Empty>
+    </div>
   ) : openTask ? (
-    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
+    <TaskView refreshing={tasks.refreshing || tasks.status !== "ready"} key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
       <PageBar actions={empty ? undefined : newTask}>
@@ -532,18 +532,16 @@ export function ScheduledTasksPage() {
               <span role="columnheader">When</span>
               <span role="columnheader">Last run</span>
               <span role="columnheader">On</span>
-              <span role="columnheader" className="sr-only">
-                Actions
-              </span>
+              <span role="columnheader" className="sr-only">Actions</span>
             </div>
             {tasks.data.map((task) => {
-              const project = projects?.find((entry) => entry.id === task.project_id)?.name;
+              const project = projects?.find((entry) => entry.id === task.project_id);
               return (
                 <div className="task-row" role="row" key={task.id} data-paused={task.enabled ? undefined : true}
                   onClick={(event) => { if (!(event.target as HTMLElement).closest("button, input, a")) select(task.id); }}>
                   <span role="cell" className="task-name">
                     <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => select(task.id)}><b>{task.name}</b></button>
-                    <small>{project}</small>
+                    <TaskRowScope task={task} project={project} />
                   </span>
                   <span role="cell" className="task-when">
                     {cadence(task.schedule)}
@@ -553,9 +551,11 @@ export function ScheduledTasksPage() {
                   </span>
                   <span role="cell">
                     <ToggleSwitch
-                      disabled={offline}
+                      disabled={offline || tasks.refreshing || pending.has(task.id)}
                       checked={task.enabled}
-                      onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
+                      onChange={(checked) => void submitTaskAction(task.id, "toggle", async () => {
+                        await setScheduledTaskEnabled(task.id, checked);
+                      }).catch((failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`))}
                       label={`Enable ${task.name}`}
                       hideLabel
                     />

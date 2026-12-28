@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { FilePlus2, Folder, FolderPlus, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { canSendPersonKey } from "../../../api/personKey";
@@ -70,6 +70,12 @@ function validateRelativePath(raw: string): string | null {
   return null;
 }
 
+function findRowByTitle(root: ParentNode | null, targetPath: string): HTMLElement | null {
+  if (!root || !targetPath) return null;
+  const rows = root.querySelectorAll<HTMLElement>(".code-row[title]");
+  return Array.from(rows).find((row) => row.getAttribute("title") === targetPath) ?? null;
+}
+
 export function ExplorerTool({
   files,
   session,
@@ -91,9 +97,46 @@ export function ExplorerTool({
   const [hardRefresh, setHardRefresh] = useState(0);
   const [softRefresh, setSoftRefresh] = useState(0);
 
+  const headingRef = useRef<HTMLDivElement>(null);
+  const rootRowRef = useRef<HTMLButtonElement>(null);
+  const treeRootRef = useRef<HTMLDivElement>(null);
+  const inlineReturnRef = useRef<{ path: string; trigger: HTMLElement | null } | null>(null);
+  const focusRafRef = useRef<number | null>(null);
+
   useEffect(() => {
     setRootReadOnly(false);
   }, [session]);
+
+  useEffect(
+    () => () => {
+      if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    },
+    [],
+  );
+
+  const restoreExplorerFocus = useCallback((preferredPath?: string) => {
+    const ret = inlineReturnRef.current;
+    inlineReturnRef.current = null;
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = null;
+      const active = document.activeElement;
+      if (
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.isConnected
+      ) {
+        return;
+      }
+      const target =
+        findRowByTitle(treeRootRef.current, preferredPath ?? "") ??
+        findRowByTitle(treeRootRef.current, ret?.path ?? "") ??
+        (ret?.trigger?.isConnected ? ret.trigger : null) ??
+        rootRowRef.current;
+      target?.focus();
+    });
+  }, []);
 
   // Live FS/VCS refresh: real explorer invalidations force refresh=1; window focus (AWAKE) does a calm cached read.
   useRefreshOn(
@@ -117,10 +160,11 @@ export function ExplorerTool({
   // A saved edit still belongs to its path while the initial disk read is pending.
   const documents = () => [...session.store.getState().docs, ...session.restoringDrafts()];
 
-  function startInlineCreate(kind: "create_file" | "create_directory", folder: string) {
+  function startInlineCreate(kind: "create_file" | "create_directory", folder: string, trigger?: HTMLElement | null) {
     if (effectivelyLocked || busy || !canSendPersonKey()) return;
     setError("");
     setDeleteTarget(null);
+    inlineReturnRef.current = { path: folder, trigger: trigger ?? null };
     if (folder) {
       const chain = ancestorChain(folder);
       session.store.setState((s) => ({ expanded: [...new Set([...s.expanded, ...chain])] }));
@@ -128,10 +172,11 @@ export function ExplorerTool({
     setInlineOp({ action: kind, parentFolder: folder, targetPath: "", directory: kind === "create_directory" });
   }
 
-  function startInlineRename(targetPath: string, isDir: boolean) {
+  function startInlineRename(targetPath: string, isDir: boolean, trigger?: HTMLElement | null) {
     if (effectivelyLocked || busy || !targetPath || !canSendPersonKey()) return;
     setError("");
     setDeleteTarget(null);
+    inlineReturnRef.current = { path: targetPath, trigger: trigger ?? null };
     const parentFolder = parentOf(targetPath);
     if (parentFolder) {
       const chain = ancestorChain(parentFolder);
@@ -170,10 +215,14 @@ export function ExplorerTool({
 
   function beginToolbarAction(id: Action) {
     const parent = directory ? path : parentOf(path);
+    const title = actions.find(([actionId]) => actionId === id)?.[1];
+    const trigger = title
+      ? headingRef.current?.querySelector<HTMLElement>(`button[aria-label="${title}"]`) ?? null
+      : null;
     if (id === "create_file" || id === "create_directory") {
-      startInlineCreate(id, parent);
+      startInlineCreate(id, parent, trigger);
     } else if (id === "move") {
-      startInlineRename(path, directory);
+      startInlineRename(path, directory, trigger);
     } else if (id === "delete") {
       void startDelete(path, directory);
     }
@@ -185,6 +234,7 @@ export function ExplorerTool({
     destination: string,
     isDir: boolean,
     fromDrag = false,
+    restoreFocus = false,
   ): Promise<boolean> {
     if (effectivelyLocked || busy || !canSendPersonKey()) {
       setError("This checkout is read-only.");
@@ -236,6 +286,11 @@ export function ExplorerTool({
       select("", false);
       setInlineOp(null);
       setDeleteTarget(null);
+      if ((action === "create_directory" || action === "move") && restoreFocus) {
+        restoreExplorerFocus(destination);
+      } else {
+        inlineReturnRef.current = null;
+      }
       return true;
     } catch (failure) {
       setError(errorText(failure));
@@ -245,7 +300,7 @@ export function ExplorerTool({
     }
   }
 
-  async function commitInline(rawValue: string): Promise<boolean> {
+  async function commitInline(rawValue: string, restoreFocus = true): Promise<boolean> {
     if (!inlineOp) return false;
     const trimmed = rawValue.trim();
     const invalidInput = validateRelativePath(trimmed);
@@ -265,11 +320,14 @@ export function ExplorerTool({
         return false;
       }
       if (destination === inlineOp.targetPath) {
+        const unchangedPath = inlineOp.targetPath;
         setInlineOp(null);
         setError("");
+        if (restoreFocus) restoreExplorerFocus(unchangedPath);
+        else inlineReturnRef.current = null;
         return true;
       }
-      return apply("move", inlineOp.targetPath, destination, inlineOp.directory, false);
+      return apply("move", inlineOp.targetPath, destination, inlineOp.directory, false, restoreFocus);
     }
     const destination = inlineOp.parentFolder ? `${inlineOp.parentFolder}/${trimmed}` : trimmed;
     const invalidDest = validateRelativePath(destination);
@@ -277,7 +335,15 @@ export function ExplorerTool({
       setError(invalidDest);
       return false;
     }
-    return apply(inlineOp.action, "", destination, inlineOp.action === "create_directory", false);
+    return apply(inlineOp.action, "", destination, inlineOp.action === "create_directory", false, restoreFocus);
+  }
+
+  function cancelInline(restoreFocus = true) {
+    const preferred = inlineOp?.action === "move" ? inlineOp.targetPath : inlineOp?.parentFolder;
+    setInlineOp(null);
+    setError("");
+    if (restoreFocus) restoreExplorerFocus(preferred);
+    else inlineReturnRef.current = null;
   }
 
   const menu = useExplorerMenu(
@@ -308,7 +374,7 @@ export function ExplorerTool({
 
   return (
     <>
-      <div className="code-heading">
+      <div className="code-heading" ref={headingRef}>
         <h3>Explorer</h3>
         {actions.map(([id, title, Icon]) => (
           <IconButton
@@ -334,6 +400,7 @@ export function ExplorerTool({
         />
       </div>
       <button
+        ref={rootRowRef}
         type="button"
         className="code-row"
         data-current={drag.hover === ""}
@@ -347,6 +414,7 @@ export function ExplorerTool({
       </button>
       {!inlineOp && !deleteTarget && error && <p role="alert">{error}</p>}
       <div
+        ref={treeRootRef}
         role="tree"
         className="code-tree-root"
         aria-label="Checkout files"
@@ -370,7 +438,7 @@ export function ExplorerTool({
           inlineError={error}
           onClearInlineError={() => setError("")}
           onCommitInline={commitInline}
-          onCancelInline={() => { setInlineOp(null); setError(""); }}
+          onCancelInline={cancelInline}
           select={select}
         />
       </div>

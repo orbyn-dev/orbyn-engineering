@@ -354,13 +354,13 @@ it("signs out, displays shadow-home badge, handles MCP OAuth, and installs manag
   expect(screen.getByText("Signed in as work@acme.com · Pro")).toBeVisible();
 
   // MCP OAuth sign-in: github returns authorization_url, linear returns already_connected
-  const signInButtons = await screen.findAllByRole("button", { name: "Sign in" });
+  const signInButtons = await screen.findAllByRole("button", { name: /^Sign in to / });
   expect(signInButtons).toHaveLength(2);
-  await user.click(signInButtons[0]!);
-  const mcpLink = await screen.findByRole("link", { name: "Open MCP sign-in" });
+  await user.click(screen.getByRole("button", { name: "Sign in to github" }));
+  const mcpLink = await screen.findByRole("link", { name: "Open MCP sign-in for github" });
   expect(mcpLink).toHaveAttribute("href", "https://github.com/login/oauth/authorize");
 
-  await user.click(signInButtons[1]!);
+  await user.click(screen.getByRole("button", { name: "Sign in to linear" }));
   expect(await screen.findByText("Connected")).toBeVisible();
 
   // Managed Codex runtime install

@@ -79,7 +79,9 @@ describe("PullGuide", () => {
       .spyOn(pullsApi, "askAboutStop")
       .mockResolvedValue({ thread, draft: "About stop 2: Tests\n\nMy question: " } as Awaited<ReturnType<typeof pullsApi.askAboutStop>>);
     render(<PullGuide projectId="p" number={7} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Ask about Tests" }));
+    const askButton = await screen.findByRole("button", { name: "Ask about this stop: Tests" });
+    expect(askButton).toHaveTextContent("Ask about this stop");
+    await userEvent.click(askButton);
     expect(ask).toHaveBeenCalledWith("p", 7, "codex", 1);
     expect(useUi.getState().drafts["t-ask"]).toBe("About stop 2: Tests\n\nMy question: ");
     expect(navigateTo).toHaveBeenCalledWith({ name: "thread", id: "t-ask" });

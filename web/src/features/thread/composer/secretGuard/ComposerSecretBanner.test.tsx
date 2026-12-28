@@ -205,7 +205,7 @@ describe("Composer inline secret detection & vaulting integration (#4580)", () =
     });
 
     const pasteReview = await screen.findByRole("region", { name: "API key paste review" });
-    await user.click(within(pasteReview).getByRole("button", { name: "Keep as text" }));
+    await user.click(within(pasteReview).getByRole("button", { name: /^Keep as text/ }));
 
     expect(field).toHaveValue(`Keep ${SYNTHETIC_ANTHROPIC}`);
     expect(screen.queryByRole("region", { name: "Inline secret detection" })).not.toBeInTheDocument();
@@ -226,7 +226,7 @@ describe("Composer inline secret detection & vaulting integration (#4580)", () =
     });
 
     const pasteReview = await screen.findByRole("region", { name: "API key paste review" });
-    await user.click(within(pasteReview).getByRole("button", { name: "Keep as text" }));
+    await user.click(within(pasteReview).getByRole("button", { name: /^Keep as text/ }));
 
     expect(field).toHaveValue(mixedPaste);
     const banner = await screen.findByRole("region", { name: "Inline secret detection" });

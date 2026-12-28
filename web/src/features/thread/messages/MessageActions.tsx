@@ -1,6 +1,6 @@
 import { isHistoricalRecord } from "../crew/AskChief";
 import { Check, CornerUpLeft, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { api } from "../api";
@@ -28,6 +28,10 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
   const [rewinding, setRewinding] = useState(false);
   const [restoreFiles, setRestoreFiles] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [forking, setForking] = useState(false);
+  const forkingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const pushToast = useUi((state) => state.pushToast);
   const scoped = useContext(ThreadScope);
   const threadId = scoped ?? openThread();
@@ -72,13 +76,18 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
     quoteToBot.onQuote(text, at);
   };
   const fork = async () => {
-    if (!threadId || !runId) return;
+    if (!threadId || !runId || forkingRef.current) return;
+    forkingRef.current = true;
+    setForking(true);
     try {
       const child = await api.forkThread(threadId, runId);
       useWorkspace.getState().putThread(child);
       navigate({ name: "thread", id: child.id });
     } catch (failure) {
       pushToast(`Couldn't fork. ${toFailure(failure).message}`);
+    } finally {
+      forkingRef.current = false;
+      if (mounted.current) setForking(false);
     }
   };
 
@@ -113,7 +122,7 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
         </IconButton>
       ) : null}
       {!readOnly && thread?.lifecycle?.relation !== "side_chat" && role === "assistant" && runId ? (
-        <IconButton label="Fork from this response" onClick={() => void fork()}>
+        <IconButton label="Fork from this response" busy={forking} onClick={() => void fork()}>
           <GitBranch size={14} aria-hidden />
         </IconButton>
       ) : null}

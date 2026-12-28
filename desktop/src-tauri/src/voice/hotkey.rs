@@ -13,6 +13,14 @@ use crate::snapshot::shortcut::{apply_coordinated, coord_error};
 
 use super::{EVENT_VOICE_HOTKEY, UNAVAILABLE, VoiceRuntimeState};
 
+#[derive(Default)]
+pub(super) struct HotkeyState {
+    pub(super) shortcut: Option<Shortcut>,
+    pub(super) push_to_talk: bool,
+    pub(super) desired: Option<(String, bool)>,
+    pub(super) registered: bool,
+}
+
 /// Result returned by `voice_configure_hotkey`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesktopVoiceHotkeyResult {
@@ -94,6 +102,56 @@ pub fn parse_voice_hotkey_shortcut(hotkey: &str) -> Result<Shortcut, String> {
         .map_err(|_| format!("Voice shortcut '{trimmed}' is not supported."))
 }
 
+fn retry_peers_if_unregistered(app: &AppHandle) {
+    if let Some(ql) = app.try_state::<crate::quick_launcher::QuickLauncher>() {
+        ql.retry_if_unregistered(app);
+    }
+    if let Some(snap) = app.try_state::<crate::snapshot::SnapShot>() {
+        snap.retry_if_unregistered(app);
+    }
+}
+
+fn apply_voice_shortcut(
+    app: &AppHandle,
+    coord: &ShortcutCoordinator,
+    trimmed: &str,
+    shortcut: Shortcut,
+    push_to_talk: bool,
+    prev_ptt: bool,
+    slot: &mut Option<Shortcut>,
+) -> Result<(), crate::desktop_coord::ShortcutApplyError<String>> {
+    let gs = app.global_shortcut();
+    let reg = |sc, restore| {
+        let ptt = if restore { prev_ptt } else { push_to_talk };
+        gs.on_shortcut(sc, move |app, _, event| {
+            let action = match (ptt, event.state) {
+                (true, ShortcutState::Pressed) => "press",
+                (true, ShortcutState::Released) => "release",
+                (false, ShortcutState::Pressed) => "toggle",
+                _ => return,
+            };
+            let _ = app.emit_to("main", EVENT_VOICE_HOTKEY, json!({ "action": action }));
+        })
+        .map_err(|e| e.to_string())
+    };
+    let spec = (ShortcutOwner::Voice, trimmed, shortcut);
+    let unreg = |p| drop(gs.unregister(p));
+    apply_coordinated(coord, spec, slot, reg, unreg)
+}
+
+fn pending_retry_spec(state: &HotkeyState) -> Option<(String, bool, Option<Shortcut>, bool)> {
+    if state.registered {
+        return None;
+    }
+    let (hotkey, push_to_talk) = state.desired.as_ref()?;
+    Some((
+        hotkey.clone(),
+        *push_to_talk,
+        state.shortcut,
+        state.push_to_talk,
+    ))
+}
+
 pub(super) fn configure_hotkey(
     inner: &Mutex<VoiceRuntimeState>,
     apply_lock: &Mutex<()>,
@@ -101,14 +159,16 @@ pub(super) fn configure_hotkey(
     hotkey: &str,
     push_to_talk: bool,
 ) -> Result<DesktopVoiceHotkeyResult, String> {
-    let _apply = apply_lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let apply_guard = apply_lock.lock().unwrap_or_else(PoisonError::into_inner);
     let trimmed = hotkey.trim();
 
     if trimmed.is_empty() {
         let previous = {
             let mut guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-            guard.hotkey_push_to_talk = false;
-            guard.hotkey_shortcut.take()
+            guard.hotkey.push_to_talk = false;
+            guard.hotkey.desired = None;
+            guard.hotkey.registered = false;
+            guard.hotkey.shortcut.take()
         };
         if let Some(prev) = previous {
             let _ = app.global_shortcut().unregister(prev);
@@ -116,6 +176,8 @@ pub(super) fn configure_hotkey(
         if let Some(coord) = app.try_state::<ShortcutCoordinator>() {
             coord.release(ShortcutOwner::Voice);
         }
+        drop(apply_guard);
+        retry_peers_if_unregistered(app);
         return Ok(DesktopVoiceHotkeyResult {
             registered: false,
             hotkey: String::new(),
@@ -146,39 +208,35 @@ pub(super) fn configure_hotkey(
         }
     };
 
-    // Release `inner` before calling OS global_shortcut APIs; `_apply` serializes hotkey mutations.
+    // Release `inner` before calling OS global_shortcut APIs; `apply_guard` serializes hotkey mutations.
     let (mut slot, prev_ptt) = {
         let guard = inner.lock().map_err(|_| UNAVAILABLE.to_owned())?;
-        (guard.hotkey_shortcut, guard.hotkey_push_to_talk)
+        (guard.hotkey.shortcut, guard.hotkey.push_to_talk)
     };
     let Some(coord) = app.try_state::<ShortcutCoordinator>() else {
         return Err(UNAVAILABLE.to_owned());
     };
-    let gs = app.global_shortcut();
-    let reg = |sc, restore| {
-        let ptt = if restore { prev_ptt } else { push_to_talk };
-        gs.on_shortcut(sc, move |app, _, event| {
-            let action = match (ptt, event.state) {
-                (true, ShortcutState::Pressed) => "press",
-                (true, ShortcutState::Released) => "release",
-                (false, ShortcutState::Pressed) => "toggle",
-                _ => return,
-            };
-            let _ = app.emit_to("main", EVENT_VOICE_HOTKEY, json!({ "action": action }));
-        })
-        .map_err(|e| e.to_string())
-    };
-    let spec = (ShortcutOwner::Voice, trimmed, shortcut);
-    let unreg = |p| drop(gs.unregister(p));
-    let result = apply_coordinated(&coord, spec, &mut slot, reg, unreg);
+    let result = apply_voice_shortcut(
+        app,
+        &coord,
+        trimmed,
+        shortcut,
+        push_to_talk,
+        prev_ptt,
+        &mut slot,
+    );
     if let Ok(mut guard) = inner.lock() {
-        guard.hotkey_shortcut = slot;
+        guard.hotkey.shortcut = slot;
+        guard.hotkey.desired = Some((trimmed.to_owned(), push_to_talk));
+        guard.hotkey.registered = result.is_ok();
         if result.is_ok() {
-            guard.hotkey_push_to_talk = push_to_talk;
+            guard.hotkey.push_to_talk = push_to_talk;
         } else if slot.is_none() {
-            guard.hotkey_push_to_talk = false;
+            guard.hotkey.push_to_talk = false;
         }
     }
+    drop(apply_guard);
+    retry_peers_if_unregistered(app);
 
     match result {
         Ok(()) => Ok(DesktopVoiceHotkeyResult {
@@ -196,6 +254,50 @@ pub(super) fn configure_hotkey(
     }
 }
 
+/// Re-attempts global voice hotkey registration once after another owner releases a chord.
+/// Does not re-trigger peers so mutual retry cycles cannot occur.
+pub(super) fn retry_if_unregistered(
+    inner: &Mutex<VoiceRuntimeState>,
+    apply_lock: &Mutex<()>,
+    app: &AppHandle,
+) {
+    if !cfg!(any(target_os = "macos", windows)) {
+        return;
+    }
+    let _apply = apply_lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((hotkey, push_to_talk, mut slot, prev_ptt)) = inner
+        .lock()
+        .ok()
+        .and_then(|guard| pending_retry_spec(&guard.hotkey))
+    else {
+        return;
+    };
+    let Ok(shortcut) = parse_voice_hotkey_shortcut(&hotkey) else {
+        return;
+    };
+    let Some(coord) = app.try_state::<ShortcutCoordinator>() else {
+        return;
+    };
+    let result = apply_voice_shortcut(
+        app,
+        &coord,
+        &hotkey,
+        shortcut,
+        push_to_talk,
+        prev_ptt,
+        &mut slot,
+    );
+    if let Ok(mut guard) = inner.lock() {
+        guard.hotkey.shortcut = slot;
+        guard.hotkey.registered = result.is_ok();
+        if result.is_ok() {
+            guard.hotkey.push_to_talk = push_to_talk;
+        } else if slot.is_none() {
+            guard.hotkey.push_to_talk = false;
+        }
+    }
+}
+
 pub(super) fn unregister_hotkey(
     inner: &Mutex<VoiceRuntimeState>,
     apply_lock: &Mutex<()>,
@@ -203,8 +305,10 @@ pub(super) fn unregister_hotkey(
 ) {
     let _apply = apply_lock.lock().unwrap_or_else(PoisonError::into_inner);
     let previous = inner.lock().ok().and_then(|mut guard| {
-        guard.hotkey_push_to_talk = false;
-        guard.hotkey_shortcut.take()
+        guard.hotkey.push_to_talk = false;
+        guard.hotkey.desired = None;
+        guard.hotkey.registered = false;
+        guard.hotkey.shortcut.take()
     });
     if let Some(shortcut) = previous {
         let _ = app.global_shortcut().unregister(shortcut);
@@ -226,5 +330,86 @@ mod tests {
         assert!(parse_voice_hotkey_shortcut("").is_err());
         assert!(parse_voice_hotkey_shortcut("Space").is_err());
         assert!(parse_voice_hotkey_shortcut("Option+").is_err());
+    }
+
+    #[test]
+    fn pending_retry_spec_only_retries_unregistered_desired_hotkey_and_claims_after_peer_release() {
+        let mut state = HotkeyState::default();
+        assert!(pending_retry_spec(&state).is_none());
+
+        let coord = ShortcutCoordinator::new();
+        let active = std::cell::RefCell::new(Vec::<Shortcut>::new());
+        let reg_os = |sc, _| -> Result<(), String> {
+            active.borrow_mut().push(sc);
+            Ok(())
+        };
+        let unreg_os = |sc| active.borrow_mut().retain(|s| *s != sc);
+
+        let shared_key = "Alt+Shift+Space";
+        let shared_sc = parse_voice_hotkey_shortcut(shared_key).unwrap();
+        let alt_key = "Alt+Shift+V";
+        let alt_sc = parse_voice_hotkey_shortcut(alt_key).unwrap();
+
+        // Peer (QuickLauncher) initially owns `shared_key`.
+        let mut peer_slot = None;
+        assert!(
+            apply_coordinated(
+                &coord,
+                (ShortcutOwner::QuickLauncher, shared_key, shared_sc),
+                &mut peer_slot,
+                reg_os,
+                unreg_os,
+            )
+            .is_ok()
+        );
+
+        // Voice attempts to claim `shared_key` and hits a conflict; desired hotkey is retained.
+        let mut voice_slot = state.shortcut;
+        let voice_first = apply_coordinated(
+            &coord,
+            (ShortcutOwner::Voice, shared_key, shared_sc),
+            &mut voice_slot,
+            reg_os,
+            unreg_os,
+        );
+        assert!(voice_first.is_err());
+        state.shortcut = voice_slot;
+        state.desired = Some((shared_key.to_owned(), true));
+        state.registered = false;
+
+        let retry = pending_retry_spec(&state).expect("unregistered desired hotkey should retry");
+        assert_eq!(retry.0, shared_key);
+        assert!(retry.1);
+
+        // Peer moves to `alt_key`, releasing `shared_key`.
+        assert!(
+            apply_coordinated(
+                &coord,
+                (ShortcutOwner::QuickLauncher, alt_key, alt_sc),
+                &mut peer_slot,
+                reg_os,
+                unreg_os,
+            )
+            .is_ok()
+        );
+
+        // Voice retry succeeds and marks itself registered so subsequent retries are no-ops.
+        let (hotkey, ptt, mut slot, _) = pending_retry_spec(&state).unwrap();
+        let retry_sc = parse_voice_hotkey_shortcut(&hotkey).unwrap();
+        assert!(
+            apply_coordinated(
+                &coord,
+                (ShortcutOwner::Voice, &hotkey, retry_sc),
+                &mut slot,
+                reg_os,
+                unreg_os,
+            )
+            .is_ok()
+        );
+        state.shortcut = slot;
+        state.push_to_talk = ptt;
+        state.registered = true;
+        assert!(pending_retry_spec(&state).is_none());
+        assert_eq!(state.shortcut, Some(shared_sc));
     }
 }

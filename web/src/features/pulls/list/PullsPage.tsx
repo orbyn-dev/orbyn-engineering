@@ -53,7 +53,7 @@ import { joinSentence, loadPulls } from "../rail/loadPulls";
 
 interface PullPlace {
   row: { current: QueueBookmark | null };
-  query?: { text: string; tokens: string[]; submitted: string; sort: PullSort; filters: PullFilters; repoByProject: Record<string, string | null> };
+  query?: { needle: string; text: string; tokens: string[]; submitted: string; sort: PullSort; filters: PullFilters; repoByProject: Record<string, string | null> };
 }
 
 const noRunRows: readonly PullRowEntry[] = [];
@@ -68,7 +68,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const [filters, setFilters] = useState<PullFilters>(place.query?.filters ?? noFilters);
   const route = useRoute();
   const [table, setTable] = useState(initialView === "table");
-  const [needle, setNeedle] = useState("");
+  const [needle, setNeedle] = useState(place.query?.needle ?? "");
   const addressed = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
   const openOnRun = route.name === "pulls" && route.run === true;
   const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
@@ -188,8 +188,10 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   // Until repository discovery settles, the general list can show the same number in a different repository.
   const scopeReady = !filters.project || (projectReposRead.status === "ready" && projectReposRead.data.project === filters.project && !projectReposRead.refreshing);
   const rememberRow = useQueueReturn(table ? ".pull-rows .pull-open" : ".pulls-rail-item", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
+  useEffect(() => {
+    place.query = { needle, text, tokens, submitted, sort, filters, repoByProject };
+  }, [place, needle, text, tokens, submitted, sort, filters, repoByProject]);
   const openRow = (entry: PullRowEntry, run = false) => {
-    place.query = { text, tokens, submitted, sort, filters, repoByProject };
     rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
     setSelected({ project: entry.project_id, number: entry.pull.number, repo: entry.repo_id, run });
   };
@@ -343,12 +345,15 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const split = threeCol && (!table || open);
   const first = split && scopeReady && !signedOut ? preview : undefined;
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
+  const offlineAgo = connection === "offline" && (repoPulls.active ? repoPulls.anyReady : Boolean(list.data)) && loadedAt ? agoWords(loadedAt, now) : null;
+  const retryOffline = () => { checkConnectionNow(); refreshByPerson(); };
   if (selected || !table) return (
     <ReviewWorkspace
         wide={threeCol} selected={selected} run={openOnRun}
         onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
         signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
         unfiltered={!needle.trim() && !criteria.length && filters.states.includes("open")}
+        offlineAgo={offlineAgo} onOfflineRetry={retryOffline}
         rows={scopeReady && !signedOut ? rows : []} needle={needle} onNeedle={setNeedle}
         onTable={() => { setTable(true); if (open) setSelected(null); }}
         onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
@@ -396,15 +401,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         />
       ) : (
         <>
-          {connection === "offline" && list.data && loadedAt ? (
-            <OfflineBanner
-              ago={agoWords(loadedAt, now)}
-              onRetry={() => {
-                checkConnectionNow();
-                refresh();
-              }}
-            />
-          ) : null}
+          {offlineAgo ? <OfflineBanner ago={offlineAgo} onRetry={retryOffline} /> : null}
           <PullsToolbar
             openCount={count((pull) => pull.state === "open")}
             draftCount={count((pull) => pull.state === "open" && pull.draft)}

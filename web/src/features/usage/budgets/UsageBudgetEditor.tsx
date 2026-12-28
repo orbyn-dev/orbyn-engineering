@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { EngineUsage } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { NativeButton, StatusPill } from "../../../ui/native";
@@ -19,6 +19,18 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
   const dailyId = useId();
   const monthlyId = useId();
   const editorId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (editing || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || (containerRef.current?.contains(active) ?? false)) {
+      toggleBtnRef.current?.focus();
+    }
+  }, [editing]);
 
   useEffect(() => {
     setDailyDraft(spendCaps.dailyCapUsd === null ? "" : String(spendCaps.dailyCapUsd));
@@ -60,11 +72,14 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
 
   return (
     <div
+      ref={containerRef}
       className="usage-callout usage-spend-caps"
       data-usage-spend-caps="true"
       onKeyDown={(event) => {
         if (event.key === "Escape" && editing) {
           event.stopPropagation();
+          const active = document.activeElement;
+          restoreFocusRef.current = !active || active === document.body || active === document.documentElement || (containerRef.current?.contains(active) ?? false);
           setEditing(false);
         }
       }}
@@ -85,6 +100,7 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
                 dOver ? <StatusPill tone="failed" label="Daily cap reached" /> : dWarn ? <StatusPill tone="waiting" label={`Daily at ${dPct}%`} /> : null
               ) : null}
               <NativeButton
+                ref={toggleBtnRef}
                 size="sm"
                 variant="secondary"
                 className="usage-spend-edit-btn"
@@ -115,6 +131,7 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
             <b>Local budget</b> · No spend cap set yet. Today: {usd(dailyCost)} · {days}-day: {usd(periodCost)}{otherCurrencies ? " · Known USD only" : ""}
           </span>
           <NativeButton
+            ref={toggleBtnRef}
             size="sm"
             variant="secondary"
             className="usage-spend-edit-btn"

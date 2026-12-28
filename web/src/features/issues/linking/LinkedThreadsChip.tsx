@@ -55,7 +55,7 @@ export function LinkedThreadsChip({ issue, action = false }: { issue: Pick<Issue
       <button
         type="button"
         className="iss-chip-btn"
-        aria-label={action ? `Open thread · ${ids.length} linked threads` : "Linked threads"}
+        aria-label={action ? `Open thread · ${ids.length} linked threads` : undefined}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         data-pressed={open !== null || undefined}

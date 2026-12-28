@@ -240,7 +240,7 @@ test("comments edit, react, reply and resolve", async ({ page }) => {
   await article.getByLabel("Reply on src/a.ts").fill("Done, renamed.");
   await article.getByRole("button", { name: "Reply" }).click();
   await expect(article.getByText("Done, renamed.")).toBeVisible();
-  await article.getByRole("button", { name: "Resolve", exact: true }).click();
+  await article.getByRole("button", { name: /^Resolve / }).click();
   await expect(article.getByText("Resolved", { exact: true })).toBeVisible();
 
   await article.getByLabel("Leave a comment").fill("Thanks.");

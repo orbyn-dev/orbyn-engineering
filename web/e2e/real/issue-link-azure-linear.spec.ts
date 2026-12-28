@@ -184,7 +184,7 @@ for (const kind of KINDS) {
         await expect(row).toBeVisible();
         await expect(row).toContainText(`${kind.label} · ${kind.displayKey}`);
         await expect(card.getByRole("button", { name: `Unlink ${kind.displayKey}` })).toBeVisible();
-        await expect(chip(page)).toHaveAttribute("aria-label", "Issues");
+        await expect(chip(page)).toHaveAttribute("aria-label", `Issues: ${kind.displayKey}`);
         await expect(chip(page)).toContainText(kind.displayKey);
         await expect(page.getByRole("img", { name: `Issue ${kind.displayKey}, open` })).toBeVisible();
 
@@ -266,7 +266,7 @@ test.describe("Linked threads refresh failure and phone bottom sheets", () => {
       await expect(page.getByRole("heading", { name: "Crash on start", exact: true })).toBeVisible({ timeout: 30_000 });
       const card = page.getByRole("group", { name: "Linked threads" });
       await expect(card.locator(`a[href="#/threads/${first.id}"]`)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Linked threads", exact: true })).toContainText("Linked from 1 thread");
+      await expect(page.getByRole("button", { name: "Linked from 1 thread", exact: true })).toBeVisible();
 
       await card.getByRole("button", { name: "Link to a thread…" }).click();
       const dialog = page.getByRole("dialog", { name: "Link a thread" });
@@ -295,7 +295,7 @@ test.describe("Linked threads refresh failure and phone bottom sheets", () => {
       expect((await failedRefresh).status()).toBeGreaterThanOrEqual(500);
       await expect(dialog).toBeHidden();
 
-      await expect(page.getByRole("button", { name: "Linked threads", exact: true })).toContainText("Linked from 2 threads");
+      await expect(page.getByRole("button", { name: "Linked from 2 threads", exact: true })).toBeVisible();
       await expect(card.locator(`a[href="#/threads/${first.id}"]`)).toBeVisible();
       await expect(card.locator(`a[href="#/threads/${second.id}"]`)).toHaveCount(0);
       const notice = card.getByRole("alert");
@@ -345,8 +345,8 @@ test.describe("Linked threads refresh failure and phone bottom sheets", () => {
 
       await page.goto(`${service.page}#/issues/linear/ENG/ENG-1`);
       await expect(page.getByRole("heading", { name: "Crash on start", exact: true })).toBeVisible({ timeout: 30_000 });
-      const linkedChip = page.getByRole("button", { name: "Linked threads", exact: true });
-      await expect(linkedChip).toContainText("Linked from 1 thread");
+      const linkedChip = page.getByRole("button", { name: "Linked from 1 thread", exact: true });
+      await expect(linkedChip).toBeVisible();
       await linkedChip.click();
       const threadSheet = page.getByRole("dialog", { name: "Linked threads" });
       await expect(threadSheet).toBeVisible();

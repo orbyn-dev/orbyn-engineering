@@ -42,7 +42,7 @@ test("the New project Icon row defaults to Automatic and writes the chosen icon 
   });
 
   // The project setting's picker, opened from this row: the same icon type, colors, icons and Save.
-  await dialog.getByRole("button", { name: "Choose a project icon", exact: true }).click();
+  await dialog.getByRole("button", { name: "Choose project icon", exact: true }).click();
   const choosing = picker(page);
   await expect(choosing.getByRole("group", { name: "Icon type", exact: true })).toBeVisible();
   await expect(choosing.getByRole("group", { name: "Icon color", exact: true })).toBeVisible();

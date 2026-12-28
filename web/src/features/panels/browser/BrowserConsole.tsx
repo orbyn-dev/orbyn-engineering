@@ -1,5 +1,6 @@
 import { AlertTriangle, ChevronDown, CircleAlert, Copy, MessageSquare, SquareTerminal, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { PreviewConsoleEntry, PreviewTab } from "../../../api/types";
 import { chipId } from "../../../product/composer/composerContext";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -55,16 +56,19 @@ export function ConsoleToggle({
   open,
   errorCount,
   onToggle,
+  buttonRef,
 }: {
   open: boolean;
   errorCount: number;
   onToggle(): void;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const label = errorCount > 0
     ? `Browser console (${errorCount} ${errorCount === 1 ? "error" : "errors"})`
     : "Browser console";
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="browser-console-toggle"
       aria-label={label}
@@ -94,6 +98,15 @@ export function BrowserConsole({
 }) {
   const [filter, setFilter] = useState<ConsoleFilter>("all");
   const pushToast = useUi((state) => state.pushToast);
+  const sectionRef = useRef<HTMLElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+
+  const handleClear = () => {
+    const active = document.activeElement;
+    const shouldRestore = !active || active === document.body || Boolean(sectionRef.current?.contains(active));
+    flushSync(() => onClear());
+    if (shouldRestore) logRef.current?.focus();
+  };
 
   const errorCount = entries.filter((entry) => entry.level === "error").length;
   const warnCount = entries.filter((entry) => entry.level === "warn").length;
@@ -140,7 +153,7 @@ export function BrowserConsole({
   };
 
   return (
-    <section className="browser-console" aria-label="Browser console">
+    <section ref={sectionRef} className="browser-console" aria-label="Browser console">
       <div className="browser-console-head">
         <div className="browser-console-filters" role="group" aria-label="Filter console messages">
           {filters.map((item) => (
@@ -155,7 +168,7 @@ export function BrowserConsole({
           ))}
         </div>
         <div className="browser-console-actions">
-          <IconButton label="Clear console" disabled={entries.length === 0} onClick={onClear}>
+          <IconButton label="Clear console" disabled={entries.length === 0} onClick={handleClear}>
             <Trash2 size={14} aria-hidden />
           </IconButton>
           <IconButton label="Close console" onClick={onClose}>
@@ -163,7 +176,7 @@ export function BrowserConsole({
           </IconButton>
         </div>
       </div>
-      <div className="browser-console-log" role="log" aria-label="Console output" aria-live="polite" tabIndex={0}>
+      <div ref={logRef} className="browser-console-log" role="log" aria-label="Console output" aria-live="polite" tabIndex={0}>
         {filtered.length === 0 ? (
           <p className="browser-console-empty">{emptyLabel(filter)}</p>
         ) : (

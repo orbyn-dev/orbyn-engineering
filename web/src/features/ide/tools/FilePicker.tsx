@@ -54,7 +54,7 @@ function renderPickerLabel(label: string, path: string | undefined, indices: rea
   const nameIndices = indices.filter((i) => i >= nameStart).map((i) => i - nameStart);
   return (
     <>
-      <span className="code-picker-name">{renderFuzzyLabel(name, nameIndices)}</span>
+      <span className="code-picker-name">{renderFuzzyLabel(name, nameIndices)}</span>{" "}
       <span className="code-picker-dir">{renderFuzzyLabel(dir, dirIndices)}</span>
     </>
   );
@@ -231,14 +231,13 @@ export function FilePicker({
             id={"code-option-" + i}
             key={row.key}
             className="code-row code-picker-row"
-            aria-label={row.label}
             aria-selected={activeIndex === i}
             data-current={activeIndex === i}
             onClick={() => select(row)}
           >
             {row.path && <FileTypeIcon path={row.path} size={13} className="code-tree-icon" />}
             <span className="code-picker-label">{renderPickerLabel(row.label, row.path, row.indices)}</span>
-            {row.posLabel && <span className="code-picker-pos">{row.posLabel}</span>}
+            {row.posLabel && <>{" "}<span className="code-picker-pos">{row.posLabel}</span></>}
           </button>
         ))}
       </div>

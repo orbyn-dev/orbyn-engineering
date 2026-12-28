@@ -126,8 +126,9 @@ export function ForgeIdentityRules({
     }
   };
 
-  const removeRule = async (rule: ForgeIdentityRule) => {
+  const removeRule = async (rule: ForgeIdentityRule, index: number, trigger: HTMLButtonElement) => {
     if (!canMutate || offline || busyKey) return;
+    if (trigger.contains(document.activeElement)) pendingRemoveFocus.current = { id: rule.id, index };
     setBusyKey(rule.id);
     setError(null);
     try {
@@ -135,6 +136,7 @@ export function ForgeIdentityRules({
       rulesState.reload();
       onRulesChanged?.();
     } catch (cause) {
+      if (pendingRemoveFocus.current?.id === rule.id) pendingRemoveFocus.current = null;
       setError(toFailure(cause).message);
     } finally {
       setBusyKey(null);
@@ -151,16 +153,19 @@ export function ForgeIdentityRules({
     setAdding(true);
   };
 
-  const submitAdd = async () => {
+  const submitAdd = async (trigger: HTMLButtonElement) => {
     const target = newTarget.trim();
     if (!target || !newAccount) {
       setError("Enter a target and choose an account.");
       return;
     }
+    pendingAddCloseFocus.current = trigger.contains(document.activeElement);
     const saved = await saveRule("add", { host: newHost, scope: newScope, target, account: newAccount });
     if (saved) {
       setAdding(false);
       setNewTarget("");
+    } else {
+      pendingAddCloseFocus.current = false;
     }
   };
 
@@ -173,6 +178,31 @@ export function ForgeIdentityRules({
   const bodyId = useId();
   const summaryId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
+  const addRuleBtnRef = useRef<HTMLButtonElement>(null);
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingAddCloseFocus = useRef(false);
+  const pendingRemoveFocus = useRef<{ id: string; index: number } | null>(null);
+
+  useEffect(() => {
+    if (adding || busyKey !== null || !pendingAddCloseFocus.current) return;
+    pendingAddCloseFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      addRuleBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [adding, busyKey]);
+
+  useEffect(() => {
+    const pending = pendingRemoveFocus.current;
+    if (!pending || busyKey !== null || scopedRules.some((rule) => rule.id === pending.id)) return;
+    pendingRemoveFocus.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    const nextRule = scopedRules[Math.min(pending.index, scopedRules.length - 1)];
+    if (nextRule) removeBtnRefs.current.get(nextRule.id)?.focus({ preventScroll: true });
+    else (open && !addRuleBtnRef.current?.disabled ? addRuleBtnRef.current : toggleBtnRef.current)?.focus({ preventScroll: true });
+  }, [scopedRules, busyKey, open]);
 
   useEffect(() => {
     const node = rootRef.current;
@@ -193,6 +223,7 @@ export function ForgeIdentityRules({
   return (
     <div ref={rootRef} className="set-adv" id="source-control-github-account-rules" tabIndex={-1}>
       <button
+        ref={toggleBtnRef}
         type="button"
         className="set-adv-toggle"
         aria-label="GitHub account rules"
@@ -219,6 +250,7 @@ export function ForgeIdentityRules({
               </p>
             </div>
             <NativeButton
+              ref={addRuleBtnRef}
               size="sm"
               disabled={controlsDisabled || hostAccounts.every((entry) => !entry.available)}
               icon={<Plus size={13} strokeWidth={1.75} aria-hidden />}
@@ -284,14 +316,14 @@ export function ForgeIdentityRules({
             </div>
           </div>
           <div className="fi-add-actions">
-            <NativeButton size="sm" onClick={() => setAdding(false)} disabled={busyKey === "add"}>
+            <NativeButton size="sm" onClick={(event) => { pendingAddCloseFocus.current = event.currentTarget.contains(document.activeElement); setAdding(false); }} disabled={busyKey === "add"}>
               Cancel
             </NativeButton>
             <NativeButton
               size="sm"
               variant="primary"
               disabled={busyKey === "add" || !newTarget.trim() || !newAccount}
-              onClick={() => void submitAdd()}
+              onClick={(event) => void submitAdd(event.currentTarget)}
             >
               Save rule
             </NativeButton>
@@ -355,7 +387,7 @@ export function ForgeIdentityRules({
             );
           })}
 
-          {scopedRules.map((rule) => {
+          {scopedRules.map((rule, index) => {
             const accounts = accountsForHost(rule.host);
             const blocked = !isAvailable(rule.host, rule.account);
             const options = accountOptionsFor(accounts, rule.account);
@@ -396,10 +428,11 @@ export function ForgeIdentityRules({
                     />
                   </div>
                   <NativeButton
+                    ref={(el) => { if (el) removeBtnRefs.current.set(rule.id, el); else removeBtnRefs.current.delete(rule.id); }}
                     size="sm"
                     disabled={controlsDisabled}
                     icon={<Trash2 size={13} strokeWidth={1.6} aria-hidden />}
-                    onClick={() => void removeRule(rule)}
+                    onClick={(event) => void removeRule(rule, index, event.currentTarget)}
                     aria-label={`Remove rule for ${rule.target}`}
                   >
                     Remove

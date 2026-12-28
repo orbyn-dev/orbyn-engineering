@@ -8,7 +8,7 @@ import { sessionFor, type CodeSession } from "../session/codeSession";
 import { ExplorerTool } from "./CodeTools";
 import { useExplorerOpen } from "./useExplorerOpen";
 
-const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn() }));
+const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), fileAction: vi.fn() }));
 vi.mock("../api", () => ({ checkoutApi: () => api }));
 let id = 0;
 let session: CodeSession;
@@ -24,6 +24,7 @@ beforeEach(() => {
   session = sessionFor({ projectId: "focus" + ++id, worktreeId: "main", revision: "rev" });
   api.tree.mockResolvedValue({ truncated: true, total: 4, total_at_least: false, entries: ["a.txt", "b.txt"].map(path => ({ path, name: path, kind: "file" })) });
   api.read.mockImplementation(async (path: string) => file(path));
+  api.fileAction.mockResolvedValue({});
 });
 afterEach(() => {
   cleanup();
@@ -113,4 +114,63 @@ it("ignores a superseded read and never replays focus on workspace restoration",
   session.update("b.txt", { jump: { line: 1, column: 3, restored: true } });
   await mount();
   expect(await editor("b.txt")).not.toHaveFocus();
+});
+
+it("restores Explorer focus on inline Escape cancel and create_directory commit without stealing external blur focus", async () => {
+  await mount();
+
+  // F2 rename cancel via Escape restores focus to the tree row.
+  const fileRow = row("a.txt");
+  fileRow.focus();
+  fireEvent.keyDown(fileRow, { key: "F2" });
+  const renameInput = screen.getByLabelText("Rename a.txt");
+  expect(renameInput).toHaveFocus();
+  fireEvent.keyDown(renameInput, { key: "Escape" });
+  await waitFor(() => expect(row("a.txt")).toHaveFocus());
+
+  // Toolbar New file cancel via Escape restores focus to the invoking toolbar button.
+  const newFileBtn = screen.getByRole("button", { name: "New file" });
+  newFileBtn.focus();
+  fireEvent.click(newFileBtn);
+  const createFileInput = screen.getByLabelText("New file name");
+  expect(createFileInput).toHaveFocus();
+  fireEvent.keyDown(createFileInput, { key: "Escape" });
+  await waitFor(() => expect(newFileBtn).toHaveFocus());
+
+  // Toolbar New folder commit via Enter restores focus instead of dropping to body.
+  api.tree.mockResolvedValue({
+    truncated: false, total: 3, total_at_least: false,
+    entries: [{ path: "utils", name: "utils", kind: "directory" }, { path: "a.txt", name: "a.txt", kind: "file" }, { path: "b.txt", name: "b.txt", kind: "file" }],
+  });
+  const newFolderBtn = screen.getByRole("button", { name: "New folder" });
+  newFolderBtn.focus();
+  fireEvent.click(newFolderBtn);
+  const createFolderInput = screen.getByLabelText("New folder name");
+  fireEvent.change(createFolderInput, { target: { value: "utils" } });
+  fireEvent.keyDown(createFolderInput, { key: "Enter" });
+  await waitFor(() => expect(api.fileAction).toHaveBeenCalledWith({ action: "create_directory", path: "utils" }));
+  const folderRow = await screen.findByRole("button", { name: "utils" });
+  await waitFor(() => expect(folderRow).toHaveFocus());
+
+  // Renaming a folder via Enter restores Explorer focus to the renamed row instead of dropping to body.
+  api.tree.mockResolvedValue({
+    truncated: false, total: 3, total_at_least: false,
+    entries: [{ path: "lib", name: "lib", kind: "directory" }, { path: "a.txt", name: "a.txt", kind: "file" }, { path: "b.txt", name: "b.txt", kind: "file" }],
+  });
+  fireEvent.keyDown(folderRow, { key: "F2" });
+  const renameDirInput = screen.getByLabelText("Rename utils");
+  fireEvent.change(renameDirInput, { target: { value: "lib" } });
+  fireEvent.keyDown(renameDirInput, { key: "Enter" });
+  await waitFor(() => expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "utils", destination: "lib" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "lib" })).toHaveFocus());
+
+  // Blurring inline rename into another input does not steal focus back to the row.
+  const filterInput = screen.getByLabelText("Filter this folder");
+  row("b.txt").focus();
+  fireEvent.keyDown(row("b.txt"), { key: "F2" });
+  const blurRenameInput = screen.getByLabelText("Rename b.txt");
+  filterInput.focus();
+  fireEvent.blur(blurRenameInput);
+  await waitFor(() => expect(screen.queryByLabelText("Rename b.txt")).toBeNull());
+  expect(filterInput).toHaveFocus();
 });

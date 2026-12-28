@@ -240,4 +240,29 @@ describe("ExplainSearch all chats", () => {
       "/api/search/messages?q=second&limit=20",
     ]);
   });
+
+  it("navigates search scope radiogroup with roving tabIndex and Arrow/Home/End keys", async () => {
+    const user = userEvent.setup();
+    renderSearch();
+
+    const worker = screen.getByRole("radio", { name: "This worker" });
+    const all = screen.getByRole("radio", { name: "All chats" });
+    expect(worker).toHaveAttribute("tabindex", "0");
+    expect(all).toHaveAttribute("tabindex", "-1");
+
+    worker.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(all).toHaveFocus();
+    expect(all).toHaveAttribute("aria-checked", "true");
+    expect(all).toHaveAttribute("tabindex", "0");
+    expect(worker).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{Home}");
+    expect(worker).toHaveFocus();
+    expect(worker).toHaveAttribute("aria-checked", "true");
+
+    await user.keyboard("{End}");
+    expect(all).toHaveFocus();
+    expect(all).toHaveAttribute("aria-checked", "true");
+  });
 });

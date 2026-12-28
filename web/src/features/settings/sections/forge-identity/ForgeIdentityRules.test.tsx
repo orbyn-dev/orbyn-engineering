@@ -147,6 +147,8 @@ describe("ForgeIdentityRules", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid repository target.");
     expect(targetInput).toHaveValue("bad/target");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add rule" })).toHaveFocus();
   });
 
   it("shows a blocked alert when a pinned account is unavailable or revoked", async () => {
@@ -174,6 +176,23 @@ describe("ForgeIdentityRules", () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("region", { name: "GitHub account rules" })).toBeVisible();
+  });
+
+  it("moves focus to the disclosure toggle when removing the last custom rule collapses the section", async () => {
+    const user = userEvent.setup();
+    const singleAccount: ForgeHostAccount[] = [{ host: "github.com", account: "blue", active: true, available: true }];
+    let rules: ForgeIdentityRule[] = [
+      { id: "r-last", provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue", updated_at: "2026-04-12T00:00:00Z" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") { rules = []; return new Response(null, { status: 204 }); }
+      return Response.json(rules);
+    }));
+    render(<ForgeIdentityRules forges={makeGitHubForge(singleAccount)} offline={false} />);
+    await user.click(await screen.findByRole("button", { name: "Remove rule for team" }));
+    const toggle = screen.getByRole("button", { name: "GitHub account rules" });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "false"));
+    expect(toggle).toHaveFocus();
   });
 });
 

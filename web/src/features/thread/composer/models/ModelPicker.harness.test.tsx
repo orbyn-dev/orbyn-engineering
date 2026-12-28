@@ -83,7 +83,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: /claude-sonnet-4-6/i });
+    const trigger = screen.getByRole("button", { name: "sonnet-4-6" });
     expect(trigger.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
 
     await user.click(trigger);
@@ -119,7 +119,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     const link = within(picker).getByRole("link", { name: "Set up API key" });
     expect(link).toHaveAttribute("href", "#/settings/harness");
@@ -140,7 +140,7 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     await user.click(within(picker).getByRole("button", { name: "Orbyn Harness" }));
     expect(within(picker).queryByRole("link", { name: "Set up API key" })).not.toBeInTheDocument();
@@ -184,11 +184,135 @@ describe("ModelPicker Orbyn Harness grouping", () => {
     });
     const user = userEvent.setup();
     render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "gpt-5.4" }} onPick={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    await user.click(screen.getByRole("button", { name: "5.4" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     const harnessOpt = within(picker).getByRole("option", { name: /claude-sonnet-4-6/i });
     expect(harnessOpt.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
     expect(harnessOpt.textContent).not.toContain("reasoning_effort");
+  });
+
+  it("keeps the model name and check on the primary line and wraps long profile metadata beneath without horizontal overflow", async () => {
+    const pickerCss = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rowsRule = /\.model-rows\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(rowsRule).toMatch(/overflow-x:\s*hidden;/);
+    const topRule = /\.model-option-top\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(topRule).toMatch(/flex-wrap:\s*wrap;/);
+    const metaRule = /\.model-option-meta\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(metaRule).toMatch(/flex-wrap:\s*wrap;/);
+    expect(metaRule).toMatch(/min-width:\s*0;/);
+    expect(metaRule).toMatch(/max-width:\s*100%;/);
+    const viaPillRule = /\.model-via-pill\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(viaPillRule).toMatch(/min-width:\s*0;/);
+    expect(viaPillRule).toMatch(/max-width:\s*100%;/);
+    expect(viaPillRule).toMatch(/overflow:\s*hidden;/);
+    expect(viaPillRule).not.toMatch(/flex:\s*none;/);
+    const viaPillSpanRule = /\.model-via-pill\s*>\s*span\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(viaPillSpanRule).toMatch(/text-overflow:\s*ellipsis;/);
+
+    const longProfile = "Local research and development endpoint";
+    const longModel = "very-long-model-identifier-for-extended-context-and-reasoning-2026";
+    const longCatalog: EngineModels = {
+      ...harnessCatalog,
+      models: [
+        {
+          id: `west:claude-sonnet-4-6`,
+          label: "West · claude-sonnet-4-6",
+          description: "Coding tools verified",
+          is_default: false,
+          custom: false,
+          supports_tools: true,
+          options: [],
+        },
+        {
+          id: `local-rd:${longModel}`,
+          label: `${longProfile} · ${longModel}`,
+          description: "Coding tools verified",
+          is_default: true,
+          custom: false,
+          supports_tools: true,
+          input_modalities: ["text", "image"],
+          context_window: 128000n,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "high", label: "High", default: true },
+              ],
+            },
+          ],
+        },
+        {
+          id: `east:claude-sonnet-4-6`,
+          label: "East · claude-sonnet-4-6",
+          description: "Coding tools verified",
+          is_default: false,
+          custom: false,
+          supports_tools: true,
+          options: [],
+        },
+      ],
+    };
+
+    seedModels({ "orbyn-harness": longCatalog });
+    const onPick = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ModelPickerTrigger
+        engines={[engines[1]!]}
+        selected={{ engine: "orbyn-harness", model: `local-rd:${longModel}` }}
+        onPick={onPick}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: new RegExp(longModel, "i") }));
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    const search = within(picker).getByRole("combobox", { name: "Search models" });
+
+    // Primary line holds logo, model name, and check; profile pill + effort badge sit in .model-option-meta below.
+    const longOpt = within(picker).getByRole("option", { name: new RegExp(`${longModel}.*${longProfile}`, "i") });
+    expect(longOpt).toHaveAttribute("aria-selected", "true");
+    const primary = longOpt.querySelector(".model-option-primary");
+    const meta = longOpt.querySelector(".model-option-meta");
+    expect(primary).not.toBeNull();
+    expect(meta).not.toBeNull();
+    expect(primary?.querySelector("b")).toHaveTextContent(longModel);
+    expect(primary?.querySelector(".model-check")).not.toBeNull();
+    expect(primary?.querySelector(".model-via-pill")).toBeNull();
+    expect(primary?.querySelector(".model-option-tag")).toBeNull();
+    const pill = meta?.querySelector(".model-via-pill");
+    expect(pill).toHaveTextContent(longProfile);
+    expect(pill).toHaveAttribute("title", longProfile);
+    expect(meta?.querySelector(".model-option-tag")).toHaveTextContent("Effort");
+    expect(longOpt.querySelector("small")).toHaveTextContent(/Images · 128,000 context · Coding tools verified/);
+
+    // Same-name West and East fixtures remain clearly distinguishable.
+    const westOpt = within(picker).getByRole("option", { name: /claude-sonnet-4-6.*West/i });
+    const eastOpt = within(picker).getByRole("option", { name: /claude-sonnet-4-6.*East/i });
+    expect(westOpt.querySelector(".model-option-meta .model-via-pill")).toHaveTextContent("West");
+    expect(eastOpt.querySelector(".model-option-meta .model-via-pill")).toHaveTextContent("East");
+
+    // Keyboard navigation through the long row and its same-name neighbors updates active descendant.
+    await user.keyboard("{ArrowDown}");
+    expect(search).toHaveAttribute("aria-activedescendant", westOpt.id);
+    expect(westOpt).toHaveAttribute("data-active", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(search).toHaveAttribute("aria-activedescendant", longOpt.id);
+    expect(longOpt).toHaveAttribute("data-active", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(search).toHaveAttribute("aria-activedescendant", eastOpt.id);
+    expect(eastOpt).toHaveAttribute("data-active", "true");
+
+    // Search filters by profile name and Enter picks the active matching option.
+    await user.type(search, "east");
+    const filtered = within(picker).getAllByRole("option");
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]).toHaveTextContent(/East/);
+    expect(search).toHaveAttribute("aria-activedescendant", filtered[0]!.id);
+    await user.keyboard("{Enter}");
+    expect(onPick).toHaveBeenCalledWith({ engine: "orbyn-harness", model: "east:claude-sonnet-4-6" });
   });
 });
 
@@ -231,6 +355,13 @@ it("checks the resolved inherited profile and stored sizes, including per-image 
   expect(check(image(10 * mib + 1))).toMatch(/10 MiB/);
   expect(check(image(9 * mib, "image/png"), image(6 * mib, "image/webp"))).toBeNull();
   expect(check(image(9 * mib - 1), image(6 * mib + 1))).toMatch(/combined/);
+  // Equal raw bytes (15 MiB - 1) can differ after per-file base64 padding; error must explain the 20 MiB encoded limit.
+  const paddedOver = check(image(9 * mib + 1), image(6 * mib - 2));
+  expect(paddedOver).toMatch(/20 MiB/);
+  expect(paddedOver).toMatch(/encoding/);
+  expect(paddedOver).toMatch(/Your draft is kept/);
+  expect(paddedOver).not.toMatch(/under 15 MiB/i);
+  expect(check(image(9 * mib), image(6 * mib - 1))).toBeNull();
   expect(check(...Array(4).fill(image(1)))).toBeNull();
   expect(check(...Array(5).fill(image(1)))).toMatch(/four/);
 });

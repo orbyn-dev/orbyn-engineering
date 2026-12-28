@@ -216,9 +216,9 @@ test("a third lesson in one group makes the only proposal, and it survives a rel
   await expect(card).toBeVisible({ timeout: PAGE_READY });
   await expect(card.getByText(name, { exact: true })).toBeVisible();
   await expect(card.getByText("3 active lessons with the same source, check kind and path class", { exact: true })).toBeVisible();
-  await expect(card.getByRole("button", { name: "Review", exact: true })).toBeVisible();
-  await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
-  await expect(card.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: `Review ${name}`, exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: `Approve ${name}`, exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: `Dismiss ${name}`, exact: true })).toBeVisible();
   await expect(proposalsHeading(page)).toContainText("1");
 
   // Reload: the service still answers the same one open proposal, and the page draws it again.
@@ -243,7 +243,7 @@ test("Review opens the proposal's own page and Back returns to the card", async 
   const card = proposalCard(page, name);
   await expect(card).toBeVisible({ timeout: PAGE_READY });
 
-  const reviewed = await readLessonsPage(page, () => card.getByRole("button", { name: "Review", exact: true }).click());
+  const reviewed = await readLessonsPage(page, () => card.getByRole("button", { name: `Review ${name}`, exact: true }).click());
   expect(reviewed.proposals.find((proposal) => proposal.id === seeded.id)?.state).toBe("open");
   await expect(page.getByRole("heading", { name: /^Crew › Proposed skill/ })).toBeVisible({ timeout: PAGE_READY });
   await expect(page.getByRole("textbox", { name: "Skill text" })).toHaveValue(seeded.text, { timeout: PAGE_READY });
@@ -283,7 +283,7 @@ test("Approve writes the skill, clears the section, marks its lessons and lists 
   await expect(card).toBeVisible({ timeout: PAGE_READY });
   await expect(proposalsHeading(page)).toContainText("1");
 
-  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await card.getByRole("button", { name: `Approve ${name}`, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: `Add ${name} to skills-local?`, exact: true });
   await expect(dialog).toBeVisible();
 
@@ -354,7 +354,7 @@ test("Dismiss takes the proposal away, keeps its lessons and says so", async ({ 
   await expect(card).toBeVisible({ timeout: PAGE_READY });
   await expect(proposalsHeading(page)).toContainText("1");
 
-  await card.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await card.getByRole("button", { name: `Dismiss ${name}`, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Dismiss this proposal?", exact: true });
   await expect(dialog).toBeVisible();
   await expect(
@@ -402,7 +402,7 @@ test("a stale proposal keeps the service's sentence in the open confirm and turn
   expect(listed.proposals.filter((proposal) => proposal.state === "open")).toHaveLength(1);
   const card = proposalCard(page, name);
   await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: `Approve ${name}`, exact: true })).toBeEnabled();
   await expect(proposalsHeading(page)).toContainText("1");
 
   // Change the world behind the page's back: one source lesson is turned off, so the proposal's sources are two.
@@ -421,7 +421,7 @@ test("a stale proposal keeps the service's sentence in the open confirm and turn
   expect(staleNow?.can_approve).toBe(false);
 
   // The page has not re-read, so its Approve is still enabled and the confirm opens; the real write is refused.
-  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await card.getByRole("button", { name: `Approve ${name}`, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: `Add ${name} to skills-local?`, exact: true });
   await expect(dialog).toBeVisible();
 
@@ -444,7 +444,7 @@ test("a stale proposal keeps the service's sentence in the open confirm and turn
 
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button", { name: `Approve ${name}`, exact: true })).toBeDisabled();
   // Only the proposals read ran again. The page's lessons list still holds the lesson it loaded before the disable,
   // so the note counts all three as active; what matters here is the service's `can_approve: false` turning Approve off.
   await expect(card.locator("b.cx-pplead")).toHaveText("Based on 3 active lessons now, 3 when it was proposed.");

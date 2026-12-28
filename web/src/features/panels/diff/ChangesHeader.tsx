@@ -86,7 +86,7 @@ function ViewOptions({ wide }: { wide: boolean }) {
       ...toggle("Split", layout === "split" && wide, () => setPrefs({ diffLayout: "split" })),
       radio: true,
       disabled: !wide,
-      ...(wide ? {} : { title: `Needs about ${WIDE} px` }),
+      ...(wide ? {} : { title: `Needs about ${WIDE} px`, value: `Needs about ${WIDE} px` }),
     },
     { ...toggle("Ignore whitespace", ignoreSpace, () => setPrefs({ diffIgnoreWhitespace: !ignoreSpace })), separatorBefore: true },
     toggle("Hide test files", hideTests, () => setPrefs({ diffHideTests: !hideTests })),

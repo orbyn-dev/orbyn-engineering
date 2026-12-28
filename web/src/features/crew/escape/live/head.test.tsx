@@ -114,7 +114,7 @@ describe("the possible list when nothing waits", () => {
     expect(await screen.findByText("Nothing waits for you")).toBeInTheDocument();
     expect(screen.getByText("60-day window.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm escape:/ })).toBeNull();
     expect(screen.queryByText(/Confirmed escapes/)).toBeNull();
     expect(tab(/^Possible/)).toHaveAccessibleName("Possible 0");
   });

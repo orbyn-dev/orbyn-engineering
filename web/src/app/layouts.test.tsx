@@ -53,13 +53,14 @@ describe("layouts by window width", () => {
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Quick jump, search chats" }));
-    await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
+    const palette = () => screen.findByRole("dialog", { name: "Search chats" }, { timeout: 8000 });
+    await user.click(within(await palette()).getByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    await user.click(await screen.findByRole("option", { name: /^Exit Focus view/ }));
+    await user.click(within(await palette()).getByRole("option", { name: /^Exit Focus view/ }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);

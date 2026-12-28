@@ -182,3 +182,14 @@ it("reads the grant state without changing it", async () => {
   expect(api.writes).toEqual([]);
   expect(screen.getByText("On. An agent can use a device when a run asks.")).toBeVisible();
 });
+
+it("surfaces the request thread identity on the permission card and omits it when absent", () => {
+  const { rerender } = render(<AgentPermissionCard request={request} onAnswer={() => {}} />);
+  expect(screen.getByText(/Thread:/)).toHaveTextContent("Thread: preview-thread");
+
+  rerender(<AgentPermissionCard request={{ ...request, thread: null }} onAnswer={() => {}} />);
+  expect(screen.queryByText(/Thread:/)).toBeNull();
+
+  rerender(<AgentPermissionCard request={{ ...request, thread: "   " }} onAnswer={() => {}} />);
+  expect(screen.queryByText(/Thread:/)).toBeNull();
+});

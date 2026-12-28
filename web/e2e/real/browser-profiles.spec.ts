@@ -41,7 +41,7 @@ test("create, rename, clear and delete a browser profile from Plugins › Browse
 
   // Rename: the stored name changes, the profile stays.
   const id = (await list())[0]!.id;
-  await page.getByRole("button", { name: "Rename Work…" }).click();
+  await page.getByRole("button", { name: "Rename Work" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Profile name" }).fill("Personal");
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -49,14 +49,14 @@ test("create, rename, clear and delete a browser profile from Plugins › Browse
   await expect.poll(async () => (await list())[0]).toMatchObject({ id, name: "Personal" });
 
   // Clear: behind a confirmation whose Cancel is focused; the profile and its name stay.
-  await page.getByRole("button", { name: "Clear Personal…" }).click();
+  await page.getByRole("button", { name: "Clear Personal" }).click();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.getByRole("button", { name: "Clear profile" }).click();
   await expect(page.getByText("Cleared the profile Personal.")).toBeVisible();
   expect((await list()).map((one) => one.name)).toEqual(["Personal"]);
 
   // Delete: gone from the page and from the service.
-  await page.getByRole("button", { name: "Delete Personal…" }).click();
+  await page.getByRole("button", { name: "Delete Personal" }).click();
   await page.getByRole("button", { name: "Delete profile" }).click();
   await expect(page.getByText("No profiles yet")).toBeVisible();
   expect(await list()).toEqual([]);

@@ -26,8 +26,8 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   const group = await screen.findByRole("region", { name: fixtures.projects[0]?.name ?? "" });
   expect(within(group).getByText("Rename project dialog")).toBeVisible();
   expect(within(group).getByText(new Date(2026, 10, 6, 9).toLocaleDateString([], { day: "numeric", month: "short" }))).toBeVisible();
-  expect(within(group).getByRole("button", { name: "Unarchive" })).toBeVisible();
-  await user.click(within(group).getByRole("button", { name: "Delete" }));
+  expect(within(group).getByRole("button", { name: "Unarchive Rename project dialog" })).toBeVisible();
+  await user.click(within(group).getByRole("button", { name: "Delete Rename project dialog" }));
   const ask = await screen.findByRole("dialog", { name: "Delete “Rename project dialog”?" });
   expect(within(ask).getByText("The thread and its messages are removed from this computer. This can’t be undone.")).toBeVisible();
   await waitFor(() => expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus());

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
+import * as settingsApi from "../api";
 import type { TaskRun, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -238,4 +239,34 @@ it("renders verified checkout and branch destinations in run history and disting
   const legacyDest = within(rows[2]!).getAllByRole("cell")[3]!;
   expect(legacyDest.querySelector("[data-destination-verified='false']")).not.toBeNull();
   expect(legacyDest).toHaveTextContent("Not recorded");
+});
+
+it("UX-169 & UX-259: surfaces checkout and access scope before Enable on task rows and insets missing task recovery", async () => {
+  const threads = worktreeThreads();
+  useWorkspace.setState({
+    projects: { data: fixtures.projects, error: null, loading: false },
+    engines: { data: fixtures.engines, error: null, loading: false },
+    threads,
+  });
+  const base = fixtures.scheduledTasks();
+  vi.spyOn(settingsApi, "listScheduledTasks").mockResolvedValue([
+    { ...base[0]!, id: "task-wt", name: "Docs sync", project_id: fixtures.projects[0]!.id, thread_id: "t-wt-docs", permission_mode: "auto_edits", enabled: false },
+    { ...base[0]!, id: "task-root", name: "Nightly audit", project_id: fixtures.projects[0]!.id, thread_id: null, permission_mode: "full_access", enabled: false },
+  ]);
+  installMockFetch();
+  window.location.hash = "#/tasks";
+  const view = render(<ScheduledTasksPage />);
+  const table = await screen.findByRole("table", { name: "Tasks" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent(`${fixtures.projects[0]!.name} · wt/docs-refresh ·`);
+  expect(rows[1]).toHaveTextContent(`${fixtures.projects[0]!.name} · Current checkout · Full access`);
+  expect(within(rows[0]!).getByRole("switch", { name: "Enable Docs sync" })).not.toBeChecked();
+  view.unmount();
+
+  window.location.hash = "#/tasks?task=missing-id";
+  const { container } = render(<ScheduledTasksPage />);
+  expect(await screen.findByText("Task unavailable")).toBeVisible();
+  const inset = container.querySelector(".tasks-body.tasks-missing");
+  expect(inset).not.toBeNull();
+  expect(within(inset as HTMLElement).getByRole("button", { name: "Back to scheduled tasks" })).toBeVisible();
 });

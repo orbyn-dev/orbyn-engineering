@@ -15,7 +15,7 @@ test.afterAll(async () => { await service?.stop(); });
 
 async function openGit(page: Page, threadId: string, branch: string) {
   await page.goto(`${service.page}#/threads/${threadId}`);
-  const trigger = page.getByRole("button", { name: "Git", exact: true });
+  const trigger = page.getByRole("button", { name: /^Git(:|$)/ });
   // Loading the branch resizes the trigger and dismisses any menu opened too early.
   await expect(trigger).toHaveText(branch);
   await trigger.click();

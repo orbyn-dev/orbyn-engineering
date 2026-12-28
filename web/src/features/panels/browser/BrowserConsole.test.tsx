@@ -310,4 +310,22 @@ describe("x-browser-console", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
     }
   });
+
+  it("restores focus to .browser-console-log on Clear console and to ConsoleToggle on Close console", async () => {
+    const user = userEvent.setup();
+    serve();
+    render(<BrowserPanel threadId="t1" />);
+
+    const toggle = await screen.findByRole("button", { name: "Browser console (1 error)" });
+    await user.click(toggle);
+    const drawer = screen.getByRole("region", { name: "Browser console" });
+    const log = within(drawer).getByRole("log", { name: "Console output" });
+    expect(log).toHaveAttribute("tabindex", "0");
+
+    await user.click(within(drawer).getByRole("button", { name: "Clear console" }));
+    expect(log).toHaveFocus();
+
+    await user.click(within(drawer).getByRole("button", { name: "Close console" }));
+    expect(screen.getByRole("button", { name: /^Browser console/ })).toHaveFocus();
+  });
 });

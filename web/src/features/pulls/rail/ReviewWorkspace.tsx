@@ -2,7 +2,7 @@ import { navigate } from "../../../product/state/route";
 import { PageBar } from "../../../product/ui/PageBar";
 import { PullDetail } from "../detail/PullDetail";
 import { PullRepoScope } from "../detail/pullRepo";
-import { NoPulls, RateLimitBanner, SignedOut } from "../list/PullStates";
+import { NoPulls, OfflineBanner, RateLimitBanner, SignedOut } from "../list/PullStates";
 import { PullListRail, type PullListRailProps } from "./PullListRail";
 
 interface Props extends PullListRailProps {
@@ -12,6 +12,8 @@ interface Props extends PullListRailProps {
   forge: string;
   checking: boolean;
   unfiltered: boolean;
+  offlineAgo?: string | null;
+  onOfflineRetry?(): void;
   paused?: readonly string[];
   resumeAt?: string | null;
   stillLimited?: boolean;
@@ -26,6 +28,8 @@ export function ReviewWorkspace({
   forge,
   checking,
   unfiltered,
+  offlineAgo = null,
+  onOfflineRetry,
   paused = [],
   resumeAt = null,
   stillLimited = false,
@@ -35,6 +39,10 @@ export function ReviewWorkspace({
 }: Props) {
   const { selected, loading, onRetry } = rail;
   const heading = <PageBar><h1 tabIndex={-1} data-page-title>Reviews</h1></PageBar>;
+  const offlineBanner =
+    !signedOut && offlineAgo && onOfflineRetry ? (
+      <OfflineBanner ago={offlineAgo} onRetry={onOfflineRetry} />
+    ) : null;
   const rateLimitBanner =
     !signedOut && paused.length > 0 ? (
       <RateLimitBanner forge={forge} paused={paused} resumeAt={resumeAt} still={stillLimited} nextCheckAt={nextCheckAt} />
@@ -57,12 +65,12 @@ export function ReviewWorkspace({
       emptyLabel={signedOut ? "Sign in to see pull requests" : unfiltered ? "No open pull requests" : undefined} />
   );
   if (!wide) {
-    return <div className="pulls-page pulls-compact">{detail ?? <>{heading}{rateLimitBanner}{signedOut ? notice : list}</>}</div>;
+    return <div className="pulls-page pulls-compact">{detail ?? <>{heading}{offlineBanner}{rateLimitBanner}{signedOut ? notice : list}</>}</div>;
   }
   return (
     <div className="pulls-page pulls-workspace" data-layout="list-detail">
       {list}
-      <div key={JSON.stringify(selected)} className="pulls-workspace-detail">{detail ?? <>{heading}{rateLimitBanner}{notice}</>}</div>
+      <div key={JSON.stringify(selected)} className="pulls-workspace-detail">{detail ?? <>{heading}{offlineBanner}{rateLimitBanner}{notice}</>}</div>
     </div>
   );
 }

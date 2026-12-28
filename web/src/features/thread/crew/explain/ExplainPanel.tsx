@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { WireThreadEvent } from "../../../../api/types";
 import type { SessionContext } from "../../../../generated/SessionContext";
 import type { SessionQuestion } from "../../../../generated/SessionQuestion";
@@ -31,6 +31,7 @@ import {
 } from "./toolGroups";
 import { QuestionList } from "../questions/QuestionList";
 import { questionOutlineOf } from "../questions/questionOutline";
+import { tabKeys } from "../../../../ui/tabKeys";
 import "./explain.css";
 
 type TabId = "context" | "questions" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
@@ -261,7 +262,12 @@ export function ExplainPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("context");
+  const panelRef = useRef<HTMLDivElement>(null);
   const baseId = useId();
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, tab]);
   const rawContext = useMemo(() => contextEvidenceOf(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
   // The session view's record wins; raw events for the same attempt may enrich it. Never merged across attempts.
   const context = useMemo(
@@ -269,6 +275,10 @@ export function ExplainPanel({
     [sessionContext, rawContext],
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
+  const committedCompactions = useMemo(
+    () => compactions.filter((entry) => entry.status === "committed").length,
+    [compactions],
+  );
   const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const skillInventory = useMemo(
     () => threadSkillInventory ?? skillInventoryOfEvents(evidenceEvents, workerThreadId),
@@ -286,7 +296,7 @@ export function ExplainPanel({
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
-    compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
+    committedCompactions > 0 ? committedCompactions + " checkpoint" + (committedCompactions === 1 ? "" : "s") : null,
   ].filter(Boolean).join(" · ");
   return (
     <section className="crew-explain" aria-label="Explain execution">
@@ -297,7 +307,12 @@ export function ExplainPanel({
       </button>
       {open ? (
         <div className="crew-explain-body">
-          <div className="crew-explain-tabs" role="tablist" aria-label="Execution details">
+          <div
+            className="crew-explain-tabs"
+            role="tablist"
+            aria-label="Execution details"
+            onKeyDown={(event) => tabKeys(event, (at) => { const next = TABS[at]; if (next) setTab(next.id); })}
+          >
             {TABS.map((entry) => (
               <button
                 key={entry.id}
@@ -306,6 +321,7 @@ export function ExplainPanel({
                 id={baseId + "-tab-" + entry.id}
                 aria-selected={tab === entry.id}
                 aria-controls={baseId + "-panel"}
+                tabIndex={tab === entry.id ? 0 : -1}
                 className={"crew-explain-tab" + (tab === entry.id ? " active" : "")}
                 onClick={() => setTab(entry.id)}
               >
@@ -313,7 +329,7 @@ export function ExplainPanel({
               </button>
             ))}
           </div>
-          <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
+          <div ref={panelRef} role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
             {tab === "context" ? (
               <>
                 <RestoredContextSection restore={contextRestore} />

@@ -18,6 +18,7 @@ export interface NativeLivePillState {
   width: number;
   height: number;
   non_activating: boolean;
+  keyboard_focused?: boolean;
   screen_capture_excluded: boolean;
   anti_self_click_installed: boolean;
 }
@@ -26,6 +27,7 @@ export type LivePillActionPayload =
   | { kind: "control_computer" }
   | { kind: "dock_in_app" }
   | { kind: "dismiss" }
+  | { kind: "release_focus" }
   | { kind: "voice_start" }
   | { kind: "voice_end" }
   | { kind: "voice_toggle_mute"; muted: boolean }
@@ -67,6 +69,7 @@ export function invokeLivePillShow(options?: {
   mode?: LivePillMode;
   width?: number;
   height?: number;
+  focus?: boolean;
 }): Promise<NativeLivePillState | null> {
   return invokeTypedBridge<NativeLivePillState>("live_pill_show", options ? { options } : undefined);
 }
@@ -79,6 +82,7 @@ export function invokeLivePillToggle(options?: {
   mode?: LivePillMode;
   width?: number;
   height?: number;
+  focus?: boolean;
 }): Promise<NativeLivePillState | null> {
   return invokeTypedBridge<NativeLivePillState>("live_pill_toggle", options ? { options } : undefined);
 }
@@ -103,6 +107,11 @@ export function startLivePillDrag(): void {
 /** Routes a typed action strictly from `"live-pill"` to `"main"` via Rust `live_pill_action`. */
 export function emitLivePillAction(action: LivePillActionPayload): Promise<void> {
   return invokeBridgeStrict("live_pill_action", { action }).then(() => undefined);
+}
+
+/** Releases explicit keyboard focus from `"live-pill"` back to non-activating mode. */
+export function releaseLivePillFocus(): Promise<void> {
+  return emitLivePillAction({ kind: "release_focus" });
 }
 
 /** Pushes a typed state patch strictly from `"main"` to `"live-pill"` via Rust `live_pill_sync`. */

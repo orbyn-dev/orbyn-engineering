@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { useConnectionKind } from "../../../../product/state/connection";
@@ -12,6 +12,7 @@ import {
 import type { JobRow } from "./sessionRows";
 import { isPendingStop, jobStopKey, runPendingStop, usePendingStopsRevision } from "../../../crew";
 import { getCrewJobLog, stopBackgroundJob } from "./sessionViewApi";
+import { findThreadFallback, focusIfDropped } from "../../focus/focusRestore";
 
 /**
  * One job's recorded log tail: polls the Local job-log read (~1s) while the job runs and the tab
@@ -19,7 +20,7 @@ import { getCrewJobLog, stopBackgroundJob } from "./sessionViewApi";
  * unavailable, and keeps a bounded 64 KiB view. It never reads a client path: the read names the
  * selected thread and the job id only.
  */
-function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; jobId: string; title: string; onClose(): void }) {
+function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; jobId: string; title: string; onClose(hadFocus: boolean): void }) {
   const [phase, setPhase] = useState<JobLogPhase>("loading");
   const [text, setText] = useState("");
   const [skipped, setSkipped] = useState(false);
@@ -30,10 +31,24 @@ function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; job
   const textRef = useRef("");
   const cursorRef = useRef<number | null>(null);
   const preRef = useRef<HTMLPreElement>(null);
+  const stopBtnRef = useRef<HTMLButtonElement>(null);
+  const resumeBtnRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<"resume" | "stop" | null>(null);
   const followRef = useRef(true);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => () => clearTimeout(copyTimer.current), []);
+  useEffect(() => { pendingFocusRef.current = null; }, [threadId, jobId]);
+
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    if (target === "resume" && phase !== "stopped" && phase !== "error") return;
+    if (target === "stop" && (phase === "stopped" || phase === "error")) return;
+    pendingFocusRef.current = null;
+    focusIfDropped(target === "resume" ? resumeBtnRef.current ?? closeBtnRef.current : stopBtnRef.current ?? closeBtnRef.current);
+  }, [phase]);
 
   useEffect(() => {
     if (!running) return;
@@ -132,10 +147,12 @@ function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; job
   }, [text]);
 
   const stop = () => {
+    if (document.activeElement === stopBtnRef.current) pendingFocusRef.current = "resume";
     setRunning(false);
     setPhase("stopped");
   };
   const resume = () => {
+    if (document.activeElement === resumeBtnRef.current) pendingFocusRef.current = "stop";
     setError(null);
     setPhase("loading");
     setRunning(true);
@@ -171,14 +188,14 @@ function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; job
             </button>
           ) : null}
           {canStop ? (
-            <button type="button" className="crew-sp-link" onClick={stop}>{JOB_LOG_COPY.stop}</button>
+            <button ref={stopBtnRef} type="button" className="crew-sp-link" onClick={stop}>{JOB_LOG_COPY.stop}</button>
           ) : null}
           {phase === "stopped" || phase === "error" ? (
-            <button type="button" className="crew-sp-link" onClick={resume}>
+            <button ref={resumeBtnRef} type="button" className="crew-sp-link" onClick={resume}>
               {phase === "error" ? JOB_LOG_COPY.retry : JOB_LOG_COPY.resume}
             </button>
           ) : null}
-          <button type="button" className="crew-sp-link" onClick={onClose}>{JOB_LOG_COPY.close}</button>
+          <button ref={closeBtnRef} type="button" className="crew-sp-link" onClick={() => onClose(document.activeElement === closeBtnRef.current)}>{JOB_LOG_COPY.close}</button>
         </span>
       </div>
       {phase === "unavailable" || phase === "error" ? null : text ? (
@@ -220,22 +237,51 @@ export function JobSection({
   const [openId, setOpenId] = useState<string | null>(null);
   const [openLogId, setOpenLogId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const listRef = useRef<HTMLDivElement>(null);
+  const stopBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+  const outputBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+  const logBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusRef = useRef<{ threadId: string; taskId: string; kind: "stop" | "closeLog" } | null>(null);
   usePendingStopsRevision();
   const connection = useConnectionKind();
+
+  const bindRef = (map: Map<string, HTMLButtonElement>, id: string) => (node: HTMLButtonElement | null) => { if (node) map.set(id, node); else map.delete(id); };
+  useEffect(() => { pendingFocusRef.current = null; }, [threadId]);
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending.threadId !== threadId) { pendingFocusRef.current = null; return; }
+    if (pending.kind === "closeLog") {
+      if (openLogId === pending.taskId) return;
+      pendingFocusRef.current = null;
+      focusIfDropped(logBtnRefs.current.get(pending.taskId));
+      return;
+    }
+    const current = rows.find((row) => row.job.task_id === pending.taskId);
+    if (current && current.job.stoppable && current.job.state === "running") return;
+    pendingFocusRef.current = null;
+    focusIfDropped(outputBtnRefs.current.get(pending.taskId) ?? logBtnRefs.current.get(pending.taskId) ?? listRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ?? findThreadFallback(listRef.current));
+  }, [rows, openLogId, threadId]);
+
   const stop = async (row: JobRow) => {
     const job = row.job;
     const targetThreadId = job.worker_thread_id ?? threadId;
     const key = jobStopKey(targetThreadId, job.task_id);
     if (isPendingStop(key)) return;
+    const hadFocus = document.activeElement === stopBtnRefs.current.get(job.task_id);
     setErrors((previous) => ({ ...previous, [job.task_id]: null }));
     const pending = runPendingStop(key, async () => {
       await stopBackgroundJob(targetThreadId, job.task_id);
       onRefresh();
     });
     if (pending === false) return;
+    if (hadFocus) pendingFocusRef.current = { threadId, taskId: job.task_id, kind: "stop" };
     try {
       await pending;
     } catch (failure) {
+      if (pendingFocusRef.current?.kind === "stop" && pendingFocusRef.current.taskId === job.task_id) {
+        pendingFocusRef.current = null;
+      }
       setErrors((previous) => ({
         ...previous,
         [job.task_id]: failure instanceof Error && failure.message ? failure.message : "Couldn't stop this job.",
@@ -243,7 +289,7 @@ export function JobSection({
     }
   };
   return (
-    <div className="crew-sp-rows" role="list" aria-label="Background jobs">
+    <div ref={listRef} className="crew-sp-rows" role="list" aria-label="Background jobs">
       {rows.map((row) => {
         const job = row.job;
         const open = openId === job.task_id;
@@ -266,8 +312,10 @@ export function JobSection({
                 <span className={"crew-sp-pill " + (row.tone === "good" ? "good" : row.tone === "bad" ? "bad" : row.tone === "info" ? "info" : "muted")}>{row.meta}</span>
                 {canStop ? (
                   <button
+                    ref={bindRef(stopBtnRefs.current, job.task_id)}
                     type="button"
                     className="crew-sp-stop"
+                    aria-label={`${busy ? "Stopping…" : "Stop"} ${row.title}`}
                     disabled={busy || connection === "offline"}
                     onClick={() => void stop(row)}
                   >
@@ -275,16 +323,20 @@ export function JobSection({
                   </button>
                 ) : null}
                 <button
+                  ref={bindRef(outputBtnRefs.current, job.task_id)}
                   type="button"
                   className="crew-sp-link"
+                  aria-label={`${open ? "Hide output" : "Show output"}: ${row.title}`}
                   aria-expanded={open}
                   onClick={() => setOpenId(open ? null : job.task_id)}
                 >
                   {open ? "Hide output" : "Show output"}
                 </button>
                 <button
+                  ref={bindRef(logBtnRefs.current, job.task_id)}
                   type="button"
                   className="crew-sp-link"
+                  aria-label={`${logOpen ? JOB_LOG_COPY.hide : JOB_LOG_COPY.affordance}: ${row.title}`}
                   aria-expanded={logOpen}
                   onClick={() => setOpenLogId(logOpen ? null : job.task_id)}
                 >
@@ -334,7 +386,8 @@ export function JobSection({
               </div>
             ) : null}
             {logOpen ? (
-              <JobLogTail threadId={threadId} jobId={job.task_id} title={row.title} onClose={() => setOpenLogId(null)} />
+              <JobLogTail threadId={threadId} jobId={job.task_id} title={row.title}
+                onClose={(hadFocus) => { if (hadFocus) pendingFocusRef.current = { threadId, taskId: job.task_id, kind: "closeLog" }; setOpenLogId(null); }} />
             ) : null}
           </div>
         );

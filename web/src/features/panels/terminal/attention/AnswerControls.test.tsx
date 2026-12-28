@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -239,5 +241,56 @@ describe("a refused answer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
     await screen.findByRole("alert");
     expect(screen.getByRole("button", { name: "Yes" })).toBeInTheDocument();
+  });
+});
+
+describe("SA-PAN-12: inline answer form focus restoration", () => {
+  const question = () => waiting({ id: "q-focus", kind: "question", excerpt: ["Which command?"] });
+
+  it("returns focus to Answer here on Cancel and Escape without stealing external focus", async () => {
+    const user = userEvent.setup();
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      const parentEsc = vi.fn();
+      window.addEventListener("keydown", parentEsc);
+      show(question());
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByRole("button", { name: "Answer here" })).toHaveFocus();
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      const input = screen.getByRole("textbox");
+      expect(input).toHaveFocus();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Answer here" })).toHaveFocus();
+      expect(parentEsc).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Answer here" }));
+      outside.focus();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(outside).toHaveFocus();
+      window.removeEventListener("keydown", parentEsc);
+    } finally {
+      outside.remove();
+    }
+  });
+});
+
+describe("UX-308: yes/no hint layout on narrow cards", () => {
+  it("renders the yes/no hint on its own line outside .ta-acts and keeps .ta-acts wrappable in narrow containers", () => {
+    show(waiting());
+    const hint = screen.getByText("Sent to the terminal as y or n");
+    expect(hint.tagName).toBe("P");
+    expect(hint.closest(".ta-acts")).toBeNull();
+    expect(hint.closest(".ta-item")).not.toBeNull();
+
+    const css = readFileSync(join(process.cwd(), "src/styles/terminalAttention.css"), "utf8");
+    const narrowBlock = /@container\s+ta\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(narrowBlock).not.toMatch(/flex-wrap:\s*nowrap/);
+    expect(css).toMatch(/\.ta-acts\s*\{[^}]*flex-wrap:\s*wrap/s);
   });
 });

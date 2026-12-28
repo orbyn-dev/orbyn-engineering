@@ -55,8 +55,7 @@
   padding: 4px 12px;
   min-width: 0;
 }
-.settings-narrow-back,
-.settings-narrow-search-btn {
+.settings-narrow-back {
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -72,6 +71,26 @@
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
+.settings-narrow-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  height: var(--hit);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-7);
+  background: var(--color-surface);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+.settings-narrow-search-btn[aria-expanded="true"] { background: var(--color-selected); color: var(--color-text); }
 .settings-narrow-back:hover,
 .settings-narrow-search-btn:hover { background: var(--color-rowHover); color: var(--color-text); }
 .settings-narrow-back:focus-visible,
@@ -82,14 +101,22 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scroll-padding-inline: 4px;
-  scroll-padding-inline-end: 28px;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 28px;
   scrollbar-width: none;
 }
 .settings-nav-strip::-webkit-scrollbar { display: none; }
+.settings-nav-strip[data-scroll-left="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px);
+  mask-image: linear-gradient(to right, transparent 0, black 24px);
+}
 .settings-nav-strip[data-scroll-right="true"] {
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
   mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+}
+.settings-nav-strip[data-scroll-left="true"][data-scroll-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
 }
 .settings-nav-strip .settings-group-list {
   display: flex;
@@ -110,6 +137,7 @@
   font-size: var(--text-nav);
   text-decoration: none;
   white-space: nowrap;
+  scroll-snap-align: start;
   scroll-margin-inline: 4px;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }

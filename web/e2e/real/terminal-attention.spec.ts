@@ -64,7 +64,8 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   await drawer.locator(".xterm-helper-textarea").first().focus();
   for (const line of lines) {
     await page.keyboard.type(`${line}\n`);
-    await expect(drawer.locator(".xterm-rows > div").filter({ hasText: `console heard ${line}` }).first()).toBeVisible();
+    // xterm splits a long echo across adjacent rows when the drawer is narrow.
+    await expect(drawer.locator(".xterm-rows:visible")).toContainText(`console heard ${line}`);
   }
 }
 
@@ -102,7 +103,7 @@ test("a waiting engine console raises the notice toast, and a later window draws
     // The console prints a question-shaped last line, then goes quiet: the service detects a wait after the quiet time.
     await drawer.locator(".xterm-helper-textarea").first().focus();
     await page.keyboard.type("Overwrite auth/redirect.ts? (y/N)\n");
-    await expect(drawer.locator(".xterm-rows > div").filter({ hasText: "console heard Overwrite auth/redirect.ts" }).first()).toBeVisible();
+    await expect(drawer.locator(".xterm-rows:visible")).toContainText("console heard Overwrite auth/redirect.ts? (y/N)");
 
     // The waiting thread is not on screen, so the notice is the toast the frames draw (In-app notifications).
     await page.evaluate((hash) => { location.hash = hash; }, `#/threads/${elsewhere.id}`);

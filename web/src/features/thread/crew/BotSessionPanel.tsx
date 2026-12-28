@@ -84,33 +84,34 @@ export function BotSessionPanel({
   const allStopPending = usePendingStop(parentId ? botAllStopKey(parentId) : null);
   const stopPending = botStopPending || allStopPending;
   // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
-  const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
+  const selectedAttempt = bot.active_task_id ?? bot.attempt_id;
+  const session = useThreadSessionView(parentId, bot.state + ":" + (selectedAttempt ?? "") + ":" + (bot.worker_thread_id ?? ""));
   const threadSkillInventory = sessionSkillInventoryOf(session.view?.skill_inventory);
   const sessionReactions = useSessionReactions(parentId, session.view);
 
-  // The selected worker's own row and attempt key the direct draft.
+  // Plans, restoration, drafts and usage must describe the same worker. A bot
+  // can have several attempts, and a refresh can still contain the previous one.
   const worker = useMemo(() => {
-    const workers = session.view?.workers ?? [];
-    return workers.find((entry) =>
-      entry.bot_id === bot.bot_id
-      || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)) ?? null;
-  }, [session.view, bot.bot_id, bot.worker_thread_id]);
+    const matches = session.view?.workers.filter((row) =>
+      row.bot_id === bot.bot_id &&
+      (!bot.worker_thread_id || row.worker_thread_id === bot.worker_thread_id) &&
+      (!row.attempt_id || !row.task_id || row.attempt_id === row.task_id) &&
+      (!selectedAttempt || (row.attempt_id ?? row.task_id) === selectedAttempt));
+    return matches?.length === 1 ? matches[0] ?? null : null;
+  }, [session.view, bot.bot_id, bot.worker_thread_id, selectedAttempt]);
   const workerThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
   const workerRestore = useMemo(
     () => restoreSummaryFor(worker, transcript.evidenceEvents, workerThreadId),
     [worker, transcript.evidenceEvents, workerThreadId],
   );
   const attemptId = useMemo(() => {
-    if (worker?.attempt_id) return worker.attempt_id;
-    const tasks = session.view?.shared_tasks ?? [];
-    for (const task of tasks) {
-      const attempt = [...task.attempts].reverse().find((entry) =>
-        !entry.superseded
-        && (entry.bot_id === bot.bot_id || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)));
-      if (attempt) return attempt.task_id;
-    }
-    return bot.active_task_id ?? null;
-  }, [worker, session.view, bot.bot_id, bot.worker_thread_id, bot.active_task_id]);
+    if (selectedAttempt) return selectedAttempt;
+    if (worker?.attempt_id || worker?.task_id) return worker.attempt_id ?? worker.task_id;
+    const attempts = (session.view?.shared_tasks ?? []).flatMap((task) => task.attempts.filter((entry) =>
+      !entry.superseded && entry.bot_id === bot.bot_id &&
+      (entry.worker_thread_id ?? null) === workerThreadId));
+    return attempts.length === 1 ? attempts[0]?.task_id : null;
+  }, [selectedAttempt, worker, session.view, bot.bot_id, workerThreadId]);
   const canQuote = useWorkspace((state) => {
     const parent = state.threads[parentId];
     if (!parent || state.missingThreads[parentId] || parent.project_removed || parent.lifecycle?.archived_at) return false;
@@ -175,8 +176,7 @@ export function BotSessionPanel({
   const todoSteps = (workerPlan.length > 0 ? workerPlan : transcript.planSteps).map((step) => ({ text: step.text, status: step.status ?? null }));
   // Explain's Questions tab shows only this worker's recorded questions; the selected thread's own
   // questions stay in the session panel and are never attributed to a worker by guessing.
-  const questionThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
-  const workerQuestions = questionsForWorker(session.view?.questions, questionThreadId);
+  const workerQuestions = questionsForWorker(session.view?.questions, workerThreadId);
 
   useEffect(() => {
     setDetailsOpen(false);
@@ -202,9 +202,6 @@ export function BotSessionPanel({
   const formattedModel = roleConfig
     ? formatCrewModelLabel(roleConfig.model, liveModels)
     : null;
-  const modelLabel = roleConfig
-    ? `${roleConfig.provider} · ${formattedModel}`
-    : "Configured by profile";
   const resolvedWorktree = worktree ?? bot.worktree ?? transcript.threadMeta?.worktree?.branch ?? null;
   const resolvedOwnedPaths =
     ownedPaths && ownedPaths.length > 0
@@ -219,13 +216,7 @@ export function BotSessionPanel({
       : roleConfig?.isolatedWorktree
         ? "Isolated worktree"
         : "Shared workspace");
-  // The same bot may have several attempts. Never attribute an ambiguous reading to this tab.
-  const matches = session.view?.workers.filter((row) =>
-    row.bot_id === bot.bot_id &&
-    (!bot.worker_thread_id || row.worker_thread_id === bot.worker_thread_id) &&
-    (!bot.active_task_id || (row.attempt_id ?? row.task_id) === bot.active_task_id));
-  const statsWorker = matches?.length === 1 ? matches[0] ?? null : null;
-  const rawContextPercent = contextPercent ?? bot.context_percent ?? statsWorker?.context_percent ?? null;
+  const rawContextPercent = contextPercent ?? bot.context_percent ?? worker?.context_percent ?? null;
   const pct =
     typeof rawContextPercent === "number" && Number.isFinite(rawContextPercent)
       ? Math.min(100, Math.max(0, Math.round(rawContextPercent)))
@@ -255,12 +246,17 @@ export function BotSessionPanel({
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
   const targetBotName = worker?.bot_name?.trim() || bot.bot_name;
-  const cumulativeTokens = toCount(statsWorker?.cumulative_tokens);
-  const compactModel = roleConfig
+  const cumulativeTokens = toCount(worker?.cumulative_tokens);
+  const configuredCompact = roleConfig
     ? (formattedModel && formattedModel !== "Default" ? formattedModel : roleConfig.provider)
-    : (transcript.threadMeta?.model || transcript.threadMeta?.engine || "Default model");
+    : null;
+  const recordedEngine = (evidenceAllowed ? worker?.context?.engine?.trim() : null)
+    || transcript.threadMeta?.engine?.trim()
+    || null;
+  const recordedModel = transcript.threadMeta?.model?.trim() || null;
   const summaryParts = [
-    compactModel,
+    configuredCompact ? `Configured default: ${configuredCompact}` : "Configured default: Unavailable",
+    ...(recordedEngine ? [`Recorded engine: ${recordedEngine}`] : []),
     scopeLabel,
     ...(cumulativeTokens !== null ? [`${formatCount(cumulativeTokens)} tok`] : pct !== null ? [`${pct}% ctx`] : []),
   ];
@@ -406,7 +402,7 @@ export function BotSessionPanel({
         <div className="crew-ddetails">
           <div className="crew-dmeta">
             <div className="crew-drow">
-              <span>Model</span>
+              <span>Configured default</span>
               <span className="crew-drow-val">
                 {roleConfig ? (
                   <span className="crew-dmeta-model">
@@ -414,8 +410,16 @@ export function BotSessionPanel({
                     <span>{`${formattedModel} · ${roleConfig.provider}`}</span>
                   </span>
                 ) : (
-                  modelLabel
+                  "Unavailable"
                 )}
+              </span>
+            </div>
+            <div className="crew-drow">
+              <span>Recorded engine</span>
+              <span className="crew-drow-val crew-drow-mono">
+                {recordedEngine
+                  ? (recordedModel ? `${recordedModel} · ${recordedEngine}` : recordedEngine)
+                  : recordedModel ?? "Unavailable"}
               </span>
             </div>
             <div className="crew-drow">
@@ -452,7 +456,7 @@ export function BotSessionPanel({
 
           <WorkerStats
             botName={bot.bot_name}
-            worker={statsWorker}
+            worker={worker}
             turns={transcript.turnCount}
           />
 
@@ -507,8 +511,8 @@ export function BotSessionPanel({
         botId={bot.bot_id}
         botName={bot.bot_name}
         botState={bot.state}
-        hasSession={Boolean(bot.worker_thread_id || worker?.worker_thread_id)}
-        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        hasSession={Boolean(workerThreadId)}
+        workerThreadId={workerThreadId}
         attemptId={attemptId}
         onStop={onStop}
         onRefreshBots={onRefreshBots}

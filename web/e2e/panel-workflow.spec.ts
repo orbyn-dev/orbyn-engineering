@@ -223,7 +223,7 @@ test("Git actions stay anchored when opened during docked panel dismissal", asyn
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await expect(panel(page)).toHaveAttribute("data-mode", "docked");
-  const git = page.getByRole("button", { name: "Git", exact: true });
+  const git = page.getByRole("button", { name: /^Git(:|$)/ });
   const menu = page.getByRole("menu", { name: "Git actions" });
   const toggle = page.getByRole("button", { name: "Show side panel" });
   // One browser turn avoids a round trip that can outlast the closing animation.

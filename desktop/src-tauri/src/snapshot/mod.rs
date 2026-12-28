@@ -269,6 +269,9 @@ impl SnapShot {
         if let Some(ql) = app.try_state::<crate::quick_launcher::QuickLauncher>() {
             ql.retry_if_unregistered(app);
         }
+        if let Some(voice) = app.try_state::<crate::voice::DesktopVoiceState>() {
+            voice.retry_if_unregistered(app);
+        }
         let state = self.state();
         let _ = app.emit_to("main", "snapshot://state_changed", json!({}));
         Ok(state)

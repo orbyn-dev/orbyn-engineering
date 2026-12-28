@@ -31,8 +31,20 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const alive = useRef(true);
+  const formRef = useRef<HTMLFormElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const focusedInput = useRef(false);
   // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (read.status === "ready" && !focusedInput.current) {
+      focusedInput.current = true;
+      if (!active || active === document.body || active === formRef.current) inputRef.current?.focus();
+    } else if (read.status !== "ready" && !focusedInput.current) {
+      if (!active || active === document.body) formRef.current?.focus();
+    }
+  }, [read.status]);
   const asked = useRef<AbortController | null>(null);
   const load = useCallback((search: string) => {
     asked.current?.abort();
@@ -66,7 +78,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   };
   const cancel = () => { if (!busy) onDone(false); };
   return (
-    <form className="trk-repo-editor" onSubmit={(event) => { event.preventDefault(); void save(); }} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); cancel(); } }}>
+    <form ref={formRef} tabIndex={-1} className="trk-repo-editor" onSubmit={(event) => { event.preventDefault(); void save(); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } }}>
       {read.status === "loading" ? <p className="setting-line-desc" role="status">Loading repositories…</p> : null}
       {read.status === "error" ? (
         <div className="trk-repo-fail" role="alert">
@@ -76,7 +88,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
       ) : null}
       {read.status === "ready" && listing ? (
         <>
-          <input type="search" aria-label="Filter repositories" placeholder="Filter repositories" maxLength={64} value={filter} onChange={(event) => setFilter(event.target.value)} disabled={busy} />
+          <input ref={inputRef} type="search" aria-label="Filter repositories" placeholder="Filter repositories" maxLength={64} value={filter} onChange={(event) => setFilter(event.target.value)} disabled={busy} />
           <ul className="trk-repo-list" role="radiogroup" aria-label="Repository">
             {read.data!.scopes.length === 0 ? <li className="setting-line-desc">{filter.trim() ? "No repository matches." : "No repository to choose from."}</li> : read.data!.scopes.map((scope) => (
               <li key={scope}>
@@ -92,7 +104,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
       ) : null}
       {read.status === "ready" && !listing ? (
         <>
-          <input type="text" aria-label="Repository" aria-describedby={`${field}-hint`} placeholder="owner/repo" value={typed} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false} disabled={busy} onChange={(event) => setTyped(event.target.value)} />
+          <input ref={inputRef} type="text" aria-label="Repository" aria-describedby={`${field}-hint`} placeholder="owner/repo" value={typed} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false} disabled={busy} onChange={(event) => setTyped(event.target.value)} />
           <p id={`${field}-hint`} className="setting-line-desc">{name} cannot list its repositories, so type it as owner/repo.</p>
         </>
       ) : null}
@@ -107,11 +119,21 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
 
 /** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`; `projectName` names the target when a project picker chooses it. */
 export function RepositoryRow({ tracker, projectId, projectName = null, binding, onChanged }: { tracker: TrackerKind; projectId: string; projectName?: string | null; binding: ProjectIssueBinding | null; onChanged(): void }) {
+  const name = TRACKER_NAMES[tracker];
   const mine = binding !== null && binding.tracker === tracker ? binding.scope : null;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (editing) { wasEditing.current = true; }
+    else if (wasEditing.current) {
+      wasEditing.current = false;
+      if (!document.activeElement || document.activeElement === document.body) trigger.current?.focus();
+    }
+  }, [editing]);
   const remove = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -139,9 +161,8 @@ export function RepositoryRow({ tracker, projectId, projectName = null, binding,
       </span>
       <span role="cell" />
       <span role="cell" className="trk-acts">
-        {!editing && mine === null ? <Button small disabled={busy} onClick={() => setEditing(true)}>Choose…</Button> : null}
-        {!editing && mine !== null ? <Button small tone="quiet" disabled={busy} onClick={() => setEditing(true)}>Change…</Button> : null}
-        {!editing && mine !== null ? <Button small tone="quiet" busy={busy} onClick={() => void remove()}>Remove</Button> : null}
+        {!editing ? <Button ref={trigger} small tone={mine === null ? undefined : "quiet"} disabled={busy} aria-label={`${mine === null ? "Choose…" : "Change…"} ${name} repository`} onClick={() => setEditing(true)}>{mine === null ? "Choose…" : "Change…"}</Button> : null}
+        {!editing && mine !== null ? <Button small tone="quiet" busy={busy} aria-label={`Remove ${name} repository`} onClick={() => void remove()}>Remove</Button> : null}
       </span>
     </div>
   );

@@ -1,12 +1,17 @@
 import { Mic, Square } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { canSendPersonKey } from "../../../../api/personKey";
+import { isMacClient } from "../../../../lib/platform";
 import { IconButton } from "../../../../ui/controls";
 import { useVoiceStore } from "../../state/voiceStore";
 import "../voice.css";
 
 const WAVE_BARS = [0, 1, 2, 3, 4] as const;
-const VOICE_SETUP_GUIDANCE =
-  "Speech recognition needs setup. Open Settings → Plugins → Streaming Voice to enable Apple Speech Recognition or install a local model.";
+function voiceSetupGuidance(): string {
+  return isMacClient()
+    ? "Speech recognition needs setup. Open Settings → Plugins → Streaming Voice to enable Apple Speech Recognition or install a local model."
+    : "Speech recognition needs setup. Open Settings → Plugins → Streaming Voice to install a local speech recognition model.";
+}
 
 export interface ComposerVoiceButtonProps {
   threadId?: string;
@@ -40,13 +45,20 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
     ? "Open the desktop app to use Streaming Voice"
     : needsSetup
       ? "Set up Streaming Voice"
-      : `Talk to Chief of Staff (shortcut: ${hotkey})`;
+      : isListening
+        ? `Stop talking to Chief of Staff (shortcut: ${hotkey})`
+        : `Talk to Chief of Staff (shortcut: ${hotkey})`;
   const label = needsSetup ? "Set up Streaming Voice" : "Talk to Chief of Staff";
+  const menuLabel = needsSetup
+    ? "Set up Streaming Voice"
+    : isListening
+      ? "Stop talking to Chief of Staff"
+      : "Talk to Chief of Staff";
 
   const handleClick = () => {
     if (needsSetup) {
       if (threadId) setActiveThreadId(threadId);
-      setError(error?.trim() ? error : VOICE_SETUP_GUIDANCE);
+      setError(error?.trim() ? error : voiceSetupGuidance());
       return;
     }
     void toggleRecording(threadId);
@@ -58,7 +70,7 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
         type="button"
         role="menuitem"
         className="composer-plus-item"
-        aria-label={label}
+        aria-label={menuLabel}
         title={title}
         data-listening={isListening ? "true" : "false"}
         data-setup-needed={needsSetup ? "true" : "false"}
@@ -66,7 +78,7 @@ export function ComposerVoiceButton({ threadId, disabled, menu = false }: Compos
         onClick={handleClick}
       >
         {isListening ? <Square size={14} fill="currentColor" aria-hidden /> : <Mic size={17} aria-hidden />}
-        <span className="composer-plus-label">{label}</span>
+        <span className="composer-plus-label">{menuLabel}</span>
       </button>
     );
   }
@@ -115,6 +127,34 @@ export function ComposerVoiceTray({ threadId, setupOnly = false }: ComposerVoice
       (!setupOnly &&
         modelReady &&
         (phase !== "idle" || Boolean(partialText) || Boolean(finalText) || Boolean(error))));
+
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  const hadFocusRef = useRef(false);
+  useLayoutEffect(() => {
+    const tray = trayRef.current;
+    if (!visible || !tray) return;
+    const container = tray.closest(".composer, form") ?? tray.parentElement;
+    return () => {
+      const hadFocus = hadFocusRef.current || tray.contains(document.activeElement);
+      hadFocusRef.current = false;
+      if (!hadFocus || !container?.isConnected) return;
+      const active = document.activeElement;
+      if (
+        !tray.contains(active) &&
+        active !== null &&
+        active !== document.body &&
+        active !== document.documentElement
+      ) {
+        return;
+      }
+      const target =
+        container.querySelector<HTMLElement>("textarea:not(:disabled)") ??
+        container.querySelector<HTMLElement>(".voice-composer-btn:not(:disabled)") ??
+        container.querySelector<HTMLElement>("button:not(:disabled)");
+      target?.focus();
+    };
+  }, [visible]);
+
   if (!visible) return null;
 
   const hasSendableText = Boolean(partialText.trim() || finalText.trim());
@@ -122,7 +162,18 @@ export function ComposerVoiceTray({ threadId, setupOnly = false }: ComposerVoice
   const primaryLabel = phase === "idle" ? "Send" : "Stop & send";
 
   return (
-    <div className="voice-tray" role="status" aria-live="polite" aria-label="Streaming Voice capture">
+    <div
+      ref={trayRef}
+      className="voice-tray"
+      role="region"
+      aria-label="Streaming Voice capture"
+      onFocus={() => { hadFocusRef.current = true; }}
+      onBlur={(event) => {
+        if (!trayRef.current?.contains(event.relatedTarget as Node | null)) {
+          hadFocusRef.current = false;
+        }
+      }}
+    >
       <div className="voice-tray-main">
         <span className="voice-vad-dot" data-vad={vadActive ? "true" : "false"} aria-hidden="true" />
         <span className="voice-wave" data-vad={vadActive ? "true" : undefined} aria-hidden="true">
@@ -131,9 +182,9 @@ export function ComposerVoiceTray({ threadId, setupOnly = false }: ComposerVoice
           ))}
         </span>
         {error ? (
-          <span className="voice-tray-caption voice-tray-error">{error}</span>
+          <span className="voice-tray-caption voice-tray-error" role="alert">{error}</span>
         ) : (
-          <span className="voice-tray-caption">
+          <span className="voice-tray-caption" role="status" aria-live="polite">
             {partialText ||
               finalText ||
               (phase === "thinking" ? "Sending…" : "Listening for Chief of Staff…")}

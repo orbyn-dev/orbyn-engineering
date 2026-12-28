@@ -16,6 +16,7 @@ const destinations = {
     ["Support", "maintenance-triage"],
   ],
   providers: [
+    ["Providers", "providers-index-head"],
     ["Saved logins", "providers-prefer-saved-login"],
     ["Harness APIs", "harness-providers"],
     ["Git & PRs", "source-control-writing-style"],

@@ -50,7 +50,7 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     const user = userEvent.setup();
     render(<LiveEscapes view="possible" />);
     const card = (await screen.findByText(/It may be ordinary follow-up work/)).closest("div.cx-fbx") as HTMLElement;
-    await user.click(within(card).getByRole("button", { name: "Confirm" }));
+    await user.click(within(card).getByRole("button", { name: /^Confirm escape:/ }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(post(calls).url).toContain("/api/crew/escapes/esc-4/confirm");
     expect(bodyOf(post(calls).init)).toEqual({ project: "p-app", seen: { state: "possible", gap: null } });
@@ -61,7 +61,7 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     const user = userEvent.setup();
     render(<LiveEscapes view="possible" />);
     const card = (await screen.findByText(/It may be ordinary follow-up work/)).closest("div.cx-fbx") as HTMLElement;
-    await user.click(within(card).getByRole("button", { name: "Dismiss" }));
+    await user.click(within(card).getByRole("button", { name: /^Dismiss escape:/ }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(post(calls).url).toContain("/api/crew/escapes/esc-4/dismiss");
   });
@@ -71,7 +71,7 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     const user = userEvent.setup();
     render(<LiveEscapes view="possible" />);
     const card = (await screen.findByText(/It may be ordinary follow-up work/)).closest("div.cx-fbx") as HTMLElement;
-    await user.click(within(card).getByRole("button", { name: "Confirm" }));
+    await user.click(within(card).getByRole("button", { name: /^Confirm escape:/ }));
     expect(await screen.findByText(/This escape changed since you opened it\. Look again\./)).toBeInTheDocument();
     await waitFor(() => expect(calls.filter(({ url }) => url.includes("/api/crew/escapes/possible"))).toHaveLength(2));
   });
@@ -106,7 +106,7 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     });
     render(<LiveEscapes view="possible" />);
     await screen.findByText(/2 possible escapes\./);
-    const confirmButtons = screen.getAllByRole("button", { name: "Confirm" });
+    const confirmButtons = screen.getAllByRole("button", { name: /^Confirm escape:/ });
     expect(confirmButtons).toHaveLength(2);
     // Double-click row A synchronously before re-render: only one POST fires for row A.
     fireEvent.click(confirmButtons[0]!);
@@ -123,5 +123,23 @@ describe("possible escapes, and the two decisions that are a person’s alone", 
     expect(confirmButtons[1]).toBeDisabled();
     await act(async () => { resolvers.get(secondUrl!)?.(); });
     await waitFor(() => expect(confirmButtons[1]).toBeEnabled());
+  });
+
+  it("moves focus to the next card or empty heading when confirming or dismissing a possible escape", async () => {
+    const user = userEvent.setup();
+    const initial = possible();
+    render(<LiveEscapes view="possible" />);
+    expect(await screen.findByText(/2 possible escapes\./)).toBeInTheDocument();
+
+    // Confirming the first card moves focus to the remaining card's Confirm button.
+    answers.possible = { status: 200, body: { ...initial, total: 1, rows: [initial.rows[1]!] } };
+    await user.click(screen.getAllByRole("button", { name: /^Confirm escape:/ })[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Confirm escape:/ })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: /^Confirm escape:/ })).toHaveFocus();
+
+    // Dismissing the last card moves focus to the empty heading.
+    answers.possible = { status: 200, body: { ...initial, total: 0, rows: [] } };
+    await user.click(screen.getByRole("button", { name: /^Dismiss escape:/ }));
+    expect(await screen.findByText("Nothing waits for you")).toHaveFocus();
   });
 });

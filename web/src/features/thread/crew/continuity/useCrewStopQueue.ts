@@ -14,14 +14,22 @@ export function useBotStopDelivery() {
   }, []);
 }
 
-function targetOf(bots: readonly DelegatedBotSummary[], botId: string) {
-  const bot = bots.find((item) => item.bot_id === botId);
-  return bot && isDelegatedBotLive(bot)
-    ? JSON.stringify([bot.thread_id, bot.worker_thread_id, bot.active_task_id])
-    : null;
+function stopTarget(bot: DelegatedBotSummary) {
+  return JSON.stringify([bot.bot_id, bot.thread_id, bot.worker_thread_id, bot.active_task_id, bot.attempt_id]);
 }
 
-type Confirmation = StopRequest & { threadId: string; botId?: string; target?: string };
+function targetOf(bots: readonly DelegatedBotSummary[], botId: string) {
+  const bot = bots.find((item) => item.bot_id === botId);
+  return bot && isDelegatedBotLive(bot) ? stopTarget(bot) : null;
+}
+
+// Stop all acts on the live set at delivery. A reorder is harmless, a new attempt is not.
+function allTargets(bots: readonly DelegatedBotSummary[]) {
+  const targets = bots.filter(isDelegatedBotLive).map(stopTarget);
+  return targets.length ? JSON.stringify(targets.sort()) : null;
+}
+
+type Confirmation = StopRequest & { threadId: string; botId?: string; target: string };
 
 /**
  * Extracted stop-routing hook: Continuous policy queues a confirm; an unknown/missing policy stops
@@ -45,7 +53,7 @@ export function useCrewStopQueue({
   const deliver = useBotStopDelivery();
   const [queued, setPendingStop] = useState<Confirmation | null>(null);
   const pendingStop = confirmRequired && queued?.threadId === threadId
-    && (!queued.botId || queued.target === targetOf(bots, queued.botId)) ? queued : null;
+    && queued.target === (queued.botId ? targetOf(bots, queued.botId) : allTargets(bots)) ? queued : null;
   const current = useRef<Confirmation | null>(null);
   useLayoutEffect(() => {
     current.current = pendingStop;
@@ -85,8 +93,10 @@ export function useCrewStopQueue({
         return pending === false ? undefined : pending;
       };
       if (!confirmRequired) return run();
+      const target = allTargets(bots);
+      if (!target) return;
       const request: Confirmation = {
-        threadId,
+        threadId, target,
         run: () => current.current === request ? run() : undefined,
       };
       setPendingStop(request);

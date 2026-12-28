@@ -308,7 +308,7 @@ export function CrewAdvancedLimits({
         title="Review capacity"
         description="Limit how many changes can wait for review before Crew slows new Low-priority starts."
       >
-        <LinkButton small href={capacityHref} aria-label="Open Review capacity">Configure</LinkButton>
+        <LinkButton small href={capacityHref} aria-label="Configure Review capacity">Configure</LinkButton>
       </SettingLine>
 
       {projectId && projectName ? (
@@ -320,7 +320,7 @@ export function CrewAdvancedLimits({
           >
             <div className="crew-limit-control">
               <div className="crew-switch-wrap">
-                <LinkButton small href={lessonsHref} aria-label="Open Lessons">View</LinkButton>
+                <LinkButton small href={lessonsHref} aria-label="View Lessons">View</LinkButton>
                 <span className="crew-switch-label">{lessonsSaving ? "Saving…" : useLessons ? "On" : "Off"}</span>
                 <ToggleSwitch
                   className="crew-table-toggle"

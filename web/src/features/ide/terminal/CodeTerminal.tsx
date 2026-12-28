@@ -74,6 +74,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
   const tabListRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameHandledRef = useRef(false);
+  const focusRafRef = useRef<number | null>(null);
   const mutatingRef = useRef(false);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -117,6 +118,34 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     renameInputRef.current?.focus();
     renameInputRef.current?.select();
   }, [renamingId]);
+
+  useEffect(
+    () => () => {
+      if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    },
+    [],
+  );
+
+  const focusTabById = useCallback((targetId: string) => {
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = null;
+      const active = document.activeElement;
+      if (
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.isConnected &&
+        !tabListRef.current?.contains(active)
+      ) {
+        return;
+      }
+      const tabs = tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+      if (!tabs || tabs.length === 0) return;
+      const match = Array.from(tabs).find((tab) => tab.dataset.terminalId === targetId);
+      (match ?? tabs[0])?.focus();
+    });
+  }, []);
 
   // Reset search bar and observe override when switching active terminal tabs.
   useEffect(() => {
@@ -175,6 +204,36 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     [api, activeId, renamingId, runMutation],
   );
 
+  const closeTabWithFocus = useCallback(
+    (target: TerminalInfo, index: number) => {
+      void closeTab(target).then((closed) => {
+        if (!closed) return;
+        if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+        focusRafRef.current = requestAnimationFrame(() => {
+          focusRafRef.current = null;
+          const active = document.activeElement;
+          if (
+            active &&
+            active !== document.body &&
+            active !== document.documentElement &&
+            active.isConnected &&
+            !bodyRef.current?.contains(active) &&
+            !headRef.current?.contains(active)
+          ) {
+            return;
+          }
+          const tabs = tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+          if (tabs && tabs.length > 0) {
+            tabs[Math.min(Math.max(0, index), tabs.length - 1)]?.focus();
+          } else {
+            headRef.current?.querySelector<HTMLElement>('[aria-label="New terminal"]')?.focus();
+          }
+        });
+      });
+    },
+    [closeTab],
+  );
+
   const startRename = (target: TerminalInfo) => {
     if (mutatingRef.current || busy || readOnly) return;
     renameHandledRef.current = false;
@@ -182,11 +241,12 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     setRenameDraft(target.title);
   };
 
-  const commitRename = (target: TerminalInfo) => {
+  const commitRename = (target: TerminalInfo, restoreFocus = false) => {
     if (renameHandledRef.current) return;
     renameHandledRef.current = true;
     const nextTitle = renameDraft.trim();
     setRenamingId(null);
+    if (restoreFocus) focusTabById(target.id);
     if (!nextTitle || nextTitle === target.title) return;
     void runMutation(async () => {
       const updated = await api.renameTerminal(target.id, { title: nextTitle });
@@ -194,9 +254,10 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     });
   };
 
-  const cancelRename = () => {
+  const cancelRename = (targetId: string) => {
     renameHandledRef.current = true;
     setRenamingId(null);
+    focusTabById(targetId);
   };
 
   const checkCheckoutLocked = useCallback(
@@ -251,17 +312,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
     }
     if (event.key === "Delete" && !readOnly && !busy) {
       event.preventDefault();
-      void closeTab(item).then((closed) => {
-        if (!closed) return;
-        requestAnimationFrame(() => {
-          const tabs = tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
-          if (tabs && tabs.length > 0) {
-            tabs[Math.min(index, tabs.length - 1)]?.focus();
-          } else {
-            headRef.current?.querySelector<HTMLElement>('[aria-label="New terminal"]')?.focus();
-          }
-        });
-      });
+      closeTabWithFocus(item, index);
       return;
     }
     const nextIndex =
@@ -313,7 +364,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
                       className="code-pty-rename-form"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        commitRename(item);
+                        commitRename(item, true);
                       }}
                     >
                       <input
@@ -323,12 +374,12 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
                         value={renameDraft}
                         maxLength={80}
                         onChange={(event) => setRenameDraft(event.target.value)}
-                        onBlur={() => commitRename(item)}
+                        onBlur={() => commitRename(item, false)}
                         onKeyDown={(event) => {
                           if (event.key === "Escape") {
                             event.preventDefault();
                             event.stopPropagation();
-                            cancelRename();
+                            cancelRename(item.id);
                           }
                         }}
                       />
@@ -338,6 +389,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
                       <button
                         type="button"
                         role="tab"
+                        data-terminal-id={item.id}
                         aria-selected={selected}
                         aria-label={tabAriaLabel}
                         title={tabAriaLabel}
@@ -482,7 +534,7 @@ function Sessions({ checkoutKey, session, onClose, readOnly, cwd, onOpenFileLink
             readOnly={readOnly}
             onExit={handleExit}
             onRunAgain={create}
-            onCloseTab={() => closeTab(current)}
+            onCloseTab={() => closeTabWithFocus(current, rows.findIndex((item) => item.id === current.id))}
             onOpenSearch={openSearch}
             onOpenFileLink={onOpenFileLink}
             onCheckCheckoutLocked={checkCheckoutLocked}

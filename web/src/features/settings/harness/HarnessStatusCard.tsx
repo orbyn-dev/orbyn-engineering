@@ -143,7 +143,6 @@ export function HarnessStatusCard({
           <select
             id={selectId}
             className="oh-select"
-            aria-label="Default model for this scope"
             value={selectedValue}
             disabled={loading || savingScope || offline || usableProfiles.length === 0}
             onChange={(event) => handleModelChange(event.target.value)}

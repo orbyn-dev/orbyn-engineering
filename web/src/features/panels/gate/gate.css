@@ -357,18 +357,20 @@
   font-variant-numeric: tabular-nums;
 }
 .gate-hist-table {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.1fr) max-content max-content minmax(0, max-content);
+  column-gap: 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-background);
   overflow: hidden;
 }
 .gate-hist-row {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.1fr) auto auto auto;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
+  row-gap: 10px;
   padding: 10px 14px;
   border-top: 1px solid var(--color-divider);
 }
@@ -477,6 +479,10 @@
   }
   .gate-hist-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gate-hist-table {
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
   }
   .gate-hist-row-head {
     display: none;

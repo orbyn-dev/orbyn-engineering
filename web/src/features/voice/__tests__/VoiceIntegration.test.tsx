@@ -72,7 +72,7 @@ describe("Voice shell & composer integration", () => {
     const micButton = screen.getByRole("menuitem", { name: "Talk to Chief of Staff" });
     expect(micButton).toBeEnabled();
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
-    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Streaming Voice capture" })).toBeNull();
 
     await act(async () => {
       await useVoiceStore.getState().startListening(thread.id);
@@ -92,7 +92,7 @@ describe("Voice shell & composer integration", () => {
     expect(header).toHaveTextContent("Check the failing tests");
     expect(screen.getByRole("button", { name: "Stop & send" })).toBeEnabled();
     // Duplicate ComposerVoiceTray must never stack beneath LiveVoiceHeader.
-    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Streaming Voice capture" })).toBeNull();
 
     // When modelReady is false and setup guidance error is set, ComposerVoiceTray shows the setup notice.
     act(() => {
@@ -105,7 +105,7 @@ describe("Voice shell & composer integration", () => {
       });
     });
     expect(screen.queryByTestId("live-voice-header")).toBeNull();
-    expect(screen.getByRole("status", { name: "Streaming Voice capture" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Streaming Voice capture" })).toHaveTextContent(
       "Speech recognition needs setup.",
     );
   });

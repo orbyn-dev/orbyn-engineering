@@ -15,6 +15,7 @@ import { ContextMeter } from "./view/ComposerExtras";
 import type { AccessView, useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
 import { ModelPopover } from "./models/ModelPicker";
+import { usePromptHistory } from "./history/PromptHistory";
 import "./composerBar.css";
 
 /** The single composer pill: + menu, message field and send (or stop). */
@@ -52,7 +53,7 @@ export function ComposerBar({
   onInsertTranscript,
   optionalActions,
 }: {
-  followUp: "Decline and reply" | "Steer" | "Queue";
+  followUp: "Review pending requests" | "Decline and reply" | "Steer" | "Queue";
   field: ReactNode;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
@@ -86,6 +87,7 @@ export function ComposerBar({
   /** The action contributions, rendered through the contribution host inside the + menu. */
   optionalActions?: ReactNode;
 }) {
+  const history = usePromptHistory(thread, fieldRef, draft);
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
@@ -169,7 +171,7 @@ export function ComposerBar({
             type="button"
             className="composer-control composer-model-chip"
             data-model-trigger=""
-            aria-label={`Model: ${raw || modelValue}`}
+            aria-label={`Model: ${modelValue}`}
             title={raw && raw !== modelValue ? raw : undefined}
             aria-haspopup="dialog"
             aria-expanded={modelPicker?.trigger === modelButtonRef.current}
@@ -236,13 +238,19 @@ export function ComposerBar({
                 type="submit"
                 className={busy ? "send-btn queue-btn" : "send-btn"}
                 data-composer-action="send"
-                title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
+                title={
+                  pasteReviewBlocked
+                    ? "Review keys before sending"
+                    : busy || followUp === "Decline and reply" || followUp === "Review pending requests"
+                      ? followUp
+                      : "Send"
+                }
                 aria-label={
                   pasteReviewBlocked
                     ? "Send blocked until keys reviewed"
                     : serviceDown
                       ? "Send, unavailable"
-                      : busy
+                      : busy || followUp === "Decline and reply" || followUp === "Review pending requests"
                         ? followUp
                         : "Send"
                 }
@@ -255,7 +263,9 @@ export function ComposerBar({
           </span>
         </div>
       </div>
+      {history.dialog}
       <ComposerPlusMenu
+        onSearchHistory={history.open}
         id={menuId}
         open={menuOpen}
         panelRef={menuRef}

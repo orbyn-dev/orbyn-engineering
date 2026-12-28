@@ -40,7 +40,7 @@ function Drawing({ nodes }: { nodes: Nodes }) {
   }
   const { height, boxes, paths } = diagramLayout(nodes);
   const reports = nodes.bots.map((bot) => `${bot.label} · ${bot.status}`).join(", ");
-  return <svg role="img" aria-label={`${nodes.task}. Reported assignments: ${reports}`} viewBox={`0 0 640 ${height}`}>
+  return <svg role="img" aria-label={`${nodes.task}. Reported assignments: ${reports}`} viewBox={`0 0 640 ${height}`} preserveAspectRatio="xMidYMid meet">
     {paths.map((d) => <path key={d} d={d} stroke="currentColor" fill="none" />)}
     {boxes.map((box, index) => <g key={index}>
       <rect x={box.x} y={box.y - box.height / 2} width={240} height={box.height} rx={6} />
@@ -93,11 +93,14 @@ function RunDiagram({ title, assignments, scope, onClose }: {
     <details><summary>Mermaid source</summary><pre>{code}</pre></details>
     <section aria-label="Relationship evidence">
       <strong>Relationship evidence</strong>
-      {visible.map(({ key, bot }, i) => <div className="run-evidence" key={key}>
-        <span>{bot.name} · {nodes.bots[i]!.status}{bot.summary && <small>{bot.summary}</small>}</span>
-        <a href={routeHref({ name: "thread", id: bot.workerThreadId || bot.threadId })} onClick={onClose}
-          aria-label={`Open evidence for ${bot.name}, relationship ${i + 1}`}>{bot.workerThreadId ? "Open evidence" : "Open source thread"}</a>
-      </div>)}
+      {visible.map(({ key, bot }, i) => {
+        const linkText = bot.workerThreadId ? "Open evidence" : "Open source thread";
+        return <div className="run-evidence" key={key}>
+          <span>{bot.name} · {nodes.bots[i]!.status}{bot.summary && <small>{bot.summary}</small>}</span>
+          <a href={routeHref({ name: "thread", id: bot.workerThreadId || bot.threadId })} onClick={onClose}
+            aria-label={`${linkText} for ${bot.name}, relationship ${i + 1}`}>{linkText}</a>
+        </div>;
+      })}
     </section>
     {error && <p role="alert">Couldn’t export the drawing. Try again or copy the Mermaid source.</p>}
   </Dialog>;

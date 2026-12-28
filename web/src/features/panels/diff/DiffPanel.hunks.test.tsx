@@ -289,7 +289,7 @@ it("hunk-send-chip: a chip made from a selection takes the person back to its fi
   const label = screen.getByRole("button", { name: "auth/redirect.ts:15–16" });
   label.click();
   expect(useUi.getState().diffReveal).toMatchObject({ path: "auth/redirect.ts", threadId: "t" });
-  screen.getByRole("button", { name: "Remove file chip" }).click();
+  screen.getByRole("button", { name: "Remove file chip: auth/redirect.ts:15–16" }).click();
   expect(onRemove).toHaveBeenCalledWith("c");
 });
 

@@ -180,11 +180,12 @@ describe("a repository with few or no merges", () => {
     expect(within(list).getAllByText("Passed")).toHaveLength(5);
   });
 
-  it("shows no zeros as results when there are no merges", async () => {
+  it("shows no zeros as results when there are no merges and links Reviewer activity with project context (UX-238)", async () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
+    expect(screen.getByRole("link", { name: "Open Reviewer activity" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=orbyn-engine");
+    expect(screen.queryByRole("link", { name: "Open the Review queue" })).toBeNull();
     expect(document.body.textContent).not.toContain("not in the beta");
   });
 });
@@ -221,6 +222,32 @@ describe("all projects", () => {
     const table = await screen.findByTestId("all-projects");
     expect(table).toHaveTextContent("Couldn’t readThat repository’s history is damaged.");
     expect(table).toHaveTextContent("71%27 of 38");
+    const failedCell = Array.from(table.children).find((el) => el.textContent?.includes("Couldn’t read"));
+    expect(failedCell?.getAttribute("data-label")).toBeNull();
+  });
+
+  it("UX-277: attaches metric data-labels for stacked phone layouts across full and trust-only history", async () => {
+    const full = show({ initial: { project: ALL } });
+    const fullTable = await screen.findByTestId("all-projects");
+    const fullLabels = Array.from(fullTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(fullLabels.slice(0, 4)).toEqual([
+      "Autonomy",
+      "Cycle time",
+      "Revert rate",
+      "Cost, per engine in its own unit",
+    ]);
+
+    full.unmount();
+    const trustOnly: DashboardClient = {
+      ...createCrewDashboardMock(),
+      history: async () => {
+        throw new ApiFailure("not_found", "Not found", 404);
+      },
+    };
+    show({ initial: { project: ALL } }, trustOnly);
+    const compactTable = await screen.findByTestId("all-projects");
+    const compactLabels = Array.from(compactTable.querySelectorAll("[data-label]")).map((el) => el.getAttribute("data-label"));
+    expect(compactLabels.slice(0, 2)).toEqual(["Merges", "Revert rate"]);
   });
 });
 
@@ -526,5 +553,31 @@ describe("the narrow panel", () => {
     expect(document.body.textContent).not.toContain("Autopilot by area");
     expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
     expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&view=dashboard&project=orbyn-engineering");
+  });
+
+  it("returns focus to the ProjectMenu trigger on Escape and selection without stealing external focus", async () => {
+    const user = userEvent.setup();
+    show();
+    await screen.findByText("71%");
+
+    const trigger = screen.getByRole("button", { name: "Project: orbyn-engineering" });
+    await user.click(trigger);
+    const docsItem = screen.getByRole("menuitemradio", { name: /^orbyn-docs/ });
+    docsItem.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ }));
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Project: orbyn-docs" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Project: orbyn-docs" }));
+    const period30 = screen.getByRole("radio", { name: "30 days" });
+    period30.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Project" })).toBeNull();
+    expect(period30).toHaveFocus();
   });
 });

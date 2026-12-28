@@ -84,12 +84,17 @@ export function DiffViewerPane({
   const [expanded, setExpanded] = useState<{ session: CodeSession; scope: DiffScope; diff: FileDiff } | null>(null);
   const loadFull = expanded?.session === session && expanded.scope === diffScope
     && expanded.diff.path === diff.path && expanded.diff.repo_id === diff.repo_id && expanded.diff.patch === diff.patch;
-  const showFull = () => setExpanded({ session, scope: diffScope, diff });
+  const showFull = () => {
+    pendingPaneFocus.current = true;
+    setExpanded({ session, scope: diffScope, diff });
+  };
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [undoEntry, setUndoEntry] = useState<{ path: string; before: string; revision: string } | null>(null);
   const [paneWidth, setPaneWidth] = useState(0);
   const paneRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pendingPaneFocus = useRef(false);
   const patchHostRef = useRef<HTMLDivElement>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -123,6 +128,15 @@ export function DiffViewerPane({
   const stats = useMemo(() => measurePatch(diff.patch), [diff.patch]);
   const isLargeDiff = stats.bytes > LARGE_DIFF_BYTES || stats.exceedsLines;
   const truncated = isLargeDiff && !loadFull;
+
+  useEffect(() => {
+    if (!pendingPaneFocus.current) return;
+    pendingPaneFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      scrollRef.current?.focus({ preventScroll: true });
+    }
+  }, [actionError, undoEntry, truncated, loadFull]);
   const effectivePatch = useMemo(
     () => (truncated ? previewSlice(diff.patch) : diff.patch),
     [diff.patch, truncated],
@@ -207,6 +221,7 @@ export function DiffViewerPane({
   const handleUndoRevert = async () => {
     if (!undoEntry || !canMutate) return;
     const snapshot = undoEntry;
+    pendingPaneFocus.current = true;
     clearTimeout(undoTimerRef.current);
     setUndoEntry(null);
     await execMutating(async () => {
@@ -315,6 +330,11 @@ export function DiffViewerPane({
             ]}
             onChange={(next) => setPrefs({ diffLayout: next })}
           />
+          {!splitAllowed && (
+            <span className="ide-diff-split-note" role="note">
+              Split needs 560 px+
+            </span>
+          )}
 
           <IconButton
             label="Toggle wrap lines"
@@ -353,7 +373,7 @@ export function DiffViewerPane({
       {actionError && (
         <div className="ide-diff-banner" data-tone="error" role="alert">
           <span>{actionError}</span>
-          <IconButton label="Dismiss diff error" onClick={() => setActionError("")}>
+          <IconButton label="Dismiss diff error" onClick={() => { pendingPaneFocus.current = true; setActionError(""); }}>
             <X size={13} aria-hidden />
           </IconButton>
         </div>
@@ -366,7 +386,7 @@ export function DiffViewerPane({
             <Button small tone="secondary" icon={<Undo2 size={12} aria-hidden />} disabled={!canMutate} onClick={() => void handleUndoRevert()}>
               Undo revert
             </Button>
-            <IconButton label="Dismiss undo" onClick={() => { clearTimeout(undoTimerRef.current); setUndoEntry(null); }}>
+            <IconButton label="Dismiss undo" onClick={() => { pendingPaneFocus.current = true; clearTimeout(undoTimerRef.current); setUndoEntry(null); }}>
               <X size={13} aria-hidden />
             </IconButton>
           </div>
@@ -415,7 +435,7 @@ export function DiffViewerPane({
         </div>
       )}
 
-      <div className="ide-diff-scroll">
+      <div className="ide-diff-scroll" ref={scrollRef} tabIndex={-1}>
         {cleanNotice ? (
           <div className="ide-diff-empty">
             <p>All changes in {diff.path} have been cleared.</p>

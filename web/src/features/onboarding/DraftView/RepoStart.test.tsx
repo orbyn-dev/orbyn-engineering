@@ -63,7 +63,9 @@ it("opens the repository dialog with the composer's own engine and permission, a
   setReposApi(repos);
   draw();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  const trigger = await screen.findByRole("button", { name: "4 repositories" });
+  expect(trigger).not.toHaveAttribute("aria-label");
+  await user.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Model")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Opus 5.5" })).toBeVisible();
@@ -80,7 +82,7 @@ it("passes an explicit empty effort reset through repository creation", async ()
   render(<RepoStart project={{ id: "p1", name: "orbyn" }} engines={[claude]} engine={claude} model="opus"
     effort="" overridden access="supervised" onModel={vi.fn()} onAccess={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   await user.click(await screen.findByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(repos.starts).toHaveLength(1));
   expect(repos.starts[0]).toMatchObject({ engine: "claude", model: "opus", effort: "" });
@@ -92,7 +94,7 @@ it("hands a picked engine back to the composer and the next start uses it", asyn
   setReposApi(repos);
   draw(claude, onModel);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   await user.click(within(dialog).getByRole("button", { name: "Opus 5.5" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
@@ -106,7 +108,7 @@ it("dims the permission modes an engine that never asks does not offer, with the
   setReposApi(createReposMock());
   draw(cursor, vi.fn(), onAccess, "full_access");
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText(/Cursor does not ask before acting, so Supervised and Auto-accept edits are not available here/)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Permissions: Full access" }));
@@ -127,7 +129,7 @@ it("shows the visible Unmanaged word in the repository dialog's permission slot 
   setReposApi(createReposMock());
   draw(kiro);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Unmanaged", { selector: ".unmanaged-label" })).toBeVisible();
   expect(within(dialog).queryByRole("button", { name: /^Permissions:/ })).toBeNull();
@@ -141,7 +143,7 @@ it("says Orbyn cannot ask for a non-Cursor engine in the repository dialog", asy
   setReposApi(createReposMock());
   draw(kiro);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Orbyn cannot ask before Kiro acts. Supervised and Auto-accept edits are not available here.")).toBeVisible();
   expect(within(dialog).queryByText(/sandbox/i)).toBeNull();
@@ -177,7 +179,7 @@ it("uses Chief as the only multi-repository contact and keeps mentions literal",
 
   draw();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Chief of Staff")).toBeVisible();
   expect(await within(dialog).findByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
@@ -229,7 +231,7 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
       onAccess={vi.fn()}
     />,
   );
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   let dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(repos.starts).toHaveLength(1));
@@ -251,7 +253,7 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
       onAccess={vi.fn()}
     />,
   );
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(repos.starts).toHaveLength(2));
@@ -272,7 +274,7 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
       onAccess={vi.fn()}
     />,
   );
-  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "4 repositories" }));
   dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(repos.starts).toHaveLength(3));
