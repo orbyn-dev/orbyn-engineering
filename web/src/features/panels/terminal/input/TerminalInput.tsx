@@ -55,6 +55,14 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const [slow, setSlow] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const completionCaret = useRef<number | null>(null);
+  // Apply the caret with the completed value, before another keystroke can move it.
+  useLayoutEffect(() => {
+    const at = completionCaret.current;
+    if (at === null) return;
+    completionCaret.current = null;
+    field.current?.setSelectionRange(at, at);
+  });
   const sending = useRef(false);
   const undoing = useRef(false);
   const retrying = useRef(false);
@@ -256,8 +264,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     const item = completion?.items[index];
     if (!completion || !item) return;
     const next = applyCompletion(line, completion, item);
+    completionCaret.current = next.cursor;
     edit(next.line, next.cursor);
-    requestAnimationFrame(() => field.current?.setSelectionRange(next.cursor, next.cursor));
   };
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
