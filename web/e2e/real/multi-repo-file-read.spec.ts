@@ -3,15 +3,15 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
-import { makeRepo, trustRepository, type FileContent, type FileEntry, type TaskFolder } from "./service/multiRepo";
+import { expectFilePreview, makeRepo, trustRepository, type FileContent, type FileEntry, type TaskFolder } from "./service/multiRepo";
 
 /**
- * F70 / #1001: a multi-repository thread's whole-file editor reads ANOTHER repository's file through the real service.
+ * F70 / #1001: a multi-repository thread's whole-file viewer reads ANOTHER repository's file through the real service.
  *
  * The web app opens a file of a repository that is not the primary one as that repository's file tab, and the read is
  * `GET /api/threads/{id}/files/content?path=&repo_id=`. Until now that was checked against the mock only. This runs a real
  * `orbynd` with ORBYN_MULTI_REPO=1, a thread in two repositories whose same-named file differs, and proves the route-level
- * selection (the file tree and the content read) and the editor's own read, with its `repo_id`, on the page.
+ * selection (the file tree and the content read) and the viewer's own read, with its `repo_id`, on the page.
  */
 
 test.setTimeout(60_000);
@@ -94,10 +94,10 @@ test("the file tree and the content read take repo_id and answer that repository
   expect(refused).toContain("404");
 });
 
-test("the whole-file editor of another repository shows that repository's file", async ({ page }) => {
+test("the whole-file viewer of another repository shows that repository's file", async ({ page }) => {
   const tab = repoFileTabId("notes.txt", secondRepoId);
-  // This test restores the panel tab the app remembers for a thread: it reopens the whole-file editor on the second
-  // repository's file and reads it afresh, as a file tab opened earlier restores. The direct Changes -> "Open in editor"
+  // This test restores the panel tab the app remembers for a thread: it reopens the whole-file viewer on the second
+  // repository's file and reads it afresh, as a file tab opened earlier restores. The direct Changes -> "Open in tab"
   // path is driven by the test after this one.
   await page.addInitScript(
     (prefs: { layoutKey: string; tab: string }) => {
@@ -114,7 +114,7 @@ test("the whole-file editor of another repository shows that repository's file",
     },
     { layoutKey: threadId, tab },
   );
-  // The read the restored editor makes is the whole-file viewer's own: the file of the repository the tab names.
+  // The read the restored viewer makes is the whole-file viewer's own: the file of the repository the tab names.
   const read = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/threads/${threadId}/files/content`);
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${threadId}`);
@@ -124,9 +124,9 @@ test("the whole-file editor of another repository shows that repository's file",
   expect(url.searchParams.get("repo_id")).toBe(secondRepoId);
   expect(answer.status()).toBe(200);
 
-  // The tab says which repository it belongs to, and the editor holds that repository's text, not the primary's.
+  // The tab says which repository it belongs to, and the viewer holds that repository's text, not the primary's.
   await expect(page.getByRole("tab", { name: `notes.txt (${secondName})`, exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_TEXT);
+  await expectFilePreview(page, "notes.txt", SECOND_TEXT);
 });
 
 test("the media bar's Open in browser opens another repository's HTML file, sending that repository's repo_id", async ({ page }) => {
@@ -165,7 +165,7 @@ test("the media bar's Open in browser opens another repository's HTML file, send
 test("the Changes list opens another repository's changed file as that repository's tab", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${threadId}`);
-  const panel = await openPanelTab(page, "Diff");
+  const panel = await openPanelTab(page, "Changes");
 
   // The second repository's group in the Changes list, and its row for the same-named file both repositories changed.
   const list = panel.getByRole("group", { name: "Changed files" });
@@ -180,11 +180,12 @@ test("the Changes list opens another repository's changed file as that repositor
   await expect(view.locator(".repo-pill")).toHaveText(secondName);
   await expect(view.getByText("Only the second repository says this.")).toBeVisible();
 
-  // Open in editor resolves the path in the file's own repository: the route names that repository and answers its
+  // Open in tab resolves the path in the file's own repository: the route names that repository and answers its
   // worktree, and the tab the click opens reads the file of the repository the tab names, not the primary's same-named file.
   const resolved = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/paths/resolve`);
   const read = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/threads/${threadId}/files/content`);
-  await view.getByRole("button", { name: "Open in editor" }).click();
+  await view.getByRole("button", { name: "Actions for notes.txt", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Open in tab", exact: true }).click();
 
   const coordinates = await resolved;
   expect(coordinates.status()).toBe(200);
@@ -200,11 +201,11 @@ test("the Changes list opens another repository's changed file as that repositor
   expect(url.searchParams.get("repo_id")).toBe(secondRepoId);
   expect(answer.status()).toBe(200);
 
-  // The tab names the repository and is the open one, and the editor holds that repository's text.
+  // The tab names the repository and is the open one, and the viewer holds that repository's text.
   const tab = page.getByRole("tab", { name: `notes.txt (${secondName})`, exact: true });
   await expect(tab).toBeVisible();
   await expect(panel.locator(".ctx-tab").filter({ has: tab })).toHaveAttribute("data-tab", repoFileTabId("notes.txt", secondRepoId));
   await expect(tab).toHaveAttribute("aria-selected", "true");
-  await expect(panel.locator(".ctx-title b")).toHaveText(`notes.txt (${secondName})`);
-  await expect(page.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_TEXT);
+  await expect(panel.getByRole("tabpanel", { name: `notes.txt (${secondName})`, exact: true })).toBeVisible();
+  await expectFilePreview(page, "notes.txt", SECOND_TEXT);
 });

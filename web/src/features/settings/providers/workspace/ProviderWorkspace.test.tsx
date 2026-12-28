@@ -374,7 +374,7 @@ describe("models, behavior and connections", () => {
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
 
     // Test connection calls POST .../test: one empty GET plus the shared readiness probe, no prompt.
-    const test = screen.getAllByRole("button", { name: "Test connection" })[0]!;
+    const test = screen.getByRole("button", { name: "Test connection for OpenCode · Work" });
     expect(test).toBeEnabled();
     await user.click(test);
     expect(await screen.findByText(/Passed · models · .*Signed in and models are listed/)).toBeVisible();
@@ -383,7 +383,10 @@ describe("models, behavior and connections", () => {
     expect(testCall).toBeDefined();
 
     // Change the endpoint: nothing is written until the credential is explicitly bound or the change is cancelled.
-    await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
+    const changeEndpoint = screen.getByRole("button", { name: "Change endpoint: OpenCode · Work" });
+    expect(changeEndpoint).toHaveTextContent("Change endpoint");
+    expect(changeEndpoint.getAttribute("aria-label")?.startsWith("Change endpoint")).toBe(true);
+    await user.click(changeEndpoint);
     const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url = within(editor).getByRole("textbox", { name: "Server URL" });
     await user.clear(url);
@@ -404,7 +407,7 @@ describe("models, behavior and connections", () => {
     expect(wireWrites().some((call) => call.path.endsWith("/endpoint"))).toBe(false);
 
     // Bind explicitly: the endpoint moves through the service route with every saved alias and the list revision.
-    await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
+    await user.click(screen.getByRole("button", { name: "Change endpoint: OpenCode · Work" }));
     const editor2 = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url2 = within(editor2).getByRole("textbox", { name: "Server URL" });
     await user.clear(url2);
@@ -437,16 +440,16 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText(/stored for this account but is not bound to elsewhere\.example\.com/)).toBeVisible();
 
     // Test refuses with the service's binding error; nothing is sent to the endpoint.
-    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Test connection for OpenCode · Work" }));
     expect(await screen.findByText(/Rebind every saved credential before Orbyn uses it/)).toBeVisible();
     expect(wireWrites().some((call) => call.path.endsWith("/test"))).toBe(true);
 
     // Explicit rebind binds every saved alias to the current endpoint; the test then runs.
-    await user.click(screen.getAllByRole("button", { name: "Rebind saved credentials" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: "Rebind saved credentials for OpenCode · Work" })[0]!);
     await waitFor(() => expect(screen.getByText("Bound to elsewhere.example.com · OPENAI_API_KEY")).toBeVisible());
     const rebind = wireWrites().find((call) => call.method === "POST" && call.path === "/api/settings/provider-instances/opencode_work/rebind");
     expect(rebind?.body).toMatchObject({ credential_aliases: ["OPENAI_API_KEY"] });
-    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    await user.click(screen.getByRole("button", { name: "Test connection for OpenCode · Work" }));
     expect(await screen.findByText(/Passed · models/)).toBeVisible();
   });
 

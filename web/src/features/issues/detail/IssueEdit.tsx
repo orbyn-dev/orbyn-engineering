@@ -1,5 +1,5 @@
 import { Pencil, Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createStore, useStore } from "zustand";
 import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { ApiFailure } from "../../../api/client";
@@ -86,21 +86,41 @@ function useTextDraft({ issue, writeKey: key, writing, write, offered, refreshin
   return { editing: !!entry, draft, error, problem, blocked, start, setDraft, cancel, save };
 }
 
+function useEditorFocus(open: boolean, wait: boolean, target: RefObject<HTMLElement | null>, trigger: RefObject<HTMLElement | null>) {
+  const was = useRef(false);
+  const restore = useRef(false);
+  useEffect(() => {
+    if (open) { was.current = true; restore.current = false; target.current?.focus(); }
+    else if (was.current) { was.current = false; restore.current = true; }
+  }, [open, target]);
+  useEffect(() => {
+    if (!open && !wait && restore.current) {
+      restore.current = false;
+      if (!document.activeElement || document.activeElement === document.body) trigger.current?.focus();
+    }
+  }, [open, wait, trigger]);
+}
+
 /** The description pencil and the inline editor replace each other in the issue body. */
 export function useDescriptionEditor(props: TextEdit) {
   const { offered, writing } = props;
   const { editing, draft, error, problem, blocked, start, setDraft, cancel, save } = useTextDraft(props, "body");
   const field = useId();
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (editing) area.current?.focus(); }, [editing]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEditorFocus(editing, writing, area, trigger);
   const bytes = byteLength(draft);
   const pencil = !offered && !editing ? null : (
-    <button type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={start}>
+    <button ref={trigger} type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={start}>
       <Pencil size={13} aria-hidden />
     </button>
   );
   const editor = editing ? (
-    <form className="iss-edit" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <form
+      className="iss-edit"
+      onSubmit={(event) => { event.preventDefault(); void save(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!writing) cancel(); } }}
+    >
       <label htmlFor={field} className="iss-edit-label">Description</label>
       <textarea
         id={field}
@@ -110,7 +130,6 @@ export function useDescriptionEditor(props: TextEdit) {
         disabled={writing}
         aria-invalid={problem !== null || undefined}
         onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); cancel(); } }}
       />
       <div className="iss-edit-foot">
         {problem !== null || bytes >= BODY_MAX * 0.8 ? (
@@ -136,13 +155,14 @@ export function IssueTitle(props: TextEdit) {
   const { issue, offered, writing } = props;
   const { editing, draft, error, problem, blocked, start, setDraft, cancel, save } = useTextDraft(props, "title");
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (editing) input.current?.focus(); }, [editing]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEditorFocus(editing, writing, input, trigger);
   if (editing) {
     return (
       <form
         className="iss-title-form"
         onSubmit={(event) => { event.preventDefault(); void save(); }}
-        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); cancel(); } }}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!writing) cancel(); } }}
       >
         <input
           ref={input}
@@ -160,7 +180,7 @@ export function IssueTitle(props: TextEdit) {
     );
   }
   const pencil = !offered ? null : (
-    <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={start}>
+    <button ref={trigger} type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={start}>
       <Pencil size={13} aria-hidden />
     </button>
   );
@@ -237,12 +257,25 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLElement>(null);
+  const filterInput = useRef<HTMLInputElement>(null);
+  const focusedFilter = useRef(false);
   const group = useId();
   const noun = kind === "labels" ? "labels" : "assignees";
   // Azure DevOps and Linear hold one assignee at most: a pick replaces the person, and Unassign clears it.
   const single = kind === "assignees" && ONE_ASSIGNEE.includes(target.tracker);
   const limit = kind === "labels" ? LABELS_MAX : single ? 1 : ASSIGNEES_MAX;
   useEffect(() => () => request.current?.abort(), []);
+  useEditorFocus(open, busy, heading, trigger);
+  useEffect(() => {
+    if (!open) { focusedFilter.current = false; return; }
+    if (read.status === "ready" && !focusedFilter.current) {
+      focusedFilter.current = true;
+      const active = document.activeElement;
+      if (!active || active === document.body || active === heading.current || active === trigger.current) filterInput.current?.focus();
+    }
+  }, [open, read.status]);
 
   const load = () => {
     request.current?.abort();
@@ -255,6 +288,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
     );
   };
   const openIt = () => {
+    focusedFilter.current = false;
     setPicked(new Set(current));
     setFilter("");
     setError(null);
@@ -265,7 +299,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
 
   if (!offered && !open) return null;
   const button = (
-    <button type="button" className="iss-icb" aria-label={label} aria-expanded={open} disabled={open || busy} onClick={openIt}>
+    <button ref={trigger} type="button" className="iss-icb" aria-label={label} aria-expanded={open} disabled={open || busy} onClick={openIt}>
       <Plus size={13} aria-hidden />
     </button>
   );
@@ -306,8 +340,8 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
   return (
     <>
       {button}
-      <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); close(); } }}>
-        <b id={group}>{single ? "Assign one person" : label}</b>
+      <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!busy) close(); } }}>
+        <b id={group} ref={heading} tabIndex={-1}>{single ? "Assign one person" : label}</b>
         {read.status === "loading" ? <p className="iss-quiet" role="status">Loading {noun}…</p> : null}
         {read.status === "error" ? (
           <div className="iss-start-fail" role="alert">
@@ -317,7 +351,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, save
         ) : null}
         {read.status === "ready" ? (
           <>
-            <input type="search" aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} value={filter} onChange={(event) => setFilter(event.target.value)} />
+            <input ref={filterInput} type="search" aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} value={filter} onChange={(event) => setFilter(event.target.value)} />
             <ul className="iss-pick-items">
               {single && current.length > 0 ? (
                 <li>

@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Project } from "../../../api/types";
+import { updateStatus } from "../../../../mock/fixtures/workspace";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { UpdatePill } from "../app-chrome/Updates";
+import { CustomSnoozeDialog } from "../sidebar/threadMenu";
 import { popupPlace, POPUP_HEIGHT, POPUP_WIDTH, ProjectFilter } from "./ProjectFilter";
 
 const window1280 = { width: 1280, height: 800 };
@@ -37,10 +41,10 @@ const option = (name: string) => screen.getByRole("option", { name });
 
 /** Opens the filter from its trigger and returns both halves the keyboard and the pointer use. */
 function open() {
-  const trigger = screen.getByRole("button", { name: /^Filter chats by project/ });
+  const trigger = screen.getByRole("button", { name: /filter chats by project/i });
   trigger.getBoundingClientRect = () => rect(100, 100);
   fireEvent.click(trigger);
-  return { trigger, input: screen.getByRole("searchbox", { name: "Search projects" }) };
+  return { trigger, input: screen.getByRole("combobox", { name: "Search projects" }) };
 }
 
 describe("popupPlace", () => {
@@ -60,21 +64,29 @@ describe("popupPlace", () => {
 describe("ProjectFilter", () => {
   beforeEach(() => useUi.setState({ projectFilter: [] }));
 
-  it("names the scoped projects on its trigger and draws up to two badges", () => {
+  it("names the scoped projects on its trigger with the visible label first (WCAG 2.5.3) and draws up to two badges", () => {
     const { container } = render(<ProjectFilter projects={[alpha, beta]} />);
-    const empty = screen.getByRole("button", { name: "Filter chats by project" });
-    expect(empty).toHaveAttribute("title", "Filter chats by project");
+    const empty = screen.getByRole("button", { name: "Projects, filter chats by project" });
+    expect(empty).toHaveTextContent("Projects");
+    expect(empty.getAttribute("aria-label")?.startsWith(empty.textContent?.trim() ?? "")).toBe(true);
+    expect(empty).toHaveAttribute("title", "Projects, filter chats by project");
     expect(empty).toHaveAttribute("aria-expanded", "false");
     expect(container.querySelector(".filter-stack")).toBeNull();
     expect(container.querySelector(".project-monogram")).toBeNull();
 
     act(() => useUi.setState({ projectFilter: ["p1"] }));
-    const one = screen.getByRole("button", { name: "Filter chats by project: Alpha" });
-    expect(one).toHaveAttribute("title", "Filter chats by project: Alpha");
+    const one = screen.getByRole("button", { name: "Alpha, filter chats by project" });
+    expect(one).toHaveTextContent("Alpha");
+    expect(one.getAttribute("aria-label")?.startsWith("Alpha")).toBe(true);
+    expect(one).toHaveAttribute("title", "Alpha, filter chats by project");
     expect(container.querySelectorAll(".project-monogram")).toHaveLength(1);
 
     act(() => useUi.setState({ projectFilter: ["p1", "p2"] }));
-    expect(screen.getByRole("button", { name: "Filter chats by project: Alpha, Beta" })).toBeVisible();
+    const multi = screen.getByRole("button", { name: "2 projects, filter chats by project: Alpha, Beta" });
+    expect(multi).toBeVisible();
+    expect(multi).toHaveTextContent("2 projects");
+    expect(multi.getAttribute("aria-label")?.startsWith("2 projects")).toBe(true);
+    expect(multi).toHaveAttribute("title", "2 projects, filter chats by project: Alpha, Beta");
     expect(container.querySelectorAll(".filter-stack .project-monogram")).toHaveLength(2);
   });
 
@@ -87,7 +99,11 @@ describe("ProjectFilter", () => {
     const popup = document.querySelector<HTMLElement>(".filter-popup");
     expect(popup?.style.left).toBe("100px");
     expect(popup?.style.top).toBe("104px");
-    expect(screen.getByRole("listbox", { name: "Projects" })).toHaveAttribute("aria-multiselectable", "true");
+    const listbox = screen.getByRole("listbox", { name: "Projects" });
+    expect(listbox).toHaveAttribute("aria-multiselectable", "true");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveAttribute("aria-controls", listbox.id);
+    expect(input).toHaveAttribute("aria-activedescendant", option("All projects").id);
     expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(option("All projects")).toHaveAttribute("aria-selected", "true");
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
@@ -221,7 +237,7 @@ describe("ProjectFilter", () => {
   it("follows its trigger when the window is resized or anything scrolls", () => {
     const projects = [{ id: "p1", name: "alpha", path: "/a" }] as unknown as Project[];
     render(<ProjectFilter projects={projects} />);
-    const trigger = screen.getByRole("button", { name: /Filter chats by project/ });
+    const trigger = screen.getByRole("button", { name: /filter chats by project/i });
     let bottom = 100;
     trigger.getBoundingClientRect = () => rect(50, bottom);
     fireEvent.click(trigger);
@@ -233,5 +249,30 @@ describe("ProjectFilter", () => {
     bottom = 340;
     act(() => void window.dispatchEvent(new Event("scroll")));
     expect(popup().style.top).toBe("344px");
+  });
+
+  it("wires roving tabIndex/tabKeys on CustomSnoozeDialog and restores focus on UpdatePill dismissal", () => {
+    const { unmount } = render(<CustomSnoozeDialog threads={[]} onClose={() => undefined} />);
+    const timeTab = screen.getByRole("tab", { name: "Date and time" });
+    const durationTab = screen.getByRole("tab", { name: "Duration" });
+    expect(timeTab).toHaveAttribute("tabindex", "0");
+    expect(durationTab).toHaveAttribute("tabindex", "-1");
+    timeTab.focus();
+    fireEvent.keyDown(timeTab, { key: "ArrowRight" });
+    expect(durationTab).toHaveFocus();
+    expect(durationTab).toHaveAttribute("aria-selected", "true");
+    unmount();
+
+    const base = updateStatus(0);
+    useWorkspace.setState({
+      updates: { data: { ...base, engines: [], library: { ...base.library, behind: 0, incoming: [] }, app: { ...base.app, latest: null, can_apply: false } }, error: null, loading: false },
+      updateRun: { running: false, steps: [{ target: "library", label: "Skills library", state: "failed", error: "boom" }], error: null },
+    });
+    render(<div><UpdatePill /><button type="button">Settings</button></div>);
+    const dismiss = screen.getByRole("button", { name: "Dismiss update failure" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
+    useWorkspace.setState({ updates: { data: null, error: null, loading: false }, updateRun: null });
   });
 });

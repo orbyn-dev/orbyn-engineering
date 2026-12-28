@@ -70,19 +70,20 @@ export function ComposerChipShelf({
     <><ul className="context-chips" aria-label="Context chips">
       {chips.map((chip) => {
         const Icon = ICONS[chip.kind];
+        const label = chipLabel(chip);
         return (
           <li key={chip.id} data-kind={chip.kind}>
             <Icon size={12} aria-hidden />
             {chip.kind === "review" ? <button type="button" className="review-chip-label" onClick={() => setDraft({ chipId: chip.id, text: chip.comment })}
-              aria-label={`Review comment ${chipLabel(chip)}`}>{chipLabel(chip)}</button>
+              aria-label={`Review comment ${label}`}>{label}</button>
               : chip.kind === "file" && chip.fromDiff && cwd ? <button type="button" className="review-chip-label" title="Show these lines in Changes"
-                onClick={() => useUi.getState().revealDiff(chip.path, { threadId, cwd })}>{chipLabel(chip)}</button>
-              : <span title={chipLabel(chip)}>{chipLabel(chip)}</span>}
+                onClick={() => useUi.getState().revealDiff(chip.path, { threadId, cwd })}>{label}</button>
+              : <span title={label}>{label}</span>}
             <ChipHidden chip={chip} />
-            <button type="button" aria-label={`Copy ${chip.kind} chip`} onClick={() => onCopy([chip])}>
+            <button type="button" aria-label={`Copy ${chip.kind} chip: ${label}`} onClick={() => onCopy([chip])}>
               Copy
             </button>
-            <button type="button" aria-label={`Remove ${chip.kind} chip`} onClick={() => onRemove(chip.id)}>
+            <button type="button" aria-label={`Remove ${chip.kind} chip: ${label}`} onClick={() => onRemove(chip.id)}>
               <X size={12} aria-hidden />
             </button>
           </li>

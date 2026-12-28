@@ -52,14 +52,15 @@ describe("layouts by window width", () => {
     expect(panel()).toBeVisible();
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Search chats" }));
-    await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
+    await user.click(screen.getByRole("button", { name: "Quick jump, search chats" }));
+    const palette = () => screen.findByRole("dialog", { name: "Search chats" }, { timeout: 8000 });
+    await user.click(within(await palette()).getByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    await user.click(await screen.findByRole("option", { name: /^Exit Focus view/ }));
+    await user.click(within(await palette()).getByRole("option", { name: /^Exit Focus view/ }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);
@@ -413,7 +414,7 @@ describe("the phone's panel button", () => {
     const topbar = toggle.closest(".topbar") as HTMLElement;
     expect(within(topbar).queryByRole("link", { name: "Back to threads" })).toBeNull();
     expect(topbar.querySelector(".topbar-branch-group")).toBeNull();
-    expect(within(topbar).queryByRole("button", { name: "Pull requests" })).toBeNull();
+    expect(within(topbar).queryByRole("button", { name: /Pull requests$/ })).toBeNull();
 
     await user.click(within(topbar).getByRole("button", { name: "Thread menu" }));
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
@@ -473,7 +474,7 @@ describe("the phone's sidebar", () => {
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
     expect(container.querySelector("main")).not.toHaveAttribute("hidden");
     // Focus lands in the drawer, on its first control.
-    expect(within(sidebar()!).getByRole("button", { name: "Search chats" })).toHaveFocus();
+    expect(within(sidebar()!).getByRole("button", { name: "Quick jump, search chats" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
     const workspace = within(sidebar()!).getByRole("button", { name: "Tools & Apps" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);

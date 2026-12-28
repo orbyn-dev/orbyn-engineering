@@ -3,6 +3,8 @@
 .pc-card h3 { margin-bottom: 12px; font-size: 16px; font-weight: 500; }
 .pc-card p { margin: 10px 0; color: var(--color-textSoft); line-height: 1.5; white-space: pre-wrap; }
 .pc-window [role="alert"] { color: var(--color-danger); }
+.pc-connect-alert { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; }
+.pc-connect-alert p { margin: 0; }
 .pc-actions, .pc-card footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pc-card footer { justify-content: flex-end; margin-top: 18px; }
 .pc-window button {
@@ -37,6 +39,6 @@
   background: var(--color-message); color: var(--color-text);
 }
 @media (max-width: 520px) {
-  .pc-card { padding: 14px; }
+  .pc-card, .pc-connect-alert { padding: 14px; }
   .pc-card .pc-dest { width: 100%; }
 }

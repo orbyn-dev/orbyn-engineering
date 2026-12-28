@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Checks that each CI check name in ci.yml is produced by exactly one job.
 
-Nothing requires these names on GitHub: the ruleset on main asks for one code-owner
-approval and no status checks. They are the names the aggregate jobs report, so each has
-to resolve to a real result on every event. `REQUIRED` is the light set (`Cheap checks`,
-`Rust (linux)`, `Web` and `Engine host`); the AI usage section, commit trailers and CLA checks come from
-other workflows. The heavier aggregators (`KEPT` below) pass on a light pull request by
-design, because the scope skips their heavy jobs, and report for real on main, so they
-keep the same rules. A job that GitHub skips at the job level
+These names belong to manual CI. The required UI screenshots status comes
+from a separate workflow. Both REQUIRED and KEPT names must resolve even
+when the selected scope skips the underlying work. A job that GitHub skips at the job level
 reports its name unexpanded when it is a matrix job (`Rust (${{ matrix.os }})`), so
 the name would never appear in the run. ci.yml therefore gives each of these names to a
 small aggregator job that always runs, and this check keeps it that way:
@@ -29,9 +25,7 @@ import re
 import sys
 from pathlib import Path
 
-# The check names the workflow reports when it runs (a pull request does not
-# report these CI check names while the check workflows are disabled). The AI
-# usage section, commit trailers and CLA checks come from other workflows.
+# Preserve the original groups of stable manual CI names.
 REQUIRED = (
     "Cheap checks",
     "Rust (linux)",
@@ -43,8 +37,7 @@ REQUIRED = (
 # aggregator: the cheap checks run after the scope job and need no aggregator.
 UNCONDITIONAL = ("Cheap checks",)
 
-# When the workflow runs, they pass on a light pull request by design (it skips their
-# heavy jobs), and report for real on main and the nightly run, so they keep the aggregator rules.
+# These jobs follow the same aggregator rules for scoped and full runs.
 KEPT = (
     "Rust (macos-15)",
     "Rust (windows-2022)",

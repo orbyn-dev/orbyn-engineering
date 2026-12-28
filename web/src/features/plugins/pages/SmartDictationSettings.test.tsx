@@ -127,3 +127,79 @@ it.each(["preview", "edit", "storage"])("checks another tab's saved change befor
   expect(readSmartPrefs("atlas")).toMatchObject({ enabled: false, consent: null, glossary: [] });
   expect(refine).not.toHaveBeenCalled();
 });
+
+it("shows loading state for projects and retries project and model load failures", async () => {
+  const user = userEvent.setup();
+  let resolveProjects!: (v: Awaited<ReturnType<typeof api.projects>>) => void;
+  const projectsSpy = vi.spyOn(api, "projects")
+    .mockImplementationOnce(() => new Promise((r) => { resolveProjects = r; }))
+    .mockResolvedValueOnce([{
+      id: "atlas", name: "Atlas", path: "/atlas", trusted: true, is_git: true,
+      managed: false, scratch: false, created_at: "2026-01-01",
+    }]);
+  saveSmartPrefs("atlas", { enabled: true, level: "balanced", model: null, glossary: [], consent: null });
+  let resolveEffective!: (v: Awaited<ReturnType<typeof api.getEffectiveHarnessModel>>) => void;
+  const profilesSpy = vi.spyOn(api, "listHarnessProfiles")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ profiles: [remote] });
+  vi.spyOn(api, "getEffectiveHarnessModel")
+    .mockImplementationOnce(() => new Promise((r) => { resolveEffective = r; }));
+
+  render(<SmartDictationSettings />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading projects…");
+  expect(screen.queryByRole("button", { name: "Project" })).toBeNull();
+
+  await act(async () => {
+    resolveProjects([]);
+  });
+  expect(await screen.findByText(/Open a project/)).toBeVisible();
+
+  // Re-test project error + retry
+  cleanup();
+  projectsSpy.mockReset();
+  projectsSpy
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce([{
+      id: "atlas", name: "Atlas", path: "/atlas", trusted: true, is_git: true,
+      managed: false, scratch: false, created_at: "2026-01-01",
+    }]);
+  render(<SmartDictationSettings />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load projects");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load correction models");
+
+  // Retry profiles -> effective model is still loading, must show "Loading models…"
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(profilesSpy).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading models…");
+
+  const scope = { kind: "project" as const, project_id: "atlas" };
+  await act(async () => {
+    resolveEffective({ scope, effective: { ...remote, source_scope: scope, profile_name: remote.name } });
+  });
+  expect(await screen.findByRole("checkbox")).toBeVisible();
+});
+
+it("recovers from effective model load failure on Retry without dropping focus to body", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "projects").mockResolvedValue([{
+    id: "atlas", name: "Atlas", path: "/atlas", trusted: true, is_git: true,
+    managed: false, scratch: false, created_at: "2026-01-01",
+  }]);
+  saveSmartPrefs("atlas", { enabled: true, level: "balanced", model: null, glossary: [], consent: null });
+  vi.spyOn(api, "listHarnessProfiles").mockResolvedValue({ profiles: [remote] });
+  const scope = { kind: "project" as const, project_id: "atlas" };
+  const effectiveSpy = vi.spyOn(api, "getEffectiveHarnessModel")
+    .mockRejectedValueOnce(new Error("timeout"))
+    .mockResolvedValueOnce({ scope, effective: { ...remote, source_scope: scope, profile_name: remote.name } });
+
+  render(<SmartDictationSettings />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load the project’s default model");
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(effectiveSpy).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("checkbox")).toBeVisible();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(screen.getByRole("region", { name: "Smart Dictation" }).contains(document.activeElement)).toBe(true);
+});

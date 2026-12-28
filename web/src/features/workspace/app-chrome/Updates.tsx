@@ -1,5 +1,5 @@
 import { AlertCircle, Check, ChevronDown, ChevronRight, CircleDashed, Loader2, X } from "lucide-react";
-import { useEffect, useId, useState, type ComponentType } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import type { UpdateStatus } from "../../../api/types";
 import {
   appHasUpdate,
@@ -232,12 +232,46 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
   );
 }
 
+const FOCUSABLE_SIBLING = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function adjacentFocusable(node: HTMLElement | null): HTMLElement | null {
+  if (!node?.parentElement) return null;
+  const pick = (el: Element | null): HTMLElement | null => {
+    if (!(el instanceof HTMLElement)) return null;
+    return el.matches(FOCUSABLE_SIBLING) ? el : el.querySelector<HTMLElement>(FOCUSABLE_SIBLING);
+  };
+  for (let cur = node.nextElementSibling; cur; cur = cur.nextElementSibling) {
+    const found = pick(cur);
+    if (found) return found;
+  }
+  for (let cur = node.previousElementSibling; cur; cur = cur.previousElementSibling) {
+    const found = pick(cur);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** Appears only when there's something to do, and carries progress and failure. */
 export function UpdatePill() {
   const status = useWorkspace((state) => state.updates.data);
   const run = useWorkspace((state) => state.updateRun);
   const dismissUpdateRun = useWorkspace((state) => state.dismissUpdateRun);
   const [open, setOpen] = useState(false);
+  const failedRowRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
+  const pendingDismissFocusRef = useRef<{ fallback: HTMLElement | null } | null>(null);
+  const failed = failedStep(run) !== null || Boolean(run?.error);
+
+  useLayoutEffect(() => {
+    if (failed || !pendingDismissFocusRef.current) return;
+    const { fallback } = pendingDismissFocusRef.current;
+    pendingDismissFocusRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const target = pillRef.current ?? (fallback?.isConnected ? fallback : null);
+    target?.focus({ preventScroll: true });
+  }, [failed, status, run]);
+
   if (!status) return null;
   const { app, library, engines } = availableSources(status);
   const sources = [
@@ -247,7 +281,6 @@ export function UpdatePill() {
   ].filter((source) => source !== null);
   // An app update this build cannot apply here (a server, or runs still active) has no count; the dialog keeps its reason.
   const manualOnly = appHasUpdate(status) && !app;
-  const failed = failedStep(run) !== null || Boolean(run?.error);
   if (!sources.length && !manualOnly && !run?.running && !failed) return null;
 
   const label = sources.length ? sources.map((source) => source.label).join(" · ") : "App update";
@@ -256,25 +289,32 @@ export function UpdatePill() {
 
   const steps = run?.steps ?? [];
   const done = steps.filter((step) => step.state === "done").length;
+  const dismissFailure = () => {
+    const active = document.activeElement;
+    const hadFocus = !active || active === document.body || active === document.documentElement || Boolean(failedRowRef.current?.contains(active));
+    if (hadFocus && !run?.running) pendingDismissFocusRef.current = { fallback: adjacentFocusable(failedRowRef.current) };
+    dismissUpdateRun();
+    setOpen(false);
+  };
   return (
     <>
       {failed ? (
-        <div className="update-pill-failed">
+        <div ref={failedRowRef} className="update-pill-failed">
           <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
             <AlertCircle size={14} aria-hidden />
             <span className="nav-row-label">Update failed</span>
           </button>
-          <IconButton label="Dismiss update failure" onClick={() => { dismissUpdateRun(); setOpen(false); }}>
+          <IconButton label="Dismiss update failure" onClick={dismissFailure}>
             <X size={14} aria-hidden />
           </IconButton>
         </div>
       ) : run?.running ? (
-        <button type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
+        <button ref={pillRef} type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />
           <span className="nav-row-label">Updating {done + 1}/{steps.length}</span>
         </button>
       ) : (
-        <button type="button" className="nav-row" aria-label={spoken} title={`Update everything — ${label}`} onClick={() => setOpen(true)}>
+        <button ref={pillRef} type="button" className="nav-row" aria-label={spoken} title={`Update everything — ${label}`} onClick={() => setOpen(true)}>
           <Logo size={16} />
           <span className="nav-row-label">{total ? "Updates" : label}</span>
           {total ? <span className="nav-count" aria-hidden>{total}</span> : null}

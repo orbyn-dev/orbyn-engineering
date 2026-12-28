@@ -80,23 +80,28 @@ export function createCompiledPanelRegistry<Id extends string, Props>(
 
 export interface CompiledPluginPanelEntry {
   readonly pluginId: string;
+  readonly displayName: string;
   readonly Component: PluginDetailPanelComponent;
 }
 
 /** Static compiled registry of plugin detail panels, resolved strictly by `pluginId`. */
 export const COMPILED_PLUGIN_PANELS: readonly CompiledPluginPanelEntry[] = [
-  { pluginId: "streaming_voice", Component: StreamingVoicePage },
-  { pluginId: "computer_use", Component: ComputerUsePage },
-  { pluginId: "snap_shot", Component: SnapShotPluginPage },
-  { pluginId: "browser", Component: BrowserPluginPage },
-  { pluginId: "sem", Component: SemPluginPage },
-  { pluginId: "code_mode", Component: CodeModePluginPage },
-  { pluginId: "devices", Component: DevicesPluginPage },
-  { pluginId: "labs", Component: LabsPluginPage },
-  { pluginId: "mcp", Component: McpPluginsPage },
-  { pluginId: "connectors", Component: ConnectorsPluginsPage },
-  { pluginId: "provider_plugins", Component: ProviderPluginsPage },
+  { pluginId: "streaming_voice", displayName: "Streaming Voice", Component: StreamingVoicePage },
+  { pluginId: "computer_use", displayName: "Computer Use", Component: ComputerUsePage },
+  { pluginId: "snap_shot", displayName: "Point and Chat", Component: SnapShotPluginPage },
+  { pluginId: "browser", displayName: "Browser & Page Checks", Component: BrowserPluginPage },
+  { pluginId: "sem", displayName: "Semantic Code (sem)", Component: SemPluginPage },
+  { pluginId: "code_mode", displayName: "Code Mode (PTC)", Component: CodeModePluginPage },
+  { pluginId: "devices", displayName: "Devices & Simulators", Component: DevicesPluginPage },
+  { pluginId: "labs", displayName: "Labs", Component: LabsPluginPage },
+  { pluginId: "mcp", displayName: "MCP Servers", Component: McpPluginsPage },
+  { pluginId: "connectors", displayName: "Connectors", Component: ConnectorsPluginsPage },
+  { pluginId: "provider_plugins", displayName: "Provider Plugins", Component: ProviderPluginsPage },
 ];
+
+const COMPILED_PLUGIN_DISPLAY_NAMES = new Map<string, string>(
+  COMPILED_PLUGIN_PANELS.map((entry) => [entry.pluginId, entry.displayName]),
+);
 
 const PLUGIN_PANEL_REGISTRY = createCompiledPanelRegistry<string, PluginDetailPanelProps>(
   COMPILED_PLUGIN_PANELS.map((entry) => ({
@@ -110,4 +115,26 @@ export function resolvePluginPanel(
   descriptor?: PluginDescriptor | null,
 ): PanelResolution<PluginDetailPanelProps> {
   return PLUGIN_PANEL_REGISTRY.resolve(pluginId, descriptor);
+}
+
+/** Resolve a human-readable display name for a plugin landmark without leaking raw IDs. */
+export function resolvePluginDisplayName(
+  pluginId: string,
+  descriptor?: PluginDescriptor | null,
+): string | null {
+  const descriptorName = descriptor?.name?.trim();
+  if (descriptorName) return descriptorName;
+  const compiled = COMPILED_PLUGIN_DISPLAY_NAMES.get(pluginId);
+  if (compiled) return compiled;
+  if (descriptor?.source === "mcp" || pluginId.startsWith("mcp:")) return "MCP Servers";
+  if (descriptor?.source === "connector" || pluginId.startsWith("connector:")) return "Connectors";
+  if (
+    descriptor?.source === "antigravity" ||
+    descriptor?.source === "claude" ||
+    pluginId.startsWith("antigravity:") ||
+    pluginId.startsWith("claude:")
+  ) {
+    return "Provider Plugins";
+  }
+  return null;
 }

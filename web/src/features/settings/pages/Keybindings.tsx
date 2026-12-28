@@ -47,6 +47,9 @@ const sameKey = (a: string, b: string) => normalisedKey(a) === normalisedKey(b);
 const isCustom = (rule: KeybindingViewRule) =>
   rule.custom === true && !(rule.default_keys ?? []).some((key) => sameKey(key, rule.key));
 
+/** Stable focus identifier for a command row across shortcut key changes. */
+const rowFocusId = (rule: { command: string; when: string | null }) => `${rule.command}\0${rule.when ?? ""}`;
+
 /** The same row: one command in one context. */
 const sameRow = (a: { command: string; when: string | null }, b: { command: string; when: string | null }) =>
   a.command === b.command && (a.when ?? "") === (b.when ?? "");
@@ -66,13 +69,45 @@ export function KeybindingsSection() {
   const filterRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const captureRef = useRef<HTMLButtonElement | null>(null);
+  const tableRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocus = useRef<{ rowId: string; control: "edit" | "more"; force?: boolean } | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const requestFocus = (rule: { command: string; when: string | null }, control: "edit" | "more", force = false) => {
+    pendingFocus.current = { rowId: rowFocusId(rule), control, force };
+    setFocusTick((tick) => tick + 1);
+  };
   useEffect(() => { if (editing) captureRef.current?.focus(); }, [editing]);
   const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule; trigger: HTMLButtonElement } | null>(null);
   const [resettingAll, setResettingAll] = useState(false);
+  const conflictsRef = useRef<HTMLDivElement | null>(null);
+  const prevConflictKeysRef = useRef<Set<string> | null>(null);
   const pushToast = useUi((state) => state.pushToast);
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const conflicts = view.status === "ready" ? view.data.conflicts : null;
+  useEffect(() => {
+    if (conflicts === null) return;
+    const nextKeys = new Set(conflicts.map((conflict) => `${conflict.key}:${conflict.when ?? ""}`));
+    const prevKeys = prevConflictKeysRef.current;
+    prevConflictKeysRef.current = nextKeys;
+    if (prevKeys === null) return;
+    if (Array.from(nextKeys).some((key) => !prevKeys.has(key))) {
+      conflictsRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [conflicts]);
+  useEffect(() => {
+    const req = pendingFocus.current;
+    if (!req) return;
+    pendingFocus.current = null;
+    const active = document.activeElement;
+    const lost = active === null || active === document.body || active === document.documentElement || !active.isConnected;
+    if (!req.force && !lost) return;
+    const btn = Array.from(tableRef.current?.querySelectorAll<HTMLButtonElement>(`button[data-kb-action="${req.control}"]`) ?? [])
+      .find((entry) => entry.getAttribute("data-kb-row") === req.rowId);
+    btn?.focus({ preventScroll: true });
+  }, [focusTick, editing, view.data, unbound]);
+
   const query = filter.trim().toLowerCase();
   const visibleRules = view.status === "ready" ? rowsOf(view.data.rules, unbound).filter((rule) =>
     !rule.remove && [commandLabel(rule.command), rule.command, whenPhrase(rule.when), rule.key, formatShortcut(rule.key)]
@@ -92,14 +127,16 @@ export function KeybindingsSection() {
     resetKeybinding({ command: rule.command, when: rule.when }).then(
       (next) => {
         view.setData(next);
-        runHandlers("keybindings.reload");
+        requestFocus(rule, "more");
+        runHandlers("keybindings.reload", "silent");
         pushToast("Reset to default", undefined, {
           label: "Undo",
           run: () => {
             saveKeybinding({ key: previous, command: rule.command, when: rule.when, remove: false }).then(
               (back) => {
                 view.setData(back);
-                runHandlers("keybindings.reload");
+                requestFocus(rule, "more");
+                runHandlers("keybindings.reload", "silent");
               },
               (failure: unknown) => setError(toFailure(failure).message),
             );
@@ -122,7 +159,8 @@ export function KeybindingsSection() {
         next = await saveKeybinding({ key, command: rule.command, when: rule.when, remove: true });
       }
       if (next) view.setData(next);
-      runHandlers("keybindings.reload");
+      requestFocus(rule, "more");
+      runHandlers("keybindings.reload", "silent");
       setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
       pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
     } catch (failure: unknown) {
@@ -135,7 +173,8 @@ export function KeybindingsSection() {
     saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: false }).then(
       (back) => {
         view.setData(back);
-        runHandlers("keybindings.reload");
+        requestFocus(rule, "more");
+        runHandlers("keybindings.reload", "silent");
         setUnbound((now) => now.filter((one) => !sameRow(one.rule, rule)));
       },
       (failure: unknown) => setError(toFailure(failure).message),
@@ -147,14 +186,17 @@ export function KeybindingsSection() {
     if (key === null) return;
     event.preventDefault();
     if (event.key === "Escape") {
+      requestFocus({ command, when }, "edit", true);
       setEditing(null);
       return;
     }
+    requestFocus({ command, when }, "edit", true);
     setEditing(null);
     saveKeybinding({ key, command, when, remove: false }).then(
       (next) => {
         view.setData(next);
-        runHandlers("keybindings.reload");
+        requestFocus({ command, when }, "edit");
+        runHandlers("keybindings.reload", "silent");
         setUnbound((now) => now.filter((one) => !sameRow(one.rule, { command, when })));
       },
       (failure: unknown) => setError(toFailure(failure).message),
@@ -173,13 +215,13 @@ export function KeybindingsSection() {
       }
       if (latest) view.setData(latest);
       setUnbound((now) => now.filter((entry) => !unboundRestorable.some((restored) => sameRow(restored.rule, entry.rule))));
-      runHandlers("keybindings.reload");
+      runHandlers("keybindings.reload", "silent");
       setError(null);
       pushToast("Reset all shortcuts to defaults");
     } catch (failure: unknown) {
       if (latest) {
         view.setData(latest);
-        runHandlers("keybindings.reload");
+        runHandlers("keybindings.reload", "silent");
       }
       throw failure;
     }
@@ -224,14 +266,18 @@ export function KeybindingsSection() {
               </div>
             </>
           ) : null}
-          {view.data.conflicts.map((conflict) => (
-            <p key={`${conflict.key}:${conflict.when ?? ""}`} className="banner banner-warn">
-              <AlertCircle size={13} aria-hidden />
-              {conflict.commands.map(commandLabel).join(" and ")} both use {keyCaps(conflict.key).join("")}{whenClause(conflict.when) ? ` ${whenClause(conflict.when)}` : ""}.
-            </p>
-          ))}
+          {view.data.conflicts.length > 0 ? (
+            <div ref={conflictsRef} className="kb-conflicts" role="alert">
+              {view.data.conflicts.map((conflict) => (
+                <p key={`${conflict.key}:${conflict.when ?? ""}`} className="banner banner-warn">
+                  <AlertCircle size={13} aria-hidden />
+                  {conflict.commands.map(commandLabel).join(" and ")} both use {keyCaps(conflict.key).join("")}{whenClause(conflict.when) ? ` ${whenClause(conflict.when)}` : ""}.
+                </p>
+              ))}
+            </div>
+          ) : null}
           <div className="kb-scroll">
-            <div className="set-tbl kb-table" role="table" aria-label="Keybindings">
+            <div ref={tableRef} className="set-tbl kb-table" role="table" aria-label="Keybindings">
               <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>
                 <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
               </div>
@@ -239,6 +285,7 @@ export function KeybindingsSection() {
                   const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
                   const defaultKey = rule.default_keys?.[0] || (!isCustom(rule) ? rule.key : undefined);
                   const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
+                  const rowId = rowFocusId(rule);
                   const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
                   return (
                     <div key={id} role="row" className="set-tr" style={{ gridTemplateColumns: COLUMNS }}>
@@ -254,13 +301,16 @@ export function KeybindingsSection() {
                             </span>}
                       </span>
                       <span role="cell" className="kb-actions">
-                        <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
+                        <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} data-kb-row={rowId} data-kb-action="edit" onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
                         <IconButton
                           label={`More for ${commandLabel(rule.command)}`}
                           aria-haspopup="menu"
+                          data-kb-row={rowId}
+                          data-kb-action="more"
                           onClick={(event) => {
-                            const box = event.currentTarget.getBoundingClientRect();
-                            setMenu({ x: box.left, y: box.bottom + 4, rule });
+                            const trigger = event.currentTarget;
+                            const box = trigger.getBoundingClientRect();
+                            setMenu({ x: box.left, y: box.bottom + 4, rule, trigger });
                           }}
                         >
                           <MoreHorizontal size={13} aria-hidden />
@@ -281,6 +331,7 @@ export function KeybindingsSection() {
             <Menu
               x={menu.x}
               y={menu.y}
+              trigger={menu.trigger}
               label="Keybinding actions"
               onClose={() => setMenu(null)}
               items={[{

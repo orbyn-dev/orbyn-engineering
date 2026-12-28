@@ -43,7 +43,7 @@ it("keeps a paused chat available to resume when no requests are pending", async
   expect(await screen.findByText("No pending requests")).toBeVisible();
   const section = screen.getByRole("region", { name: "Paused" });
   expect(within(section).getByRole("link", { name: "Check changes" })).toBeVisible();
-  expect(within(section).getByRole("button", { name: "Resume" })).toBeEnabled();
+  expect(within(section).getByRole("button", { name: "Resume Check changes" })).toBeEnabled();
 });
 
 it("announces the wait until the stops request completes", async () => {

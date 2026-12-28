@@ -191,3 +191,27 @@ it("ignores a slow earlier zip entry read when the user switches to another entr
   expect(screen.getByText("fast content")).toBeVisible();
   expect(screen.queryByText("slow content")).toBeNull();
 });
+
+it("navigates Preview/Source radiogroup with roving tabIndex and keyboard keys", async () => {
+  const user = userEvent.setup();
+  stubArchive(buildZipArchive([{ name: "readme.md", data: Buffer.from("# Title\n") }]));
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
+  await user.click(await screen.findByRole("button", { name: /readme\.md/ }));
+
+  const preview = await screen.findByRole("radio", { name: "Preview" });
+  const source = screen.getByRole("radio", { name: "Source" });
+  expect(preview).toHaveAttribute("tabindex", "0");
+  expect(source).toHaveAttribute("tabindex", "-1");
+
+  preview.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(source).toHaveFocus();
+  expect(source).toHaveAttribute("aria-checked", "true");
+  expect(source).toHaveAttribute("tabindex", "0");
+  expect(preview).toHaveAttribute("tabindex", "-1");
+  expect(screen.getByLabelText("Contents of readme.md")).toHaveTextContent("# Title");
+
+  await user.keyboard("{Home}");
+  expect(preview).toHaveFocus();
+  expect(preview).toHaveAttribute("aria-checked", "true");
+});

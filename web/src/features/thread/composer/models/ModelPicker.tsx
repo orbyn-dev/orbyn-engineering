@@ -487,23 +487,25 @@ export function ModelPopover({
                     onClick={() => pick(entry)}
                   >
                     {isHarness ? (
-                      <HarnessModelOptionContent model={entry.row.model} reasoningEffortLabel={reasoningEffortLabel} />
+                      <HarnessModelOptionContent model={entry.row.model} reasoningEffortLabel={reasoningEffortLabel} selected={on} />
                     ) : (
-                      <span className="model-row-text">
-                        <span className="model-option-top">
-                          <b>{entry.row.model.label}</b>
-                          {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
-                          {viaOllama ? (
-                            <span className="model-via-pill">
-                              <ProviderLogo provider="ollama" size={12} decorative />
-                              <span>via Ollama</span>
-                            </span>
-                          ) : null}
+                      <>
+                        <span className="model-row-text">
+                          <span className="model-option-top">
+                            <b>{entry.row.model.label}</b>
+                            {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
+                            {viaOllama ? (
+                              <span className="model-via-pill">
+                                <ProviderLogo provider="ollama" size={12} decorative />
+                                <span>via Ollama</span>
+                              </span>
+                            ) : null}
+                          </span>
+                          {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
                         </span>
-                        {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
-                      </span>
+                        {on ? <Check size={14} className="model-check" aria-hidden /> : null}
+                      </>
                     )}
-                    {on ? <Check size={14} className="model-check" aria-hidden /> : null}
                   </div>
                 );
               })}
@@ -547,6 +549,7 @@ export function ModelPickerTrigger({
   const raw = harnessParsed ? harnessParsed.modelName : (model?.label ?? selected.model);
   const name = triggerLabel ?? (raw ? shortModelName(raw) : (engine?.name ?? "No engine"));
   const display = triggerLabel ?? toolbarModel(name);
+  const accessibleLabel = showUnmanaged && isUnmanaged(engine) ? `${display} Unmanaged` : display;
 
   useCommand("modelPicker.toggle", () => {
     if (button.current?.disabled || button.current?.closest("[data-side-chat]")) return false;
@@ -559,7 +562,7 @@ export function ModelPickerTrigger({
         ref={button}
         type="button"
         className="composer-control"
-        aria-label={triggerLabel ?? (display === "Default model" ? display : model?.label ?? name)}
+        aria-label={accessibleLabel}
         title={display !== name ? display : undefined}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}

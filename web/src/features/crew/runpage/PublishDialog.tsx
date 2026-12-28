@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
+import { tabbables } from "../../../ui/focusReturn";
 import { CHOICES, DEFAULT_CHOICES, kb, sizesOf, type Choice } from "./publishChoices";
 import { hasDiff, runPageMarkdown, type Include, type RunPageModel } from "./runExport";
 
@@ -76,6 +77,17 @@ function countOf(model: RunPageModel, part: Choice): string {
 export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: Props) {
   const [chosen, setChosen] = useState<Include>(DEFAULT_CHOICES);
   const [view, setView] = useState<"choose" | "preview">("choose");
+  const dialogId = useId();
+  const prevView = useRef(view);
+  useLayoutEffect(() => {
+    if (prevView.current === view) return;
+    prevView.current = view;
+    const dialog = document.getElementById(dialogId);
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== dialog && dialog.contains(active)) return;
+    tabbables(dialog)[0]?.focus();
+  }, [dialogId, view]);
   const hasPlan = model.plan != null && model.plan.length > 0;
   const hasRunDiff = hasDiff(model.diff);
   const hasPrompt = model.prompt != null;
@@ -95,7 +107,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   const sizes = useMemo(() => sizesOf(model, effective), [model, effective]);
   const actions = (save: string) => (
     <>
-      {view === "preview" ? <Button onClick={() => setView("choose")}>Back</Button> : <Button onClick={onClose}>Cancel</Button>}
+      {view === "preview" ? <Button key="back" onClick={() => setView("choose")}>Back</Button> : <Button key="cancel" onClick={onClose}>Cancel</Button>}
       <Button onClick={() => onCopy(effective)}>Copy PR comment</Button>
       <Button tone="primary" onClick={() => onSave(effective)}>{save}</Button>
     </>
@@ -104,7 +116,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   if (view === "preview") {
     const left = CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name);
     return (
-      <Dialog title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
+      <Dialog id={dialogId} title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
         <div className="rp-table-wrap">
           <table className="rp-table">
             <thead><tr><th scope="col">What is saved or copied</th><th scope="col">Size</th></tr></thead>
@@ -134,37 +146,42 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   const choiceRow = (part: Choice) => {
     const isAvailable = available(part);
     const isChecked = effective[part];
+    const inputId = `${dialogId}-opt-${part}`;
     return (
       <li key={part} className={`rp-opt ${isAvailable ? "" : "rp-dis"}`}>
         <input
+          id={inputId}
           type="checkbox"
           aria-label={WORDS[part].name}
           checked={isChecked}
           disabled={!isAvailable}
           onChange={(event) => setChosen({ ...chosen, [part]: event.target.checked })}
         />
-        <span>
+        <label htmlFor={inputId}>
           <b>{WORDS[part].name}</b>
           <small>{!isAvailable ? unavailableOf(model, part) : isChecked ? WORDS[part].note : WORDS[part].off}</small>
-        </span>
+        </label>
         <span className="rp-sz">{isAvailable ? kb(sizes[part]) : ""}</span>
       </li>
     );
   };
 
+  const resultId = `${dialogId}-opt-result`;
+  const secretsId = `${dialogId}-opt-secrets`;
+
   return (
-    <Dialog title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
+    <Dialog id={dialogId} title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
       <p className="rp-muted">Orbyn uploads nothing. Choose what a reader will see; Save as file and Copy PR comment use the same choices.</p>
       <ul className="rp-opts" aria-label="What is included">
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Result" checked disabled />
-          <span><b>Result</b><small>Included.</small></span>
+          <input id={resultId} type="checkbox" aria-label="Result" checked disabled />
+          <label htmlFor={resultId}><b>Result</b><small>Included.</small></label>
           <span className="rp-sz">{kb(sizes.result)}</span>
         </li>
         {CHOICES.map(choiceRow)}
         <li className="rp-opt">
-          <input type="checkbox" aria-label="Secrets hidden" checked disabled />
-          <span><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></span>
+          <input id={secretsId} type="checkbox" aria-label="Secrets hidden" checked disabled />
+          <label htmlFor={secretsId}><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></label>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
       </ul>

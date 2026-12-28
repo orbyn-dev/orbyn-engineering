@@ -252,38 +252,46 @@ test("project defaults, scripts and the worktree settings save", async ({ page }
   await expect(page.getByText(/Couldn't/)).toHaveCount(0);
 });
 
-test("appearance: presets, editor, typography, contrast and settings search", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/appearance`);
-  const more = page.getByRole("button", { name: "More appearance", exact: true });
-  await more.click();
-  await selectNative(page, "Dark theme", "Dusk");
-  const color = (name: string) => page.evaluate((token) => document.documentElement.style.getPropertyValue(token), name);
-  await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
-  await page.getByRole("spinbutton", { name: "Chat size" }).fill("16");
-  await expect.poll(() => color("--chat-size")).toBe("16px");
-  await page.getByRole("radiogroup", { name: "Contrast", exact: true }).getByRole("radio", { name: "Higher", exact: true }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-contrast", "more");
-  await page.getByRole("button", { name: "Edit…", exact: true }).click();
-  const accent = page.getByLabel("Button", { exact: true });
-  await accent.fill("#ff0000");
-  await accent.press("Enter");
-  await expect.poll(() => color("--color-primary")).toBe("#ff0000");
-  await page.getByLabel("Import theme file").setInputFiles({
-    name: "theme.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ colors: { "editor.background": "#101010" } })),
-  });
-  await expect.poll(() => color("--color-background")).toBe("#101010");
-  await page.getByRole("button", { name: "Reset" }).click();
-  await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
+test("appearance: dark presets, typography, contrast and settings search", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/general`);
+  await page.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Appearance" }).click();
+  const root = page.locator("html");
+  const token = (name: string) => root.evaluate((element, key) => getComputedStyle(element).getPropertyValue(key).trim(), name);
+  const choose = (group: string, name: string) =>
+    page.getByRole("radiogroup", { name: group, exact: true }).getByRole("radio", { name, exact: true }).click();
+  await choose("Theme", "Dark");
+  const original = await token("--color-primary");
+  await choose("Dark theme", "Dusk");
+  await expect(root).toHaveAttribute("data-preset", "dusk");
+  await expect.poll(() => token("--color-primary")).toBe("#7aa2f7");
+  const fonts = page.getByRole("button", { name: /^Fonts & code size/ });
+  await fonts.click();
+  await page.getByRole("spinbutton", { name: "Chat size" }).fill("18");
+  await expect.poll(() => token("--chat-size")).toBe("18px");
+  await choose("Contrast", "Higher");
+  await expect(root).toHaveAttribute("data-contrast", "more");
   await page.reload();
-  await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
+  await expect(root).toHaveAttribute("data-preset", "dusk");
+  await expect.poll(() => token("--color-primary")).toBe("#7aa2f7");
+  await expect.poll(() => token("--chat-size")).toBe("18px");
+  await expect(root).toHaveAttribute("data-contrast", "more");
+
+  await expect(fonts).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("combobox", { name: "Search settings" }).fill("Code font");
   const results = page.getByRole("listbox", { name: "Search results", exact: true });
-  await expect(results.getByRole("option", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
-  await results.getByRole("option", { name: "Code font · Appearance", exact: true }).click();
+  const result = results.getByRole("option", { name: "Code font · General", exact: true });
+  await expect(result).toHaveCount(1);
+  await result.click();
   await expect(page.locator("#appearance-code-font")).toBeFocused();
-  await expect(more).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("combobox", { name: "Search settings" }).fill("");
-  await selectNative(page, "Dark theme", "Orbyn Dark");
+  await expect(fonts).toHaveAttribute("aria-expanded", "true");
+  const font = page.getByRole("textbox", { name: "Code font", exact: true });
+  const defaultFont = await token("--font-mono");
+  await font.fill("Consolas");
+  await font.press("Enter");
+  await expect.poll(() => token("--font-mono")).toBe("Consolas");
+  await page.getByRole("button", { name: "Reset to default: Code font" }).click();
+  await expect.poll(() => token("--font-mono")).toBe(defaultFont);
+  await choose("Dark theme", "Orbyn Dark");
+  await expect(root).not.toHaveAttribute("data-preset", /.*/);
+  await expect.poll(() => token("--color-primary")).toBe(original);
 });

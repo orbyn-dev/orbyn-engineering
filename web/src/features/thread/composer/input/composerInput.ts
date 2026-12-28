@@ -42,6 +42,36 @@ export const promptHistory = (items: readonly ThreadItem[]): string[] => {
   return out;
 };
 
+/** Search the same loaded text as arrow recall, leaving its chronological order intact. */
+export function searchPrompts(history: readonly string[], query: string): string[] {
+  const needle = query.trim().toLowerCase();
+  const matches: string[] = [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const text = history[i];
+    if (text?.trim() && (!needle || text.toLowerCase().includes(needle))) matches.push(text);
+  }
+  return matches;
+}
+
+interface PromptDraft {
+  projectId: string;
+  threadId: string;
+  text: string;
+}
+
+/** Keep the opening selection while the search field has focus. Validate against the live draft on accept. */
+export function promptEdit(
+  opened: PromptDraft & { start: number; end: number },
+  current: PromptDraft,
+  history: readonly string[],
+  match: string,
+): { text: string; caret: number } | null {
+  const { projectId, threadId, text, start, end } = opened;
+  if (current.projectId !== projectId || current.threadId !== threadId || current.text !== text) return null;
+  if (!match.trim() || !history.includes(match) || start < 0 || start > end || end > text.length) return null;
+  return { text: text.slice(0, start) + match + text.slice(end), caret: start + match.length };
+}
+
 export interface RecallPosition {
   index: number;
   text: string;

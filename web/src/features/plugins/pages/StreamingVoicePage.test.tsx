@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
 import { installMockFetch } from "../../../test-support";
 import { requireChiefChat, useLiveVoiceCallStore } from "../../voice";
 import { PluginsPage } from "../PluginsPage";
@@ -27,9 +28,10 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
 
-    // Honest local readiness: disabled + unavailable mock must NEVER claim "Local · Ready", and mount must not set providerExplicit.
+    // Honest local readiness: disabled + unavailable mock must report Unavailable (never Ready or Disabled/enable-prompt), and mount must not set providerExplicit.
     expect(screen.queryByText("Local · Ready")).toBeNull();
-    expect(await screen.findByText("Local · Disabled")).toBeVisible();
+    expect(await screen.findByText("Local · Unavailable")).toBeVisible();
+    expect(screen.queryByText(/Enable Streaming Voice above/)).toBeNull();
     expect(useLiveVoiceCallStore.getState().providerExplicit).toBe(false);
 
     expect(screen.getByRole("link", { name: "Settings → Providers" })).toHaveAttribute(
@@ -185,6 +187,52 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
       },
     });
     expect(await screen.findByText("Local · Ready")).toBeVisible();
+  });
+
+  it("UX-148: distinguishes unavailable build, missing model, available-but-disabled, and check failure while voice is off", async () => {
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().voiceStatus).not.toBeNull());
+    const overview = usePluginsStore.getState().overview!;
+    const disabledOverview = { ...overview, voice: { ...overview.voice, enabled: false, live_provider: "local_hybrid" as const } };
+
+    // 1. Unavailable build (voiceStatus.error set) while disabled: never tells the user to enable Streaming Voice.
+    expect(screen.getByText("Local · Unavailable")).toBeVisible();
+    expect(screen.queryByText(/Enable Streaming Voice above/)).toBeNull();
+
+    // 2. Missing model without build error while disabled: reports setup needed instead of suggesting enablement.
+    act(() => {
+      usePluginsStore.setState({
+        overview: disabledOverview,
+        voiceStatus: { ready: false, engine: "builtin_sherpa", model_installed: false, listening: false },
+        voiceStatusError: null,
+      });
+    });
+    expect(screen.getByText("Local · Setup needed")).toBeVisible();
+    expect(screen.getByText(/Local speech model is missing/)).toBeVisible();
+    expect(screen.queryByText(/Enable Streaming Voice above/)).toBeNull();
+
+    // 3. Available local engine while disabled: reports Local · Disabled and offers enablement.
+    act(() => {
+      usePluginsStore.setState({
+        overview: disabledOverview,
+        voiceStatus: { ready: true, engine: "builtin_sherpa", model_installed: true, listening: false },
+        voiceStatusError: null,
+      });
+    });
+    expect(screen.getByText("Local · Disabled")).toBeVisible();
+    expect(screen.getByText(/Enable Streaming Voice above to use local full-duplex voice/)).toBeVisible();
+
+    // 4. Genuine status check failure: reports Check failed and keeps Retry reachable.
+    act(() => {
+      usePluginsStore.setState({
+        overview: disabledOverview,
+        voiceStatus: null,
+        voiceStatusError: new ApiFailure("internal", "Voice daemon offline.", 503),
+      });
+    });
+    expect(screen.getByText("Local · Check failed")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("renders OS-appropriate voice engine labels on macOS, Windows, and Linux", async () => {

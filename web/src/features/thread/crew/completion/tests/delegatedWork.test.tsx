@@ -52,7 +52,8 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
       "1 worker running", "1 worker waiting", "1 open task", "1 awaiting verification", "1 blocked task", "1 ready task", "1 queued message", "1 job running",
     ]);
     expect(delegatedWorkPanelText(open)).toBe("Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification · 1 blocked task · 1 ready task · 1 queued message · 1 job running");
-    expect(delegatedWorkReplyText(open)).toBe("Last reply finished · Work still open — 1 worker running · 1 worker waiting · +6 more");
+    expect(delegatedWorkReplyText(open)).toBe("Last reply finished · Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification · 1 blocked task · 1 ready task · 1 queued message · 1 job running");
+    expect(delegatedWorkReplyText(open)).not.toContain("+6 more");
     // Waiting workers alone still explain work_remaining; pluralization/order hold and zeros are omitted.
     const waitingOnly = delegatedWorkOf({ delegated_work: { state: "work_remaining", running_workers: 0, waiting_workers: 2, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 } })!;
     expect(delegatedWorkSegments(waitingOnly.counts)).toEqual(["2 workers waiting"]);
@@ -123,7 +124,9 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
     expect(footer).toHaveAttribute("data-delegated-work", "work_remaining");
     expect(footer).toHaveAttribute("data-g11-reply-key", "a1");
     expect(footer).toHaveAttribute("data-g11-reply-run", "r-done");
-    expect(within(footer as HTMLElement).getByText("Last reply finished · Work still open — 1 worker running · 1 worker waiting · +6 more")).toBeInTheDocument();
+    expect(within(footer as HTMLElement).getByText("Last reply finished · Work still open — 1 worker running · 1 worker waiting")).toBeInTheDocument();
+    expect(footer).not.toHaveTextContent(/\+\d+ more/);
+    expect(within(footer as HTMLElement).getByRole("button", { name: "All 8 counts" })).toHaveAttribute("aria-expanded", "false");
     const { container: panel } = render(<DelegatedWorkSection view={openView} />);
     const section = panel.querySelector('[data-g11-session-status]')!;
     expect(section).toHaveAttribute("data-g11-state", "open");
@@ -143,26 +146,49 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
     expect(render(<DelegatedWorkSection view={{}} />).container.firstChild).toBeNull();
   });
 
-  it("quiets idle transcript on none/complete and provides clickable Session details on open/unknown", async () => {
+  it("UX-165 & UX-166: expands open counts inline, shows a distinct complete indicator, keeps none hidden and unknown separate", async () => {
     const user = userEvent.setup();
     const openSession = vi.fn();
 
     const complete = delegatedWorkOf({ delegated_work: { state: "complete", running_workers: 0 } })!;
-    expect(render(<G11ReplyFooter status={complete} replyKey="a1" replyRunId="r-1" onOpenSession={openSession} />).container).toBeEmptyDOMElement();
+    const completeRender = render(<G11ReplyFooter status={complete} replyKey="a1" replyRunId="r-1" onOpenSession={openSession} />);
+    const completeFooter = completeRender.container.querySelector('[data-g11-reply-status]') as HTMLElement;
+    expect(completeFooter).toHaveAttribute("role", "status");
+    expect(completeFooter).toHaveAttribute("data-g11-state", "complete");
+    expect(completeFooter).toHaveAttribute("data-delegated-work", "complete");
+    expect(within(completeFooter).getByText("Last reply finished · All delegated work finished and verified")).toBeVisible();
+    expect(completeFooter.textContent).not.toMatch(/\bDone\b/);
+    expect(completeFooter.querySelector("svg")).not.toBeNull();
+    await user.click(within(completeFooter).getByRole("button", { name: "Session details" }));
+    expect(openSession).toHaveBeenCalledTimes(1);
 
     const none = delegatedWorkOf({ delegated_work: { state: "none", running_workers: 0 } })!;
     expect(render(<G11ReplyFooter status={none} replyKey="a1" replyRunId="r-1" onOpenSession={openSession} />).container).toBeEmptyDOMElement();
 
     const open = delegatedWorkOf(openView)!;
     const openRender = render(<G11ReplyFooter status={open} replyKey="a1" replyRunId="r-open" onOpenSession={openSession} />);
-    const openBtn = within(openRender.container).getByRole("button", { name: "Session details" });
-    await user.click(openBtn);
-    expect(openSession).toHaveBeenCalledTimes(1);
+    const toggle = within(openRender.container).getByRole("button", { name: "All 8 counts" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveFocus();
+    const list = within(openRender.container).getByRole("list", { name: "Open delegated work counts" });
+    expect(list).toHaveAttribute("data-g11-breakdown-for", "a1");
+    expect(within(list).getAllByRole("listitem").map((el) => el.textContent)).toEqual([
+      "1 worker running", "1 worker waiting", "1 open task", "1 awaiting verification",
+      "1 blocked task", "1 ready task", "1 queued message", "1 job running",
+    ]);
+    await user.click(within(openRender.container).getByRole("button", { name: "Hide counts" }));
+    expect(within(openRender.container).queryByRole("list", { name: "Open delegated work counts" })).toBeNull();
+    expect(within(openRender.container).getByRole("button", { name: "All 8 counts" })).toHaveFocus();
+    await user.click(within(openRender.container).getByRole("button", { name: "Session details" }));
+    expect(openSession).toHaveBeenCalledTimes(2);
 
     const unknown = delegatedWorkOf({ delegated_work: { state: "unknown", reason: "data_incomplete" } })!;
     const unknownRender = render(<G11ReplyFooter status={unknown} replyKey="a2" replyRunId="r-unk" onOpenSession={openSession} />);
     expect(within(unknownRender.container).getByText("Last reply finished · Delegated work state unknown")).toBeVisible();
+    expect(unknownRender.container.querySelector('[data-g11-state="unknown"]')).not.toBeNull();
     await user.click(within(unknownRender.container).getByRole("button", { name: "Session details" }));
-    expect(openSession).toHaveBeenCalledTimes(2);
+    expect(openSession).toHaveBeenCalledTimes(3);
   });
 });

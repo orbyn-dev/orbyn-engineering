@@ -13,8 +13,8 @@ export interface InlineEntryInputProps {
   label: string;
   placeholder: string;
   onClearError(): void;
-  onCommit(value: string): Promise<boolean>;
-  onCancel(): void;
+  onCommit(value: string, restoreFocus?: boolean): Promise<boolean>;
+  onCancel(restoreFocus?: boolean): void;
 }
 
 /**
@@ -56,17 +56,17 @@ export function InlineEntryInput({
     }
   }, [initialValue, selectStem, directory]);
 
-  async function submit(raw: string) {
+  async function submit(raw: string, restoreFocus: boolean) {
     if (inFlightRef.current || cancelledRef.current || busy) return;
     const trimmed = raw.trim();
     if (!trimmed || (kind === "move" && trimmed === initialValue)) {
       cancelledRef.current = true;
-      onCancel();
+      onCancel(restoreFocus);
       return;
     }
     inFlightRef.current = true;
     try {
-      const ok = await onCommit(trimmed);
+      const ok = await onCommit(trimmed, restoreFocus);
       if (!ok) {
         inFlightRef.current = false;
         requestAnimationFrame(() => inputRef.current?.focus());
@@ -118,12 +118,12 @@ export function InlineEntryInput({
             if (e.key === "Enter") {
               e.preventDefault();
               e.stopPropagation();
-              void submit(value);
+              void submit(value, true);
             } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
               cancelledRef.current = true;
-              onCancel();
+              onCancel(true);
             }
           }}
           onBlur={() => {
@@ -131,10 +131,10 @@ export function InlineEntryInput({
             const trimmed = value.trim();
             if (error || !trimmed || (kind === "move" && trimmed === initialValue)) {
               cancelledRef.current = true;
-              onCancel();
+              onCancel(false);
               return;
             }
-            void submit(value);
+            void submit(value, false);
           }}
         />
       </div>

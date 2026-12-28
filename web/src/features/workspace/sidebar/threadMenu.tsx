@@ -30,6 +30,7 @@ import { navigate } from "../../../product/state/route";
 import { useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
 import { Field } from "../../../ui/controls";
 import { NativeButton } from "../../../ui/native";
+import { tabKeys } from "../../../ui/tabKeys";
 import { Dialog } from "../../../ui/Dialog";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
@@ -332,9 +333,21 @@ export function CustomSnoozeDialog({ threads, onClose }: { threads: Thread[]; on
         </>
       }
     >
-      <div className="route-tabs" role="tablist" aria-label="Schedule type">
+      <div
+        className="route-tabs"
+        role="tablist"
+        aria-label="Schedule type"
+        onKeyDown={(event) => tabKeys(event, (index) => setMode(index === 0 ? "time" : "duration"))}
+      >
         {(["time", "duration"] as const).map((entry) => (
-          <button key={entry} type="button" role="tab" aria-selected={mode === entry} onClick={() => setMode(entry)}>
+          <button
+            key={entry}
+            type="button"
+            role="tab"
+            aria-selected={mode === entry}
+            tabIndex={mode === entry ? 0 : -1}
+            onClick={() => setMode(entry)}
+          >
             {entry === "time" ? "Date and time" : "Duration"}
           </button>
         ))}

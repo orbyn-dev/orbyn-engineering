@@ -173,15 +173,52 @@ function groupSessionsByThread(sessions: readonly LiveTeamSession[]): GroupedThr
   return [...byThread.values()];
 }
 
-function SessionRows({ sessions, stale = false, reactionFor }: {
+function buildSessionAriaLabels(
+  entries: ReadonlyArray<{ title: string; details: ReadonlyArray<string | undefined>; timeLabel?: string }>,
+): string[] {
+  const base = entries.map(({ title, details }) => {
+    const context = details.map((part) => part?.trim()).filter(Boolean).join(", ");
+    return context ? `Open session: ${title} (${context})` : `Open session: ${title}`;
+  });
+  const baseCounts = new Map<string, number>();
+  for (const label of base) baseCounts.set(label, (baseCounts.get(label) ?? 0) + 1);
+  const withTime = entries.map(({ timeLabel }, index) => {
+    const label = base[index]!;
+    if ((baseCounts.get(label) ?? 0) <= 1 || !timeLabel?.trim()) return label;
+    return `${label}, ${timeLabel.trim()}`;
+  });
+  const timeCounts = new Map<string, number>();
+  for (const label of withTime) timeCounts.set(label, (timeCounts.get(label) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return withTime.map((label) => {
+    const total = timeCounts.get(label) ?? 0;
+    if (total <= 1) return label;
+    const next = (seen.get(label) ?? 0) + 1;
+    seen.set(label, next);
+    return `${label}, ${next} of ${total}`;
+  });
+}
+
+function SessionRows({ sessions, stale = false, projectName, reactionFor }: {
   sessions: LiveTeamSession[];
   stale?: boolean;
+  projectName?: string;
   reactionFor?: (session: LiveTeamSession) => BotReaction | undefined;
 }) {
   const global = useCrewProfiles((state) => state.global);
   const groups = useMemo(() => groupSessionsByThread(sessions), [sessions]);
-  return groups.map(({ threadId, primary, sessions: activeBots }) => {
+  const rows = groups.map(({ threadId, primary, sessions: activeBots }) => {
     const botLabels = activeBots.map((session) => friendlyBotName(session.botName, session.role));
+    const threadTitle = friendlyTaskTitle(primary.threadTitle, "Untitled thread");
+    const timeLabel = stale ? ledgerTime(primary.updatedAt) : when(primary.updatedAt);
+    return { threadId, primary, activeBots, botLabels, threadTitle, timeLabel };
+  });
+  const ariaLabels = buildSessionAriaLabels(rows.map(({ threadTitle, botLabels, timeLabel }) => ({
+    title: threadTitle,
+    details: [projectName, botLabels.join(", ")],
+    timeLabel,
+  })));
+  return rows.map(({ threadId, primary, activeBots, botLabels, threadTitle, timeLabel }, index) => {
     return (
       <div className="ch-summary-row" key={threadId}>
         <div className="ch-bot-avatars">
@@ -209,14 +246,14 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
           })}
         </div>
         <div className="ch-summary-copy">
-          <strong>{friendlyTaskTitle(primary.threadTitle, "Untitled thread")}</strong>
+          <strong>{threadTitle}</strong>
           <span>
             {botLabels.join(", ")} · {stale ? "Updated " : `${friendlyTaskTitle(primary.label, "Working")} · Updated `}
-            <time dateTime={primary.updatedAt}>{stale ? ledgerTime(primary.updatedAt) : when(primary.updatedAt)}</time>
+            <time dateTime={primary.updatedAt}>{timeLabel}</time>
             {stale ? " · last known" : ""}
           </span>
         </div>
-        <NativeButton variant="ghost" size="sm" onClick={() => openSession(primary)}>
+        <NativeButton variant="ghost" size="sm" aria-label={ariaLabels[index]} onClick={() => openSession(primary)}>
           Open session
         </NativeButton>
       </div>
@@ -235,7 +272,7 @@ function lastKnownClock(sessions: readonly LiveTeamSession[]): string | null {
   return latest?.value ?? null;
 }
 
-export function TeamWork({ team }: { team: TeamSnapshot }) {
+export function TeamWork({ team, projectName }: { team: TeamSnapshot; projectName?: string }) {
   // One quiet settle per lost connection, never one per render or poll.
   const lossToken = useMemo(
     () => team.connection === "offline" || team.connection === "service-down"
@@ -275,7 +312,7 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
       {team.sessions.length > 0 ? (
         <section className="ch-overview" aria-label="Working now">
           <h2>Working now</h2>
-          <SessionRows sessions={team.sessions} />
+          <SessionRows sessions={team.sessions} projectName={projectName} />
         </section>
       ) : null}
       {team.connection || team.unavailable ? (
@@ -297,26 +334,31 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
               </NativeButton>
             ) : null}
           </div>
-          <SessionRows sessions={team.lastActivity} stale reactionFor={lossReaction} />
+          <SessionRows sessions={team.lastActivity} stale projectName={projectName} reactionFor={lossReaction} />
         </section>
       ) : null}
     </>
   );
 }
 
-export function TeamResults({ team }: { team: TeamSnapshot }) {
+export function TeamResults({ team, projectName }: { team: TeamSnapshot; projectName?: string }) {
   if (!team.results.length) return null;
+  const ariaLabels = buildSessionAriaLabels(team.results.map((result) => ({
+    title: result.title,
+    details: [projectName, result.name, result.label],
+    timeLabel: when(result.updatedAt),
+  })));
   return (
     <section className="ch-overview" aria-label="Recent results">
       <h2>Recent results</h2>
-      {team.results.map((result) => (
+      {team.results.map((result, index) => (
         <div className="ch-summary-row" key={JSON.stringify([result.threadId, result.botId])}>
           <div className="ch-summary-copy">
             <strong>{result.title}</strong>
             <span>{result.name} · {result.label} · Thread updated <time dateTime={result.updatedAt}>{when(result.updatedAt)}</time></span>
             {result.reason ? <span className="ch-result-error">{result.reason}</span> : null}
           </div>
-          <NativeButton variant="ghost" size="sm" onClick={() => openSession(result)}>
+          <NativeButton variant="ghost" size="sm" aria-label={ariaLabels[index]} onClick={() => openSession(result)}>
             Open session
           </NativeButton>
         </div>

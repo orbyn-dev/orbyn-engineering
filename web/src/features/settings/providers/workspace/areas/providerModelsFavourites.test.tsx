@@ -50,7 +50,7 @@ describe("model favourites", () => {
     const user = await show("providers-models-favourites", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
     expect(within(rowOf(table, "gpt-6-astra")).getByText("Favourited")).toBeVisible();
-    expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" })).toHaveAttribute("data-favourite-state", "favourited");
+    expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" })).toHaveAttribute("data-favourite-state", "favourited");
     expect(within(rowOf(table, "atlas-custom-1")).getByText("Custom")).toBeVisible();
     expect(within(rowOf(table, "atlas-custom-1")).getByText("Favourited")).toBeVisible();
     expect(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" })).toHaveAttribute("data-favourite-state", "not-favourited");
@@ -58,7 +58,7 @@ describe("model favourites", () => {
     const stale = rowOf(table, "custom:atlas-codex");
     expect(within(stale).getByText("Not in the current list")).toBeVisible();
     expect(within(stale).getByText("Favourited")).toBeVisible();
-    expect(within(stale).getByRole("button", { name: "Remove favourite" })).toBeVisible();
+    expect(within(stale).getByRole("button", { name: "Remove custom:atlas-codex from favourites" })).toBeVisible();
     expect(screen.getByText("Saved favourites not in the current list are kept")).toBeVisible();
     // Facts live inside the collapsed Accounts & defaults disclosure: count with IDs, stale count, existing model facts kept.
     await user.click(screen.getByText("Accounts & defaults", { selector: "summary" }));
@@ -77,7 +77,7 @@ describe("model favourites", () => {
     expect(screen.getByText("4 — gpt-6-astra, atlas-custom-1, custom:atlas-codex, gpt-6-mini")).toBeVisible();
 
     // Remove the first favourite: order of the rest is preserved.
-    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" }));
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" }));
     await waitFor(() => expect(favouritesPuts()).toHaveLength(2));
     expect(favouritesPuts()[1]?.body).toEqual({ favorites: ["atlas-custom-1", "custom:atlas-codex", "gpt-6-mini"] });
 
@@ -169,10 +169,10 @@ describe("model favourites", () => {
     await user.click(screen.getByRole("button", { name: "Favourite gpt-6-astra" }));
     await waitFor(() => expect(favouritesPuts()).toHaveLength(1));
     expect(favouritesPuts()[0]?.body).toEqual({ favorites: ["gpt-6-astra"] });
-    await waitFor(() => expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" })).toBeVisible());
+    await waitFor(() => expect(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" })).toBeVisible());
     expect(screen.getByText("1 — gpt-6-astra")).toBeVisible();
 
-    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" }));
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" }));
     await waitFor(() => expect(favouritesPuts()).toHaveLength(2));
     expect(favouritesPuts()[1]?.body).toEqual({ favorites: [] });
     await waitFor(() => expect(screen.getByText("None yet")).toBeVisible());
@@ -263,14 +263,41 @@ describe("model favourites", () => {
     expect(starBtn.textContent).toBe("");
     expect(starBtn.querySelector("svg")).not.toBeNull();
 
-    const favStar = within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" });
+    const favStar = within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" });
     expect(favStar).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(favStar).toHaveAttribute("aria-label", "Remove gpt-6-astra from favourites");
     expect(favStar).toHaveAttribute("aria-pressed", "true");
     expect(favStar.querySelector("svg")).not.toBeNull();
 
     const stale = rowOf(table, "custom:atlas-codex");
+    expect(within(stale).getByRole("button", { name: "Remove custom:atlas-codex from favourites" })).toHaveAttribute("aria-label", "Remove custom:atlas-codex from favourites");
     expect(stale.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
     expect(stale.querySelector("td.pw-model-order")).toHaveTextContent("—");
+  });
+
+  it("UX-160: renders the favourite limit alert inline in the affected row, keeps focus on the star, and clears on retry", async () => {
+    const user = await show("providers-models-favourites-error", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const row = rowOf(table, "gpt-6-mini");
+    const star = within(row).getByRole("button", { name: "Favourite gpt-6-mini" });
+    await user.click(star);
+
+    // Single alert appears inside the affected row (not above the table) and describes the star button.
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    const alert = within(row).getByRole("alert");
+    expect(alert).toHaveAttribute("data-favourites-error");
+    expect(alert).toHaveTextContent("Keep at most 100 favourite models for one account.");
+    expect(star).toHaveAttribute("aria-describedby", alert.id);
+    await waitFor(() => expect(star).toHaveFocus());
+
+    // Removing a favourite and retrying clears the error and persists the new star.
+    mock.reset("providers-models-favourites");
+    await user.click(within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove gpt-6-astra from favourites" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await user.click(within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" }));
+    await waitFor(() => expect(within(rowOf(table, "gpt-6-mini")).getByText("Favourited")).toBeVisible());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

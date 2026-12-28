@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +10,8 @@ import type { CounterexampleComparisonView } from "../../../generated/Counterexa
 import type { CounterexampleSample } from "../../../generated/CounterexampleSample";
 import type { CounterexampleComparisonItem } from "../../../product/timeline/types";
 import { counterexamplesApi } from "./api";
-import { ComparisonCard } from "./ComparisonCard";
-import { fixtureName } from "./comparisonText";
+import { ComparisonCard, VisibleFrameView } from "./ComparisonCard";
+import { fixtureName, labelsFor, surfaceFor } from "./comparisonText";
 
 vi.mock("./api", () => ({ counterexamplesApi: vi.fn() }));
 
@@ -224,13 +226,15 @@ describe("ComparisonCard", () => {
     );
     const user = await open();
     const card = screen.getByRole("article", { name: /Counterexample comparison/ });
-    await user.click(within(card).getByRole("button", { name: "Choose fix 2: Keep #41, labelled" }));
+    const chooseFix2 = within(card).getByRole("button", { name: "Choose Keep #41, labelled (Fix 2)" });
+    expect(chooseFix2).toHaveTextContent("Choose Keep #41, labelled");
+    await user.click(chooseFix2);
     expect(api.decideComparison).toHaveBeenCalledWith("c1", { digest: "d".repeat(64), choice: "chooseFix2" });
     expect((await within(card).findAllByText(/Rule saved/)).length).toBeGreaterThan(0);
     const status = within(card).getAllByRole("status").map((node) => node.textContent).join(" ");
     expect(status).toContain(ruleSummary);
     expect(status).toContain("Future changes must do the same.");
-    expect(within(card).queryByRole("button", { name: /Choose fix 1/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix 1\)/ })).toBeNull();
     expect(within(card).queryByRole("button", { name: "Accept both" })).toBeNull();
   });
 
@@ -251,12 +255,14 @@ describe("ComparisonCard", () => {
     expect(api.decideComparison).toHaveBeenLastCalledWith("c1", { digest: "d".repeat(64), choice: "decideLater" });
     expect((await within(card).findAllByText(/Still open/)).length).toBeGreaterThan(0);
     // The question is still open and can be answered.
-    expect(within(card).getByRole("button", { name: "Choose fix 1: Blank while loading" })).toBeEnabled();
+    const chooseFix1 = within(card).getByRole("button", { name: "Choose Blank while loading (Fix 1)" });
+    expect(chooseFix1).toHaveTextContent("Choose Blank while loading");
+    expect(chooseFix1).toBeEnabled();
     await user.click(within(card).getByRole("button", { name: "Accept both" }));
     expect(api.decideComparison).toHaveBeenLastCalledWith("c1", { digest: "d".repeat(64), choice: "acceptBoth" });
     expect((await within(card).findAllByText("Both valid")).length).toBeGreaterThan(0);
     expect(within(card).getAllByText(/Both fixes are accepted on this comparison; no project rule was saved/).length).toBeGreaterThan(0);
-    expect(within(card).queryByRole("button", { name: /Choose fix 2/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix 2\)/ })).toBeNull();
   });
 
   it("dismiss closes the question and records no rule", async () => {
@@ -273,6 +279,7 @@ describe("ComparisonCard", () => {
     expect((await within(card).findAllByText("Dismissed")).length).toBeGreaterThan(0);
     expect(within(card).getByText(/No rule was recorded./)).toBeVisible();
     expect(within(card).queryByRole("button", { name: "Accept both" })).toBeNull();
+    expect(card.querySelector(".ce-saved")).toHaveFocus();
   });
 
   it("replaces Play with frame steps under reduced motion", async () => {
@@ -341,8 +348,8 @@ describe("ComparisonCard", () => {
     const card = screen.getByRole("article", { name: /Counterexample comparison/ });
     expect(within(card).getByText("Needs replay")).toBeVisible();
     expect(within(card).getByText(/The checkout revision changed after this comparison./)).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Choose fix 1: Blank while loading" })).toBeDisabled();
-    expect(within(card).getByRole("button", { name: "Choose fix 2: Keep #41, labelled" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Blank while loading (Fix 1)" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Keep #41, labelled (Fix 2)" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Accept both" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Decide later" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();
@@ -406,7 +413,7 @@ describe("ComparisonCard", () => {
     expect(within(versions).getByText(/Recorded failing frame for Blank while loading \+ Blank while loading: Mismatch: the header says #42/)).toBeVisible();
     expect(within(card).getByText(/No question for you on this comparison./)).toBeVisible();
     expect(within(card).queryByRole("region", { name: "Paired replay" })).toBeNull();
-    expect(within(card).queryByRole("button", { name: /Choose fix/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Choose .* \(Fix [12]\)/ })).toBeNull();
   });
 
   it("keeps the recorded question when hydration fails and offers Retry", async () => {
@@ -467,6 +474,56 @@ describe("fixture-aware card copy", () => {
     await within(card).findByRole("region", { name: "Paired replay" });
     expect(card.textContent).toContain("Synthetic issue body #41");
     expect(card.textContent).not.toContain("Synthetic review body");
+  });
+});
+
+describe("pane-scoped frame container layout", () => {
+  it("wraps each paired pane frame in its own stage container and supports standalone VisibleFrameView", async () => {
+    await open();
+    const card = screen.getByRole("article", { name: /Counterexample comparison/ });
+    const replay = await within(card).findByRole("region", { name: "Paired replay" });
+    const panes = replay.querySelectorAll(".ce-pane");
+    expect(panes).toHaveLength(2);
+    for (const pane of panes) {
+      const stage = pane.querySelector(".ce-stage");
+      expect(stage).not.toBeNull();
+      const frame = stage?.querySelector(".ce-frame.ce-pair-frame");
+      expect(frame).not.toBeNull();
+      expect(frame?.querySelector(".ce-frame-row")).not.toBeNull();
+      expect(frame?.querySelector(".ce-frame-detail")).not.toBeNull();
+    }
+
+    const { container } = render(
+      <div className="ce-stage">
+        <VisibleFrameView
+          frame={blankFrame}
+          labels={labelsFor(baseComparison.items)}
+          surface={surfaceFor(baseComparison.fixture)}
+          className="ce-frame"
+        />
+      </div>,
+    );
+    expect(container.querySelector(".ce-stage > .ce-frame > .ce-frame-row")).not.toBeNull();
+    expect(container.querySelector(".ce-stage > .ce-frame > .ce-frame-detail")).not.toBeNull();
+  });
+
+  it("queries .ce-frame against its own pane/stage container instead of the outer 460px card container", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/counterexamples/counterexamples.css"), "utf8");
+    expect(css).toMatch(/\.ce-stage\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ce-frame;/);
+    expect(css).toMatch(/\.ce-pane\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ce-frame;/);
+
+    const frameContainerBlock = css.match(/@container\s+ce-frame\s*\(max-width:\s*\d+px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/)?.[0] ?? "";
+    expect(frameContainerBlock).toContain(".ce-frame");
+    expect(frameContainerBlock).toContain(".ce-frame-row");
+
+    const outerCardBlocks = [...css.matchAll(/@container\s*\(max-width:\s*460px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/g)]
+      .map((match) => match[0])
+      .join("\n");
+    expect(outerCardBlocks).toContain(".ce-panes");
+    expect(outerCardBlocks).not.toContain(".ce-frame");
+
+    expect(css).toMatch(/\.ce-pane-head\s*\{[^}]*align-items:\s*flex-start;/);
+    expect(css).toMatch(/\.ce-choice\s+\.btn\s*\{[^}]*margin-top:\s*auto;/);
   });
 });
 

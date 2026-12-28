@@ -89,6 +89,7 @@ export function DraftRow({ route }: { route: Route }) {
               title="Discard draft"
               onClick={(event) => {
                 event.preventDefault();
+                event.stopPropagation();
                 discard();
               }}
             >

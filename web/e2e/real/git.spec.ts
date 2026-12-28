@@ -20,7 +20,7 @@ const newThread = async (page: Page) => {
 };
 
 async function openGit(page: Page, branch: string) {
-  const trigger = page.getByRole("button", { name: "Git", exact: true });
+  const trigger = page.getByRole("button", { name: /^Git(:|$)/ });
   // The menu closes if its anchor moves as the current branch loads.
   await expect(trigger).toHaveText(branch);
   await trigger.click();

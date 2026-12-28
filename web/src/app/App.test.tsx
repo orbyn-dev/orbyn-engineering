@@ -81,12 +81,12 @@ describe("App against the mock API", () => {
   it("picks project and engine from the draft", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Claude Sonnet" }));
+    await user.click(await screen.findByRole("button", { name: "Sonnet" }));
     const picker = await screen.findByRole("dialog", { name: "Choose a model" });
     expect(within(picker).getByRole("button", { name: /Aider \(terminal\) \(Unmanaged\)/ })).toBeInTheDocument();
     expect(within(picker).queryByRole("button", { name: /Cursor Agent/ })).toBeNull();
     await user.click(within(picker).getAllByRole("option", { name: /Claude Opus/ })[0]!);
-    expect(await screen.findByRole("button", { name: "Claude Opus" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Opus" })).toBeInTheDocument();
   });
 
   it("labels an unmanaged engine in the sidebar", async () => {
@@ -136,7 +136,7 @@ describe("App against the mock API", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: /^Search chats$/ }));
+    await user.click(within(nav).getByRole("button", { name: /^Quick jump, search chats$/ }));
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
     await user.type(within(palette).getByRole("combobox"), "tokio");
     expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();

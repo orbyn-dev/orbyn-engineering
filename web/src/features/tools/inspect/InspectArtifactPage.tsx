@@ -27,15 +27,16 @@ import { Button, Pill, type PillTone } from "../../../ui/controls";
 import {
   hasDesktopBridge,
   inspectArtifact,
-  pickLocalArtifactPath,
+  resolveLocalArtifactPick,
   type ArtifactInspection,
   type ArtifactSigningStatus,
+  type PickLocalArtifactResult,
 } from "./inspectApi";
 import "./inspect.css";
 
 export interface InspectArtifactPageProps {
   /** Optional desktop file picker override (defaults to the Tauri desktop bridge when present). */
-  onPickFile?: () => Promise<string | null>;
+  onPickFile?: () => Promise<string | PickLocalArtifactResult | null>;
   /** Optional callback invoked after Close clears in-memory state. */
   onClose?: () => void;
 }
@@ -123,9 +124,12 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   const [announcement, setAnnouncement] = useState("");
 
   const pathInputId = useId();
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const pathInputRef = useRef<HTMLInputElement | null>(null);
+  const restoreInputFocusRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const pickingRef = useRef(false);
 
   const canPickWithDesktop = Boolean(onPickFile) || hasDesktopBridge();
 
@@ -202,28 +206,51 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   }, [abortActiveRequest]);
 
   const handleClose = useCallback(() => {
+    const active = document.activeElement;
+    const focusInsidePage = !active || active === document.body || Boolean(pageRef.current?.contains(active));
     abortActiveRequest();
     setView({ kind: "empty" });
     setError(null);
     setPathInput("");
     setAnnouncement("Inspection closed.");
-    onClose?.();
+    if (onClose) {
+      onClose();
+    } else if (focusInsidePage) {
+      restoreInputFocusRef.current = true;
+    }
   }, [abortActiveRequest, onClose]);
 
+  useEffect(() => {
+    if (view.kind !== "empty" || !restoreInputFocusRef.current) return;
+    restoreInputFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || Boolean(pageRef.current?.contains(active))) {
+      pathInputRef.current?.focus();
+    }
+  }, [view.kind]);
+
   const handlePickFile = useCallback(async () => {
-    const picker = onPickFile ?? (hasDesktopBridge() ? pickLocalArtifactPath : null);
-    if (!picker) {
-      setError({
-        title: DESKTOP_REQUIRED_TITLE,
-        detail: DESKTOP_REQUIRED_DETAIL,
-        desktopRequired: true,
-      });
+    if (pickingRef.current) return;
+    if (!onPickFile && !hasDesktopBridge()) {
+      setError({ title: DESKTOP_REQUIRED_TITLE, detail: DESKTOP_REQUIRED_DETAIL, desktopRequired: true });
       setAnnouncement(DESKTOP_REQUIRED_TITLE);
+      queueMicrotask(() => pathInputRef.current?.focus());
       return;
     }
-    const picked = await picker();
-    if (!picked) return;
-    void startInspection(picked);
+
+    pickingRef.current = true;
+    const outcome = await resolveLocalArtifactPick(onPickFile).finally(() => {
+      pickingRef.current = false;
+    });
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "picked") {
+      void startInspection(outcome.path);
+      return;
+    }
+    const title = outcome.kind === "unavailable" ? "File picker unavailable" : "Couldn’t open file picker";
+    setError({ title, detail: outcome.message, desktopRequired: outcome.kind === "unavailable" });
+    setAnnouncement(`${title}. ${outcome.message}`);
+    queueMicrotask(() => pathInputRef.current?.focus());
   }, [onPickFile, startInspection]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -314,7 +341,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   }, [handleCancel, handleClose, view.kind]);
 
   return (
-    <div className="inspect-page">
+    <div ref={pageRef} className="inspect-page">
       <div className="inspect-sheet">
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {announcement}

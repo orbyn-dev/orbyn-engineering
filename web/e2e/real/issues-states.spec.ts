@@ -100,7 +100,7 @@ test.describe("with the stand-in's issues", () => {
     await expect(card.locator(".iss-threads > li")).toHaveCount(0);
     // Count actions in the detail because other issues have their own actions in the list.
     await expect(detail.getByRole("button", { name: "Start a thread", exact: true })).toBeVisible();
-    await expect(detail.getByRole("button", { name: "Linked threads", exact: true })).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: /^Linked from / })).toHaveCount(0);
   });
 
   test("at phone width the list and detail fit the page in their one-column layout", async ({ page }) => {

@@ -90,6 +90,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
 }) {
   const id = useId();
   const repoRead = useSuggestions(projectId);
+  const repoAvailable = repoRead.data !== null;
+  const repoPending = !repoAvailable && !repoRead.untrusted && !repoRead.error;
   const suggestions: Suggestions = repoRead.data ?? { workflows: [], prompts: [], env_sets: [], problems: [] };
   const copying = useRef(false);
   const [busyCopy, setBusyCopy] = useState(false);
@@ -242,7 +244,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           {(["repo", "personal"] as const).map((key) => (
             <button type="button" key={key} role="tab" id={`${id}-${key}`} aria-controls={id}
               tabIndex={tab === key ? 0 : -1} aria-selected={tab === key} className="lib-tab" onClick={() => setTab(key)}>
-              {key === "repo" ? `From repo · ${repoTotal}` : `Personal · ${personalTotal}`}
+              {key === "repo" ? (repoAvailable ? `From repo · ${repoTotal}` : "From repo · —") : `Personal · ${personalTotal}`}
             </button>
           ))}
         </div>
@@ -281,17 +283,23 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           onChange={setQuery}
         />
       </div>
-      {needle ? <p className="lib-count" role="status">{shownTotal} of {total} items match “{plain(query.trim(), 40)}” <button type="button" className="lib-link" onClick={() => setQuery("")}>Clear search</button></p> : null}
+      {needle && (tab === "personal" || repoAvailable) ? <p className="lib-count" role="status">{shownTotal} of {total} items match “{plain(query.trim(), 40)}” <button type="button" className="lib-link" onClick={() => setQuery("")}>Clear search</button></p> : null}
       <div id={id} className="lib-scope" role="tabpanel" aria-labelledby={`${id}-${tab}`}>
       {notice ? <p className="lib-notice" role="status">{notice}</p> : null}
+      {tab === "repo" && repoPending ? <p className="field-hint" role="status">Reading repository items…</p> : null}
       {tab === "repo" && repoRead.untrusted ? <p className="field-hint" role="note">This folder is not trusted yet, so its files are not read. Trust it first.</p> : null}
-      {tab === "repo" && repoRead.error ? <p className="field-error" role="alert">Couldn’t read the repository’s files. {plain(repoRead.error.message, 160)}</p> : null}
+      {tab === "repo" && repoRead.error ? (
+        <div className="lib-empty">
+          <p className="field-error" role="alert">Couldn’t read the repository’s files. {plain(repoRead.error.message, 160)}</p>
+          <NativeButton size="sm" variant="secondary" onClick={repoRead.reload}>Try again</NativeButton>
+        </div>
+      ) : null}
       {tab === "repo" && suggestions.problems.length > 0 ? (
         <details className="lib-problems"><summary>Skipped from .orbyn/: {count(suggestions.problems.length, "entry", "entries")}</summary>
           <ul>{suggestions.problems.map((problem, at) => <li key={at}>{plain(problem.file, 40)} #{Number.isFinite(problem.index) ? problem.index : "?"}: {plain(problem.code, 40)}</li>)}</ul>
         </details>
       ) : null}
-      {total === 0 && !needle ? (
+      {tab === "repo" && !repoAvailable ? null : total === 0 && !needle ? (
         <div className="lib-empty">
           <b>{tab === "repo" ? "No team items in this repo" : "Nothing saved on this computer"}</b>
           <p className="field-hint">{tab === "repo" ? <>Reads workflows, prompts, and env sets from <code>.orbyn/</code> without modifying the repo.</> : "Save reusable commands, prompts, or env sets locally."}</p>

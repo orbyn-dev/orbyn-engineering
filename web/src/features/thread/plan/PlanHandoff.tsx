@@ -30,6 +30,7 @@ interface Props {
   choice: string | undefined;
   choose(id: string): void;
   onCreated(receipt: HandoffReceipt): void;
+  onHandoffChange?(open: boolean): void;
   onLatest(latest: SessionPlanState): void;
 }
 
@@ -40,7 +41,7 @@ interface Target {
 }
 
 export function PlanHandoff(props: Props) {
-  const { threadId, plan, revision, onLatest } = props;
+  const { threadId, plan, revision, onLatest, onHandoffChange } = props;
   const enabled = useCrewFlag();
   const thread = useWorkspace((state) => state.threads[threadId]);
   const project = useVisibleProjects()?.find((item) => item.id === thread?.project_id);
@@ -49,7 +50,14 @@ export function PlanHandoff(props: Props) {
   const [initial] = useState(() => (open.find((item) => ready(plan.steps, item)) ?? open[0])?.id);
   const [target, setTarget] = useState<Target | null>(null);
   const latest = useRef<SessionPlanState | null>(null);
-  if (!enabled || failed || !thread || thread.scratch || thread.project_removed || thread.lifecycle?.archived_at || !project?.trusted) return null;
+  const available = enabled && !failed && thread && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at && project?.trusted;
+  const previewOpen = available && target?.project === project.id;
+  useEffect(() => {
+    if (!previewOpen || !onHandoffChange) return;
+    onHandoffChange(true);
+    return () => onHandoffChange(false);
+  }, [previewOpen, onHandoffChange]);
+  if (!available) return null;
   const step = open.find((item) => item.id === (props.choice ?? initial));
   const allowed = step && ready(plan.steps, step);
   const source = target?.reviewed?.plan ?? plan;

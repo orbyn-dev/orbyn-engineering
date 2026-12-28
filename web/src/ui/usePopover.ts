@@ -1,6 +1,38 @@
 import { useCallback, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { captureFocusReturn, moveFocus, tabbables, watchOverlay, type CloseCause, type FocusReturn, type PopoverKind } from "./focusReturn";
 
+export interface ViewportBounds {
+  /** Active root CSS `zoom` factor (`1` when unscaled). */
+  scale: number;
+  /** Visible viewport width in local (pre-zoom) CSS pixels. */
+  width: number;
+  /** Visible viewport height in local (pre-zoom) CSS pixels. */
+  height: number;
+}
+
+/**
+ * Visible viewport size in the local CSS pixel space of `position: fixed` overlays under root `zoom`.
+ * `getBoundingClientRect()` and pointer events report unzoomed viewport pixels, while `style.left`,
+ * `style.top`, `offsetWidth`, and `offsetHeight` operate in local pixels (`viewportPx / scale`).
+ */
+export function viewportBounds(root: HTMLElement | null = document.documentElement): ViewportBounds {
+  const raw =
+    root?.style.getPropertyValue("zoom").trim() ||
+    (root ? getComputedStyle(root).getPropertyValue("zoom").trim() : "");
+  const parsed =
+    !raw || raw === "normal"
+      ? 1
+      : raw.endsWith("%")
+        ? Number.parseFloat(raw) / 100
+        : Number.parseFloat(raw);
+  const scale = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  return {
+    scale,
+    width: window.innerWidth / scale,
+    height: window.innerHeight / scale,
+  };
+}
+
 /** Active popover roots keyed by hook id, so nested-owner walks avoid document.querySelector. */
 const popoverRoots = new Map<string, HTMLElement>();
 

@@ -21,7 +21,7 @@ import { NewIssue, NewIssueNote } from "../detail/IssueCreate";
 import { IssueDetail } from "../detail/IssueDetail";
 import { IssueListRail } from "../rail/IssueListRail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
-import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
+import { FailedStrips, FailedTrackers, IncompleteIssues, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
 import { isTracker, labelCounts, noQuery, reasonOf, refKey } from "../model/model";
 
@@ -149,6 +149,7 @@ function IssuesList({ trackers, place, wide, detail }: {
   const noScope = connected
     .filter((row) => row.tracker !== "github" && (row.scope ?? "") === "" && selected.includes(row.tracker) && !failed.some((one) => one.tracker === row.tracker) && !issues.some((issue) => issue.tracker === row.tracker))
     .map((row) => row.tracker);
+  const checked = selected.filter((tracker) => !failed.some((one) => one.tracker === tracker) && !noScope.includes(tracker));
   const allFailed = issues.length === 0 && selected.length > 0 && selected.every((tracker) => failed.some((one) => one.tracker === tracker));
 
   // The "/" key goes to the search box, unless a field already has the keys.
@@ -274,6 +275,8 @@ function IssuesList({ trackers, place, wide, detail }: {
             {noScope.length > 0 ? <NoScopeStrips trackers={noScope} /> : null}
             {issues.length === 0 && filtered ? (
               <NoMatch words={noMatchWords(query)} />
+            ) : issues.length === 0 && (failed.length > 0 || noScope.length > 0) ? (
+              <IncompleteIssues failed={failed} noScope={noScope} checked={checked} state={query.state} />
             ) : issues.length === 0 ? (
               <NoIssues where={where} state={query.state} />
             ) : (

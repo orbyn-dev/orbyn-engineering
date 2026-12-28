@@ -114,6 +114,7 @@ export function useSnapshotDraftFlow({
     button: visible ? (
       <SnapshotButton
         onClick={() => void captureFromPerson()}
+        composerField={batch?.field}
         capturing={capturing}
         platform={state.platform}
         shortcut={shortcut}

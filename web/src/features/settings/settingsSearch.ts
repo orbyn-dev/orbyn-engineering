@@ -113,7 +113,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "safety-protected-apps", "title": "Protected apps blocklist", "section": "safety", "keywords": "excluded apps blocklist password manager keychain"},
   {"id": "safety-guardrails", "title": "Safety guardrails", "section": "safety", "keywords": "wake ceiling stall crash loop panic abort"},
   { id: "appearance-panel-animations", title: "Reduce motion", section: "general", keywords: "motion reduce animations panel slide speed" },
-  { id: "harness-default-model", title: "Orbyn Harness status", section: "providers", keywords: "orbyn harness built-in rust coding agent default model scope readiness status" },
+  { id: "harness-status", title: "Orbyn Harness status", section: "providers", keywords: "orbyn harness built-in rust coding agent default model scope readiness status" },
   { id: "harness-providers", title: "Orbyn Harness API providers", section: "providers", keywords: "orbyn harness api key openai anthropic deepseek api gemini api openrouter ollama local model custom endpoint connect" },
   { id: "harness-coding-tools", title: "Coding tools verification", section: "providers", keywords: "orbyn harness verify coding tools tool probe file edits shell commands crew worker" },
 ];

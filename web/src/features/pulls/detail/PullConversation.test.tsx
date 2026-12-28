@@ -85,8 +85,8 @@ describe("the conversation", () => {
     const emptyThread = threadFor("Conversation");
     await user.click(emptyThread.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
     expect(within(emptyThread).getByRole("textbox", { name: "Reply on conversation" })).toBeInTheDocument();
-    expect(within(emptyThread).getByRole("button", { name: "Reply" })).toBeDisabled();
-    expect(within(emptyThread).getByRole("button", { name: "Unresolve" })).toBeInTheDocument();
+    expect(within(emptyThread).getByRole("button", { name: "Reply on conversation" })).toBeDisabled();
+    expect(within(emptyThread).getByRole("button", { name: "Unresolve conversation" })).toBeInTheDocument();
   });
 
   it("draws an empty conversation with disabled sending until there is something to say", async () => {
@@ -149,7 +149,7 @@ describe("editing a comment", () => {
     const read = vi.mocked(pullsApi.conversation);
     const user = userEvent.setup();
     await showMine();
-    await user.click(screen.getByRole("button", { name: "Edit comment" }));
+    await user.click(screen.getByRole("button", { name: "Edit comment by sam" }));
     const editor = screen.getByRole("textbox", { name: "Edit comment text" });
     expect(editor).toHaveValue("Old words.");
     await user.clear(editor);
@@ -164,7 +164,7 @@ describe("editing a comment", () => {
   it("cancels without saving", async () => {
     const user = userEvent.setup();
     await showMine();
-    await user.click(screen.getByRole("button", { name: "Edit comment" }));
+    await user.click(screen.getByRole("button", { name: "Edit comment by sam" }));
     await user.clear(screen.getByRole("textbox", { name: "Edit comment text" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Edit comment text" })).toBeNull();
@@ -175,7 +175,7 @@ describe("editing a comment", () => {
     vi.mocked(pullsApi.editComment).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
     await showMine();
-    await user.click(screen.getByRole("button", { name: "Edit comment" }));
+    await user.click(screen.getByRole("button", { name: "Edit comment by sam" }));
     const editor = screen.getByRole("textbox", { name: "Edit comment text" });
     await user.clear(editor);
     await user.type(editor, "Draft.");
@@ -196,7 +196,7 @@ describe("reacting to a comment", () => {
   it("adds a reaction from the menu and says so", async () => {
     const user = userEvent.setup();
     await showMine();
-    await user.click(screen.getByRole("button", { name: "React" }));
+    await user.click(screen.getByRole("button", { name: "React to comment by sam" }));
     const menu = screen.getByRole("menu", { name: "Reactions" });
     expect(within(menu).getAllByRole("menuitem")).toHaveLength(8);
     await user.click(within(menu).getByRole("menuitem", { name: "👍 +1" }));
@@ -210,7 +210,7 @@ describe("reacting to a comment", () => {
     vi.mocked(pullsApi.react).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
     await showMine();
-    await user.click(screen.getByRole("button", { name: "React" }));
+    await user.click(screen.getByRole("button", { name: "React to comment by sam" }));
     await user.click(screen.getByRole("menuitem", { name: "🚀 rocket" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
@@ -227,7 +227,7 @@ describe("a review thread", () => {
     await show(conversation([], [thread({ id: "t1", comments: [comment({ id: "first" })] })]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Yes, it does.");
-    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply on auth/login.ts:15" }));
     expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Yes, it does.", "first");
     await waitFor(() => expect(reply).toHaveValue(""));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -245,7 +245,7 @@ describe("a review thread", () => {
     );
     const view = render(card("abc"));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
-    const send = within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" });
+    const send = within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply on auth/login.ts:15" });
     await user.type(reply, "First reply");
     await user.click(send);
     view.rerender(card("def"));
@@ -266,10 +266,10 @@ describe("a review thread", () => {
     await show(conversation([], [thread()]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Keep me.");
-    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply on auth/login.ts:15" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reply. GitHub refused.");
     expect(reply).toHaveValue("Keep me.");
-    expect(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" })).toBeEnabled();
+    expect(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply on auth/login.ts:15" })).toBeEnabled();
   });
 
   it("resolves an open thread, unresolves a resolved one, and reads both back", async () => {
@@ -286,11 +286,11 @@ describe("a review thread", () => {
     );
     const open = threadFor("auth/login.ts:15");
     const done = threadFor("auth/logout.ts:8");
-    await user.click(within(open).getByRole("button", { name: "Resolve" }));
+    await user.click(within(open).getByRole("button", { name: "Resolve auth/login.ts:15" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "open", true);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     await user.click(done.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
-    await user.click(within(done).getByRole("button", { name: "Unresolve" }));
+    await user.click(within(done).getByRole("button", { name: "Unresolve auth/logout.ts:8" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "done", false);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   });
@@ -299,7 +299,7 @@ describe("a review thread", () => {
     vi.mocked(pullsApi.resolve).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
     await show(conversation([], [thread()]));
-    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Resolve" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Resolve auth/login.ts:15" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
         "Couldn't change that. GitHub refused.",
@@ -379,7 +379,7 @@ const visit = (repo: string, head = "abc", visible = true) => (
   <QueueScope><ReplyVisit key={repo} repo={repo} head={head} visible={visible} /></QueueScope>
 );
 const replyBox = () => screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
-const replyButton = () => screen.getByRole("button", { name: "Reply" });
+const replyButton = () => screen.getByRole("button", { name: "Reply on auth/login.ts:15" });
 
 it.each(["success", "failure"])("owns a pending reply across tab and repository remounts on %s", async (outcome) => {
   const user = userEvent.setup();
@@ -533,4 +533,32 @@ it("supersedes a pending conversation read when a reply finishes during remount"
   await act(async () => { finish(); });
   await act(async () => { stale(); });
   expect(screen.getByText("Published while loading")).toBeVisible();
+});
+
+it("focuses Comment edit on open, cancels on Escape, guards duplicate saves, and restores trigger focus", async () => {
+  let finish!: () => void;
+  vi.mocked(pullsApi.editComment).mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([comment({ id: "c1", body: "Initial" })], []));
+  const parentKey = vi.fn();
+  const user = userEvent.setup();
+  render(<div onKeyDown={parentKey}><PullConversation projectId="p" number={7} /></div>);
+
+  const edit = await screen.findByRole("button", { name: "Edit comment by sam" });
+  await user.click(edit);
+  expect(screen.getByRole("textbox", { name: "Edit comment text" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(edit).toHaveFocus();
+  expect(parentKey).not.toHaveBeenCalled();
+
+  await user.click(edit);
+  const save = screen.getByRole("button", { name: "Save" });
+  await user.click(save);
+  await user.click(save);
+  expect(pullsApi.editComment).toHaveBeenCalledTimes(1);
+  expect(save).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("textbox", { name: "Edit comment text" })).toBeInTheDocument();
+  await act(async () => { finish(); });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment text" })).toBeNull());
+  expect(edit).toHaveFocus();
 });

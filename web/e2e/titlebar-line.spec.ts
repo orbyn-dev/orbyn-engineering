@@ -121,7 +121,7 @@ test.describe("a narrow touch sidebar", () => {
     await expect(sidebar).toHaveCSS("width", "180px");
     const add = sidebar.getByRole("button", { name: "Add project", exact: true });
     await add.tap({ trial: true });
-    const scope = sidebar.getByRole("button", { name: "Filter chats by project", exact: true });
+    const scope = sidebar.getByRole("button", { name: "Projects, filter chats by project", exact: true });
     const active = sidebar.getByRole("button", { name: "Active chats only" });
     await scope.tap({ trial: true });
     await active.tap({ trial: true });
@@ -394,7 +394,7 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   expect(main!.x).toBe(56);
   expect(main!.width).toBe(1544);
   for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
-  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  const search = shortcuts.getByRole("button", { name: "Quick jump, search chats" });
   await search.click();
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
   await page.keyboard.press("Escape");

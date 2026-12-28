@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../src/generated/FlowTaskArtifacts";
+import { expectTaskReference } from "./crew/needsYouHarness";
 import { startService, type Service } from "./service";
 
 /**
@@ -275,7 +276,7 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   await page.reload();
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
-  await expect(drawer.locator("code")).toHaveText(task);
+  await expectTaskReference(drawer, task);
 });
 
 test("records empty artifacts when a closed task's check produced no artifacts", async ({

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Project } from "../../../../api/types";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
 import { useRoute } from "../../../../product/state/route";
@@ -18,10 +18,20 @@ import { useEscapeLog, usePossible } from "./useEscapes";
 const why = (failure: ApiFailure) => (failure.code === NETWORK_ERROR ? failure.message : failure.code === "stale" ? failure.message : `${failure.code}: ${failure.message}`);
 
 /** One possible escape: a question, not a failure, so it is neutral and blocks nothing. The two acts are the person's alone. */
-function Card({ row, busy, onDecide }: { row: EscapeRow; busy: boolean; onDecide(id: string, kind: "confirm" | "dismiss"): void }) {
+function Card({
+  row,
+  busy,
+  cardRef,
+  onDecide,
+}: {
+  row: EscapeRow;
+  busy: boolean;
+  cardRef(node: HTMLDivElement | null): void;
+  onDecide(id: string, kind: "confirm" | "dismiss"): void;
+}) {
   const against = againstOf(row);
   return (
-    <div className="cx-fbx">
+    <div ref={cardRef} className="cx-fbx">
       <div className="cx-t14r">
         <b>{row.line}</b>
         <StateChip row={row} />
@@ -39,10 +49,10 @@ function Card({ row, busy, onDecide }: { row: EscapeRow; busy: boolean; onDecide
         <b>Nothing is counted and this merge is not offered again. Final; cannot be undone</b>
       </div>
       <div className="cx-t14r">
-        <button type="button" className="cx-btn" disabled={busy} onClick={() => onDecide(row.id, "confirm")}>
+        <button type="button" className="cx-btn" aria-label={`Confirm escape: ${row.line}`} disabled={busy} onClick={() => onDecide(row.id, "confirm")}>
           Confirm
         </button>
-        <button type="button" className="cx-ghost" disabled={busy} onClick={() => onDecide(row.id, "dismiss")}>
+        <button type="button" className="cx-ghost" aria-label={`Dismiss escape: ${row.line}`} disabled={busy} onClick={() => onDecide(row.id, "dismiss")}>
           Dismiss
         </button>
       </div>
@@ -66,13 +76,38 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   const confirmed = useEscapeLog(project, "confirmed");
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const emptyHeadingRef = useRef<HTMLElement>(null);
+  const pendingFocusRef = useRef<{ removedId: string; fallbackId: string | null } | null>(null);
   const [refused, setRefused] = useState<{ id: string; why: string; stale: boolean } | null>(null);
   const rows = possible.status === "ready" ? possible.data.rows : null;
   const total = possible.status === "ready" ? possible.data.total : 0;
 
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (possible.status === "error") {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (!rows || rows.some((one) => one.id === pending.removedId)) return;
+    pendingFocusRef.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const orderedIds = pending.fallbackId
+      ? [pending.fallbackId, ...rows.map((one) => one.id).filter((id) => id !== pending.fallbackId)]
+      : rows.map((one) => one.id);
+    const nextBtn = orderedIds
+      .map((id) => cardRefs.current.get(id)?.querySelector<HTMLElement>("button:not(:disabled)") ?? null)
+      .find((btn): btn is HTMLElement => btn !== null);
+    (nextBtn ?? emptyHeadingRef.current)?.focus({ preventScroll: true });
+  }, [rows, possible.status]);
+
   const decide = (id: string, kind: "confirm" | "dismiss") => {
-    const row = rows?.find((one) => one.id === id);
+    const idx = rows?.findIndex((one) => one.id === id) ?? -1;
+    const row = idx >= 0 ? rows?.[idx] : undefined;
     if (!row || inFlight.current.has(id)) return;
+    const fallbackId = rows?.[idx + 1]?.id ?? rows?.[idx - 1]?.id ?? null;
     inFlight.current.add(id);
     setBusyIds((current) => new Set(current).add(id));
     setRefused((current) => (current?.id === id ? null : current));
@@ -88,6 +123,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
     };
     void (kind === "confirm" ? escapeApi.confirm(id, body) : escapeApi.dismiss(id, body))
       .then(() => {
+        pendingFocusRef.current = { removedId: id, fallbackId };
         settle();
         void possible.reload();
         void confirmed.reload();
@@ -132,7 +168,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
           ) : null}
           {rows && total === 0 ? (
             <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
-              <b>Nothing waits for you</b>
+              <b ref={emptyHeadingRef} tabIndex={-1}>Nothing waits for you</b>
               {days === null ? null : <p>{`${count(days)}-day window.`}</p>}
             </div>
           ) : null}
@@ -149,7 +185,15 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
               </div>
               {rows.map((row) => (
                 <div key={row.id} style={{ display: "contents" }}>
-                  <Card row={row} busy={busyIds.has(row.id)} onDecide={decide} />
+                  <Card
+                    row={row}
+                    busy={busyIds.has(row.id)}
+                    cardRef={(node) => {
+                      if (node) cardRefs.current.set(row.id, node);
+                      else cardRefs.current.delete(row.id);
+                    }}
+                    onDecide={decide}
+                  />
                   {refused?.id === row.id ? (
                     <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
                       <Ic n="alert" sm />

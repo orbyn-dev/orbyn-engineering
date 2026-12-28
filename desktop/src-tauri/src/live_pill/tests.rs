@@ -125,3 +125,79 @@ fn live_pill_origin_callers_are_strictly_scoped() {
     assert!(!is_live_pill_caller("live-pill", &startup()));
     assert!(!is_live_pill_only_caller("live-pill", &startup()));
 }
+
+#[test]
+fn keyboard_focus_state_avoids_flicker_and_restores_saved_target_without_hijacking() {
+    let mut focus = KeyboardFocusState::default();
+    assert!(!focus.is_focused());
+    assert_eq!(
+        focus.action_for_show(None),
+        ShowFocusAction::KeepNonActivating
+    );
+    assert!(!focus.should_skip_non_activating_config(ShowFocusAction::ActivateKeyboardFocus));
+
+    assert!(focus.enter(Some(0x1234), true));
+    assert!(!focus.enter(Some(0x9999), false));
+    assert!(focus.should_skip_non_activating_config(ShowFocusAction::ActivateKeyboardFocus));
+    assert!(focus.should_skip_non_activating_config(ShowFocusAction::KeepKeyboardFocus));
+    assert!(!focus.should_skip_non_activating_config(ShowFocusAction::RestoreNonActivating));
+    assert_eq!(
+        focus.action_for_show(Some(false)),
+        ShowFocusAction::RestoreNonActivating
+    );
+
+    // Leaving returns saved target + non_activating flag; non-Windows None never hijacks to main.
+    assert_eq!(focus.leave(), (true, Some(0x1234), true));
+    assert_eq!(focus.leave(), (false, None, false));
+    assert_eq!(resolve_restore_target(true, true, None), None);
+    assert_eq!(resolve_restore_target(true, false, Some(0x1234)), None);
+    assert_eq!(resolve_restore_target(false, true, Some(0x1234)), None);
+    assert_eq!(
+        resolve_restore_target(true, true, Some(0x1234)),
+        Some(0x1234)
+    );
+}
+
+#[test]
+fn focus_release_policy_keeps_dock_in_app_on_main_and_restores_on_escape_or_decision() {
+    let default_opts: LivePillShowOptions =
+        serde_json::from_str(r#"{"mode":"approval"}"#).expect("valid show options");
+    assert_eq!(default_opts.focus, None);
+    let focused_opts: LivePillShowOptions =
+        serde_json::from_str(r#"{"mode":"approval","focus":true}"#).expect("valid focus options");
+    assert_eq!(focused_opts.focus, Some(true));
+    let release_action: LivePillAction =
+        serde_json::from_str(r#"{"kind":"release_focus"}"#).expect("release_focus action");
+    assert_eq!(release_action, LivePillAction::ReleaseFocus);
+
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::DockInApp),
+        FocusRelease::ReleaseWithoutRestore
+    );
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::ReleaseFocus),
+        FocusRelease::ReleaseAndRestorePrevious
+    );
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::Dismiss),
+        FocusRelease::ReleaseAndRestorePrevious
+    );
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::ComputerPanicStop),
+        FocusRelease::ReleaseAndRestorePrevious
+    );
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::ApprovalDecide {
+            approval_id: "appr-1".to_owned(),
+            decision: LivePillApprovalDecision::Reject,
+            app_id: None,
+            bundle_or_aumid: None,
+            display_name: None,
+        }),
+        FocusRelease::ReleaseAndRestorePrevious
+    );
+    assert_eq!(
+        focus_release_for_action(&LivePillAction::VoiceToggleMute { muted: true }),
+        FocusRelease::Keep
+    );
+}

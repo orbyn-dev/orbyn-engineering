@@ -110,7 +110,11 @@ async fn channel_launches_record_crew_runs_and_turn_budget_refuses_a_new_task() 
         .dispatch_bot_delegation(&s.lead_id, &profile, &bot, "second task", Vec::new(), 0)
         .unwrap();
     s.core.drain_project_queues(&s.project_id).await;
-    assert_start_refused(&s, &second, "The crew has spent its turn budget");
+    assert_start_refused(
+        &s,
+        &second,
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.",
+    );
     s.core.runs.shutdown().await;
 }
 
@@ -156,7 +160,11 @@ async fn checkpoint_resume_rechecks_spent_crew_budget_before_launch() {
         .expect("checkpoint scheduled");
 
     s.core.drain_project_queues(&s.project_id).await;
-    assert_refusal_event(&s, task, "The crew has spent its turn budget");
+    assert_refusal_event(
+        &s,
+        task,
+        "The crew has spent its turn budget. Review it in Settings › Crew & Bots › Advanced.",
+    );
     assert!(s.runs.lock().unwrap().is_empty());
     assert_eq!(
         s.core.store.crew_turns_spent_in_crew(&s.lead_id).unwrap(),

@@ -1,5 +1,5 @@
 import { Plus, Workflow } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { toFailure } from "../../../../lib/useAsync";
 import { Button } from "../../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
@@ -29,6 +29,28 @@ const templateName = (id: TemplateId) => TEMPLATES.find((one) => one.id === id)?
 export const statusTone = (status: string): "am" | "dim" => (status.startsWith("Stopped") || status === "Needs review" ? "am" : "dim");
 const hasMode = (rows: { mode: Mode | null }[]) => rows.length > 0 && rows.every((row) => row.mode !== null);
 
+function shouldRestoreFocus(detailNode: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return true;
+  return detailNode ? detailNode.contains(active) : false;
+}
+
+function findReturnFocusTarget(listNode: HTMLElement, crewId: string | null): HTMLElement | null {
+  if (crewId) {
+    for (const button of listNode.querySelectorAll<HTMLButtonElement>("button[data-watch-id]")) {
+      if (button.dataset.watchId === crewId && !button.disabled) return button;
+    }
+  }
+  const table = listNode.querySelector<HTMLElement>('[role="table"][aria-label="Background crews"]');
+  const firstWatch = table?.querySelector<HTMLElement>("button.ap-watch-name:not(:disabled)");
+  if (firstWatch) return firstWatch;
+  const firstRowControl = table?.querySelector<HTMLElement>('[role="row"] button:not(:disabled)');
+  if (firstRowControl) return firstRowControl;
+  const heading = listNode.querySelector<HTMLElement>('h2[tabindex="-1"]');
+  if (heading) return heading;
+  return listNode;
+}
+
 function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCrew[]; onToggle?(crew: BackgroundCrew, enabled: boolean): void; onOpenWatch?(crew: BackgroundCrew): void; busy?: ReadonlySet<string> }) {
   const mode = hasMode(crews);
   return (
@@ -40,7 +62,7 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
         <div key={crew.id} className="ap-bg-row" role="row">
           <span role="cell">
             {crew.watch ? (
-              <button type="button" className="ap-watch-name" aria-label={`Open the ${crew.name} watch`} onClick={() => onOpenWatch?.(crew)}>
+              <button type="button" className="ap-watch-name" data-watch-id={crew.id} aria-label={`Open the ${crew.name} watch`} onClick={() => onOpenWatch?.(crew)}>
                 <b>{crew.name}</b>
                 <small>{crew.watch.subLine}</small>
               </button>
@@ -68,7 +90,7 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
           </span>
           <span role="cell">
             {/* aria-disabled, not disabled: the switch keeps focus while its write is in flight. */}
-            <button type="button" role="switch" aria-checked={crew.enabled} aria-label={`${crew.name} on`} className="ap-switch" disabled={!onToggle} aria-disabled={busy?.has(crew.id) || undefined} onClick={() => { if (!busy?.has(crew.id)) onToggle?.(crew, !crew.enabled); }}>
+            <button type="button" role="switch" aria-checked={crew.enabled} aria-label={`${crew.name}, ${crew.enabled ? "On" : "Off"}`} className="ap-switch" disabled={!onToggle} aria-disabled={busy?.has(crew.id) || undefined} onClick={() => { if (!busy?.has(crew.id)) onToggle?.(crew, !crew.enabled); }}>
               {crew.enabled ? "On" : "Off"}
             </button>
           </span>
@@ -136,7 +158,7 @@ function Templates({ onUse }: { onUse?(template: TemplateId): void }) {
             <h4><Workflow size={14} aria-hidden />{template.name}</h4>
             <p className="ap-muted">Starts when: {template.starts}</p>
             <p>{template.does}</p>
-            <Button small disabled={!onUse} onClick={() => onUse?.(template.id)} aria-label={`Use the ${template.name} template`}>Use this template</Button>
+            <Button small disabled={!onUse} onClick={() => onUse?.(template.id)} aria-label={`Use this template: ${template.name}`}>Use this template</Button>
           </article>
         ))}
       </div>
@@ -180,16 +202,18 @@ interface PageProps {
   onUseTemplate?(template: TemplateId): void;
   /** Opens one watch's page; a watch whose read answered only. */
   onOpenWatch?(crew: BackgroundCrew): void;
+  /** Optional ref to the list page root for return-focus restoration. */
+  sectionRef?: RefObject<HTMLElement | null>;
 }
 
-export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice, onCreate, onUseTemplate, onOpenWatch }: PageProps) {
+export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice, onCreate, onUseTemplate, onOpenWatch, sectionRef }: PageProps) {
   const templates = useRef<HTMLDivElement>(null);
   const none = view.crews.length === 0;
   // Watches in this list: the frame's count line, its note, and (after a create) the baseline note for the one just made.
   const watches = view.crews.filter((crew) => crew.watch);
   const notChecked = watches.find((crew) => crew.watch?.chip.text === "Not checked yet");
   return (
-    <section className="ap-page" aria-label="Background crews">
+    <section ref={sectionRef} className="ap-page" aria-label="Background crews" tabIndex={-1}>
       {noRepo ? (
         <Empty title="No git project">
           <p>Background crews belong to a git project, so Create and the templates are off until one is open.</p>
@@ -202,7 +226,7 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
       ) : (
         <>
           <header className="ap-set-head">
-            <h2>Background crews<span className="ap-num"> {view.total ?? view.crews.length}</span></h2>
+            <h2 tabIndex={-1}>Background crews<span className="ap-num"> {view.total ?? view.crews.length}</span></h2>
             {repo ? <span className="ap-muted ap-repo">{repo}</span> : null}
             <Chip tone="plain">Preview</Chip>
             <Chip tone="plain">This device</Chip>
@@ -271,6 +295,10 @@ function Background({ project, repo }: { project: string; repo: string }) {
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [refused, setRefused] = useState<string | null>(null);
+  const detailRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef<{ crewId: string | null } | null>(null);
+  const prevDetailCrewRef = useRef<string | null>(null);
   // A Needs you row (or another screen) asked for one watch: open it once the crews are read, then clear the ask.
   const asked = useWatchFocus((state) => state.id);
   useEffect(() => {
@@ -289,6 +317,28 @@ function Background({ project, repo }: { project: string; repo: string }) {
     setOpenWatch(null);
     useRunFocus.getState().clear();
   }, [askedRun]);
+  // The open watch's page: only a watch whose own read answered draws one, and a crew gone from a later read falls back to the list.
+  const opened = openWatch ? read.data?.crews.find((one) => one.id === openWatch) : undefined;
+  const openedWatch = opened ? read.data?.watches?.[opened.id] : undefined;
+  const runCrewId = openRun
+    ? (openWatch ?? Object.entries(read.data?.runs ?? {}).find(([, runs]) => runs.some((run) => run.id === openRun))?.[0] ?? null)
+    : null;
+  const listMounted = read.status !== "loading" && Boolean(read.data) && !openRun && !(opened && openedWatch);
+  const detailCrewId = openRun ? runCrewId : (opened && openedWatch ? opened.id : null);
+  useLayoutEffect(() => {
+    const prevCrew = prevDetailCrewRef.current;
+    prevDetailCrewRef.current = listMounted ? null : detailCrewId;
+    if (!listMounted) return;
+    const pending = restoreFocusRef.current;
+    restoreFocusRef.current = null;
+    const targetCrewId = pending ? pending.crewId : (prevCrew !== null ? prevCrew : undefined);
+    if (targetCrewId === undefined) return;
+    const listNode = listRef.current;
+    if (!listNode) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !listNode.contains(active)) return;
+    findReturnFocusTarget(listNode, targetCrewId)?.focus({ preventScroll: true });
+  }, [listMounted, detailCrewId]);
   if (read.status === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!read.data) return <ErrorState title="Can’t read background crews" failure={read.error!} onRetry={() => void read.reload()} />;
   const view = backgroundView(read.data, new Date());
@@ -302,9 +352,6 @@ function Background({ project, repo }: { project: string; repo: string }) {
       .finally(() => mark(false));
   };
   const more = read.data.total > read.data.crews.length;
-  // The open watch's page: only a watch whose own read answered draws one, and a crew gone from a later read falls back to the list.
-  const opened = openWatch ? read.data.crews.find((one) => one.id === openWatch) : undefined;
-  const openedWatch = opened ? read.data.watches?.[opened.id] : undefined;
   // "Open the run" opens the newest run of the watch's own runs read: the banner names the change that started it, and no run
   // id travels with a change row. A watch whose runs read holds none draws no button.
   const startedRun = opened ? read.data.runs[opened.id]?.[0] : undefined;
@@ -326,7 +373,9 @@ function Background({ project, repo }: { project: string; repo: string }) {
         <RunPanel
           key={openRun}
           runId={openRun}
+          sectionRef={detailRef}
           onBack={() => {
+            if (shouldRestoreFocus(detailRef.current)) restoreFocusRef.current = { crewId: runCrewId };
             setOpenRun(null);
             setOpenWatch(null);
           }}
@@ -343,7 +392,11 @@ function Background({ project, repo }: { project: string; repo: string }) {
           watch={openedWatch}
           repo={repo}
           busy={busy.has(opened.id)}
-          onBack={() => setOpenWatch(null)}
+          sectionRef={detailRef}
+          onBack={() => {
+            if (shouldRestoreFocus(detailRef.current)) restoreFocusRef.current = { crewId: opened.id };
+            setOpenWatch(null);
+          }}
           onToggle={toggle}
           onOpenNeeds={() => navigate({ name: "crew", tab: "inbox" })}
           onOpenRun={openRunId ? () => setOpenRun(openRunId) : undefined}
@@ -363,7 +416,11 @@ function Background({ project, repo }: { project: string; repo: string }) {
         busy={busy}
         onCreate={() => setCreating({})}
         onUseTemplate={(template) => setCreating({ template })}
-        onOpenWatch={(crew) => setOpenWatch(crew.id)}
+        onOpenWatch={(crew) => {
+          restoreFocusRef.current = null;
+          setOpenWatch(crew.id);
+        }}
+        sectionRef={listRef}
       />
       {creating ? <BackgroundCreate project={project} template={creating.template} onClose={() => setCreating(null)} onCreated={() => void read.reload()} /> : null}
     </>

@@ -135,11 +135,11 @@ describe("DirectComposer", () => {
 
   it("offers one single Send button (steering while running) and Stop while running", async () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
+    expect(screen.getByRole("button", { name: "Send — Steer U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
     expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
     await user.type(textbox(), "keep Escape returning focus");
-    expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send — Steer U2" })).toBeEnabled();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("steer");
@@ -325,11 +325,11 @@ describe("DirectComposer", () => {
 
   it("continues a paused session instead of offering a send the backend declines", async () => {
     const { user } = setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Continue U2" })).toHaveTextContent("Send");
-    expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send — Continue U2" })).toHaveTextContent("Send");
+    expect(screen.queryByRole("button", { name: /Steer U2/ })).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "resume with this");
-    await user.click(screen.getByRole("button", { name: "Continue U2" }));
+    await user.click(screen.getByRole("button", { name: "Send — Continue U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("continue");
     expect(posts[0]!.body.text).toBe("resume with this");
@@ -491,6 +491,22 @@ describe("DirectComposer", () => {
       await waitFor(() => expect(textbox()).toHaveFocus());
       expect(posts).toHaveLength(0);
     });
+  });
+
+  it("keeps the visible Send label at the start of the worker submit button accessible name across states", () => {
+    const cases: { botState: "dormant" | "executing" | "paused" | "queued"; hasSession: boolean; expected: string }[] = [
+      { botState: "dormant", hasSession: false, expected: "Send to U2" },
+      { botState: "executing", hasSession: true, expected: "Send — Steer U2" },
+      { botState: "paused", hasSession: true, expected: "Send — Continue U2" },
+      { botState: "queued", hasSession: false, expected: "Send — Queue for U2" },
+    ];
+    for (const entry of cases) {
+      const view = setup({ botState: entry.botState, hasSession: entry.hasSession, workerThreadId: entry.hasSession ? "w2" : null, attemptId: entry.hasSession ? "a2" : null });
+      const submitButton = screen.getByRole("button", { name: entry.expected });
+      expect(submitButton).toHaveTextContent("Send");
+      expect(submitButton.getAttribute("aria-label")?.startsWith("Send")).toBe(true);
+      view.unmount();
+    }
   });
 
 });

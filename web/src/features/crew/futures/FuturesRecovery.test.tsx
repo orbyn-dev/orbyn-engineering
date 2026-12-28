@@ -115,13 +115,13 @@ describe("Futures disconnect/reconnect and auth recovery guards", () => {
       const user = await mount();
       expect(await screen.findByRole("button", { name: "Preview experiment" })).toBeVisible();
       expect(screen.getByRole("region", { name: "Project rules" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Revise rule" })).toBeVisible();
+      expect(screen.getByRole("button", { name: /^Revise rule / })).toBeVisible();
 
       await user.click(screen.getByRole("button", { name: "Refresh" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Access denied.");
       expect(screen.queryByRole("button", { name: "Preview experiment" })).toBeNull();
       expect(screen.queryByRole("region", { name: "Project rules" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Revise rule" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Revise rule / })).toBeNull();
       expect(screen.queryByRole("button", { name: /Workspace theme/ })).toBeNull();
 
       // A subsequent transient error does not resurrect previously cached project or decisions.
@@ -166,7 +166,7 @@ describe("Futures disconnect/reconnect and auth recovery guards", () => {
       expect(await screen.findByRole("button", { name: "Preview experiment" })).toBeVisible();
       expect(await screen.findByText("Decisions temporarily unavailable.")).toBeVisible();
       expect(screen.queryByText("Keep personal choices")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Revise rule" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Revise rule / })).toBeNull();
       expect(calls).toHaveBeenCalledTimes(6);
     },
   );

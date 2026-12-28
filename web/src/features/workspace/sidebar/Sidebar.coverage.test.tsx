@@ -132,7 +132,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Pinned one", {}, { pinned_at: iso(-1000) })]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Unpin chat" }));
+    await user.click(screen.getByRole("button", { name: "Unpin chat: Pinned one" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/t1")[0]?.[1]?.body))).toMatchObject({ pinned: false });
   });
@@ -141,7 +141,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Settle chat" }));
+    await user.click(screen.getByRole("button", { name: "Settle chat: Fix login" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/t1")[0]?.[1]?.body))).toMatchObject({ settled: true });
   });
@@ -159,7 +159,7 @@ describe("the flat thread list", () => {
     });
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(await screen.findByRole("button", { name: "Snooze chat" }));
+    await user.click(await screen.findByRole("button", { name: "Snooze chat: Fix login" }));
     const menu = await screen.findByRole("menu", { name: "Snooze chat" });
     await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Later today/ })).toBeVisible());
     const items = within(menu).getAllByRole("menuitem");
@@ -174,7 +174,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Snooze chat" }));
+    await user.click(screen.getByRole("button", { name: "Snooze chat: Fix login" }));
     await user.click(await screen.findByRole("menuitem", { name: "Custom…" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
   });
@@ -184,7 +184,7 @@ describe("the flat thread list", () => {
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
     expect(screen.getByText("Snoozed", { selector: ".group-head span" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Wake chat now" }));
+    await user.click(screen.getByRole("button", { name: "Wake chat now: Sleeper" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
   });
 
@@ -201,7 +201,7 @@ describe("the flat thread list", () => {
     await user.click(screen.getByRole("button", { name: "Show 3 more" }));
     expect(screen.getAllByRole("link", { name: /Done \d\d/ })).toHaveLength(13);
     expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
-    await user.click(screen.getAllByRole("button", { name: "Un-settle chat" })[0] as HTMLElement);
+    await user.click(screen.getAllByRole("button", { name: /^Un-settle chat:/ })[0] as HTMLElement);
     await waitFor(() => expect(calls("PATCH", "/api/threads/s0")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/s0")[0]?.[1]?.body))).toMatchObject({ settled: false });
   });
@@ -210,7 +210,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Woken", {}, { woke_at: iso(-1000) } as Partial<ThreadLifecycle>)]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Dismiss Woke" }));
+    await user.click(screen.getByRole("button", { name: "Woke, dismiss for Woken" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1").length).toBeGreaterThan(0));
   });
 });
@@ -300,7 +300,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    expect(screen.getByRole("button", { name: "Search chats" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Quick jump, search chats" })).toBeVisible();
     expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new");
     const tools = screen.getByRole("button", { name: "Tools & Apps" });
     expect(tools).toHaveAttribute("aria-expanded", "false");
@@ -316,7 +316,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: /^Search chats$/ }));
+    await user.click(screen.getByRole("button", { name: /^Quick jump, search chats$/ }));
     expect(useUi.getState().palette).toBe("root");
   });
 
@@ -590,7 +590,7 @@ describe("dragging rows", () => {
   it("sweeps with a press on the settle button and settles the rows it crossed", async () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     render(<Sidebar route={home} />);
-    const settle = document.querySelector('[data-thread-item="t1"] button[aria-label="Settle chat"]') as HTMLElement;
+    const settle = document.querySelector('[data-thread-item="t1"] button[aria-label="Settle chat: Fix login"]') as HTMLElement;
     fireEvent.pointerDown(settle, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 5, clientY: 30, pointerId: 1 });
     expect(document.querySelector('[data-thread-item="t1"] .row-drop-badge')).toHaveTextContent("Settle");

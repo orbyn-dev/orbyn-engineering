@@ -18,7 +18,7 @@ it("opens Library inside Tools, targets the current terminal and returns to the 
   setLibraryApi(createLibraryMock());
   vi.spyOn(api, "threadTools").mockResolvedValue(engineTools("claude"));
   render(<ToolsTab threadId="current" engine="claude" typeIntoTerminal={insert} />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Details for postgres-dev" }));
   await user.click(await screen.findByRole("button", { name: "Library" }));
   expect(screen.queryByRole("region", { name: "Your MCP servers" })).toBeNull();
   expect(await screen.findByRole("button", { name: "Import" })).toBeVisible();

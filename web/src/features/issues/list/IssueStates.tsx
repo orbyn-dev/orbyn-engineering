@@ -29,6 +29,53 @@ export const NoIssues = ({ where, state }: { where: string; state: "open" | "clo
   </Block>
 );
 
+function joinTrackers(trackers: TrackerKind[]): string {
+  const names = trackers.map((tracker) => TRACKER_NAMES[tracker]);
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+}
+
+/** Shown instead of NoIssues when the list is empty but one or more selected sources failed or lack a project scope. */
+export function IncompleteIssues({
+  failed,
+  noScope,
+  checked,
+  state,
+}: {
+  failed: IssueList["failed"];
+  noScope: TrackerKind[];
+  checked: TrackerKind[];
+  state: "open" | "closed" | "all";
+}) {
+  const openSettings = () => navigate({ name: "settings", section: "source-control", tab: "forges" });
+  const stateLabel = state === "all" ? "issues" : `${state} issues`;
+  const checkedLine = checked.length > 0 ? `No ${stateLabel} found in ${joinTrackers(checked)}. ` : "";
+  if (failed.length > 0) {
+    const unavailable = joinTrackers(failed.map((one) => one.tracker));
+    const scopeLine = noScope.length > 0 ? ` Add a project for ${joinTrackers(noScope)} in Settings to read its issues.` : "";
+    return (
+      <Block
+        icon={<CircleDot size={16} aria-hidden />}
+        title="Some issue sources couldn’t be checked"
+        actions={noScope.length > 0 ? <Button tone="secondary" onClick={openSettings}>Add project in Settings</Button> : undefined}
+      >
+        {checkedLine}{unavailable} couldn’t be reached.{scopeLine}
+      </Block>
+    );
+  }
+  const missing = joinTrackers(noScope);
+  return (
+    <Block
+      icon={<CircleDot size={16} aria-hidden />}
+      title={`Add a project to read ${missing} issues`}
+      actions={<Button tone="primary" onClick={openSettings}>Add project in Settings</Button>}
+    >
+      {checkedLine}Choose a project for {missing} in Settings to read its issues here.
+    </Block>
+  );
+}
+
 export const Unreachable = ({ who, onRetry, onCopy }: { who: string; onRetry(): void; onCopy(): void }) => (
   <Block
     icon={<X size={16} aria-hidden />}
@@ -145,7 +192,7 @@ export function NotConnected({ rows }: { rows: TrackerRow[] }) {
             {row.connected ? (
               <span className="iss-quiet">Connected</span>
             ) : (
-              <Button small onClick={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}>Connect</Button>
+              <Button small aria-label={`Connect ${TRACKER_NAMES[row.tracker]}`} onClick={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}>Connect</Button>
             )}
           </li>
         ))}

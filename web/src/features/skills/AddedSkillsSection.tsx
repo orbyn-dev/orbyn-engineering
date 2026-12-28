@@ -54,6 +54,7 @@ export function ProposedGroup({ items }: { items: ProposedSkill[] }) {
                   size="sm"
                   variant="primary"
                   className="skills-review"
+                  aria-label={`Review: ${name}`}
                   onClick={() => navigate({ name: "settings", section: "crew", crewPage: "skill-proposal", repo: repo.id, id: proposal.id })}
                 >
                   Review

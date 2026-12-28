@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Thread } from "../../../api/types";
 import type { BotFaceShape } from "../../../generated/BotFaceShape";
 import type { BotSessionState } from "../../../generated/BotSessionState";
@@ -29,6 +29,8 @@ import {
 } from "../../crew";
 import { botFaceRoleOf, botFaceStateOf, isDelegatedBotLive } from "./botMapping";
 import { useBotStopDelivery } from "./continuity/useCrewStopQueue";
+import { useConnection } from "../../../product/state/connection";
+import { canAskChief } from "./AskChief";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { isBotActiveState } from "./botSessionTypes";
 
@@ -263,8 +265,30 @@ export function useThreadBotPanelTabs({
   const activeBot = activeBotId ? findBotInList(bots, activeBotId) : undefined;
   const hasFocusedBot = focusedBot ? Boolean(findBotInList(bots, focusedBot.id)) : false;
 
+  const recovery = focusedBot?.parentThreadId === threadId ? focusedBot.recovery : undefined;
+  const connected = useConnection((state) => !state.remote && !state.offline && !state.serviceDown);
+  const allowed = useWorkspace((state) => Boolean(recovery && focusedBot?.workerThreadId &&
+    !state.missingThreads[focusedBot.workerThreadId] &&
+    canAskChief(state, threadId, recovery.projectId, focusedBot.workerThreadId)));
+  const current = recovery && focusedBot && bots.find((bot) => bot.bot_id === focusedBot.id);
+  const expired = Boolean(recovery && (!connected || !allowed || thread?.project_id !== recovery.projectId ||
+    !current || current.thread_id !== threadId || current.state === "retired" ||
+    current.worker_thread_id !== focusedBot?.workerThreadId || current.attempt_id !== recovery.attemptId ||
+    (current.active_task_id && current.active_task_id !== recovery.attemptId)));
+
+  useLayoutEffect(() => {
+    if (!recovery || !focusedBot || (!expired && activeBotId === focusedBot.id)) return;
+    const ui = useUi.getState();
+    const tab = botTabId(focusedBot.id);
+    const closed = !ui.panelTabOrder.includes(tab) || !ui.panelOpen;
+
+    if (useBotSessionFocus.getState().focused === focusedBot) useBotSessionFocus.getState().clear();
+    if (ui.layoutKey === recovery.layoutKey && (activeBotId === focusedBot.id || closed)) recovery.returnFocus();
+  }, [recovery, focusedBot, expired, activeBotId]);
+
   const resolveBotForTab = useCallback(
     (botId: string): DelegatedBotSummary | undefined => {
+      if (recovery && focusedBot?.id === botId) return expired ? undefined : current ?? undefined;
       const live = findBotInList(bots, botId);
       if (live) return live;
       if (lastKnownBotsRef.current.threadId === threadId) {
@@ -278,11 +302,11 @@ export function useThreadBotPanelTabs({
         undefined
       );
     },
-    [bots, threadId, workspaceThreads, focusedBot, roster, global, projectProfile],
+    [bots, threadId, workspaceThreads, focusedBot, roster, global, projectProfile, recovery, expired, current],
   );
 
   useEffect(() => {
-    if (!activeBotId || !onRefreshBots) {
+    if (expired || !activeBotId || !onRefreshBots) {
       lastRefreshKeyRef.current = null;
       return;
     }
@@ -296,10 +320,10 @@ export function useThreadBotPanelTabs({
     if (lastRefreshKeyRef.current === refreshKey) return;
     lastRefreshKeyRef.current = refreshKey;
     onRefreshBots();
-  }, [activeBotId, activeBot, threadId, onRefreshBots]);
+  }, [activeBotId, activeBot, threadId, onRefreshBots, expired]);
 
   useEffect(() => {
-    if (!focusedBot || !focusedBot.id) {
+    if (!focusedBot || !focusedBot.id || focusedBot.recovery) {
       consumedFocusRef.current = null;
       return;
     }
@@ -357,7 +381,7 @@ export function useThreadBotPanelTabs({
           ),
         };
       }
-      if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
+      if (focusedBot && !focusedBot.recovery && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
         const focusedStyle = focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE;
         const focusedColor = resolveBotColor(focusedBot.color, focusedBot.role);
         return {

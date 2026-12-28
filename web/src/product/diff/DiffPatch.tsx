@@ -12,7 +12,7 @@ import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitR
 import type { HunkStaging } from "../../generated/HunkStaging";
 import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
 import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./PatchHunkHeader";
-import { buildHunkLookup, buildSplitIndex, useOneShotFocus, usePatchWindow } from "./patchWindow";
+import { buildHunkLookup, buildSplitIndex, flushWithRowFocus, ownsPatchFocus, useOneShotFocus, usePatchWindow } from "./patchWindow";
 
 export type { PatchActions };
 
@@ -210,7 +210,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const heading = range
     ? range.endLine !== range.line ? `Comment on lines ${range.line}–${range.endLine}` : `Comment on line ${range.line}`
     : "Comment";
-  const cancel = () => { setPick(null); setText(""); setError(null); setCommenting(false); };
+  const cancel = (restore = true) => flushWithRowFocus(root.current, high >= 0 ? high : cursor, () => { setPick(null); setText(""); setError(null); setCommenting(false); }, restore);
   const start = (at: number, extend: boolean) => {
     setPick((now) => ({ anchor: extend && now ? now.anchor : at, end: at }));
     setCursor(at);
@@ -236,16 +236,18 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const confirmHeld = confirm !== null && (actions?.stagedScope === true || heldAt(confirm.at) !== null);
   useEffect(() => { if (editingHeld) setEditing(null); }, [editingHeld]);
   useEffect(() => { if (confirmHeld) setConfirm(null); }, [confirmHeld]);
-  const edit = (row: Row) => { cancel(); setEditing({ at: row.at, text: row.line.text.slice(1).replace(/\r$/, "") }); };
+  const edit = (row: Row) => { cancel(false); setEditing({ at: row.at, text: row.line.text.slice(1).replace(/\r$/, "") }); };
+  const closeEdit = (rowAt: number, restore = true) => flushWithRowFocus(root.current, rowAt, () => setEditing(null), restore);
   const save = async (row: Row) => {
     if (!actions?.saveLine || !editing || saving || row.newNo === null) return;
-    if (actions.stagedScope || heldAt(row.at) !== null) { setEditing(null); return; }
+    if (actions.stagedScope || heldAt(row.at) !== null) { closeEdit(row.at); return; }
     const was = row.line.text.slice(1).replace(/\r$/, "");
-    if (editing.text === was) { setEditing(null); return; }
+    if (editing.text === was) { closeEdit(row.at); return; }
+    const hadFocus = ownsPatchFocus(root.current);
     setSaving(true);
     const written = await actions.saveLine(row.newNo, was, editing.text);
     setSaving(false);
-    if (written) setEditing(null);
+    if (written) closeEdit(row.at, hadFocus);
   };
   /** The selected lines go to the composer as one chip; nothing is sent until the person sends the message. */
   const send = () => {
@@ -376,7 +378,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
             spellCheck={false}
             onChange={(event) => setEditing({ at: row.at, text: event.target.value })}
             onKeyDown={(event) => {
-              if (event.key === "Escape") { event.stopPropagation(); setEditing(null); }
+              if (event.key === "Escape") { event.stopPropagation(); closeEdit(row.at); }
               else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(row); }
             }}
           />
@@ -404,11 +406,11 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           <Text text={body || " "} needle={needle} currentAt={current?.row === row.at ? current.start : null} />
         </code>
         {editable(row) && side === "new" ? (
-          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} aria-label="Edit this line" title="Edit this line" onClick={() => edit(row)}>
+          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} aria-label={`Edit line ${row.newNo}`} title={`Edit line ${row.newNo}`} onClick={() => edit(row)}>
             <SquarePen size={12} aria-hidden />
           </button>
         ) : stagedLineDisabled(row) && side === "new" ? (
-          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} disabled aria-label="Edit this line" title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
+          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} disabled aria-label={`Edit line ${row.newNo}`} title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
             <SquarePen size={12} aria-hidden />
           </button>
         ) : null}
@@ -463,7 +465,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           <div className="pd-ebar">
             Esc cancels · {formatShortcut("mod+↵")} saves to the file
             <span className="end">
-              <Button small tone="quiet" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button small tone="quiet" onClick={() => closeEdit(editBar.at)}>Cancel</Button>
               <Button small tone="primary" disabled={saving} onClick={() => void save(editBar)}>Save line</Button>
             </span>
           </div>
@@ -487,7 +489,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
             </span>
             {sentSet.has(chip) ? null : (
               <div className="row">
-                <Button small tone="quiet" onClick={() => useComposerChips.getState().remove(threadId, chip.id)}>
+                <Button small tone="quiet" onClick={() => flushWithRowFocus(root.current, row.at, () => useComposerChips.getState().remove(threadId, chip.id))}>
                   Remove comment
                 </Button>
               </div>
@@ -516,7 +518,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
             {error ? <p role="alert" className="t3">{error}</p> : null}
             <div className="row">
               <span className="t3 grow">Sent with your next message</span>
-              <Button small tone="quiet" onClick={cancel}>Cancel</Button>
+              <Button small tone="quiet" onClick={() => cancel()}>Cancel</Button>
               <Button small tone="primary" type="submit" disabled={!range || text.trim() === ""}>Comment</Button>
             </div>
           </form>
@@ -542,13 +544,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           </Fragment>
         );
       })
-    : shown.slice(winStart, winEnd).map((row) => (
-        <Fragment key={row.at}>
-          {unifiedCell(row)}
-          {after(row)}
-        </Fragment>
-      ));
-
+    : shown.slice(winStart, winEnd).map((row) => <Fragment key={row.at}>{unifiedCell(row)}{after(row)}</Fragment>);
+  const hasGutterJump = Boolean(onGutterLineActivate) && shown.some((row) => row.line.kind !== "hunk" && row.line.kind !== "meta" && (row.oldNo !== null || row.newNo !== null));
   return (
     <>
       <div
@@ -584,7 +581,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         </ConfirmDialog>
       ) : null}
       <span id={hintId} className="sr-only">
-        {reviewComments ? "Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range." : onGutterLineActivate ? "Arrow keys move between lines, Enter or Space on a line number jumps to that line." : "Arrow keys move between lines."}
+        {reviewComments ? "Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range." : hasGutterJump ? "Arrow keys move between lines, Enter or Space on a line number jumps to that line." : "Arrow keys move between lines."}
       </span>
       {rows.length > shown.length ? (
         <div className="x2banner">

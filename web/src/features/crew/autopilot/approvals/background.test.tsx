@@ -23,7 +23,7 @@ const BUDGET_HINT = "Budget for each run. Turns 1 to 1000, minutes 1 to 1440. It
 const DAILY_HINT = "Daily budget for each engine. Runs 1 to 1000, turns 1 to 10000. It is set now and does not change after, and it resets at your midnight.";
 
 /** Opens the create form from a template, with the mock's five-field page already read. */
-async function openCreate(template = "Use the Fix failing CI template") {
+async function openCreate(template = "Use this template: Fix failing CI") {
   mock.reset("crew-background-empty");
   const user = userEvent.setup();
   render(<BackgroundTab />);
@@ -55,7 +55,7 @@ describe("Background crews on the Crew routes", () => {
     expect(stateChip("Dependency bump", "Running")).toHaveClass("ap-chip-dim");
     expect(stateChip("Flaky test finder", "Idle")).toHaveClass("ap-chip-dim");
     expect(statusTone("Stopped · Budget")).toBe("am");
-    expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI on" })).toHaveTextContent("On");
+    expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI, On" })).toHaveTextContent("On");
     expect(screen.queryByText(/Per-crew Autopilot/)).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("heading", { name: "Each run has a budget" })).toBeVisible();
@@ -77,23 +77,23 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    const switchOf = async () => await screen.findByRole("switch", { name: "Security advisories on" });
-    expect(await switchOf()).toHaveAttribute("aria-checked", "false");
-    await user.click(await switchOf());
-    await waitFor(async () => expect(await switchOf()).toHaveAttribute("aria-checked", "true"));
+    const switchOf = (on: boolean) => screen.findByRole("switch", { name: `Security advisories, ${on ? "On" : "Off"}` });
+    expect(await switchOf(false)).toHaveAttribute("aria-checked", "false");
+    await user.click(await switchOf(false));
+    await waitFor(async () => expect(await switchOf(true)).toHaveAttribute("aria-checked", "true"));
     mock.fail("/api/crew/background/bg-sec/disable", 1, 500, "internal", "The store is busy.");
-    await user.click(await switchOf());
+    await user.click(await switchOf(true));
     expect(await screen.findByRole("alert")).toHaveTextContent("The store is busy.");
-    expect(await switchOf()).toHaveAttribute("aria-checked", "true");
+    expect(await switchOf(true)).toHaveAttribute("aria-checked", "true");
   });
 
   it("keeps a write that worked on screen and says so when the read after it fails", async () => {
     mock.reset("crew-background");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("switch", { name: "Security advisories on" }));
+    await user.click(await screen.findByRole("switch", { name: "Security advisories, Off" }));
     mock.fail("/api/crew/background/bg-ci/runs", 1, 500, "internal", "The store is busy.");
-    await user.click(await screen.findByRole("switch", { name: "Fix failing CI on" }));
+    await user.click(await screen.findByRole("switch", { name: "Fix failing CI, On" }));
     expect(await screen.findByText("Can’t refresh background crews")).toBeVisible();
     expect(crewsTable()).toBeVisible();
   });
@@ -103,7 +103,7 @@ describe("Background crews on the Crew routes", () => {
     const user = userEvent.setup();
     render(<BackgroundTab />);
     expect(await screen.findByText("No background crews yet")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Use the Dependency bump template" }));
+    await user.click(screen.getByRole("button", { name: "Use this template: Dependency bump" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     expect(within(dialog).getByRole("radio", { name: "Dependency bump" })).toBeChecked();
     expect(within(dialog).getByRole("radio", { name: "A dependency update opens" })).toBeChecked();
@@ -130,7 +130,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Flaky test template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Flaky test" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     const dailyRuns = within(dialog).getByLabelText("Runs a day");
     await user.clear(dailyRuns);
@@ -166,17 +166,17 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "1001", "1.5", "abc"]) {
       setValue(runs, bad);
-      expect(within(dialog).getByText("Use 1 to 1000 runs a day")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1000 runs a day")).toBeVisible();
       expect(create).toBeDisabled();
       expect(runs).toHaveAttribute("aria-invalid", "true");
       expect(runs).toHaveAttribute("aria-describedby", "bg-daily-runs-error");
-      expect(document.getElementById("bg-daily-runs-error")).toHaveTextContent("Use 1 to 1000 runs a day");
-      expect(runs).toHaveAccessibleDescription("Use 1 to 1000 runs a day");
+      expect(document.getElementById("bg-daily-runs-error")).toHaveTextContent("Use a whole number from 1 to 1000 runs a day");
+      expect(runs).toHaveAccessibleDescription("Use a whole number from 1 to 1000 runs a day");
       expect(within(dialog).getByText(DAILY_HINT)).toBeVisible();
     }
     for (const good of ["1", "1000"]) {
       setValue(runs, good);
-      expect(within(dialog).queryByText("Use 1 to 1000 runs a day")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1000 runs a day")).toBeNull();
       expect(create).toBeEnabled();
       expect(runs).not.toHaveAttribute("aria-invalid");
       expect(runs).toHaveAttribute("aria-describedby", "bg-daily-hint");
@@ -190,15 +190,15 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "10001", "1.5", "abc"]) {
       setValue(turns, bad);
-      expect(within(dialog).getByText("Use 1 to 10000 turns a day")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 10000 turns a day")).toBeVisible();
       expect(create).toBeDisabled();
       expect(turns).toHaveAttribute("aria-invalid", "true");
-      expect(turns).toHaveAccessibleDescription("Use 1 to 10000 turns a day");
+      expect(turns).toHaveAccessibleDescription("Use a whole number from 1 to 10000 turns a day");
       expect(within(dialog).getByText(DAILY_HINT)).toBeVisible();
     }
     for (const good of ["1", "10000"]) {
       setValue(turns, good);
-      expect(within(dialog).queryByText("Use 1 to 10000 turns a day")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 10000 turns a day")).toBeNull();
       expect(create).toBeEnabled();
       expect(turns).not.toHaveAttribute("aria-invalid");
       expect(turns).toHaveAccessibleDescription(DAILY_HINT);
@@ -212,26 +212,26 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "1001", "1.5", "abc"]) {
       setValue(turns, bad);
-      expect(within(dialog).getByText("Use 1 to 1000 turns")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1000 turns")).toBeVisible();
       expect(create).toBeDisabled();
-      expect(turns).toHaveAccessibleDescription("Use 1 to 1000 turns");
+      expect(turns).toHaveAccessibleDescription("Use a whole number from 1 to 1000 turns");
       expect(within(dialog).getByText(BUDGET_HINT)).toBeVisible();
     }
     for (const good of ["1", "1000"]) {
       setValue(turns, good);
-      expect(within(dialog).queryByText("Use 1 to 1000 turns")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1000 turns")).toBeNull();
       expect(turns).toHaveAccessibleDescription(BUDGET_HINT);
     }
     for (const bad of ["", "0", "1441", "1.5", "abc"]) {
       setValue(minutes, bad);
-      expect(within(dialog).getByText("Use 1 to 1440 minutes")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 1440 minutes")).toBeVisible();
       expect(create).toBeDisabled();
-      expect(minutes).toHaveAccessibleDescription("Use 1 to 1440 minutes");
+      expect(minutes).toHaveAccessibleDescription("Use a whole number from 1 to 1440 minutes");
       expect(within(dialog).getByText(BUDGET_HINT)).toBeVisible();
     }
     for (const good of ["1", "1440"]) {
       setValue(minutes, good);
-      expect(within(dialog).queryByText("Use 1 to 1440 minutes")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 1440 minutes")).toBeNull();
       expect(minutes).toHaveAccessibleDescription(BUDGET_HINT);
     }
     expect(create).toBeEnabled();
@@ -244,15 +244,15 @@ describe("Background crews on the Crew routes", () => {
     const create = within(dialog).getByRole("button", { name: "Create background crew" });
     for (const bad of ["", "0", "721", "1.5", "abc"]) {
       setValue(hours, bad);
-      expect(within(dialog).getByText("Use 1 to 720 hours")).toBeVisible();
+      expect(within(dialog).getByText("Use a whole number from 1 to 720 hours")).toBeVisible();
       expect(within(dialog).queryByText("1 to 720.")).toBeNull();
       expect(create).toBeDisabled();
       expect(hours).toHaveAttribute("aria-invalid", "true");
-      expect(hours).toHaveAccessibleDescription("Use 1 to 720 hours");
+      expect(hours).toHaveAccessibleDescription("Use a whole number from 1 to 720 hours");
     }
     for (const good of ["1", "720"]) {
       setValue(hours, good);
-      expect(within(dialog).queryByText("Use 1 to 720 hours")).toBeNull();
+      expect(within(dialog).queryByText("Use a whole number from 1 to 720 hours")).toBeNull();
       expect(within(dialog).getByText("1 to 720.")).toBeVisible();
       expect(create).toBeEnabled();
       expect(hours).not.toHaveAttribute("aria-invalid");
@@ -351,7 +351,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Flaky test template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Flaky test" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     expect(within(dialog).getByRole("radio", { name: "On a schedule" })).toBeChecked();
     const hours = within(dialog).getByLabelText("Every N hours");
@@ -368,7 +368,7 @@ describe("Background crews on the Crew routes", () => {
     mock.reset("crew-background-empty");
     const user = userEvent.setup();
     render(<BackgroundTab />);
-    await user.click(await screen.findByRole("button", { name: "Use the Fix failing CI template" }));
+    await user.click(await screen.findByRole("button", { name: "Use this template: Fix failing CI" }));
     const dialog = await screen.findByRole("dialog", { name: /New background crew/ });
     await user.click(within(dialog).getByRole("radio", { name: "An issue gets a label" }));
     expect(within(dialog).getByRole("button", { name: "Create background crew" })).toBeDisabled();
@@ -445,7 +445,7 @@ describe("Background crews on the Crew routes", () => {
     render(<BackgroundTab />);
     expect(await screen.findByText("No git project")).toBeVisible();
     expect(screen.queryByRole("table", { name: "Background crews" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Use the Flaky test template" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Use this template: Flaky test" })).toBeDisabled();
   });
 
   it("says it can't read the crews, and reads again on Retry", async () => {
@@ -508,11 +508,11 @@ describe("The watch kind in the create dialog (KC6)", () => {
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Fix failing CI!");
     // The name is still the template's, and the command is in range: the hours are what is left.
     fireEvent.change(hours, { target: { value: "0" } });
-    expect(within(dialog).getByText("Use 1 to 720 hours")).toBeVisible();
+    expect(within(dialog).getByText("Use a whole number from 1 to 720 hours")).toBeVisible();
     expect(hours).toHaveAttribute("aria-invalid", "true");
     expect(createButton(dialog)).toBeDisabled();
     fireEvent.change(hours, { target: { value: "1" } });
-    expect(within(dialog).queryByText("Use 1 to 720 hours")).toBeNull();
+    expect(within(dialog).queryByText("Use a whole number from 1 to 720 hours")).toBeNull();
     // An empty name is still off, as for every kind.
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "" } });
     expect(within(dialog).getByText("Use 1 to 80 characters")).toBeVisible();
@@ -559,7 +559,7 @@ describe("The watch kind in the create dialog (KC6)", () => {
     expect(row).toHaveTextContent("Watch · no model · npm test web/nav/redirect");
     expect(row).toHaveTextContent("Every 1 hour · raises Needs you");
     expect(row).toHaveTextContent("Not checked yet");
-    expect(within(row).getByRole("switch", { name: "Redirect tests on" })).toHaveTextContent("Off");
+    expect(within(row).getByRole("switch", { name: "Redirect tests, Off" })).toHaveTextContent("Off");
     const create = vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => url === "/api/crew/background/create").at(-1);
     const sent = JSON.parse(String(create?.[1]?.body)) as { template: string; trigger: unknown; budget: unknown; daily: unknown };
     expect(sent.template).toBe("fix_failing_ci");

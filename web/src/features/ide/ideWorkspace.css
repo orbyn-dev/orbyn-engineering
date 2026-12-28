@@ -471,7 +471,7 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
   opacity: 0.9;
   transform: translateX(1px);
 }
-.code-launchpad-card > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
+.code-launchpad-card > bdi { min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: var(--text-meta); }
 .code-root-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
 .code-add-root {
   display: flex;

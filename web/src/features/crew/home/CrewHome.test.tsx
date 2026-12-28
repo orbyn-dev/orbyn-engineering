@@ -145,7 +145,7 @@ describe("CrewHome", () => {
     expect(screen.getByRole("heading", { name: "Your crew" })).toBeVisible();
     for (const card of cards) {
       expect(card.querySelector("details")).toBeNull();
-      expect(within(card).getByRole("button", { name: "Edit" })).toBeVisible();
+      expect(within(card).getByRole("button", { name: /^Edit / })).toBeVisible();
       expect(within(card).queryByRole("button", { name: "New chat" }) !== null).toBe(card === cards[0]);
       expect(card.querySelector(".native-status-pill")).toHaveAttribute("data-tone", "idle");
     }
@@ -226,7 +226,7 @@ describe("CrewHome", () => {
     expect(builderCard).toHaveTextContent("Building app · Redirect allow-list");
     const work = screen.getByRole("region", { name: "Working now" });
     expect(work).toHaveTextContent("Redirect allow-list");
-    expect(within(work).getAllByRole("button", { name: "Open session" }).length).toBeGreaterThan(0);
+    expect(within(work).getAllByRole("button", { name: "Open session: Redirect allow-list (orbyn-engineering, Chief of Staff, Builder)" }).length).toBeGreaterThan(0);
     await user.click(openBuilder);
 
     expect(window.location.hash).toBe("#/threads/t-parent");
@@ -352,7 +352,7 @@ describe("CrewHome", () => {
     const initialCount = useCrewProfiles.getState().global.roles.length;
 
     const firstCard = screen.getByRole("listitem", { name: "Chief of Staff" });
-    await user.click(within(firstCard).getByRole("button", { name: "Edit" }));
+    await user.click(within(firstCard).getByRole("button", { name: "Edit Chief of Staff" }));
     expect(window.location.hash).toBe("#/crew/setup?project=p-app");
 
     window.location.hash = "#/crew/team";
@@ -418,7 +418,7 @@ describe("CrewHome", () => {
     expect(list).not.toHaveTextContent("crew-redirec");
     expect(list).not.toHaveTextContent("task-redirect");
 
-    const stopButtons = within(list).getAllByRole("button", { name: "Stop" });
+    const stopButtons = within(list).getAllByRole("button", { name: /^Stop:/ });
     expect(stopButtons.length).toBeGreaterThan(0);
 
     const inboxTab = screen.getByRole("tab", { name: /^Inbox/ });
@@ -465,7 +465,7 @@ describe("CrewHome", () => {
     );
     expect(titleBtn).toHaveFocus();
 
-    const firstDetailsBtn = within(list).getAllByRole("button", { name: "Details" })[0]!;
+    const firstDetailsBtn = within(list).getAllByRole("button", { name: /^Details:/ })[0]!;
     await user.click(firstDetailsBtn);
     expect(await screen.findByRole("dialog")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Close" }));
@@ -542,7 +542,7 @@ describe("CrewHome", () => {
     expect(list).toHaveTextContent("Active team run");
     expect(list).not.toHaveTextContent("01m98bg098gk");
     expect(list).not.toHaveTextContent("crew-raw-9999");
-    expect(within(list).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(list).queryByRole("button", { name: /^Stop\b/ })).toBeNull();
     expect(
       fetchSpy.mock.calls.some(([url]) => String(url).includes("/cancel")),
     ).toBe(false);
@@ -902,7 +902,7 @@ describe("CrewHome", () => {
     const ledger = screen.getByRole("region", { name: "Reviewer ledger" });
     expect(ledger).toHaveTextContent("Needs attention 1");
     expect(screen.getByText("Reviewer model opus-unknown is not available.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Fix Reviewer model" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Fix Reviewer model:/ })).toHaveAttribute(
       "href",
       "#/crew/setup?project=p-app",
     );
@@ -1088,7 +1088,7 @@ describe("CrewHome", () => {
       />,
     );
     const list = await screen.findByRole("list", { name: "Crew activity" });
-    const listStop = (await within(list).findAllByRole("button", { name: "Stop" }))[0]!;
+    const listStop = (await within(list).findAllByRole("button", { name: /^Stop:/ }))[0]!;
     expect(listStop).toBeDisabled();
     expect(listStop).toHaveAttribute("title", "Not available from another computer");
     expect(listStop).toHaveAttribute("aria-description", "Not available from another computer");

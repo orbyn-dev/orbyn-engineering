@@ -1,0 +1,5 @@
+[
+  { "profile": "west", "id": "vendor/chat:1", "effort": "low", "image": false, "tools": false, "context": 8192, "output": 256 },
+  { "profile": "east", "id": "vendor/chat:1", "effort": "high", "image": true, "tools": true, "context": 32768, "output": 1024 },
+  { "profile": "east", "id": "vendor/chat:2", "effort": "medium", "image": false, "tools": true, "context": 16384, "output": 512 }
+]

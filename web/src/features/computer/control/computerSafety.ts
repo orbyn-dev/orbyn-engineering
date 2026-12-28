@@ -15,10 +15,24 @@ export interface ComputerSafetyConfigureOptions {
 }
 
 let helperOwnedSafety = false;
+let ownershipRevision = 0;
+
+export function invalidateHelperOwnershipProbe(): void {
+  ownershipRevision += 1;
+}
+
+// A permissions refresh can confirm the same owner while a launch probe is pending.
+export function captureHelperOwnershipProbe(): (owned: boolean) => void {
+  const revision = ownershipRevision;
+  return (owned) => {
+    if (revision === ownershipRevision) setComputerSafetyHelperOwned(owned);
+  };
+}
 const helperOwnedListeners = new Set<(owned: boolean) => void>();
 
 /** Marks whether the privileged `Orbyn Computer Use.app` helper owns macOS safety hooks. */
 export function setComputerSafetyHelperOwned(owned: boolean): void {
+  invalidateHelperOwnershipProbe();
   if (helperOwnedSafety === owned) return;
   helperOwnedSafety = owned;
   for (const listener of [...helperOwnedListeners]) {

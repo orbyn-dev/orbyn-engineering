@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,8 +8,18 @@ let service: Service;
 let projectId: string;
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, forge: [] })); });
+test.beforeAll(async () => {
+  ({ service, projectId } = await startProject({ fakeEngines: true, forge: [], env: { ORBYN_E2E_GH_ACCOUNT: "octo" } }));
+});
 test.afterAll(async () => { await service?.stop(); });
+
+async function openGit(page: Page, threadId: string, branch: string) {
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const trigger = page.getByRole("button", { name: /^Git(:|$)/ });
+  // Loading the branch resizes the trigger and dismisses any menu opened too early.
+  await expect(trigger).toHaveText(branch);
+  await trigger.click();
+}
 
 // Every scenario owns a repository, project and thread. No branch, index or
 // generated result is inherited from another test.
@@ -23,7 +33,11 @@ async function fixture(name: string, remote = false) {
   if (remote) {
     remotePath = join(service.repo, "..", `github.com/o/${name}.git`);
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remotePath]);
-    git(cwd, "remote", "add", "origin", remotePath); git(cwd, "push", "-q", "origin", "main");
+    // Give the identity check a GitHub fetch URL, but prohibit HTTPS and push only to the local bare repo.
+    git(cwd, "config", "protocol.https.allow", "never");
+    git(cwd, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(cwd, "remote", "set-url", "--push", "origin", remotePath);
+    git(cwd, "push", "-q", "origin", "main");
   }
   const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: cwd });
   await service.api("POST", `/api/projects/${project.id}/trust`);
@@ -34,8 +48,7 @@ async function fixture(name: string, remote = false) {
 test("opening, typing and cancelling never admit generation or change Git", async ({ page }) => {
   const { cwd, thread } = await fixture("writing-cancel");
   writeFileSync(join(cwd, "writing.txt"), "An unsubmitted change\n"); const head = git(cwd, "rev-parse", "HEAD");
-  await page.goto(`${service.page}#/threads/${thread.id}`);
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, thread.id, "main");
   await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit", exact: true });
   await expect(dialog.getByText(/Leave blank to auto-generate/)).toBeVisible();
@@ -48,8 +61,7 @@ test("opening, typing and cancelling never admit generation or change Git", asyn
 
 test("confirmed blank commit text uses the guarded provider and actual change", async ({ page }) => {
   const { cwd, thread } = await fixture("writing-commit"); writeFileSync(join(cwd, "writing.txt"), "A bounded change é\n");
-  await page.goto(`${service.page}#/threads/${thread.id}`);
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, thread.id, "main");
   await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit", exact: true });
   await expect(dialog.getByLabel("Commit message")).toHaveValue("");
@@ -65,10 +77,11 @@ test("confirmed blank PR text describes the range and publishes only to explicit
   const { cwd, thread, remotePath } = await fixture("writing-pull", true);
   git(cwd, "switch", "-qc", "feature"); writeFileSync(join(cwd, "writing.txt"), "A real range change\n");
   git(cwd, "add", "."); git(cwd, "commit", "-qm", "fix: actual code change"); const head = git(cwd, "rev-parse", "HEAD");
-  await page.goto(`${service.page}#/threads/${thread.id}`);
-  await page.getByRole("button", { name: "Git", exact: true }).click();
+  await openGit(page, thread.id, "feature");
   await page.getByRole("menuitem", { name: "Create pull request", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create pull request", exact: true });
+  // Wait for the identity banner to settle before it can move the branch picker.
+  await expect(dialog.getByText("Verified", { exact: true })).toBeVisible();
   await dialog.getByLabel("Base branch").click();
   await page.getByRole("option", { name: "main", exact: true }).click();
   await expect(dialog.getByLabel("Pull request title")).toHaveValue(""); await expect(dialog.getByLabel("Description")).toHaveValue("");

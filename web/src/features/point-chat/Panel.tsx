@@ -3,29 +3,66 @@ import { useEffect, useRef, useState } from "react";
 import type { PointChatAction, PointChatView } from "./model";
 
 type Sheet = "choose" | "discard" | number | null;
-type Props = { view: PointChatView; act: (action: PointChatAction) => void };
+type Props = { view: PointChatView; act: (action: PointChatAction) => void; onUnsentChange?: (hasUnsent: boolean) => void };
 
-export function Panel({ view, act }: Props) {
+function isFocusDropped(container: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement || active === container) {
+    return true;
+  }
+  return !!container?.contains(active) && active instanceof HTMLElement && "disabled" in active && Boolean((active as HTMLButtonElement).disabled);
+}
+
+function focusRecoveryTarget(node: HTMLElement): HTMLElement | null {
+  return (
+    node.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled), [data-selection-retry]:not(:disabled)") ??
+    node.querySelector<HTMLElement>("button:enabled")
+  );
+}
+
+function pendingStatusLabel(kind: PointChatAction["kind"] | null): string {
+  switch (kind) {
+    case "send": return "Sending…";
+    case "draft": return "Adding to draft…";
+    case "add":
+    case "replace": return "Selecting…";
+    case "remove": return "Removing selection…";
+    case "choose": return "Updating conversation…";
+    case "text": return "Updating selection…";
+    case "retry": return "Retrying…";
+    default: return "Working…";
+  }
+}
+
+export function Panel({ view, act, onUnsentChange }: Props) {
   const [question, setQuestion] = useState(view.prompt ?? "");
   const [sheet, setSheet] = useState<Sheet>(null);
   const panel = useRef<HTMLElement>(null);
   const [pending, setPending] = useState(false);
-  const retryingSelection = useRef(false);
+  const [pendingKind, setPendingKind] = useState<PointChatAction["kind"] | null>(null);
   const { phase, picks, destinations, selected } = view;
   const busy = view.busy || pending;
+  const busyLabel = pendingStatusLabel(pendingKind);
   function submit(action: PointChatAction) {
-    if (action.kind === "add" && phase === "edit" && !picks.length) retryingSelection.current = true;
     setPending(true);
+    setPendingKind(action.kind);
     act(action);
   }
   const destination = destinations[selected];
   const editing = phase === "edit" || phase === "expired";
+  const hasRetryWork = phase === "retry" && (Boolean((view.prompt ?? question).trim()) || picks.length > 0);
+  const hasUnsent = (editing && (Boolean(question) || picks.length > 0)) || hasRetryWork;
   const reason = destination?.reason;
   const blocked = busy || !destination || !!reason || !picks.length;
   const canSend = !blocked && view.canSend !== false && !!question.trim();
 
   useEffect(() => {
+    onUnsentChange?.(hasUnsent);
+  }, [hasUnsent, onUnsentChange]);
+
+  useEffect(() => {
     setPending(false);
+    if (!view.busy) setPendingKind(null);
     if (view.prompt === "") setQuestion("");
     if (view.confirm) setSheet("discard");
     else if (!editing || view.phase === "expired") setSheet(null);
@@ -33,23 +70,21 @@ export function Panel({ view, act }: Props) {
 
   useEffect(() => {
     const node = panel.current;
-    const focus = node?.querySelector<HTMLElement>("[data-initial], textarea") ??
+    const focus = node?.querySelector<HTMLElement>("[data-initial]:not(:disabled), textarea:not(:disabled)") ??
       node?.querySelector<HTMLElement>("button:enabled");
-    (focus ?? node)?.focus();
+    (focus ?? node)?.focus({ preventScroll: true });
   }, [sheet, phase, view.collapsed]);
 
-  // A native retry hides the window and WebKit can drop focus from the disabled retry button.
+  // Restore focus when an action, selection change, or recovery unmounts or disables the active control.
   useEffect(() => {
-    if (busy || !retryingSelection.current) return;
-    retryingSelection.current = false;
-    if (document.activeElement === document.body || document.activeElement === panel.current) {
-      panel.current?.querySelector<HTMLElement>("textarea, [data-selection-retry]")?.focus();
-    }
-  }, [busy]);
+    const node = panel.current;
+    if (busy || !node || !isFocusDropped(node)) return;
+    focusRecoveryTarget(node)?.focus({ preventScroll: true });
+  }, [busy, view, sheet]);
 
   function dismiss() {
     if (sheet !== null) return setSheet(null);
-    if (editing && (question || picks.length)) return setSheet("discard");
+    if ((editing && (question || picks.length)) || hasRetryWork) return setSheet("discard");
     act({ kind: editing ? "discard" : "cancel" });
   }
 
@@ -60,23 +95,25 @@ export function Panel({ view, act }: Props) {
 
   function body() {
     if (sheet === "discard") return <>
-      <h3>Discard this question and selection?</h3>
-      <p>Your original draft stays unchanged.</p>
+      <h3>{phase === "retry" ? "Discard this unsent message?" : "Discard this question and selection?"}</h3>
+      <p>{phase === "retry" ? "Delivery wasn’t confirmed. Closing now discards your draft and retry." : "Your original draft stays unchanged."}</p>
       <footer>
         <button disabled={busy} onClick={() => act({ kind: "discard" })}>Discard</button>
-        <button data-initial className="pc-primary" onClick={dismiss}>Keep editing</button>
+        <button data-initial className="pc-primary" onClick={dismiss}>{phase === "retry" ? "Keep" : "Keep editing"}</button>
       </footer>
     </>;
     if (phase === "expired") return <>
       <h3>Selection expired</h3>
       <p>Choose the area again to include it in your message.</p>
+      {busy && <p role="status">{busyLabel}</p>}
       <footer><button onClick={dismiss}>Cancel</button>
         <button className="pc-primary" disabled={busy} onClick={() => submit({ kind: "add" })}>Retake</button></footer>
     </>;
-    if (phase !== "edit") return <Result view={{ ...view, busy, prompt: view.prompt ?? question }} act={submit} />;
+    if (phase !== "edit") return <Result view={{ ...view, busy, prompt: view.prompt ?? question }} act={submit} onClose={dismiss} busyLabel={busyLabel} />;
     if (!picks.length && view.error) return <>
       <h3>{destinations.length ? "Selection unavailable" : "Choose a project"}</h3>
       <p role="alert">{view.error}</p>
+      {busy && <p role="status">{busyLabel}</p>}
       <footer>
         <button onClick={dismiss}>Cancel</button>
         {destinations.length ? <>
@@ -99,6 +136,7 @@ export function Panel({ view, act }: Props) {
         {localImage(pick.image) && <img className="pc-preview" src={pick.image} alt={pick.label} />}
         <p>{pick.text && view.includeText !== false ? "Selected text" : "Image only"}</p>
         {pick.text && view.includeText !== false && <p>{pick.text}</p>}
+        {busy && <p role="status">{busyLabel}</p>}
         <footer>
           {pick.text && view.includeText !== false &&
             <button disabled={busy} onClick={() => submit({ kind: "text", enabled: false })}>Remove text</button>}
@@ -108,6 +146,11 @@ export function Panel({ view, act }: Props) {
         </footer>
       </>;
     }
+    const hasPicks = picks.length > 0;
+    const statusText = [
+      picks.length > 1 ? `${picks.length} selections` : "",
+      destination?.notice?.trim() ?? "",
+    ].filter(Boolean).join(" · ");
     return <>
       <div className="pc-actions">
         {picks.map(({ label, image }, index) => <span key={index} className="pc-chip">
@@ -117,10 +160,11 @@ export function Panel({ view, act }: Props) {
           <button disabled={busy} aria-label={`Remove ${label}`} onClick={() => pickAction("remove", index)}><X size={14} /></button>
         </span>)}
         <button className="pc-plain" disabled={busy || view.canAdd === false} onClick={() => submit({ kind: "add" })}>
-          <Plus size={14} />Add another
+          <Plus size={14} />{hasPicks ? "Add another" : "Add selection"}
         </button>
         <button className="pc-end" onClick={dismiss}>Cancel</button>
       </div>
+      {!hasPicks && <p>Add a selection to send or add to draft. Your question stays here.</p>}
       <textarea value={question} readOnly={busy} aria-label="Question" placeholder="Ask about this selection…"
         maxLength={120000} onChange={(event) => setQuestion(event.target.value)}
         onKeyDown={(event) => {
@@ -128,8 +172,23 @@ export function Panel({ view, act }: Props) {
           event.preventDefault();
           if (canSend && !event.repeat) submit({ kind: "send", prompt: question });
         }} />
-      {view.expiring && <p role="status">This selection expires in 1 minute.{" "}
-        <button disabled={busy} onClick={() => pickAction("replace", 0)}>Retake</button></p>}
+      {view.expiring && hasPicks && (
+        <div>
+          <p role="status">
+            {picks.length === 1
+              ? `${picks[0]!.label} expires in 1 minute.`
+              : `All ${picks.length} selections expire in 1 minute. Choose one to replace:`}
+          </p>
+          <div className="pc-actions">
+            {picks.map(({ label }, index) => (
+              <button key={index} disabled={busy} onClick={() => pickAction("replace", index)}>
+                Retake {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {busy && <p role="status">{busyLabel}</p>}
       {(view.error || reason) && <p role="alert">{view.error || reason}</p>}
       <div className="pc-actions">
         <button className="pc-plain pc-dest" disabled={busy} onClick={() => setSheet("choose")}>
@@ -139,7 +198,7 @@ export function Panel({ view, act }: Props) {
           onClick={() => submit({ kind: "draft", prompt: question })}>Add to draft</button>
         <button className="pc-primary" disabled={!canSend} onClick={() => submit({ kind: "send", prompt: question })}>Send</button>
       </div>
-      <small role="status">{picks.length > 1 && `${picks.length} selections · `}{destination?.notice}</small>
+      {statusText && <small role={busy || (view.expiring && hasPicks) ? undefined : "status"}>{statusText}</small>}
     </>;
   }
 
@@ -156,7 +215,7 @@ function localImage(url?: string) {
   return url && /^data:image\/(png|jpeg|webp);base64,/.test(url);
 }
 
-function Result({ view, act }: Props) {
+function Result({ view, act, onClose, busyLabel }: Props & { onClose: () => void; busyLabel: string }) {
   const audience = view.destinations[view.selected]?.label;
   const retry = view.phase === "retry";
   const approval = view.phase === "approval";
@@ -165,18 +224,22 @@ function Result({ view, act }: Props) {
   if (view.collapsed && !retry) return <button onClick={() => act({ kind: "expand" })}>
     {audience} · {status}
   </button>;
+  const hasPrompt = Boolean(view.prompt?.trim());
   return <>
     <h3>{audience}</h3>
-    <p className="pc-question">{view.prompt}</p>
-    {retry ? <p role="alert">{view.error ?? view.message ?? "Couldn’t confirm delivery."}</p> :
+    {hasPrompt && <p className="pc-question">{view.prompt}</p>}
+    {retry ? <>
+      <p role="alert">{view.error ?? view.message ?? "Couldn’t confirm delivery."}</p>
+      {view.busy && <p role="status">{busyLabel}</p>}
+    </> :
       <div role="status"><b>{status}</b><p>{view.message ?? (approval && "Review the requested action in the conversation.")}</p></div>}
     <footer>
-      <button onClick={() => act({ kind: "cancel" })}>Close</button>
+      <button onClick={onClose}>Close</button>
       {!retry && <button onClick={() => act({ kind: "collapse" })}>Collapse</button>}
       <button className={retry ? "" : "pc-primary"} onClick={() => act({ kind: "open_thread" })}>
         {retry ? "Open in Orbyn" : approval ? "Review request" : "Open thread"}
       </button>
-      {retry && <button disabled={view.busy} className="pc-primary" onClick={() => act({ kind: "retry" })}>Try again</button>}
+      {retry && <button data-initial disabled={view.busy} className="pc-primary" onClick={() => act({ kind: "retry" })}>Try again</button>}
     </footer>
   </>;
 }

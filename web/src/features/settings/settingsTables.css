@@ -11,6 +11,9 @@
 .settings-page .facts-block {
   overflow: hidden;
 }
+.settings-page :is(.set-card, .set-facts, .facts-block) :is(button, a, summary, [tabindex], input, select, textarea):focus-visible {
+  outline-offset: -2px;
+}
 .settings-main .form-actions {
   padding-block: 4px;
   flex-wrap: wrap;

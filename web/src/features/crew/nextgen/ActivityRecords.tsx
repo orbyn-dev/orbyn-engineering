@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
 import type { CrewContinuityState } from "../../../generated/CrewContinuityState";
+import type { CrewDecisionProject } from "../../../generated/CrewDecisionProject";
 import type { CrewFallbackPolicy } from "../../../generated/CrewFallbackPolicy";
+import type { CrewFeatureHealth } from "../../../generated/CrewFeatureHealth";
 import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewRealityProject } from "../../../generated/CrewRealityProject";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
@@ -15,12 +17,15 @@ import { crewNextGenApi, getBriefing } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
 import { fetchOutcomeDigest } from "../brief/outcomeDigestApi";
-import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
+import { futuresApi } from "../futures/api";
+import { ProjectDecisions } from "../futures/Decisions";
+import "../futures/futures.css";
+import { hasBriefingContent, ProjectReturnBriefing, subscribeBriefingChanged } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
 import "./nextgen.css";
 
-type Write = (action: () => Promise<unknown>) => Promise<boolean>;
+type Write = (action: () => Promise<unknown>, errorMessage?: string) => Promise<boolean>;
 export type RecordDestination = "while-away" | "continuity" | "workspace" | "always-on" | "compare" | "feature-health";
 const DESTINATION_TITLES: Record<RecordDestination, string> = {
   "while-away": "Return briefing", continuity: "Continuity", workspace: "Workspace access",
@@ -33,16 +38,16 @@ const OBSERVATION_KIND_LABELS: Record<AlwaysOnObservationKind, string> = {
 const SCOPE_LABELS = { read: "Read", write: "Write", deploy_preview: "Deploy preview" } as const;
 
 interface RecordView<T> {
-  data: T | null; error: boolean; writeError: boolean; busy: boolean; write: Write; retry: () => void;
+  data: T | null; error: boolean; writeError: string | null; busy: boolean; write: Write; retry: () => void;
 }
 
 function useRecord<T extends { projectId: string }>(projectId: string, load: (project: string, signal: AbortSignal) => Promise<T>): RecordView<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState(false);
-  const [writeError, setWriteError] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [pending, setPending] = useState(0);
-  useEffect(() => { setData(null); setError(false); setWriteError(false); }, [projectId]);
+  useEffect(() => { setData(null); setError(false); setWriteError(null); }, [projectId]);
   useEffect(() => {
     const controller = new AbortController();
     void load(projectId, controller.signal).then((value) => {
@@ -52,27 +57,27 @@ function useRecord<T extends { projectId: string }>(projectId: string, load: (pr
     }).catch(() => { if (!controller.signal.aborted) { setData(null); setError(true); } });
     return () => controller.abort();
   }, [projectId, load, version]);
-  const write: Write = (action) => {
+  const write: Write = (action, errorMessage = "") => {
     setPending((count) => count + 1);
-    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; })
+    return action().then(() => { setWriteError(null); setVersion((count) => count + 1); return true; }, () => { setWriteError(errorMessage); return false; })
       .finally(() => { setPending((count) => count - 1); });
   };
-  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
+  const retry = useCallback(() => { setError(false); setWriteError(null); setVersion((count) => count + 1); }, []);
   return { data: data && data.projectId === projectId ? data : null, error, writeError, busy: pending > 0, write, retry };
 }
 
 function Receipt({ id, label, tone, mark, summary, meta, state = "ready", actions, writeError, onRetry }: {
   id: RecordDestination; label: string; tone: "wait" | "blue" | "good" | "bad" | "muted"; mark: string;
-  summary: ReactNode; meta?: string; state?: string; actions?: ReactNode; writeError?: boolean; onRetry?: () => void;
+  summary: ReactNode; meta?: string; state?: string; actions?: ReactNode; writeError?: string | null; onRetry?: () => void;
 }): JSX.Element {
   return (
     <div className={`cng-rec cng-rec-${tone}`} role="listitem" data-record={id} data-state={state}>
       <span className={`cng-rec-mark ${tone}`} aria-hidden="true">{mark}</span>
       <span className="cng-rec-text"><b>{label}</b> <span className="cng-rec-arrow" aria-hidden="true">→</span> {summary}
         {meta ? <span className="cng-rec-meta"> · {meta}</span> : null}
-        {writeError ? <span className="cng-rec-alert" role="alert"> Could not refresh {label.toLowerCase()}.</span> : null}
+        {writeError !== null && writeError !== undefined ? <span className="cng-rec-alert" role="alert"> {writeError || `Could not update ${label.toLowerCase()}.`}</span> : null}
       </span>
-      {actions || writeError ? <span className="cng-rec-acts">{actions}{writeError ? <button type="button" className="cng-rec-act" onClick={onRetry}>Retry</button> : null}</span> : null}
+      {actions || (writeError !== null && writeError !== undefined) ? <span className="cng-rec-acts">{actions}{writeError !== null && writeError !== undefined ? <button type="button" className="cng-rec-act" onClick={onRetry}>Retry</button> : null}</span> : null}
     </div>
   );
 }
@@ -116,6 +121,7 @@ const workspaces = (id: string, signal: AbortSignal) => crewNextGenApi(id).getWo
 const alwaysOn = (id: string, signal: AbortSignal) => crewNextGenApi(id).getAlwaysOn(signal);
 const reality = (id: string, signal: AbortSignal) => crewNextGenApi(id).getReality(signal);
 const maintenance = (id: string, signal: AbortSignal) => crewNextGenApi(id).getMaintenance(signal);
+const projectDecisions = (id: string, signal: AbortSignal) => futuresApi(id).listDecisions(signal);
 
 export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }: {
   projectId: string;
@@ -124,6 +130,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const briefing = useRecord<CrewReturnBriefing>(projectId, getBriefing);
+  useEffect(() => subscribeBriefingChanged(projectId, briefing.retry), [projectId, briefing.retry]);
   const continuity = useRecord<ContinuityRecord>(projectId, loadContinuity);
   const workspace = useRecord<CrewWorkspacesState>(projectId, workspaces);
   const always = useRecord<AlwaysOnState>(projectId, alwaysOn);
@@ -160,7 +167,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const tone = !alert ? "good" : holds.length && !paused ? "bad" : "wait";
           const mark = !alert ? "✓" : paused ? "⏸" : "!";
           return <Receipt id="continuity" label="Continuity" tone={tone} mark={mark} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · Pause for owner` : mode} writeError={view.writeError} onRetry={view.retry}
-            actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id))}>Resume</button> : null}
+            actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id), "Could not resume checkpoint.")}>Resume</button> : null}
               <button type="button" className="cng-rec-act" aria-label="Open Continuity detail" {...opener("continuity")}>Open</button></>} />;
         }} />
         <RecordSlot onReady={onOpenerReady} view={workspace} id="workspace" label="Workspace access" render={(state, view) => {
@@ -185,7 +192,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const tone = !first ? "good" : urgent ? "bad" : "blue";
           const mark = !first ? "✓" : urgent ? "!" : "●";
           return <Receipt id="always-on" label="Always-On" tone={tone} mark={mark} state={view.busy ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
-            actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id)); }}>{view.busy ? "Dismissing…" : "Dismiss"}</button>
+            actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id), "Could not dismiss observation."); }}>{view.busy ? "Dismissing…" : "Dismiss"}</button>
               <button type="button" className="cng-rec-act" aria-label="Open Always-On detail" {...opener("always-on")}>Open</button></>} />;
         }} />
         <RecordSlot onReady={onOpenerReady} view={compare} id="compare" label="Compare evidence" render={(data, view) => {
@@ -234,24 +241,133 @@ function DestinationRecord<T extends { projectId: string }>({ projectId, load, n
   if (!data) return <p role="status" className="cng-dest-loading">Loading…</p>;
   return (
     <>
-      {writeError ? <p className="cng-dest-error" role="alert">Could not refresh {name}. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+      {writeError !== null ? <p className="cng-dest-error" role="alert">{writeError || `Could not update ${name}.`} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
       {children(data, write, busy)}
     </>
   );
 }
 
-export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack }: {
-  projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void;
+function BoundDecisionView({
+  projectId,
+  feature,
+}: {
+  projectId: string;
+  feature: CrewFeatureHealth;
+}): JSX.Element {
+  const api = futuresApi(projectId);
+  const uniqueIds = [...new Set(feature.boundDecisionIds)];
+  const label = uniqueIds.length === 1 ? "Bound decision" : "Bound decisions";
+  return (
+    <DestinationRecord<CrewDecisionProject> projectId={projectId} load={projectDecisions} name="bound decisions">
+      {(data, write, busy) => {
+        const boundIds = new Set(uniqueIds);
+        const active = data.decisions.filter((decision) => !decision.deletedAt && boundIds.has(decision.id));
+        const foundIds = new Set(active.map((decision) => decision.id));
+        const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
+        return (
+          <div className="cng-section" aria-label={`${label} for ${feature.title}`}>
+            <p className="cng-muted">
+              Bound to <strong>{feature.title}</strong>
+            </p>
+            {active.length > 0 ? (
+              <ProjectDecisions
+                decisions={active}
+                busy={busy}
+                onSupersede={(decisionId, body) => write(() => api.supersedeDecision(decisionId, body))}
+                onDelete={(decisionId) => { void write(() => api.deleteDecision(decisionId)); }}
+              />
+            ) : (
+              <div className="cng-card cng-card-surface" role="status">
+                <p className="cng-body">No active decision record matches this feature.</p>
+                <p className="cng-muted">
+                  Bound IDs: <span className="cng-mono">{uniqueIds.join(", ")}</span>
+                </p>
+              </div>
+            )}
+            {active.length > 0 && missingIds.length > 0 ? (
+              <p className="cng-muted" role="status">
+                Unavailable bound {missingIds.length === 1 ? "decision" : "decisions"}:{" "}
+                <span className="cng-mono">{missingIds.join(", ")}</span>
+              </p>
+            ) : null}
+          </div>
+        );
+      }}
+    </DestinationRecord>
+  );
+}
+
+export function RecordDestination({ projectId, destination, proofRows = [], runRows = [], onBack, onBriefingChanged }: {
+  projectId: string; destination: RecordDestination; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[]; onBack: () => void; onBriefingChanged?: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const title = DESTINATION_TITLES[destination];
+  const sectionRef = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const decisionBack = useRef<HTMLButtonElement>(null);
+  const [viewingFeature, setViewingFeature] = useState<CrewFeatureHealth | null>(null);
+  const returningFeatureId = useRef<string | null>(null);
+  const wasViewing = useRef(false);
+  const activeFeature = destination === "feature-health" && viewingFeature?.projectId === projectId ? viewingFeature : null;
+  const boundLabel = activeFeature && new Set(activeFeature.boundDecisionIds).size === 1 ? "Bound decision" : "Bound decisions";
+  const isLostFocus = (el: Element | null) => el === null || el === document.body || el === document.documentElement;
+  const restoreDecisionButton = (featureId: string, button: HTMLButtonElement) => {
+    if (returningFeatureId.current !== featureId) return;
+    returningFeatureId.current = null;
+    const active = document.activeElement;
+    if (!isLostFocus(active) && !sectionRef.current?.contains(active)) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "nearest" });
+  };
+  useEffect(() => {
+    setViewingFeature(null);
+    returningFeatureId.current = null;
+  }, [projectId, destination]);
+  useLayoutEffect(() => {
+    if (activeFeature) {
+      wasViewing.current = true;
+      decisionBack.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (returningFeatureId.current) {
+      returningFeatureId.current = null;
+      wasViewing.current = false;
+      back.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (wasViewing.current) {
+      wasViewing.current = false;
+      if (isLostFocus(document.activeElement)) back.current?.focus({ preventScroll: true });
+    }
+  }, [activeFeature]);
   useLayoutEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
   return (
-    <section className="cng-dest" aria-label={`${title} record`}>
+    <section ref={sectionRef} className="cng-dest" aria-label={activeFeature ? `${boundLabel} for ${activeFeature.title}` : `${title} record`}>
       <div className="cng-dest-head">
-        <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
-        <h2 className="cng-dest-title">{title}</h2>
+        {activeFeature ? (
+          <>
+            <button
+              ref={decisionBack}
+              type="button"
+              className="cng-dest-back"
+              aria-label="Back to Feature health"
+              onClick={() => {
+                const active = document.activeElement;
+                const inside = isLostFocus(active) || active === decisionBack.current || Boolean(sectionRef.current?.contains(active));
+                returningFeatureId.current = inside ? activeFeature.id : null;
+                setViewingFeature(null);
+              }}
+            >
+              ← Feature health
+            </button>
+            <h2 className="cng-dest-title">{boundLabel}</h2>
+          </>
+        ) : (
+          <>
+            <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
+            <h2 className="cng-dest-title">{title}</h2>
+          </>
+        )}
       </div>
       {destination === "while-away" ? (
         <ProjectReturnBriefing
@@ -259,6 +375,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           proofRows={proofRows}
           runRows={runRows}
           outcomeDigestFetcher={fetchOutcomeDigest}
+          onBriefingChanged={onBriefingChanged}
         />
       )
         : destination === "continuity" ? (
@@ -267,10 +384,10 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
               onSelectMode={(mode, policy, selectedBot) => write(async () => {
                 const botId = selectedBot ?? await resolveFallbackBotId(projectId, policy);
                 await api.setFallbackPolicy({ botId, mode, orderedTargets: policy?.orderedTargets ?? [], requireCapabilityParity: policy?.requireCapabilityParity ?? true });
-              })}
-              onResumeCheckpoint={(checkpoint) => write(() => api.resumeCheckpoint(checkpoint.id))}
-              onAbandonCheckpoint={(checkpoint) => write(() => api.abandonCheckpoint(checkpoint.id))}
-              onClearHold={(hold) => write(() => api.clearProviderHold(hold.id))} />}
+              }, "Could not save fallback policy.")}
+              onResumeCheckpoint={(checkpoint) => write(() => api.resumeCheckpoint(checkpoint.id), "Could not resume checkpoint.")}
+              onAbandonCheckpoint={(checkpoint) => write(() => api.abandonCheckpoint(checkpoint.id), "Could not abandon checkpoint.")}
+              onClearHold={(hold) => write(() => api.clearProviderHold(hold.id), "Could not clear provider hold.")} />}
           </DestinationRecord>
         ) : destination === "workspace" ? (
           <DestinationRecord projectId={projectId} load={workspaces} name="workspace access">
@@ -278,7 +395,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           </DestinationRecord>
         ) : destination === "always-on" ? (
           <DestinationRecord projectId={projectId} load={alwaysOn} name="always-on">
-            {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy} onDismissObservation={(observation) => write(() => api.dismissObservation(observation.id))} />}
+            {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy} onDismissObservation={(observation) => write(() => api.dismissObservation(observation.id), "Could not dismiss observation.")} />}
           </DestinationRecord>
         ) : destination === "compare" ? (
           <DestinationRecord projectId={projectId} load={reality} name="compare evidence">
@@ -286,11 +403,17 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
           </DestinationRecord>
         ) : (
           <DestinationRecord projectId={projectId} load={maintenance} name="feature health">
-            {(state, write, busy) => <FeatureHealthCard state={state} disabled={busy}
-              onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }))}
-              onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }))}
-              onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input))}
-              onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}))} />}
+            {(state, write, busy) => activeFeature ? (
+              <BoundDecisionView projectId={projectId} feature={activeFeature} />
+            ) : (
+              <FeatureHealthCard state={state} disabled={busy}
+                onToggleWatcher={(feature, enabled) => write(() => api.setFeatureWatcher(feature.id, { enabled }), "Could not update watcher.")}
+                onToggleAllWatchers={(enabled) => write(() => api.setAllFeatureWatchers({ enabled }), "Could not update watchers.")}
+                onRegisterFeature={(input) => write(() => api.registerFeatureHealth(input), "Could not register feature.")}
+                onProposeRepair={(feature) => write(() => api.requestFeatureRepair(feature.id, feature.verifiedRevision ? { revision: feature.verifiedRevision } : {}), "Could not request repair.")}
+                onViewDecision={(feature) => setViewingFeature(feature)}
+                onDecisionButtonReady={restoreDecisionButton} />
+            )}
           </DestinationRecord>
         )}
     </section>

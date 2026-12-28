@@ -112,3 +112,10 @@ export async function openPullChipDialog(page: Page, chip: Locator): Promise<Loc
 /** The one `.pr-row` holding the row button with this exact accessible label (the button's parent). */
 export const pullRowFor = (dialog: Locator, label: string) =>
   dialog.getByRole("button", { name: label, exact: true }).locator("..");
+
+/** Compare every line of a short fixture, including blank lines and its trailing newline. */
+export async function expectFilePreview(scope: Page | Locator, path: string, text: string) {
+  const reader = scope.getByRole("region", { name: `Read ${path}`, exact: true });
+  await expect(reader).toBeVisible();
+  await expect.poll(async () => (await reader.locator(".fv-txt").allTextContents()).join("")).toBe(text);
+}

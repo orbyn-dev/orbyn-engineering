@@ -178,6 +178,7 @@ export function SemReviewCertificate({
                 <button
                   type="button"
                   className="sem-cert-warn-act"
+                  aria-label={`Jump to caller ${caller.name} at ${formatCallerLocation(caller)}`}
                   onClick={() => onJumpToCaller(caller)}
                 >
                   Jump to caller

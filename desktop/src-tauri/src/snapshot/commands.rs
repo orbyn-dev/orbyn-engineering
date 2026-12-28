@@ -79,6 +79,21 @@ pub fn snapshot_state(
     Ok(snapshot.state())
 }
 
+async fn run_on_main<T: Send + 'static>(
+    app: AppHandle,
+    task: impl FnOnce(&AppHandle) -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(task(&handle));
+    })
+    .map_err(|_| UNAVAILABLE)?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|_| UNAVAILABLE))
+        .await
+        .map_err(|_| UNAVAILABLE)??
+}
+
 /// `snapshot_configure` takes the flat settings object the page sends, not a
 /// `{ settings: ... }` wrapper.
 #[tauri::command]
@@ -89,12 +104,10 @@ pub async fn snapshot_configure(
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
     let settings = settings_from_body(request.body())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let snapshot = app.state::<SnapShot>();
-        snapshot.configure(&app, settings)
+    run_on_main(app, move |app| {
+        app.state::<SnapShot>().configure(app, settings)
     })
     .await
-    .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
@@ -148,6 +161,14 @@ pub async fn snapshot_setup(
     action: SetupAction,
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
+    if matches!(action, SetupAction::RetryShortcut) {
+        return run_on_main(app, |app| {
+            let snapshot = app.state::<SnapShot>();
+            snapshot.apply_shortcut(app);
+            Ok(snapshot.state())
+        })
+        .await;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = app.state::<SnapShot>();
         let state = match action {
@@ -160,10 +181,7 @@ pub async fn snapshot_setup(
                 snapshot.start_capture(&app)?;
                 snapshot.state()
             }
-            SetupAction::RetryShortcut => {
-                snapshot.apply_shortcut(&app);
-                snapshot.state()
-            }
+            SetupAction::RetryShortcut => unreachable!(),
         };
         Ok(state)
     })

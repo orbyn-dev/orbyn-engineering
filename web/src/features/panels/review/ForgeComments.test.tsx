@@ -121,13 +121,16 @@ describe("Forge comments", () => {
     expect(screen.queryByText(/Resolved/)).toBeNull();
   });
 
-  it("filters the forge comments by file", () => {
+  it("filters the forge comments by file, updates group counts, and omits empty groups", () => {
     show(ready([
       thread("a", { path: "a.ts", line: 1, comments: [comment("Comment on a")] }),
       thread("b", { path: "b.ts", line: 2, comments: [comment("Comment on b")] }),
+      thread("r", { resolved: true, path: "a.ts", line: 3, comments: [comment("Resolved on a")] }),
     ]), "b.ts");
     expect(screen.queryByText("Comment on a")).toBeNull();
     expect(screen.getByText("Comment on b")).toBeInTheDocument();
+    expect(screen.getByText("On the pull request · 1")).toBeInTheDocument();
+    expect(screen.queryByText(/Resolved ·/)).toBeNull();
   });
 
   it("says quietly that the pull request comments could not be read and offers Try again", () => {

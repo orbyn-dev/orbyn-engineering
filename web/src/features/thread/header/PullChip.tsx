@@ -193,7 +193,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
         <input
           type="checkbox"
           role="switch"
-          aria-label="Watch"
+          aria-label={`Watch ${name}${numberLabel(pull)}`}
           checked={watching}
           disabled={offline || !!stepWatch}
           onChange={(event) => {
@@ -203,7 +203,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { 
           }}
         />
       </label>
-      <button type="button" className="pr-unlink" aria-label={`Unlink ${numberLabel(pull)}`} onClick={(event) => void unlink(event.currentTarget)}>
+      <button type="button" className="pr-unlink" aria-label={`Unlink ${numberLabel(pull)}${repo.name ? ` (${repo.name})` : ""}`} onClick={(event) => void unlink(event.currentTarget)}>
         Unlink
       </button>
       {canWatch && (pull.state === "open" || stepWatch) && <PullStepWatch
@@ -383,7 +383,7 @@ export function PullChip({ thread }: { thread: Thread }) {
       <button
         type="button"
         className="pr-chip"
-        aria-label="Pull requests"
+        aria-label={`${label}, Pull requests`}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         data-pressed={open !== null || undefined}

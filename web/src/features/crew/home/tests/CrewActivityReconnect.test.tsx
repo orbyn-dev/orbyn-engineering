@@ -36,12 +36,12 @@ it("refreshes stale Activity after reconnect without repeating Stop", async () =
   render(<CrewActivityTab project={null} bgRead={null} />);
   const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
   await screen.findByText(/1 source unavailable/);
-  await user.click(card.getByRole("button", { name: "Stop" }));
+  await user.click(card.getByRole("button", { name: "Stop: Use next in the auth redirect" }));
   await screen.findByText(/2 sources unavailable/);
-  expect(card.getByRole("button", { name: "Stop" })).toBeDisabled();
+  expect(card.getByRole("button", { name: "Stop: Use next in the auth redirect" })).toBeDisabled();
   act(() => useConnection.getState().setOffline(false));
   await waitFor(() => expect(card.getByText("Stopped")).toBeVisible());
-  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByRole("button", { name: /^Stop:/ })).toBeNull();
   expect(card.queryByText(/couldn’t confirm/)).toBeNull();
   expect(writes).toBe(1);
 });
@@ -122,15 +122,15 @@ it("keeps a late worker-stop warning when Activity reconnects before Stop answer
 
   render(<CrewActivityTab project={null} bgRead={null} />);
   const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
-  await user.click(card.getByRole("button", { name: "Stop" }));
-  expect(card.getByRole("button", { name: "Stop" })).toBeDisabled();
+  await user.click(card.getByRole("button", { name: "Stop: Use next in the auth redirect" }));
+  expect(card.getByRole("button", { name: "Stop: Use next in the auth redirect" })).toBeDisabled();
   act(() => useConnection.getState().setOffline(true));
   act(() => useConnection.getState().setOffline(false));
   await waitFor(() => expect(card.getByText("Cancelled")).toBeVisible());
 
   answer(Response.json({ code: "engine_unavailable", message: warning }, { status: 502 }));
   expect(await card.findByRole("alert")).toHaveTextContent(warning);
-  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByRole("button", { name: /^Stop:/ })).toBeNull();
   expect(writes).toBe(1);
 });
 
@@ -155,13 +155,13 @@ it("disables Stop during serviceDown and refreshes Activity when the service ret
   });
   render(<CrewActivityTab project={null} bgRead={null} />);
   const card = within((await screen.findByText("Use next in the auth redirect")).closest("article")!);
-  await user.click(card.getByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(card.getByRole("button", { name: "Stop" })).toBeDisabled());
+  await user.click(card.getByRole("button", { name: "Stop: Use next in the auth redirect" }));
+  await waitFor(() => expect(card.getByRole("button", { name: "Stop: Use next in the auth redirect" })).toBeDisabled());
   expect(useConnection.getState().offline).toBe(false);
   expect(useConnection.getState().serviceDown).toBe(true);
   act(() => useConnection.getState().setServiceDown(false));
   await waitFor(() => expect(card.getByText("Stopped")).toBeVisible());
-  expect(card.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(card.queryByRole("button", { name: /^Stop:/ })).toBeNull();
   expect(card.queryByText(/couldn’t confirm/)).toBeNull();
   expect(writes).toBe(1);
 });

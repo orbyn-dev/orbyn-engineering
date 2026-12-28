@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { navigate } from "../../../product/state/route";
@@ -257,5 +258,12 @@ describe("phone filter sheet", () => {
     expect(first).toHaveFocus();
     fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(last).toHaveFocus();
+  });
+
+  it("reserves vertical padding and scroll-padding inside .pulls-sheet-body so focused checkboxes do not clip", () => {
+    const css = readFileSync(join(__dirname, "../pullsToolbar.css"), "utf8");
+    const block = css.match(/\.pulls-sheet-body\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(block).toMatch(/padding:\s*4px 16px 12px;/);
+    expect(block).toMatch(/scroll-padding-block:\s*12px;/);
   });
 });

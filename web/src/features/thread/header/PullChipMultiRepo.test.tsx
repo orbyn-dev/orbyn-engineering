@@ -45,7 +45,7 @@ function serve(lists: Record<string, PullRequest[]>, watched: Record<string, num
 const open = async () => {
   const user = userEvent.setup();
   render(<PullChip thread={thread} />);
-  await user.click(await screen.findByRole("button", { name: "Pull requests" }));
+  await user.click(await screen.findByRole("button", { name: /Pull requests$/ }));
   return user;
 };
 
@@ -65,7 +65,7 @@ describe("pull request chip across a thread's repositories", () => {
     setReposApi(createReposMock({ threads: { t: two() } }));
     serve({ primary: [pull(12)], r2: [pull(12), pull(31)] });
     render(<PullChip thread={thread} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Pull requests" })).toHaveTextContent("PRs 3"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "PRs 3, Pull requests" })).toHaveTextContent("PRs 3"));
     expect(pullsApi.linked).toHaveBeenCalledWith("t");
     expect(pullsApi.linked).toHaveBeenCalledWith("t", undefined, "r2");
   });
@@ -86,7 +86,7 @@ describe("pull request chip across a thread's repositories", () => {
     const watch = vi.spyOn(pullsApi, "watch").mockResolvedValue(undefined);
     const unwatch = vi.spyOn(pullsApi, "unwatch").mockResolvedValue(undefined);
     const user = await open();
-    const switches = await screen.findAllByRole("switch", { name: "Watch" });
+    const switches = await screen.findAllByRole("switch", { name: /^Watch / });
     expect(switches).toHaveLength(2);
     expect(switches[0]).toBeChecked();
     expect(switches[1]).not.toBeChecked();
@@ -105,7 +105,7 @@ describe("pull request chip across a thread's repositories", () => {
     serve({ primary: [pull(12)], r2: [pull(31)] });
     const unlink = vi.spyOn(pullsApi, "unlink").mockResolvedValue(undefined);
     const user = await open();
-    await user.click(await screen.findByRole("button", { name: "Unlink #31" }));
+    await user.click(await screen.findByRole("button", { name: "Unlink #31 (orbyn-planner)" }));
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("t", 31, "r2"));
   });
 
@@ -115,7 +115,7 @@ describe("pull request chip across a thread's repositories", () => {
     serve(lists);
     vi.spyOn(pullsApi, "unlink").mockImplementation(async () => { lists.primary = []; });
     render(<PullChip thread={thread} />);
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs 2, Pull requests" });
     let notify!: () => void;
     vi.stubGlobal("ResizeObserver", class {
       callback: () => void;
@@ -129,7 +129,7 @@ describe("pull request chip across a thread's repositories", () => {
     await user.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     const survivor = await within(dialog).findByRole("button", { name: "orbyn-planner #7 Pull 7" });
-    await user.click(within(dialog).getAllByRole("button", { name: "Unlink #7" })[0]!);
+    await user.click(within(dialog).getByRole("button", { name: "Unlink #7 (orbyn-engineering)" }));
     await waitFor(() => expect(chip).toHaveTextContent("#7"));
     act(notify);
     expect(survivor).toHaveFocus();
@@ -197,7 +197,7 @@ describe("pull request chip across a thread's repositories", () => {
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     expect(await within(dialog).findByRole("button", { name: "#3 Pull 3" })).toBeVisible();
     expect(within(dialog).queryByRole("button", { name: /orbyn-engineering/ })).toBeNull();
-    await user.click(within(dialog).getAllByRole("switch", { name: "Watch" })[0]!);
+    await user.click(within(dialog).getAllByRole("switch", { name: /^Watch / })[0]!);
     await waitFor(() => expect(pullsApi.watch).toHaveBeenCalledWith("t", 3));
     await user.click(within(dialog).getByRole("button", { name: "Refresh" }));
     expect(pullsApi.refreshLinked).toHaveBeenCalledWith("t");
@@ -212,7 +212,7 @@ describe("pull request chip across a thread's repositories", () => {
     serve({ primary: [pull(12)], r2: [pull(31)] });
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
-    await user.click(await screen.findByRole("button", { name: "Pull requests" }));
+    await user.click(await screen.findByRole("button", { name: /Pull requests$/ }));
     const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
     expect(within(sheet).getByRole("button", { name: "Close" })).toBeVisible();
     expect(await within(sheet).findByRole("button", { name: "orbyn-planner #31 Pull 31" })).toBeVisible();
@@ -238,7 +238,7 @@ describe("pull request chip error focus", () => {
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs, Pull requests" });
     await user.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     const retry = within(dialog).getByRole("button", { name: "Retry" });
@@ -271,7 +271,7 @@ describe("pull request chip error focus", () => {
         <PullChip thread={thread} />
       </>,
     );
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs, Pull requests" });
     await user.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     const retry = within(dialog).getByRole("button", { name: "Retry" });
@@ -299,7 +299,7 @@ describe("pull request chip error focus", () => {
     serve({ primary: [pull(142), pull(3)] });
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
-    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    const chip = await screen.findByRole("button", { name: "PRs 2, Pull requests" });
     await user.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
     const firstRow = await within(dialog).findByRole("button", { name: "#3 Pull 3" });

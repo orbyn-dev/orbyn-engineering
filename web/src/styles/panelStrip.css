@@ -59,6 +59,12 @@
     color var(--m-fast) var(--m-io),
     box-shadow var(--m-fast) var(--m-io);
 }
+/* A sole open tab fits its label within the strip instead of clamping to the multi-tab slot width. */
+.ctx-tabs > .ctx-tab:only-of-type {
+  flex: 0 1 auto;
+  max-width: 100%;
+  container-type: normal;
+}
 .ctx-tab:hover:not([data-selected]) {
   border-color: var(--color-divider);
   background: var(--color-hover);
@@ -239,22 +245,6 @@
   color: var(--color-text);
   font-size: var(--text-nav);
 }
-.ctx-title b {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ctx-title .icon-btn {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin-left: auto;
-  border-radius: var(--radius-md);
-  color: var(--color-muted);
-}
 @media (max-width: 640px), (pointer: coarse) {
   .ctx-strip {
     gap: 4px;
@@ -313,8 +303,7 @@
     background: transparent;
   }
   .ctx-add,
-  .ctx-end .icon-btn,
-  .ctx-title .icon-btn {
+  .ctx-end .icon-btn {
     width: var(--hit);
     height: var(--hit);
     min-width: var(--hit);

@@ -1,6 +1,6 @@
 import { Check, MoreHorizontal } from "lucide-react";
 import "./views.css";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button, IconButton } from "../../../ui/controls";
 import type { IssueQuery } from "../contract";
 import {
@@ -9,6 +9,16 @@ import {
 } from "../model/views";
 
 const CANT_SAVE = "Views can’t be saved in this browser. Nothing changed.";
+
+const focusWithinOrBody = (container: HTMLElement | null) => {
+  const active = document.activeElement;
+  return !active || active === document.body || Boolean(container?.contains(active));
+};
+
+type PendingFocus =
+  | { kind: "save" }
+  | { kind: "more"; name: string }
+  | { kind: "afterDelete"; fallbackName: string | null };
 
 /** The views stored in this browser, read again whenever `refresh` runs (each time the menu opens, and after every change). */
 export function useViews() {
@@ -63,12 +73,91 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const prefix = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  const moreBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+  const saveTriggerRef = useRef<HTMLButtonElement>(null);
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<PendingFocus | null>(null);
   const current = store.views.find((view) => view.name === applied) ?? null;
   const edited = current !== null && !matches(current, query, sortOffered);
   const fail = () => { setFailure(CANT_SAVE); store.refresh(); };
-  const back = () => { setMode({ kind: "list" }); setMenuFor(null); setFailure(null); store.refresh(); };
+  const focusContainer = () => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (!root.hasAttribute("tabindex")) root.tabIndex = -1;
+    root.focus();
+  };
+  const back = (target?: PendingFocus) => {
+    pendingFocusRef.current = target && focusWithinOrBody(rootRef.current) ? target : null;
+    setMode({ kind: "list" });
+    setMenuFor(null);
+    setFailure(null);
+    store.refresh();
+  };
   // The names are checked against what is stored now, not against what the menu drew when it opened.
   const fresh = () => readViews().views;
+
+  useLayoutEffect(() => {
+    if (menuFor === null) return;
+    if (!focusWithinOrBody(rootRef.current)) return;
+    rowMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [menuFor]);
+
+  useEffect(() => {
+    if (menuFor === null || mode.kind !== "list") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        !rowMenuRef.current?.isConnected ||
+        !focusWithinOrBody(rootRef.current)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const triggerName = menuFor;
+      setMenuFor(null);
+      moreBtnRefs.current.get(triggerName)?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [menuFor, mode.kind]);
+
+  const deleteTarget = mode.kind === "delete" ? mode.name : null;
+  useLayoutEffect(() => {
+    if (mode.kind !== "delete") return;
+    if (focusWithinOrBody(rootRef.current)) deleteCancelRef.current?.focus();
+  }, [mode.kind, deleteTarget]);
+
+  useLayoutEffect(() => {
+    if (mode.kind !== "list" || !pendingFocusRef.current) return;
+    const pending = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    if (!focusWithinOrBody(rootRef.current)) return;
+    if (pending.kind === "save") {
+      if (saveTriggerRef.current && !saveTriggerRef.current.disabled) saveTriggerRef.current.focus();
+      else focusContainer();
+      return;
+    }
+    if (pending.kind === "more") {
+      const btn = moreBtnRefs.current.get(pending.name);
+      if (btn?.isConnected) btn.focus();
+      else focusContainer();
+      return;
+    }
+    if (pending.fallbackName) {
+      const btn = moreBtnRefs.current.get(pending.fallbackName);
+      if (btn?.isConnected) {
+        btn.focus();
+        return;
+      }
+    }
+    if (saveTriggerRef.current && !saveTriggerRef.current.disabled) saveTriggerRef.current.focus();
+    else focusContainer();
+  }, [mode, store.views]);
 
   const save = (name: string) => {
     const latest = fresh();
@@ -87,25 +176,28 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
   const rename = (from: string, to: string) => {
     if (!renameView(from, to)) return fail();
     if (applied === from) onApplied(to);
-    back();
+    back({ kind: "more", name: to });
   };
   const remove = (name: string) => {
+    const index = store.views.findIndex((view) => view.name === name);
+    const fallbackName =
+      (index >= 0 ? store.views[index + 1]?.name ?? store.views[index - 1]?.name : undefined) ?? null;
     if (!deleteView(name)) return fail();
     if (applied === name) onApplied(null);
-    back();
+    back({ kind: "afterDelete", fallbackName });
   };
 
   if (mode.kind === "save") {
     return (
-      <div className="iss-views" aria-label="Save current filters">
-        <NameForm initial="" label="Name" problem={(name) => limitProblem(fresh()) ?? nameProblem(name, fresh())} summaryLine={summary(viewOf("", query))} failure={failure} onSubmit={save} onCancel={back} />
+      <div ref={rootRef} className="iss-views" aria-label="Save current filters">
+        <NameForm initial="" label="Name" problem={(name) => limitProblem(fresh()) ?? nameProblem(name, fresh())} summaryLine={summary(viewOf("", query))} failure={failure} onSubmit={save} onCancel={() => back({ kind: "save" })} />
       </div>
     );
   }
 
   const nothing = !hasSomething(query);
   return (
-    <div className="iss-views">
+    <div ref={rootRef} className="iss-views">
       {store.views.length === 0 ? <p className="iss-quiet iss-view-none">No saved views yet.</p> : (
         <ul className="iss-view-list">
           {store.views.map((view, index) => {
@@ -113,7 +205,7 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
             if (mine?.kind === "rename") {
               return (
                 <li key={view.name}>
-                  <NameForm initial={view.name} label="Name" problem={(name) => nameProblem(name, fresh(), view.name)} failure={failure} onSubmit={(name) => rename(view.name, name)} onCancel={back} />
+                  <NameForm initial={view.name} label="Name" problem={(name) => nameProblem(name, fresh(), view.name)} failure={failure} onSubmit={(name) => rename(view.name, name)} onCancel={() => back({ kind: "more", name: view.name })} />
                 </li>
               );
             }
@@ -122,7 +214,7 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
                 <li key={view.name} className="iss-view-ask">
                   <span>Delete “{view.name}”?</span>
                   <div className="iss-view-foot">
-                    <Button small tone="quiet" onClick={back}>Cancel</Button>
+                    <Button ref={deleteCancelRef} small tone="quiet" onClick={() => back({ kind: "more", name: view.name })}>Cancel</Button>
                     <Button small tone="danger" onClick={() => remove(view.name)}>Delete</Button>
                   </div>
                   {failure ? <p className="iss-edit-error" role="alert">{failure}</p> : null}
@@ -136,11 +228,22 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
                   <span className="iss-pick-name"><b>{view.name}</b><span id={`${prefix}-row-${index}`}>{summary(view)}</span></span>
                   {view.name === applied ? <Check size={14} aria-hidden /> : null}
                 </button>
-                <IconButton label={`More actions for ${view.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setMenuFor(open ? null : view.name)}><MoreHorizontal size={14} aria-hidden /></IconButton>
+                <IconButton
+                  ref={(element) => {
+                    if (element) moreBtnRefs.current.set(view.name, element);
+                    else moreBtnRefs.current.delete(view.name);
+                  }}
+                  label={`More actions for ${view.name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  onClick={() => setMenuFor(open ? null : view.name)}
+                >
+                  <MoreHorizontal size={14} aria-hidden />
+                </IconButton>
                 {open ? (
-                  <div className="iss-view-menu" role="menu" aria-label={`${view.name} actions`}>
-                    <button type="button" role="menuitem" onClick={() => { setFailure(null); setMode({ kind: "rename", name: view.name }); }}>Rename</button>
-                    <button type="button" role="menuitem" onClick={() => { setFailure(null); setMode({ kind: "delete", name: view.name }); }}>Delete</button>
+                  <div ref={rowMenuRef} className="iss-view-menu" role="menu" aria-label={`${view.name} actions`}>
+                    <button type="button" role="menuitem" onClick={() => { setFailure(null); setMenuFor(null); setMode({ kind: "rename", name: view.name }); }}>Rename</button>
+                    <button type="button" role="menuitem" onClick={() => { setFailure(null); setMenuFor(null); setMode({ kind: "delete", name: view.name }); }}>Delete</button>
                   </div>
                 ) : null}
               </li>
@@ -158,10 +261,10 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
         {edited ? (
           <>
             <button type="button" className="iss-pop-foot" onClick={update}>Update this view</button>
-            <button type="button" className="iss-pop-foot" onClick={() => { setFailure(null); setMode({ kind: "save" }); }}>Save as new view…</button>
+            <button ref={saveTriggerRef} type="button" className="iss-pop-foot" onClick={() => { setFailure(null); setMenuFor(null); setMode({ kind: "save" }); }}>Save as new view…</button>
           </>
         ) : (
-          <button type="button" className="iss-pop-foot" disabled={nothing} aria-describedby={nothing ? `${prefix}-nothing` : undefined} onClick={() => { setFailure(null); setMode({ kind: "save" }); }}>Save current filters…</button>
+          <button ref={saveTriggerRef} type="button" className="iss-pop-foot" disabled={nothing} aria-describedby={nothing ? `${prefix}-nothing` : undefined} onClick={() => { setFailure(null); setMenuFor(null); setMode({ kind: "save" }); }}>Save current filters…</button>
         )}
         {nothing && !edited ? <p id={`${prefix}-nothing`} className="iss-quiet iss-view-note">Nothing to save: no filters set and the default sort.</p> : null}
         {failure && mode.kind === "list" ? <p className="iss-edit-error" role="alert">{failure}</p> : null}

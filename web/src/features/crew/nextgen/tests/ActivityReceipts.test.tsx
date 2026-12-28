@@ -1,15 +1,16 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../api/client";
 import type { AlwaysOnState } from "../../../../generated/AlwaysOnState";
 import type { CrewContinuityState } from "../../../../generated/CrewContinuityState";
+import type { CrewDecisionProject } from "../../../../generated/CrewDecisionProject";
 import type { CrewMaintenanceState } from "../../../../generated/CrewMaintenanceState";
 import type { CrewRealityProject } from "../../../../generated/CrewRealityProject";
 import type { CrewReturnBriefing } from "../../../../generated/CrewReturnBriefing";
 import type { CrewWorkerCheckpoint } from "../../../../generated/CrewWorkerCheckpoint";
 import type { CrewWorkspacesState } from "../../../../generated/CrewWorkspacesState";
-import { ActivityRecords } from "../ActivityRecords";
+import { ActivityRecords, RecordDestination } from "../ActivityRecords";
 afterEach(() => { vi.restoreAllMocks(); });
 const briefing = (over: Partial<CrewReturnBriefing> = {}): CrewReturnBriefing => ({
   projectId: "p1", unresolvedBlockers: [{ id: "b1", title: "Approval needed" }], decisionsNeedingAttention: [{ id: "d1", title: "Theme rule" }], routines: [{ id: "rt-1" }], pausedRoutineReceipts: [{ routineId: "rt-1", status: "paused_for_approval" }], pausedCheckpoints: [], discoveredRegressions: [], verifiedOutcomes: [], recommendedNextActions: [], ...over,
@@ -153,7 +154,7 @@ describe("inline Activity receipts", () => {
     render(<ActivityRecords projectId="p1" />);
     await screen.findByText(/1 open observation · 1 active runner/);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(await screen.findByText(/Could not refresh always-on\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
+    expect(await screen.findByText(/Could not dismiss observation\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.queryByRole("alert")).toBeNull(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     expect(gets).toBeGreaterThanOrEqual(2);
@@ -173,5 +174,171 @@ describe("inline Activity receipts", () => {
     await user.click(screen.getByRole("button", { name: "Resume" }));
     expect(await screen.findByText(/No paused checkpoints/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+});
+
+const makeDecision = (id: string, title: string, ruleSummary: string, extra: Partial<CrewDecisionProject["decisions"][number]> = {}) => ({
+  id, projectId: "p1", domain: "preferences", title, currentVersionId: `${id}-v1`,
+  currentVersion: {
+    id: `${id}-v1`, decisionId: id, versionNum: 1n, ruleSummary, choiceKind: "custom", rationale: "Keep rule intact.",
+    assumptions: [], invalidationConditions: [], lifecycleState: "applicable" as const, sourceKind: "person_direct" as const,
+    originRevision: "a41c9e2", approvedBy: "person", createdAt: "2026-11-07T15:00:00Z", scopes: [], evidence: [],
+  },
+  versions: [], createdAt: "2026-11-07T15:00:00Z", updatedAt: "2026-11-07T15:00:00Z", ...extra,
+});
+const makeFeature = (id: string, title: string, boundDecisionIds: string[], extra: Record<string, unknown> = {}) => ({
+  id, projectId: "p1", featureKey: id, title, healthState: "verified", watcherEnabled: true,
+  boundDecisionIds, boundCheckIds: [], boundPaths: [], boundDesignFrames: [], repairAttemptsForRev: 0,
+  createdAt: "2026-11-07T15:00:00Z", updatedAt: "2026-11-07T15:00:00Z", ...extra,
+});
+const decisionProject = (): CrewDecisionProject => ({
+  projectId: "p1",
+  decisions: [
+    makeDecision("dec-theme", "Theme rule", "Persist workspace theme preference across restarts.", { settingKey: "theme" }),
+    makeDecision("dec-other", "Unrelated export rule", "Should not appear for theme-bound features.", { domain: "export" }),
+  ],
+});
+
+describe("Feature health bound decision viewer", () => {
+  it("opens each bound decision in active and paused states, returns focus to the originating feature, and omits the action on unbound rows", async () => {
+    const user = userEvent.setup();
+    const onBack = vi.fn();
+    mockApi({
+      "GET /api/crew/projects/p1/maintenance": () => ({
+        projectId: "p1",
+        features: [
+          makeFeature("feat-prefs", "Preferences survive restart", ["dec-theme"], { boundCheckIds: ["chk-pref"] }),
+          makeFeature("feat-format", "New format not checked", [], { healthState: "at_risk" }),
+          makeFeature("feat-smoke", "Smoke test passed", ["dec-theme"], { healthState: "restored", watcherEnabled: false, boundCheckIds: ["chk-smoke"] }),
+        ],
+      }),
+      "GET /api/crew/projects/p1/decisions": () => decisionProject(),
+    });
+
+    render(<RecordDestination projectId="p1" destination="feature-health" onBack={onBack} />);
+    await screen.findByText("Preferences survive restart");
+
+    const rows = screen.getAllByRole("listitem");
+    expect(within(rows[0]!).getByRole("button", { name: "View bound decision: Preferences survive restart" })).toBeVisible();
+    expect(within(rows[1]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+    expect(within(rows[2]!).getByRole("button", { name: "View bound decision: Smoke test passed" })).toBeVisible();
+
+    await user.click(within(rows[2]!).getByRole("button", { name: "View bound decision: Smoke test passed" }));
+    const backToFeature = await screen.findByRole("button", { name: "Back to Feature health" });
+    expect(backToFeature).toHaveFocus();
+    expect(await screen.findByText("Theme rule")).toBeVisible();
+    expect(screen.getByText("Persist workspace theme preference across restarts.")).toBeVisible();
+    expect(screen.queryByText("Unrelated export rule")).toBeNull();
+
+    await user.click(backToFeature);
+    const restoredRows = screen.getAllByRole("listitem");
+    expect(within(restoredRows[2]!).getByRole("button", { name: "View bound decision: Smoke test passed" })).toHaveFocus();
+    expect(within(restoredRows[2]!).getByRole("button", { name: "Resume watcher: Smoke test passed" })).toBeVisible();
+    expect(within(restoredRows[1]!).queryByRole("button", { name: /^View bound decision/ })).toBeNull();
+    expect(onBack).not.toHaveBeenCalled();
+
+    await user.click(within(restoredRows[0]!).getByRole("button", { name: "View bound decision: Preferences survive restart" }));
+    expect(await screen.findByText("Theme rule")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back to Feature health" }));
+    expect(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "View bound decision: Preferences survive restart" })).toHaveFocus();
+  });
+
+  it("handles loading, error + Retry, partial missing IDs, deletedAt filtering, and duplicate IDs", async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockApi({
+      "GET /api/crew/projects/p1/maintenance": () => ({
+        projectId: "p1",
+        features: [makeFeature("feat-mix", "Mixed feature", ["dec-theme", "dec-theme", "dec-del", "dec-gone"])],
+      }),
+      "GET /api/crew/projects/p1/decisions": async () => {
+        attempts += 1;
+        if (attempts === 1) { await gate; throw new Error("offline"); }
+        return {
+          projectId: "p1",
+          decisions: [
+            makeDecision("dec-theme", "Theme rule", "Persist theme."),
+            makeDecision("dec-del", "Deleted rule", "Should be hidden.", { deletedAt: "2026-11-08T00:00:00Z" }),
+          ],
+        };
+      },
+    });
+
+    render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "View bound decision: Mixed feature" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(screen.getByRole("heading", { name: "Bound decisions" })).toBeVisible();
+    await act(async () => { release(); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh bound decisions.");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Theme rule")).toBeVisible();
+    expect(screen.queryByText("Deleted rule")).toBeNull();
+    expect(screen.getByText(/Unavailable bound decisions:/)).toHaveTextContent("dec-del, dec-gone");
+  });
+
+  it("supports supersede and delete writes, reloading into updated rule and missing-ID fallback", async () => {
+    const user = userEvent.setup();
+    let decisions = [makeDecision("dec-theme", "Theme rule", "Original summary.")];
+    mockApi({
+      "GET /api/crew/projects/p1/maintenance": () => ({
+        projectId: "p1",
+        features: [makeFeature("feat-prefs", "Preferences", ["dec-theme"])],
+      }),
+      "GET /api/crew/projects/p1/decisions": () => ({ projectId: "p1", decisions }),
+      "POST /api/crew/projects/p1/decisions/dec-theme/supersede": (_m, _p, body) => {
+        const next = makeDecision("dec-theme", "Theme rule", String((body as { ruleSummary: string }).ruleSummary));
+        decisions = [next];
+        return next;
+      },
+      "DELETE /api/crew/projects/p1/decisions/dec-theme": () => { decisions = []; return null; },
+    });
+
+    render(<RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "View bound decision: Preferences" }));
+    await screen.findByText("Original summary.");
+    await user.click(screen.getByRole("button", { name: "Revise rule Theme rule" }));
+    const input = screen.getByLabelText("Updated rule");
+    await user.clear(input);
+    await user.type(input, "Updated summary.");
+    await user.click(screen.getByRole("button", { name: "Save revision for Theme rule" }));
+    expect(await screen.findByText("Updated summary.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Delete Theme rule" }));
+    await user.click(screen.getByRole("button", { name: /^Delete.*permanently/ }));
+    expect(await screen.findByText("No active decision record matches this feature.")).toBeVisible();
+    expect(screen.getByText("dec-theme")).toBeVisible();
+  });
+
+  it("does not steal external focus on Back and resets cleanly on projectId change without stale header flash", async () => {
+    const user = userEvent.setup();
+    mockApi({
+      "GET /api/crew/projects/p1/maintenance": () => ({ projectId: "p1", features: [makeFeature("feat-p1", "P1 feature", ["dec-theme"])] }),
+      "GET /api/crew/projects/p1/decisions": () => decisionProject(),
+      "GET /api/crew/projects/p2/maintenance": () => ({ projectId: "p2", features: [makeFeature("feat-p2", "P2 feature", [], { projectId: "p2" })] }),
+    });
+
+    const view = render(<>
+      <button type="button">Outside</button>
+      <RecordDestination projectId="p1" destination="feature-health" onBack={vi.fn()} />
+    </>);
+    await user.click(await screen.findByRole("button", { name: "View bound decision: P1 feature" }));
+    await screen.findByText("Theme rule");
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Feature health" }));
+    expect(outside).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "View bound decision: P1 feature" }));
+    expect(await screen.findByRole("button", { name: "Back to Feature health" })).toHaveFocus();
+    view.rerender(<>
+      <button type="button">Outside</button>
+      <RecordDestination projectId="p2" destination="feature-health" onBack={vi.fn()} />
+    </>);
+    expect(screen.queryByRole("heading", { name: /Bound decision/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Feature health" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Back to Activity" })).toHaveFocus();
+    expect(await screen.findByText("P2 feature")).toBeVisible();
   });
 });

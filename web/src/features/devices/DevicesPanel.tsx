@@ -48,6 +48,9 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const restoreListFocusRef = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const setupSupported = usePlannedSupport();
   const [showList, setShowList] = useState(false);
@@ -80,9 +83,23 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
 
   const closeDevice = (id: string) => {
     const next = open.filter((one) => one !== id);
-    const active = stored.active === id ? next[0] ?? null : stored.active;
-    save({ open: next, active, float: stored.float?.id === id ? null : stored.float });
+    if (next.length === 0) {
+      const activeEl = document.activeElement;
+      if (activeEl === null || activeEl === document.body || (panelRef.current?.contains(activeEl) ?? false)) {
+        restoreListFocusRef.current = true;
+      }
+    }
+    const nextActive = stored.active === id ? next[0] ?? null : stored.active;
+    save({ open: next, active: nextActive, float: stored.float?.id === id ? null : stored.float });
   };
+
+  useEffect(() => {
+    if (!restoreListFocusRef.current || open.length > 0 || showList) return;
+    restoreListFocusRef.current = false;
+    const activeEl = document.activeElement;
+    if (activeEl !== null && activeEl !== document.body) return;
+    listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [open.length, showList, devices.length]);
 
   const rename = (id: string, value: string) => {
     const names = { ...stored.names };
@@ -120,6 +137,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   };
 
   const onChanged = (next: Device) => setOverrides((held) => new Map(held).set(next.id, next));
+  const refresh = () => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); };
 
   if (list === null && !listError) return settled ? null : <section className="dev" aria-busy="true" aria-label="Devices" />;
   if (list === null) return <section className="dev"><p className="field-error" role="alert">{plain(listError?.message, 200)}</p></section>;
@@ -132,7 +150,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   ];
 
   return (
-    <section className="dev" aria-label="Devices">
+    <section ref={panelRef} className="dev" aria-label="Devices">
       <div className="dev-head">
         <div className="dev-head-title">
           <b>Devices</b>
@@ -140,7 +158,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
         </div>
         <div className="dev-head-actions">
           {view !== "devices" ? <NativeButton size="sm" variant="ghost" onClick={() => setView("devices")}>Back to devices</NativeButton> : null}
-          <IconButton label="Refresh devices" onClick={() => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); }} disabled={busy}>
+          <IconButton label="Refresh devices" onClick={refresh} disabled={busy}>
             <RefreshCw size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
           <IconButton
@@ -210,11 +228,17 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
               )}
             </>
           ) : devices.length === 0 ? (
-            <p className="dev-note">No devices are listed.</p>
+            <div className="dev-empty">
+              <p className="dev-note">No devices are listed.</p>
+              <div className="dev-empty-actions">
+                <NativeButton size="sm" onClick={() => openHub(1)}>Setup and tools…</NativeButton>
+                <NativeButton size="sm" variant="ghost" disabled={busy} onClick={refresh}>Refresh</NativeButton>
+              </div>
+            </div>
           ) : (
             <>
               <p className="dev-note">Nothing is selected until a row is chosen.</p>
-              <ul className="dev-list" aria-label="Devices">
+              <ul ref={listRef} className="dev-list" aria-label="Devices">
                 {devices.map((one) => (
                   <li key={one.id}>
                     <button type="button" className="dev-row" disabled={busy} onClick={() => openDevice(one.id)}>

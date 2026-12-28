@@ -146,7 +146,7 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
             <div className="project-action-name">
               <details ref={picker} className="project-action-icons" onKeyDown={(event) => {
                 if (busy || disabled) { event.preventDefault(); return; }
-                if (event.key === "Escape" && picker.current?.open) { event.preventDefault(); event.stopPropagation(); picker.current.open = false; }
+                if (event.key === "Escape" && picker.current?.open) { event.preventDefault(); event.stopPropagation(); picker.current.open = false; picker.current.querySelector("summary")?.focus(); }
               }}><summary aria-label="Choose icon" aria-disabled={busy || disabled} onClick={(event) => { if (busy || disabled) event.preventDefault(); }}><ProjectActionIcon icon={draft.icon} /></summary>
                 <div role="group" aria-label="Action icons">{ACTION_ICONS.map((icon) => <button key={icon.value} type="button"
                   aria-label={icon.label} aria-pressed={draft.icon === icon.value} onClick={() => {

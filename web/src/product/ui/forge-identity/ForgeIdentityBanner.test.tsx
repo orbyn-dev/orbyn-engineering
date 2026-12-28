@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,6 +182,47 @@ describe("ForgeIdentityBanner", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("UX-428: synchronously clears stale ready identity and reports blocked on repository switch", async () => {
+    const onBlockedChange = vi.fn();
+    let resolveRepoB!: (identity: ResolvedForgeIdentity) => void;
+    vi.spyOn(api, "projectForgeIdentity")
+      .mockResolvedValueOnce(READY_IDENTITY)
+      .mockReturnValueOnce(new Promise<ResolvedForgeIdentity>((resolve) => { resolveRepoB = resolve; }));
+
+    const renderedReadyDuringRepoB: boolean[] = [];
+    let activeRepo = "repo-a";
+    const onRender = () => {
+      if (activeRepo === "repo-b") {
+        renderedReadyDuringRepoB.push(Boolean(document.querySelector('[data-identity-status="ready"]')));
+      }
+    };
+
+    const { rerender } = render(
+      <Profiler id="banner" onRender={onRender}>
+        <ForgeIdentityBanner projectId="p-1" repoId="repo-a" onBlockedChange={onBlockedChange} />
+      </Profiler>,
+    );
+    expect(await screen.findByText("github.com/team/a · @red · repository rule")).toBeVisible();
+    await waitFor(() => expect(onBlockedChange).toHaveBeenLastCalledWith(false));
+    onBlockedChange.mockClear();
+
+    activeRepo = "repo-b";
+    rerender(
+      <Profiler id="banner" onRender={onRender}>
+        <ForgeIdentityBanner projectId="p-1" repoId="repo-b" onBlockedChange={onBlockedChange} />
+      </Profiler>,
+    );
+
+    expect(renderedReadyDuringRepoB.length).toBeGreaterThan(0);
+    expect(renderedReadyDuringRepoB.every((sawReady) => sawReady === false)).toBe(true);
+    expect(screen.getByText("Checking account…")).toBeVisible();
+    expect(onBlockedChange).toHaveBeenCalledWith(true);
+
+    await act(async () => { resolveRepoB(BLOCKED_UNAVAILABLE); });
+    expect(await screen.findByRole("alert")).toHaveTextContent(BLOCKED_UNAVAILABLE.problem!);
+    expect(onBlockedChange).toHaveBeenLastCalledWith(true);
+  });
 });
 
 describe("GitActionDialog pre-write identity guard", () => {
@@ -226,6 +268,80 @@ describe("GitActionDialog pre-write identity guard", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("UX-428: fails closed on initial mount and across repository switch without flashing Push enabled", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    let resolveRepoA!: (identity: ResolvedForgeIdentity) => void;
+    let resolveRepoB!: (identity: ResolvedForgeIdentity) => void;
+    vi.spyOn(api, "projectForgeIdentity")
+      .mockReturnValueOnce(new Promise<ResolvedForgeIdentity>((resolve) => { resolveRepoA = resolve; }))
+      .mockReturnValueOnce(new Promise<ResolvedForgeIdentity>((resolve) => { resolveRepoB = resolve; }));
+
+    const observedPushDisabled: boolean[] = [];
+    let captureDisabled = true;
+    const onRender = () => {
+      if (!captureDisabled) return;
+      const btn = screen.queryByRole("button", { name: pushPlan.title }) as HTMLButtonElement | null;
+      if (btn) observedPushDisabled.push(btn.disabled);
+    };
+
+    const { rerender } = render(
+      <Profiler id="dialog" onRender={onRender}>
+        <GitActionDialog thread={THREAD} plan={pushPlan} repo={{ id: "repo-a", name: "Repo A" }} onClose={vi.fn()} />
+      </Profiler>,
+    );
+
+    // Every commit while repo-a is checking must keep Push disabled (never enabled first).
+    expect(observedPushDisabled.length).toBeGreaterThan(0);
+    expect(observedPushDisabled.every(Boolean)).toBe(true);
+    expect(screen.getByRole("button", { name: pushPlan.title })).toBeDisabled();
+
+    captureDisabled = false;
+    await act(async () => { resolveRepoA(READY_IDENTITY); });
+    await waitFor(() => expect(screen.getByRole("button", { name: pushPlan.title })).toBeEnabled());
+
+    // Switching to repo-b must re-block Push synchronously on the very first commit.
+    observedPushDisabled.length = 0;
+    captureDisabled = true;
+    rerender(
+      <Profiler id="dialog" onRender={onRender}>
+        <GitActionDialog thread={THREAD} plan={pushPlan} repo={{ id: "repo-b", name: "Repo B" }} onClose={vi.fn()} />
+      </Profiler>,
+    );
+    expect(observedPushDisabled.length).toBeGreaterThan(0);
+    expect(observedPushDisabled.every(Boolean)).toBe(true);
+
+    await act(async () => { resolveRepoB(BLOCKED_UNAVAILABLE); });
+    expect(screen.getByRole("button", { name: pushPlan.title })).toBeDisabled();
+  });
+
+  it("SA-PAN-14: moves focus to Close when transitioning from form to result without stealing external focus", async () => {
+    vi.spyOn(api, "branches").mockResolvedValue([]);
+    vi.spyOn(api, "gitAction").mockResolvedValue({ notice: null, phases: [{ name: "commit", ok: true, message: null, url: null }] });
+    const view = render(<GitActionDialog thread={THREAD} plan={commitPlan} onClose={vi.fn()} />);
+    const submit = screen.getByRole("button", { name: commitPlan.title });
+    submit.focus();
+    submit.click();
+    const closeBtn = await screen.findByRole("button", { name: "Close" });
+    expect(closeBtn).toHaveFocus();
+    view.unmount();
+
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.append(outside);
+    try {
+      let resolveAction!: (value: Awaited<ReturnType<typeof api.gitAction>>) => void;
+      vi.spyOn(api, "gitAction").mockReturnValue(new Promise((resolve) => { resolveAction = resolve; }));
+      render(<GitActionDialog thread={THREAD} plan={commitPlan} onClose={vi.fn()} />);
+      screen.getByRole("button", { name: commitPlan.title }).click();
+      outside.focus();
+      resolveAction({ notice: null, phases: [{ name: "commit", ok: true, message: null, url: null }] });
+      await screen.findByRole("button", { name: "Close" });
+      expect(outside).toHaveFocus();
+    } finally {
+      outside.remove();
+    }
   });
 });
 

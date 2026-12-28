@@ -58,7 +58,36 @@ it("lists downloads and offers to save only finished ones", () => {
   expect(list).toHaveTextContent("report.csv");
   expect(list).toHaveTextContent("2 KB");
   expect(list).toHaveTextContent("Downloading...");
-  expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^Save / })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Save report.csv" })).toBeEnabled();
+});
+
+it("SA-PAN-13: guards Save, Choose, and Cancel against duplicate in-flight actions", async () => {
+  let resolveFetch!: (res: Response) => void;
+  const fetchSpy = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+  vi.stubGlobal("fetch", fetchSpy);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:1");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const downloads = [{ id: "a", name: "report.csv", bytes: 2048, state: "done" }];
+  render(<PageBridge threadId="t" tab={{ ...base, file_chooser: "one", downloads }} onChanged={() => undefined} />);
+
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  const choose = screen.getByRole("button", { name: "Choose file" });
+  fireEvent.click(cancel);
+  fireEvent.click(cancel);
+  expect(cancel).toBeDisabled();
+  expect(choose).toBeDisabled();
+  await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  await act(async () => { resolveFetch(new Response(null, { status: 204 })); });
+  await waitFor(() => expect(cancel).toBeEnabled());
+
+  const save = screen.getByRole("button", { name: "Save report.csv" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  expect(save).toBeDisabled();
+  await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  await act(async () => { resolveFetch(new Response("a,b\n", { status: 200 })); });
+  await waitFor(() => expect(save).toBeEnabled());
 });
 
 it("types pasted text into a held page, and copies its selection out", async () => {

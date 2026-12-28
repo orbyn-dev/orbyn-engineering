@@ -14,6 +14,7 @@ import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQu
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { FlowMap } from "../../src/generated/FlowMap";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { dismissNeedsYouInInbox } from "./crew/needsYouHarness";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
@@ -61,7 +62,6 @@ const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const BUDGET_WORDS = "The task used up its budget, so the worker stopped.";
 const REPEATED_WORDS = "The same check kept failing, so the worker stopped.";
-const DISMISSED_STOPS_KEY = "orbyn.needsyou.dismissedStops";
 const GATE_WORDS = "A merge waits for your release.";
 
 let root: string;
@@ -262,42 +262,6 @@ const dashboard = (page: Page) =>
     );
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
 
-/** Dismisses the single Inbox row via UI, asserts the service call + null localStorage, and verifies Inbox + sidebar clear together. */
-async function dismissInInbox(page: Page, kind: string, id: string) {
-  await page.goto(`${service.page}#/crew/inbox`);
-  const rows = page
-    .getByRole("list", { name: "Needs you" })
-    .getByRole("listitem");
-  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
-  const dismissRequest = page.waitForRequest(
-    (req) =>
-      req.method() === "POST" &&
-      new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  const dismissResponse = page.waitForResponse(
-    (res) =>
-      res.request().method() === "POST" &&
-      new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  await rows.first().getByRole("button", { name: /^Dismiss/ }).click();
-  const req = await dismissRequest;
-  const res = await dismissResponse;
-  expect(req.postDataJSON()).toEqual({ kind, id });
-  expect(res.status()).toBe(200);
-  expect(await res.json()).toEqual({ dismissed: true });
-  expect(
-    await page.evaluate(
-      (key) => window.localStorage.getItem(key),
-      DISMISSED_STOPS_KEY,
-    ),
-  ).toBeNull();
-  await expect(
-    page.getByText("No pending requests", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(crewCount(page)).toHaveCount(0);
-  expect((await needsYou()).items).toEqual([]);
-}
-
 const BUDGET_OUTCOME =
   "Write note.txt, commit it and report it. [crew-worker:note.txt:the note is committed]";
 let budgetTask: string;
@@ -375,7 +339,7 @@ test("one dismissal clears the review, dashboard, and Map APIs while leaving the
   await page.setViewportSize(WINDOW);
 
   // The Inbox row and the sidebar's count clear together with the service's dismissal (#2704), not localStorage.
-  await dismissInInbox(page, "tripwire_stop", budgetTask);
+  await dismissNeedsYouInInbox(service, page, "tripwire_stop", budgetTask, PAGE_READY);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);
@@ -550,7 +514,7 @@ test("a worker stopped for repeated check failure (`repeated_failure`) is one it
     { kind: "tripwire_stop", count: 1 },
   ]);
 
-  await dismissInInbox(page, "tripwire_stop", repeatedTask);
+  await dismissNeedsYouInInbox(service, page, "tripwire_stop", repeatedTask, PAGE_READY);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);

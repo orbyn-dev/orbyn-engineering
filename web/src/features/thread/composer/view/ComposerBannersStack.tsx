@@ -98,7 +98,7 @@ export function ComposerBannersStack({
           {error}
         </p>
       ) : null}
-      {busy ? <SubagentChips agents={log?.subagents ?? []} /> : null}
+      {busy ? <SubagentChips parentId={thread.id} agents={log?.subagents ?? []} /> : null}
       <QueuedMessages
         threadId={thread.id}
         items={queued}

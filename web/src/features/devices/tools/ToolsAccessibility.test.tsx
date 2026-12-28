@@ -26,17 +26,19 @@ async function openElements(platform: "android" | "ios" = "android") {
   return { tools, drawer, view };
 }
 
+const readScreen = (drawer: HTMLElement) => within(drawer).getByRole("button", { name: "Read screen" });
 const readAgain = (drawer: HTMLElement) => within(drawer).getByRole("button", { name: "Read again" });
 
 it("device-tools-accessibility-elements: lists each labelled element with its role and box, and nothing reads by itself", async () => {
   const { tools, drawer } = await openElements();
   expect(await within(drawer).findByText("Elements on screen")).toBeVisible();
   expect(within(drawer).getByText("Not read yet")).toBeVisible();
+  expect(within(drawer).queryByRole("button", { name: "Read again" })).toBeNull();
   expect(within(drawer).queryByRole("switch")).toBeNull();
   expect(tools.elementReads).toEqual([]);
 
   const user = userEvent.setup();
-  await user.click(readAgain(drawer));
+  await user.click(readScreen(drawer));
   expect(await within(drawer).findByText("6 elements on the screen now")).toBeVisible();
   const rows = within(drawer).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([
@@ -48,13 +50,14 @@ it("device-tools-accessibility-elements: lists each labelled element with its ro
     "Create accountButton · 192 × 32 · at 48, 568",
   ]);
   expect(readAgain(drawer)).toBeEnabled();
+  expect(within(drawer).queryByRole("button", { name: "Read screen" })).toBeNull();
   expect(tools.elementReads).toEqual([pixel().id]);
 });
 
 it("device-tools-accessibility-loading: says Reading the screen…, disables Read again and dims the earlier list", async () => {
   const { tools, drawer } = await openElements();
   const user = userEvent.setup();
-  await user.click(readAgain(drawer));
+  await user.click(readScreen(drawer));
   expect(await within(drawer).findByText("6 elements on the screen now")).toBeVisible();
 
   const release = tools.holdNextElements();
@@ -75,9 +78,10 @@ it("device-tools-accessibility-loading: says Reading the screen…, disables Rea
 it("device-tools-accessibility-empty: an empty list is one muted line, not an error", async () => {
   const { tools, drawer } = await openElements();
   tools.setElements({ elements: [], truncated: false });
-  await userEvent.setup().click(readAgain(drawer));
+  await userEvent.setup().click(readScreen(drawer));
   expect(await within(drawer).findByText("Nothing on the screen has a label.")).toBeVisible();
   expect(within(drawer).getByText("0 elements on the screen now")).toBeVisible();
+  expect(readAgain(drawer)).toBeEnabled();
   expect(within(drawer).queryByRole("alert")).toBeNull();
   expect(within(drawer).queryAllByRole("listitem")).toHaveLength(0);
 });
@@ -87,7 +91,7 @@ it("device-tools-accessibility-truncated: names the 500 cap in the header and en
   const one = { label: "Item", role: "TextView", bounds: { left: 0, top: 0, right: 10, bottom: 10 } };
   const full: DeviceElements = { elements: Array.from({ length: 500 }, () => ({ ...one })), truncated: true };
   tools.setElements(full);
-  await userEvent.setup().click(readAgain(drawer));
+  await userEvent.setup().click(readScreen(drawer));
   expect(await within(drawer).findByText("500 elements, more were on the screen")).toBeVisible();
   expect(within(drawer).getAllByRole("listitem")).toHaveLength(500);
   expect(within(drawer).getByText("Showing the first 500 elements.")).toBeVisible();
@@ -100,21 +104,22 @@ it.each([
   ["device-tools-accessibility-error-refused (not found)", "device_not_found", "That device is no longer there."],
   ["device-tools-accessibility-error-adb", "tool_missing", "Android tools were not found. Install Android platform-tools and the emulator."],
   ["device-tools-accessibility-error-not-ready", "device_not_booted", "Start the device first."],
-])("%s: draws the service's sentence in red under the header and keeps Read again on (%s)", async (_frame, code, sentence) => {
+])("%s: draws the service's sentence in red under the header and keeps Read screen on until a read succeeds (%s)", async (_frame, code, sentence) => {
   const { tools, drawer } = await openElements();
   tools.failNextElements(code);
   const user = userEvent.setup();
-  await user.click(readAgain(drawer));
+  await user.click(readScreen(drawer));
   const alert = await within(drawer).findByRole("alert");
   expect(alert).toHaveTextContent(sentence);
   expect(alert).toHaveClass("dt-error");
   expect(within(drawer).getByText("Could not read the screen")).toBeVisible();
-  expect(readAgain(drawer)).toBeEnabled();
+  expect(readScreen(drawer)).toBeEnabled();
   expect(tools.elementReads).toHaveLength(1);
 
   // The device is started or the tool installed: pressing again reads, and the red line goes.
-  await user.click(readAgain(drawer));
+  await user.click(readScreen(drawer));
   expect(await within(drawer).findByText("6 elements on the screen now")).toBeVisible();
+  expect(readAgain(drawer)).toBeEnabled();
   expect(within(drawer).queryByRole("alert")).toBeNull();
 });
 
@@ -126,16 +131,17 @@ it("device-tools-accessibility-ios: one disabled Show elements row with an Unava
   const toggle = within(drawer).getByRole("switch", { name: "Show elements" });
   expect(toggle).toBeDisabled();
   expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(within(drawer).queryByRole("button", { name: "Read screen" })).toBeNull();
   expect(within(drawer).queryByRole("button", { name: "Read again" })).toBeNull();
   expect(within(drawer).queryByRole("list")).toBeNull();
   fireEvent.click(toggle);
   expect(tools.elementReads).toEqual([]);
 });
 
-it("device-tools-accessibility-elements: Read again reads once per click and ignores a press while a read is out", async () => {
+it("device-tools-accessibility-elements: reads once per click and ignores a press while a read is out", async () => {
   const { tools, drawer } = await openElements();
   const release = tools.holdNextElements();
-  const button = readAgain(drawer);
+  const button = readScreen(drawer);
   fireEvent.click(button);
   fireEvent.click(button);
   expect(tools.elementReads).toHaveLength(1);
@@ -145,13 +151,15 @@ it("device-tools-accessibility-elements: Read again reads once per click and ign
   await waitFor(() => expect(tools.elementReads).toHaveLength(2));
 });
 
-it("device-tools-accessibility-elements: a new device drops the old list and reads only when pressed", async () => {
+it("device-tools-accessibility-elements: a new device drops the old list, resets to Read screen and reads only when pressed", async () => {
   const { tools, drawer, view } = await openElements();
-  await userEvent.setup().click(readAgain(drawer));
+  await userEvent.setup().click(readScreen(drawer));
   expect(await within(drawer).findByText("6 elements on the screen now")).toBeVisible();
   const other = { ...pixel(), id: "android:Tablet", name: "Tablet" };
   view.rerender(<DeviceToolsDrawer device={other} initialTab="accessibility" onClose={() => {}} />);
   expect(await within(drawer).findByText("Not read yet")).toBeVisible();
+  expect(readScreen(drawer)).toBeEnabled();
+  expect(within(drawer).queryByRole("button", { name: "Read again" })).toBeNull();
   expect(within(drawer).queryAllByRole("listitem")).toHaveLength(0);
   expect(tools.elementReads).toEqual([pixel().id]);
 });

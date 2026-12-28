@@ -417,28 +417,36 @@ function CrewModelPopover({
                     onClick={() => pick(entry.provider, entry.option.value)}
                   >
                     <span className="model-row-text">
-                      <span className="model-option-top">
-                        {harnessParsed?.profileName ? (
-                          <ProviderLogo provider={harnessParsed.brand} size={14} decorative className="model-profile-logo" />
-                        ) : null}
-                        <b>{harnessParsed ? harnessParsed.modelName : entry.option.label}</b>
-                        {harnessParsed?.profileName ? (
-                          <span className="model-via-pill">{harnessParsed.profileName}</span>
-                        ) : null}
-                        {viaOllama ? (
-                          <span className="model-via-pill">
-                            <ProviderLogo provider="ollama" size={12} decorative />
-                            <span>via Ollama</span>
-                          </span>
-                        ) : null}
+                      <span className="model-option-top model-option-primary">
+                        <span className="model-option-name">
+                          {harnessParsed?.profileName ? (
+                            <ProviderLogo provider={harnessParsed.brand} size={14} decorative className="model-profile-logo" />
+                          ) : null}
+                          <b>{harnessParsed ? harnessParsed.modelName : entry.option.label}</b>
+                        </span>
+                        {on ? <Check size={14} className="model-check" aria-hidden /> : null}
                       </span>
+                      {harnessParsed?.profileName || viaOllama ? (
+                        <span className="model-option-meta">
+                          {harnessParsed?.profileName ? (
+                            <span className="model-via-pill" title={harnessParsed.profileName}>
+                              <span>{harnessParsed.profileName}</span>
+                            </span>
+                          ) : null}
+                          {viaOllama ? (
+                            <span className="model-via-pill">
+                              <ProviderLogo provider="ollama" size={12} decorative />
+                              <span>via Ollama</span>
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
                       {harnessParsed ? (
                         harnessParsed.detail ? <small>{harnessParsed.detail}</small> : null
                       ) : entry.liveModel?.description ? (
                         <small>{entry.liveModel.description}</small>
                       ) : null}
                     </span>
-                    {on ? <Check size={14} className="model-check" aria-hidden /> : null}
                   </div>
                 );
               })}
@@ -516,6 +524,7 @@ export function CrewModelPicker({
   const isDefault = selectedModel === DEFAULT_CREW_MODEL;
 
   const displayProvider = providerDisplayName(provider);
+  const triggerAriaLabel = `${ariaLabel}: ${selectedLabel}${isDefault ? ` ${displayProvider}` : ""}`;
   return (
     <div className={wrapperClassName}>
       <button
@@ -527,7 +536,7 @@ export function CrewModelPicker({
         data-model={selectedModel}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
-        aria-label={ariaLabel}
+        aria-label={triggerAriaLabel}
         title={`${displayProvider} · ${selectedLabel}`}
         disabled={disabled}
         onClick={(event) =>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { EngineUsage } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { NativeButton, StatusPill } from "../../../ui/native";
@@ -7,7 +7,7 @@ import { usageSpendSummary } from "../usageModel";
 import "./usageBudgets.css";
 
 const ALERT_THRESHOLDS = ["50", "75", "80", "90"].map((value) => ({ value, label: `${value}%` }));
-const usd = (amount: number) => (amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`);
+const usd = (amount: number | null) => amount === null ? "Unavailable" : (amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`);
 
 /** Inline local budget tracker and cap editor directly inside #/usage (replaces separate Settings > Budgets tab). */
 export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineUsage[]; days: number }) {
@@ -19,6 +19,18 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
   const dailyId = useId();
   const monthlyId = useId();
   const editorId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (editing || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || (containerRef.current?.contains(active) ?? false)) {
+      toggleBtnRef.current?.focus();
+    }
+  }, [editing]);
 
   useEffect(() => {
     setDailyDraft(spendCaps.dailyCapUsd === null ? "" : String(spendCaps.dailyCapUsd));
@@ -46,25 +58,28 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
   };
 
   const hasCap = spendCaps.monthlyCapUsd !== null || spendCaps.dailyCapUsd !== null;
-  const { periodCost, dailyCost } = usageSpendSummary([...engines], days);
+  const { periodCost, dailyCost, otherCurrencies } = usageSpendSummary(engines, days);
   const cap = spendCaps.monthlyCapUsd ?? spendCaps.dailyCapUsd ?? 0;
   const spent = spendCaps.monthlyCapUsd !== null ? periodCost : dailyCost;
-  const pct = cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0;
-  const over = cap > 0 && spent >= cap;
+  const pct = spent !== null && cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0;
+  const over = spent !== null && cap > 0 && spent >= cap;
   const warn = cap > 0 && pct >= spendCaps.alertAtPercent;
   const dCap = spendCaps.dailyCapUsd;
-  const dPct = dCap && dCap > 0 ? Math.max(0, Math.min(100, Math.round((dailyCost / dCap) * 100))) : 0;
-  const dOver = dCap !== null && dCap > 0 && dailyCost >= dCap;
+  const dPct = dailyCost !== null && dCap && dCap > 0 ? Math.max(0, Math.min(100, Math.round((dailyCost / dCap) * 100))) : 0;
+  const dOver = dailyCost !== null && dCap !== null && dCap > 0 && dailyCost >= dCap;
   const dWarn = dCap !== null && dPct >= spendCaps.alertAtPercent;
   const tone = over ? "over" : warn ? "warn" : "normal";
 
   return (
     <div
+      ref={containerRef}
       className="usage-callout usage-spend-caps"
       data-usage-spend-caps="true"
       onKeyDown={(event) => {
         if (event.key === "Escape" && editing) {
           event.stopPropagation();
+          const active = document.activeElement;
+          restoreFocusRef.current = !active || active === document.body || active === document.documentElement || (containerRef.current?.contains(active) ?? false);
           setEditing(false);
         }
       }}
@@ -76,6 +91,7 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
               <b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b>
               {" · "}
               {usd(spent)} / {usd(cap)}
+              {otherCurrencies ? " · Known USD only" : ""}
               {spendCaps.monthlyCapUsd !== null && dCap !== null ? ` · Today: ${usd(dailyCost)} / ${usd(dCap)}` : ""}
             </span>
             <span className="usage-spend-actions">
@@ -84,6 +100,7 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
                 dOver ? <StatusPill tone="failed" label="Daily cap reached" /> : dWarn ? <StatusPill tone="waiting" label={`Daily at ${dPct}%`} /> : null
               ) : null}
               <NativeButton
+                ref={toggleBtnRef}
                 size="sm"
                 variant="secondary"
                 className="usage-spend-edit-btn"
@@ -95,23 +112,26 @@ export function UsageBudgetEditor({ engines, days }: { engines: readonly EngineU
               </NativeButton>
             </span>
           </div>
-          <div
-            className="usage-spend-track"
-            role="progressbar"
-            aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}`}
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div className="usage-spend-fill" data-tone={tone} style={{ width: `${pct}%` }} />
-          </div>
+          {spent !== null ? (
+            <div
+              className="usage-spend-track"
+              role="progressbar"
+              aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}${otherCurrencies ? ", known USD only" : ""}`}
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div className="usage-spend-fill" data-tone={tone} style={{ width: `${pct}%` }} />
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="usage-spend-empty">
           <span className="usage-spend-empty-copy">
-            <b>Local budget</b> · No spend cap set yet. Today: {usd(dailyCost)} · {days}-day: {usd(periodCost)}
+            <b>Local budget</b> · No spend cap set yet. Today: {usd(dailyCost)} · {days}-day: {usd(periodCost)}{otherCurrencies ? " · Known USD only" : ""}
           </span>
           <NativeButton
+            ref={toggleBtnRef}
             size="sm"
             variant="secondary"
             className="usage-spend-edit-btn"

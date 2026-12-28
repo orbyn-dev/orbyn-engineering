@@ -539,7 +539,9 @@ it("s-x-tasks-states: shows New task once while the list is empty (the empty sta
 it("task-new: switching Schedule to At a time reveals the Time input and Days checkboxes", async () => {
   ready();
   installMockFetch();
+  const zone = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(300);
   const { user, dialog } = await openNewTask();
+  zone.mockReturnValue(240);
   const scope = within(dialog);
   const schedule = scope.getByRole("button", { name: "Schedule" });
   await user.click(schedule);
@@ -548,10 +550,19 @@ it("task-new: switching Schedule to At a time reveals the Time input and Days ch
   ]);
   await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "At a time" }));
   expect(scope.getByLabelText("Time")).toHaveValue("09:00");
+  expect(scope.getByText(/Fixed at UTC−04:00/)).toBeVisible();
   const days = scope.getByRole("group", { name: "Days, none for every day" });
   expect(within(days).getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
     "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
   ]);
+  zone.mockReturnValue(300);
+  await user.type(scope.getByLabelText("Name"), "Morning");
+  await user.type(scope.getByLabelText("What should the agent do?"), "Review");
+  await user.click(scope.getByRole("button", { name: "Save task" }));
+  await waitFor(() => {
+    const call = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith("/api/tasks") && init?.method === "POST");
+    expect(JSON.parse(String(call?.[1]?.body)).schedule).toMatchObject({ kind: "fixed_time", time: "09:00", utc_offset_minutes: -240 });
+  });
 });
 
 it("uses the offset at each interval firing across the repeated hour, while fixed schedules keep their own offset", () => {

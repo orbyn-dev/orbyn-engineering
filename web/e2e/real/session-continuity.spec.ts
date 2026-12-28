@@ -125,8 +125,8 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     await palette.getByRole("option", { name: "Search plan steps" }).click();
     const query = "verify dates";
     await palette.getByRole("combobox", { name: "Search plan steps" }).fill(query);
-    await expect(palette.getByRole("button", { name: /^Verify dates · Open · Open session · / })).toHaveCount(2);
-    await palette.getByRole("button", { name: /^Verify dates · Open · Open session · .* · Review invoice dates · 1\/2$/ }).click();
+    await expect(palette.getByRole("option", { name: /^Verify dates · Open · Open session · / })).toHaveCount(2);
+    await palette.getByRole("option", { name: /^Verify dates · Open · Open session · .* · Review invoice dates · 1\/2$/ }).click();
     await expect(page).toHaveURL((url) => url.hash === `#/threads/${source.id}`);
     const step = session.locator(".sp-step").filter({ hasText: "Verify dates" });
     await expect(step).toBeFocused();

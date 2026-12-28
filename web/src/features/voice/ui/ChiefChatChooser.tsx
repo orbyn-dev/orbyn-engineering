@@ -3,7 +3,7 @@ import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { isOrbynHarnessEngine } from "../../../product/engines/harnessModel";
 import { navigate } from "../../../product/state/route";
-import { useDictationStore } from "../state/dictationStore";
+import { switchLiveCallToDictation } from "../state/dictationStore";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 
 async function listChiefChats(projectId: string, signal: AbortSignal) {
@@ -27,6 +27,7 @@ export function ChiefChatChooser({ projectId, threadId }: { projectId: string; t
   const [choosing, setChoosing] = useState(false);
   const region = useRef<HTMLElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const cancelBtn = useRef<HTMLButtonElement>(null);
   const wasChoosing = useRef(false);
   useLayoutEffect(() => {
     // Both actions unmount the focused button. Start before the async choices
@@ -50,14 +51,19 @@ export function ChiefChatChooser({ projectId, threadId }: { projectId: string; t
               void useLiveVoiceCallStore.getState().pauseChief();
               navigate({ name: "thread", id: chat.id });
             }}>{chat.title} (Team)</button>)}</div>}
-        <button type="button" className="lvo-btn" onClick={() => setChoosing(false)}>Cancel</button>
+        <div className="lvo-controls">
+          {chats.error && (
+            <button type="button" className="lvo-btn lvo-btn-primary" onClick={event => {
+              if (event.currentTarget.contains(document.activeElement)) cancelBtn.current?.focus();
+              void chats.reloadNow();
+            }}>Retry</button>
+          )}
+          <button ref={cancelBtn} type="button" className="lvo-btn" onClick={() => setChoosing(false)}>Cancel</button>
+        </div>
       </> : <>
         <p>This chat has no Chief of Staff. You can still dictate a draft here.</p>
         <div className="lvo-controls">
-          <button className="lvo-btn" type="button" onClick={() => {
-            void stop();
-            useDictationStore.getState().startDictation(threadId);
-          }}>Use dictation</button>
+          <button className="lvo-btn" type="button" onClick={() => void switchLiveCallToDictation(threadId)}>Use dictation</button>
           <button ref={opener} type="button" className="lvo-btn lvo-btn-primary" onClick={() => setChoosing(true)}>Choose chat</button>
           <button type="button" className="lvo-btn" onClick={() => void stop()}>End call</button>
         </div>

@@ -131,7 +131,7 @@ describe("sign in", () => {
       expect(await screen.findByText(new RegExp(`${left} ${left === 1 ? "try" : "tries"} left\\.`))).toBeVisible();
     }
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Sign-in closed")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Sign-in closed" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Start again" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
   });
@@ -267,15 +267,13 @@ describe("create an account", () => {
     await toPassword(user);
     const fetched = vi.mocked(fetch);
     await typePasswords(user, "short pw", "short pw");
-    // Nothing is checked while typing: Continue is on once both fields are filled.
     expect(screen.queryByText(/Too short/)).toBeNull();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Too short. Use at least 12 characters.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-    expect(screen.queryByText("The two passwords don’t match.")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled(); expect(screen.queryByText("The two passwords don’t match.")).toBeNull();
     expect(fetched.mock.calls.filter(([url]) => String(url).includes("/sign-up/start"))).toHaveLength(0);
-    // Long enough again: the message goes and Continue turns on.
     await user.type(screen.getByLabelText("Password"), " with more words");
     expect(screen.queryByText(/Too short/)).toBeNull();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
@@ -288,8 +286,10 @@ describe("create an account", () => {
     await typePasswords(user, NEW_PASSWORD, "another long throwaway");
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("The two passwords don’t match.")).toBeVisible();
-    expect(screen.getByLabelText("Password")).toHaveValue(NEW_PASSWORD);
-    expect(screen.getByLabelText("Confirm password")).toHaveValue("another long throwaway");
+    expect(document.activeElement).toBe(screen.getByLabelText("Confirm password"));
+    await user.type(screen.getByLabelText("Password"), "{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("Confirm password"));
+    expect(screen.getByLabelText("Password")).toHaveValue(NEW_PASSWORD); expect(screen.getByLabelText("Confirm password")).toHaveValue("another long throwaway");
     expect(fetched.mock.calls.filter(([url]) => String(url).includes("/sign-up/start"))).toHaveLength(0);
   });
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ApiFailure } from "../../../../api/client";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
 import { isCrewTaskId, routeHref } from "../../../../product/state/route";
@@ -59,6 +59,38 @@ export function RuleProposalsInbox({
   const [overrides, setOverrides] = useState<Record<string, ProjectRuleProposal>>({});
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
+  const sectionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingFocusRef = useRef<{ ruleId: string; fromState: ProposedRuleState; fallbackId: string | null } | null>(null);
+
+  const proposals = useMemo(
+    () => (read.status === "ready" ? read.data.proposals.map((item) => overrides[item.id] ?? item) : []),
+    [read.status, read.data, overrides],
+  );
+
+  useLayoutEffect(() => {
+    const pendingFocus = pendingFocusRef.current;
+    if (!pendingFocus) return;
+    if (read.status === "error") {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (read.status !== "ready") return;
+    const current = proposals.find((item) => item.id === pendingFocus.ruleId);
+    if (current && current.state === pendingFocus.fromState) return;
+    pendingFocusRef.current = null;
+    const activeEl = document.activeElement;
+    if (activeEl !== null && activeEl !== document.body) return;
+    const sameGroup = proposals.filter((item) => item.state === pendingFocus.fromState);
+    const orderedIds = pendingFocus.fallbackId
+      ? [pendingFocus.fallbackId, ...sameGroup.map((item) => item.id).filter((id) => id !== pendingFocus.fallbackId)]
+      : sameGroup.map((item) => item.id);
+    const fallbackBtn = orderedIds
+      .filter((id) => sameGroup.some((item) => item.id === id))
+      .map((id) => rowRefs.current.get(id)?.querySelector<HTMLElement>("button:not(:disabled)") ?? null)
+      .find((btn): btn is HTMLElement => btn !== null);
+    (fallbackBtn ?? sectionHeadingRef.current)?.focus({ preventScroll: true });
+  }, [proposals, read.status]);
 
   if (read.status === "error") {
     if (read.error.status === 404) return null;
@@ -66,7 +98,6 @@ export function RuleProposalsInbox({
   }
   if (read.status !== "ready") return null;
 
-  const proposals = read.data.proposals.map((item) => overrides[item.id] ?? item);
   if (hideWhenEmpty && proposals.length === 0) return null;
 
   const pending = proposals.filter((item) => item.state === "pending_review");
@@ -77,10 +108,16 @@ export function RuleProposalsInbox({
     proposal: ProjectRuleProposal,
     action: () => Promise<ProjectRuleProposal>,
   ) => {
+    const group = proposal.state === "pending_review" ? pending : active;
+    const idx = group.findIndex((item) => item.id === proposal.id);
+    const fallbackId = idx >= 0 ? (group[idx + 1]?.id ?? group[idx - 1]?.id ?? null) : null;
     setBusyIds((prev) => new Set(prev).add(proposal.id));
     setActionError(null);
     try {
       const updated = await action();
+      if (updated.state !== proposal.state) {
+        pendingFocusRef.current = { ruleId: proposal.id, fromState: proposal.state, fallbackId };
+      }
       setOverrides((prev) => ({ ...prev, [updated.id]: updated }));
       await read.reload();
       setOverrides((prev) => {
@@ -102,7 +139,7 @@ export function RuleProposalsInbox({
 
   return (
     <section className="cx-lsgroup" aria-label={`Project rules for ${name}`}>
-      <h5 className="cx-t10h5">
+      <h5 ref={sectionHeadingRef} tabIndex={-1} className="cx-t10h5">
         Project rules · {name}
         <span className="cx-lscount">
           {pending.length} pending · {active.length} active · {inactive.length} disabled/rejected
@@ -125,6 +162,7 @@ export function RuleProposalsInbox({
               heading="Pending review"
               rules={pending}
               busyIds={busyIds}
+              rowRefs={rowRefs}
               onApprove={(rule) => void runAction(rule, () => ruleProposalsApi.approve(project, rule.id, rule.rev))}
               onReject={(rule) => void runAction(rule, () => ruleProposalsApi.reject(project, rule.id, rule.rev))}
             />
@@ -134,11 +172,12 @@ export function RuleProposalsInbox({
               heading="Active rules"
               rules={active}
               busyIds={busyIds}
+              rowRefs={rowRefs}
               onDisable={(rule) => void runAction(rule, () => ruleProposalsApi.disable(project, rule.id, rule.rev))}
             />
           ) : null}
           {inactive.length > 0 ? (
-            <RuleGroup heading="Disabled & rejected" rules={inactive} busyIds={busyIds} />
+            <RuleGroup heading="Disabled & rejected" rules={inactive} busyIds={busyIds} rowRefs={rowRefs} />
           ) : null}
         </>
       )}
@@ -150,6 +189,7 @@ function RuleGroup({
   heading,
   rules,
   busyIds,
+  rowRefs,
   onApprove,
   onReject,
   onDisable,
@@ -157,6 +197,7 @@ function RuleGroup({
   heading: string;
   rules: readonly ProjectRuleProposal[];
   busyIds: ReadonlySet<string>;
+  rowRefs: RefObject<Map<string, HTMLDivElement>>;
   onApprove?: (rule: ProjectRuleProposal) => void;
   onReject?: (rule: ProjectRuleProposal) => void;
   onDisable?: (rule: ProjectRuleProposal) => void;
@@ -173,7 +214,14 @@ function RuleGroup({
           const href = evidenceHref(rule.source_evidence_ref);
           const isExternal = href !== null && /^https?:\/\//i.test(href);
           return (
-            <div key={rule.id} className="cx-lsrow">
+            <div
+              key={rule.id}
+              ref={(node) => {
+                if (node) rowRefs.current.set(rule.id, node);
+                else rowRefs.current.delete(rule.id);
+              }}
+              className="cx-lsrow"
+            >
               <div className="cx-lsmain">
                 <b>{rule.rule_text}</b>
                 <div className="cx-lsmeta">
@@ -207,6 +255,7 @@ function RuleGroup({
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
+                    aria-label={`${busy ? "Saving…" : "Approve"} rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onApprove(rule)}
                   >
@@ -217,6 +266,7 @@ function RuleGroup({
                   <button
                     type="button"
                     className="cx-lschip"
+                    aria-label={`Reject rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onReject(rule)}
                   >
@@ -228,6 +278,7 @@ function RuleGroup({
                     type="button"
                     className="cx-lschip"
                     style={{ color: "var(--color-danger)" }}
+                    aria-label={`${busy ? "Disabling…" : "Disable"} rule: ${rule.rule_text}`}
                     disabled={busy}
                     onClick={() => onDisable(rule)}
                   >

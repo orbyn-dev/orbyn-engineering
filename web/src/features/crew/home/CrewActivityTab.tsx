@@ -524,14 +524,17 @@ function CrewActivityContent({
                   {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} global={global} projectProfile={projectProfile} /> : null}
                   {summary && summary !== item.errorMessage && summary !== item.statusLabel && summary !== item.meta
                     ? <span className="ch-bot-result">{usageLimitCopy(summary) ?? summary}</span> : null}
-                  {item.errorMessage ? (
-                    <div className="ch-pv-error" role="alert">
-                      <span>{quota ?? item.errorMessage}</span>
-                      <a className="ch-fix-link" href={setupHref}>
-                        {quota ? "Change model" : item.role === "review" && /Reviewer model/i.test(item.errorMessage) ? "Fix Reviewer model" : "Team setup"}
-                      </a>
-                    </div>
-                  ) : null}
+                  {item.errorMessage ? (() => {
+                    const fixLabel = quota ? "Change model" : item.role === "review" && /Reviewer model/i.test(item.errorMessage) ? "Fix Reviewer model" : "Team setup";
+                    return (
+                      <div className="ch-pv-error" role="alert">
+                        <span>{quota ?? item.errorMessage}</span>
+                        <a className="ch-fix-link" href={setupHref} aria-label={`${fixLabel}: ${item.title}`}>
+                          {fixLabel}
+                        </a>
+                      </div>
+                    );
+                  })() : null}
                   {op?.phase === "failed" ? <p className="ch-error" role="alert">{op.message}</p> : null}
                 </div>
                 <div className="ch-pv-actions">
@@ -540,13 +543,13 @@ function CrewActivityContent({
                     && flowCrews.data.some((crew) => crew.id === item.flowCrewId)
                     ? project.id : undefined} />
                   {item.threadId && !single ? (
-                    <Button tone="quiet" small onClick={() => navigate({ name: "thread", id: item.threadId! })}>Open thread</Button>
+                    <Button tone="quiet" small aria-label={`Open thread: ${item.title}`} onClick={() => navigate({ name: "thread", id: item.threadId! })}>Open thread</Button>
                   ) : null}
                   {item.taskId ? (
-                    <Button tone="quiet" small onClick={(event) => openTaskDetail(item.taskId!, event.currentTarget)}>Details</Button>
+                    <Button tone="quiet" small aria-label={`Details: ${item.title}`} onClick={(event) => openTaskDetail(item.taskId!, event.currentTarget)}>Details</Button>
                   ) : null}
                   {item.active && item.taskId ? (
-                    <Button tone="danger" small disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
+                    <Button tone="danger" small aria-label={`Stop: ${item.title}`} disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
                   ) : null}
                 </div>
               </article>

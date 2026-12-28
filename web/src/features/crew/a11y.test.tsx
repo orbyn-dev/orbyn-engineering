@@ -69,6 +69,16 @@ describe("Background crews table", () => {
     expect(within(table).getAllByRole("columnheader").length).toBeGreaterThan(3);
     expect(within(table).getAllByRole("row")).toHaveLength(crews.length + 1);
   });
+
+  it("starts every template button accessible name verbatim with its visible label and keeps names unique", () => {
+    render(<BackgroundPageView view={{ crews, runs: [] }} onUseTemplate={() => undefined} />);
+    const buttons = within(screen.getByRole("region", { name: "Templates" })).getAllByRole("button");
+    const names = buttons.map((button) => button.getAttribute("aria-label"));
+    expect(buttons.length).toBeGreaterThan(1);
+    expect(buttons.every((button) => button.textContent === "Use this template")).toBe(true);
+    expect(names.every((name) => name?.startsWith("Use this template: "))).toBe(true);
+    expect(new Set(names).size).toBe(buttons.length);
+  });
 });
 
 describe("Background crew cards in the side panel", () => {

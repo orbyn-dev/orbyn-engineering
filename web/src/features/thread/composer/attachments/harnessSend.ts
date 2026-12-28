@@ -24,7 +24,9 @@ export function harnessMediaError(
     }
     encoded += Math.ceil(bytes / 3) * 4;
   }
-  if (encoded > 20 * 1024 * 1024) return "Reduce the combined image size to under 15 MiB.";
+  if (encoded > 20 * 1024 * 1024) {
+    return "The combined images exceed the 20 MiB upload limit after encoding. Remove or shrink an image. Your draft is kept.";
+  }
   const { byEngine, errors, loading } = useModelStore.getState();
   const catalog = byEngine[thread.engine];
   if (!catalog || catalog.fallback || catalog.error || errors[thread.engine] || loading[thread.engine]) {

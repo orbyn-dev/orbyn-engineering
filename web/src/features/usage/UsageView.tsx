@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { UsageReport } from "../../api/types";
+import type { ModelUsage, UsageReport } from "../../api/types";
 import { NativeButton } from "../../ui/native";
 import { UsageChart } from "./UsageChart";
 import { UsageDevices } from "./UsageDevices";
@@ -10,6 +10,7 @@ import {
   formatBilledCents,
   formatPercent,
   formatUsd,
+  hasOtherCurrency,
   modelCost,
   modelTrend,
   usageTotals,
@@ -18,7 +19,15 @@ import {
 import { formatTokens } from "../../lib/format";
 import { ReadingTag, Segment, ShareBar, Sparkline, Stat, UsageDisclosure, hitText, perMillion } from "./UsageParts";
 import { ModelPriceDialog } from "./ModelPriceDialog";
-import { cacheHitOf, formatCost, formatCount, formatHit } from "./usageReadings";
+import { cacheHitOf, costByCurrency, formatCost, formatCount, formatHit } from "./usageReadings";
+
+function displayCost(models: readonly ModelUsage[], dollars: number | null) {
+  if (!models.some(hasOtherCurrency)) return dollars === null ? "Unpriced" : formatUsd(dollars);
+  return costByCurrency(models)
+    .filter((row) => row.estimated !== null || row.reported !== null)
+    .map((row) => formatCost((row.estimated ?? 0) + (row.reported ?? 0), row.currency))
+    .join(" · ");
+}
 
 export function UsageView({
   report,
@@ -107,14 +116,16 @@ export function UsageView({
       </div>
     );
   }
-  const cost = (value: number | null) => (value === null ? "Unpriced" : formatUsd(value));
   const models = totals.engines.flatMap((engine) => engine.models).sort((a, b) => b.tokens - a.tokens);
+  const otherCurrencies = models.some(hasOtherCurrency);
+  const chartTitle = metric === "tokens" ? "Daily processed tokens"
+    : otherCurrencies || models.some((model) => model.reported_cost != null) ? "Daily USD cost" : "Daily estimated cost";
   const chart = days > 1 && (metric === "tokens" || totals.cost !== null);
   const cachedShare = totals.cached + totals.input > 0 ? totals.cached / (totals.cached + totals.input) : null;
   const tokensTile = { label: "Processed tokens", value: formatTokens(totals.tokens) };
   const costTile = {
     label: "Estimated cost",
-    value: cost(totals.cost),
+    value: displayCost(models, totals.cost),
     note: `API estimate${totals.unpriced && totals.cost !== null ? ", some usage is unpriced" : ""}`,
   };
   const dated = [...totals.dates].reverse().filter((date) => totals.engines.some((engine) => engine.daily.has(date)));
@@ -139,11 +150,15 @@ export function UsageView({
           </p>
         </>
       ) : null}
+      {otherCurrencies && metric === "cost" ? (
+        <p className="usage-note">Charts and cost splits show known USD amounts. Provider and model totals keep currencies separate.</p>
+      ) : null}
       <section className="usage-cols">
         {chart ? (
           <div className="usage-plot">
-            <h2>{metric === "cost" ? "Daily estimated cost" : "Daily processed tokens"}</h2>
+            <h2>{chartTitle}</h2>
             <UsageChart
+              title={chartTitle}
               engines={totals.engines}
               dates={totals.dates}
               colorOf={colorOf}
@@ -171,12 +186,12 @@ export function UsageView({
                     <span className="usage-dot" style={{ background: colorOf(engine.engine) }} />
                     {nameOf(engine.engine)}
                   </span>
-                  <strong>{metric === "cost" ? cost(engine.cost) : formatTokens(engine.tokens)}</strong>
+                  <strong>{metric === "cost" ? displayCost(engine.models, engine.cost) : formatTokens(engine.tokens)}</strong>
                 </div>
                 <span className="usage-share">
                   {metric === "cost"
                     ? `${formatTokens(engine.tokens)} tokens${billedLabel ? ` · ${billedLabel}` : ""}`
-                    : `${formatPercent(share)} of tokens · ${cost(engine.cost)}${billedLabel ? ` · ${billedLabel}` : ""}`}
+                    : `${formatPercent(share)} of tokens · ${displayCost(engine.models, engine.cost)}${billedLabel ? ` · ${billedLabel}` : ""}`}
                 </span>
               </div>
             );
@@ -213,7 +228,7 @@ export function UsageView({
               <Stat label="Cache write" value={formatUsd(totals.costSplit.cache_write)} />
             </div>
           ) : (
-            <p className="usage-note">No model in this period has a price.</p>
+            <p className="usage-note">{otherCurrencies ? "No USD cost split available." : "No model in this period has a price."}</p>
           )}
           <h2>Cost by tier</h2>
           {totals.tiers.some((tier) => tier.tier !== "standard" && tier.unpricedTokens > 0) ? (
@@ -228,7 +243,7 @@ export function UsageView({
                 label={`${TIER_LABELS[tier.tier] ?? tier.tier} · ${formatTokens(tier.tokens)} tokens`}
                 value={
                   tier.cost === null
-                    ? "Unpriced"
+                    ? otherCurrencies ? "USD unavailable" : "Unpriced"
                     : `${formatUsd(tier.cost)}${tier.unpricedTokens > 0 ? ` + ${formatTokens(tier.unpricedTokens)} unpriced` : ""}`
                 }
               />
@@ -273,7 +288,7 @@ export function UsageView({
                         {model.model}
                       </button>
                     </td>
-                    <td>{cost(modelCost(model))}</td>
+                    <td>{displayCost([model], modelCost(model))}</td>
                     <td>{perMillion(model)}</td>
                     <td>{hitText(model)}</td>
                     <td>

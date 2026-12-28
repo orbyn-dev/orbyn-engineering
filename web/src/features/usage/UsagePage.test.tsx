@@ -417,7 +417,7 @@ it("usage-providers-error: says a Codex read failed with no last figure, and Try
   const disclosure = await expandOtherProviders(1);
   expect(within(disclosure).getByText("OpenCode Go")).toBeVisible(); expect(within(disclosure).getByText("No supported route yet")).toBeVisible();
   const limitsBefore = server.limitsCalls.length;
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(screen.getByRole("button", { name: "Try again for Codex" }));
   await waitFor(() => expect(server.engineLimitsCalls).toContainEqual(expect.objectContaining({ engine: "codex", force: true })));
   await waitFor(() => expect(server.limitsCalls.slice(limitsBefore)).toHaveLength(1));
   expect(server.limitsCalls.slice(limitsBefore)[0]?.force).toBe(false);
@@ -431,7 +431,7 @@ it("keeps the retried engine's answer for the panel and details row that show it
   await openLimits();
   await screen.findByText("Couldn\u2019t read the limit.");
   expect(limitsAnsweredAt(engineLimitsKey("codex"))).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(screen.getByRole("button", { name: "Try again for Codex" }));
   await waitFor(() => expect(limitsAnsweredAt(engineLimitsKey("codex"))).not.toBeNull());
 });
 
@@ -486,7 +486,7 @@ it("draws the Cursor provider logo on the provider row", async () => {
   expect(((await screen.findByText("Cursor Agent")).closest(".limit-prow") as HTMLElement).querySelector('.provider-logo[data-provider="cursor"]')).not.toBeNull();
 });
 
-it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
+it("usage-claude-windows-loading: shows neutral Asking placeholders for Claude Code and Codex while limits load", async () => {
   server.setLimits(new Promise<Response>(() => {}));
   setEngines(engine("claude", "Claude Code"), engine("codex", "Codex"));
   render(<UsagePage />);
@@ -495,8 +495,8 @@ it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, 
   try {
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("tab", { name: "Limits" }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
-    expect(screen.getByText("Asking Codex\u2026")).toBeVisible();
-    expect(screen.getByText("Not reported")).toBeVisible();
+    expect(screen.getByText("Asking Claude Code\u2026")).toBeVisible(); expect(screen.getByText("Asking Codex\u2026")).toBeVisible();
+    expect(screen.queryByText("Not reported")).toBeNull();
     expect(screen.queryByText(/% used/)).toBeNull();
   } finally {
     vi.useRealTimers();
@@ -669,7 +669,7 @@ it("renders Connected computers and switches device when clicking a peer PC row"
     await userEvent.click(peerBtn);
     expect(server.usageCalls).toContainEqual(expect.objectContaining({ days: 30, device: peerId }));
     expect(await screen.findByRole("row", { name: /win-model/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Windows Rig");
+    expect(screen.getByRole("button", { name: "Environment: Windows Rig" })).toHaveTextContent("Windows Rig");
   } finally {
     localStorage.removeItem("orbyn.usage.v1");
   }

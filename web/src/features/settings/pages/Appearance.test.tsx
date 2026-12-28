@@ -130,6 +130,12 @@ it("tucks fonts, chat/code/terminal sizes, and environment settings inside Fonts
   expect(useUi.getState().typography.codeSize).toBe(15);
   await user.click(screen.getByRole("button", { name: "Reset Code size" }));
   expect(useUi.getState().typography.codeSize).toBe(13);
+  expect(codeSize).toHaveFocus();
+
+  const uiFont = screen.getByRole("textbox", { name: "Interface font" });
+  await user.type(uiFont, "Inter{Enter}");
+  await user.click(screen.getByRole("button", { name: "Reset to default: Interface font" }));
+  expect(uiFont).toHaveFocus();
 
   expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Edit…" })).toBeNull();

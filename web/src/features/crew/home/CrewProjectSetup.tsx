@@ -309,6 +309,7 @@ export function CrewProjectSetupForm({
     selection.chooseEffort(id, effortId);
   };
 
+  const addRoleBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusRow.current === null) return;
     table.current?.querySelectorAll<HTMLInputElement>(".ch-role-name-input")[focusRow.current]?.focus();
@@ -358,10 +359,7 @@ export function CrewProjectSetupForm({
     if (isCoreRoleId(id)) return;
     setAnnouncement("");
     userEditedRef.current = true;
-    setDraft((current) => ({
-      ...current,
-      roles: current.roles.filter((role) => role.id !== id),
-    }));
+    setDraft((current) => ({ ...current, roles: current.roles.filter((role) => role.id !== id) }));
   };
 
   const patchDraft = (update: (current: ProjectCrewProfile) => ProjectCrewProfile) => {
@@ -462,6 +460,7 @@ export function CrewProjectSetupForm({
         applied,
         selection.views,
         previousProfile,
+        saved,
       );
       if (mounted.current) {
         const reason =
@@ -550,7 +549,7 @@ export function CrewProjectSetupForm({
                   disabled={locked}
                   onChange={(value) => setNewRoleType(value as HomeBotRole)}
                 />
-                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
+                <NativeButton ref={addRoleBtnRef} variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
                   + Add role
                 </NativeButton>
               </div>
@@ -572,6 +571,7 @@ export function CrewProjectSetupForm({
                 liveModelsFor={liveModelsFor}
                 onUpdateRole={updateRole}
                 onRemoveRole={handleRemoveRole}
+                addRoleBtnRef={addRoleBtnRef}
                 selectionViews={selection.views}
                 selectionEfforts={selection.efforts}
                 onEffortChange={handleEffortChange}

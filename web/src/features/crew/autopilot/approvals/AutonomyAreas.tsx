@@ -55,7 +55,7 @@ function AreaRow({ row, view, showEscapes, open }: { row: AutopilotAreaRow; view
       <span role="cell" className="ar-now">
         <ModeChip mode={row.now} ceiling={row.ceiling} now />
         <small className="ar-why">{view.why}</small>
-        {row.state === "overridden" ? <OverrideButton onOpen={(anchor) => open(row, anchor)} /> : null}
+        {row.state === "overridden" ? <OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /> : null}
       </span>
       <span role="cell" className="ar-rev">{view.measured ? null : <span className="ar-n">Reverted: </span>}<b>{view.reverted}</b>{view.measured ? <span className="ar-n"> reverted</span> : null}</span>
       {showEscapes ? (
@@ -80,8 +80,8 @@ function Panel({ title, children, rows }: { title: string; children?: React.Reac
   );
 }
 
-function OverrideButton({ onOpen }: { onOpen(anchor: HTMLElement): void }) {
-  return <Button small onClick={(event) => onOpen(event.currentTarget)}>Override…</Button>;
+function OverrideButton({ area, onOpen }: { area: string; onOpen(anchor: HTMLElement): void }) {
+  return <Button small aria-label={`Override… ${area}`} onClick={(event) => onOpen(event.currentTarget)}>Override…</Button>;
 }
 
 type Panels = { row: AutopilotAreaRow; restored: AutopilotAreaEvent | null; promoted: AutopilotAreaEvent | null; t: AutopilotThresholds; open(row: AutopilotAreaRow, anchor: HTMLElement): void };
@@ -101,7 +101,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
           { label: "If you raise it", text: `To Full: ${row.area} follows the record again, so it is on On until it recovers. To On: it stays On.` },
         ]}
       >
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -117,7 +117,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
           { label: "Your ceiling", text: `${modeName(row.ceiling)}: the circuit breaker only demotes an area whose ceiling is Full, to On, and it never goes above the ceiling` },
         ]}
       >
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -129,7 +129,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
           <li>{recovery.merges} of the {recovery.merges_needed} merges needed since then, none reverted. Nothing returns before both counts are met.</li>
         </ul>
         <p className="ap-muted">A new revert in this area starts the count again. A High risk diff in {row.area} still waits for you at the merge gate.</p>
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -141,7 +141,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
           <li>{plural(recovery.merges, "merge")} since then, none reverted ({recovery.merges_needed} needed).</li>
         </ul>
         <p className="ap-muted">Counts are met, but restore checks happen on merge. {row.area} stays on {modeName(row.now)} and High-risk diffs still wait for you until the next merge.</p>
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -151,7 +151,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
         <p>
           {row.area} returned to your ceiling at the next merge, at {clock(restored.at)}. The reverts that tripped it stay in the ledger and in the dashboard history. If the record worsens again, it drops again.
         </p>
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -161,7 +161,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
         <p>
           {row.area} earned {modeName(row.now)} at {clock(promoted.at)} after {t.promote_merges || 10} consecutive clean merges in {t.promote_window_days || 30} days. A revert, confirmed escape, or requested change drops it back to On.
         </p>
-        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+        <div className="ar-acts"><OverrideButton area={row.area} onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
   }
@@ -196,7 +196,7 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         <h2 id="ar-title">Autopilot by area</h2>
       </header>
       <p className="ap-lead">
-        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.
+        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, confirmed escapes, or requested changes drop it to On; possible escapes do not. The Router doesn’t use escape counts.
       </p>
       <div className="ar-chips">
         <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
@@ -224,6 +224,17 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         </div>
         {rows.map((row) => <AreaRow key={row.area_key} row={row} showEscapes={showEscapes} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days) ?? recentPromotion(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
       </div>
+      {rows.length === 0 ? (
+        <Panel title={`No area activity for ${project.name} in the last ${plural(t.window_days, "day")}`}>
+          <p>
+            Crew lists an area once merges are recorded for {project.name} in this {plural(t.window_days, "day")} window. Inspect recent approvals in the ledger or review repository settings in Crew &amp; Bots.
+          </p>
+          <div className="ar-acts">
+            <Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button>
+            <Button small onClick={() => navigate({ name: "settings", section: "crew", repo: project.id })}>Crew &amp; Bots</Button>
+          </div>
+        </Panel>
+      ) : null}
       {allThin ? (
         <Panel title={`Not enough data: each area has fewer than ${t.min_merges} merges`}>
           <p>A trip needs at least {t.min_merges} merges in the window. Below that Crew shows the merges themselves and changes nothing: no area is demoted on a handful of merges, and an area that was never measured says “Not measured”.</p>
@@ -239,10 +250,12 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
           open={override.open}
         />
       ))}
-      <div className="ar-acts">
-        <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>
-        {footerTarget ? <span className="ar-narrow"><OverrideButton onOpen={(anchor) => override.open(footerTarget, anchor)} /></span> : null}
-      </div>
+      {rows.length > 0 ? (
+        <div className="ar-acts">
+          <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>
+          {footerTarget ? <span className="ar-narrow"><OverrideButton area={footerTarget.area} onOpen={(anchor) => override.open(footerTarget, anchor)} /></span> : null}
+        </div>
+      ) : null}
       <p className="ar-note"><Info size={14} aria-hidden /><span>{GUARD_WORKERS}</span></p>
       {override.node}
     </section>

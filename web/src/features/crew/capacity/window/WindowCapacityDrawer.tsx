@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { toFailure } from "../../../../lib/useAsync";
 import { Frame } from "../../shared/Frame";
@@ -67,6 +67,10 @@ export function WindowCapacityDrawer({
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
+  const admissionTriggerRef = useRef<HTMLButtonElement>(null);
+  const reasonInputRef = useRef<HTMLInputElement>(null);
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const focusIntentRef = useRef<"open" | "close" | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,6 +108,21 @@ export function WindowCapacityDrawer({
 
     return () => controller.abort();
   }, [projectId]);
+
+  useEffect(() => {
+    const intent = focusIntentRef.current;
+    if (!intent) return;
+    focusIntentRef.current = null;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === document.documentElement || !active.isConnected;
+    if (intent === "open" && confirming) {
+      if (lost || active === admissionTriggerRef.current) {
+        (confirming === "pause" ? reasonInputRef.current : confirmBtnRef.current)?.focus();
+      }
+    } else if (intent === "close" && !confirming && lost) {
+      admissionTriggerRef.current?.focus();
+    }
+  }, [confirming, snapshot?.paused]);
 
   if (unavailable) return null;
 
@@ -143,6 +162,7 @@ export function WindowCapacityDrawer({
       .then((updated) => {
         setSubmitting(false);
         setSnapshot(updated);
+        focusIntentRef.current = "close";
         setConfirming(null);
         setReason("");
       })
@@ -177,11 +197,13 @@ export function WindowCapacityDrawer({
             </button>
             {snapshot.paused ? (
               <button
+                ref={admissionTriggerRef}
                 type="button"
                 className="cx-ghost"
                 disabled={submitting}
                 onClick={() => {
                   setActionError(null);
+                  focusIntentRef.current = "open";
                   setConfirming("resume");
                 }}
               >
@@ -189,11 +211,13 @@ export function WindowCapacityDrawer({
               </button>
             ) : (
               <button
+                ref={admissionTriggerRef}
                 type="button"
                 className="cx-ghost"
                 disabled={submitting}
                 onClick={() => {
                   setActionError(null);
+                  focusIntentRef.current = "open";
                   setConfirming("pause");
                 }}
               >
@@ -228,6 +252,7 @@ export function WindowCapacityDrawer({
               <label style={{ display: "block", marginTop: "8px" }}>
                 <small>Reason (optional)</small>
                 <input
+                  ref={reasonInputRef}
                   type="text"
                   aria-label="Pause reason"
                   maxLength={240}
@@ -258,6 +283,7 @@ export function WindowCapacityDrawer({
             ) : null}
             <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
               <button
+                ref={confirmBtnRef}
                 type="button"
                 className="cx-ghost"
                 disabled={submitting}
@@ -270,6 +296,7 @@ export function WindowCapacityDrawer({
                 className="cx-ghost"
                 disabled={submitting}
                 onClick={() => {
+                  focusIntentRef.current = "close";
                   setConfirming(null);
                   setActionError(null);
                 }}

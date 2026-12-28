@@ -28,7 +28,7 @@ for (const width of [375, 1280]) {
     await expect(library).toContainText("Library · a41c9e2c0ffe");
     await expect(library).not.toContainText("Device");
     await expect(library).not.toContainText("csv-review");
-    const opener = library.getByRole("button", { name: "See invoice-export in Activity" });
+    const opener = library.getByRole("button", { name: "See in Activity: invoice-export" });
     await expect(opener).toBeVisible();
     expect(await library.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await opener.press("Enter");
@@ -48,7 +48,7 @@ for (const width of [375, 1280]) {
     await expect(page).toHaveURL(/#\/threads\/t-done$/);
     await device.locator("summary").press("Space");
     await expect(device.getByText("Device", { exact: true })).toHaveCount(2);
-    await expect(device.getByRole("button", { name: "See csv-review in Activity" })).toBeVisible();
+    await expect(device.getByRole("button", { name: "See in Activity: csv-review" })).toBeVisible();
     // useVisit can mark this thread read while navigating the panel.
     for (const write of writes) {
       expect(write).toEqual({ method: "PATCH", path: "/api/threads/t-done", body: JSON.stringify({ visited: true }) });

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { inDesktopApp } from "../../../api/shell";
 import { isAltGraphInput, isMacClient } from "../../../lib/platform";
 import type { EditorTarget } from "../CodeEditor";
+import { restoreFocusAfterNarrowDismiss } from "../chrome/SessionChromeSync";
 import type { CodeSession, Document, Tool } from "../session/codeSession";
 
 export interface WorkbenchShortcutDeps {
@@ -53,6 +54,7 @@ export function useWorkbenchShortcuts(deps: WorkbenchShortcutDeps): void {
         node instanceof Element && Boolean(node.closest('.code-pty-body, .term-search, .code-pty-rename-input, [role="menu"], [data-menu-root], [data-popover-root], .cm-panel'));
       if (inLocal(target) || inLocal(document.activeElement)) return;
       set({ tool: null, terminal: false });
+      restoreFocusAfterNarrowDismiss();
     } else if (ctrlOnly && !event.shiftKey && (k === "`" || event.code === "Backquote")) {
       if (browserReadOnly) return;
       toggleTerminal();

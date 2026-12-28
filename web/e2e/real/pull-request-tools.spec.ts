@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { settled, startProject, type PullFixture, type Service } from "./service";
-import { runIssueTool } from "./service/issueTools";
+import { repositoryCallsSince, runIssueTool, useGitHubOrigin, accountLookup, scopedAccount } from "./service/issueTools";
 
 /**
  * N25: the pull request tools an engine calls over MCP, through the real service and its stand-in `gh`. The fake engine makes
@@ -17,7 +17,10 @@ const fixtures: PullFixture[] = [
 let service: Service;
 let projectId = "";
 
-test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures })); });
+test.beforeAll(async () => {
+  ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures, env: { ORBYN_E2E_GH_ACCOUNT: scopedAccount } }));
+  useGitHubOrigin(service);
+});
 test.afterAll(() => service.stop());
 
 const call = (threadId: string, tool: string, args: Record<string, unknown>) =>
@@ -44,15 +47,15 @@ test("the pull request tools read the forge, and a write needs the thread's perm
   const missing = await call(thread.id, "orbyn_pull_request_read", { number: 999 });
   expect(missing).toContain("tool error=true");
 
-  // A write tool in a supervised thread waits for an approval; nothing reaches the forge, and cancelling ends it.
+  // A write tool in a supervised thread waits for an approval; no repository tool runs, and cancelling ends it.
   const callsBefore = service.ghCalls().length;
   await service.api("POST", `/api/threads/${thread.id}/runs`, { prompt: `[mcp-call:orbyn_pull_request_respond]${JSON.stringify({ number: 12, thread: "T1", body: "Thanks", resolved: true })}[/mcp-call]` });
   await expect.poll(async () => (await service.api<{ active_run: { id: string; state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state, { timeout: 30_000 }).toBe("awaiting_approval");
-  expect(service.ghCalls().slice(callsBefore).some((c) => c.join(" ").includes("addPullRequestReviewThread"))).toBe(false);
+  expect(repositoryCallsSince(service, callsBefore)).toEqual([accountLookup]);
   const held = (await service.api<{ active_run: { id: string } }>("GET", `/api/threads/${thread.id}`)).active_run.id;
   await service.api("POST", `/api/runs/${held}/cancel`, {});
   await settled(service, thread.id);
-  expect(service.ghCalls().slice(callsBefore).length).toBe(0);
+  expect(repositoryCallsSince(service, callsBefore)).toEqual([accountLookup]);
 
   // Once the thread may act, the reply and the resolution are two GraphQL calls and one audit row.
   await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "full_access" });

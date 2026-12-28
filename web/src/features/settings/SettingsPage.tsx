@@ -63,11 +63,20 @@ export function SettingsPage({ section, unknown, row, onClose }: { section: AnyS
   return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
+/** Legacy row addresses and non-search section anchors preserved for jump links. */
+const LEGACY_ADDRESS_ROWS: readonly [string, string][] = [
+  ["providers/harness-default-model", "harness-status"],
+  ["providers/index-head", "providers-index-head"],
+];
+
 /** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
-const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => {
-  const rowKey = rowKeyForSettingId(item.id);
-  return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
-}));
+const ADDRESS_ROWS = new Map<string, string>([
+  ...LEGACY_ADDRESS_ROWS,
+  ...SETTINGS.flatMap((item) => {
+    const rowKey = rowKeyForSettingId(item.id);
+    return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
+  }),
+]);
 
 /** Conditional child rows fall back to their controlling parent row when hidden by the active mode/theme. */
 const FALLBACK_TARGETS: Readonly<Record<string, string>> = {
@@ -95,10 +104,13 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const [query, setQuery] = useState("");
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [narrowSearchOpen, setNarrowSearchOpen] = useState(false);
+  const [stripCanScrollLeft, setStripCanScrollLeft] = useState(false);
   const [stripCanScrollRight, setStripCanScrollRight] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const narrowSearchBtn = useRef<HTMLButtonElement>(null);
   const narrowStrip = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const pendingNoteDismissFocus = useRef(false);
   const focusSearch = useRef(false);
   const searchFocused = useRef(false);
   const restoreSearchFocus = useRef(false);
@@ -148,6 +160,15 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
     searchInput.current?.focus();
     searchInput.current?.select();
   }, [narrow, narrowSearchOpen]);
+  const noteKey = note?.key ?? null;
+  useEffect(() => {
+    if (!pendingNoteDismissFocus.current || (noteKey !== null && dismissed !== noteKey)) return;
+    pendingNoteDismissFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      titleRef.current?.focus({ preventScroll: true });
+    }
+  }, [dismissed, noteKey]);
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -238,17 +259,24 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (row.closest("[hidden]")) return;
-        row.scrollIntoView?.({ block: "center" });
+        const scroller = row.closest(".settings-scroll");
+        const initialBounds = scroller?.getBoundingClientRect();
+        const initialBox = row.getBoundingClientRect();
+        const isTall = Boolean(initialBounds && initialBounds.height > 0 && initialBox.height > initialBounds.height);
+        row.scrollIntoView?.({ block: isTall ? "start" : "center" });
         row.focus({ preventScroll: true });
         // Preferences above and below a linked row can finish loading after the first scroll.
-        const scroller = row.closest(".settings-scroll");
         const body = row.closest(".settings-body");
         if (scroller && body && typeof ResizeObserver !== "undefined") {
           layout = new ResizeObserver(() => {
             if (ringed !== row) return;
             const bounds = scroller.getBoundingClientRect();
             const box = row.getBoundingClientRect();
-            if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
+            if (bounds.height > 0 && box.height > bounds.height) {
+              if (box.top < bounds.top || box.top > bounds.bottom - 44) {
+                row.scrollIntoView?.({ block: "start" });
+              }
+            } else if (box.height <= bounds.height && (box.top < bounds.top || box.bottom > bounds.bottom)) {
               row.scrollIntoView?.({ block: "center" });
             }
           });
@@ -285,9 +313,11 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   const updateStripScroll = useCallback(() => {
     const strip = narrowStrip.current;
     if (!strip) {
+      setStripCanScrollLeft(false);
       setStripCanScrollRight(false);
       return;
     }
+    setStripCanScrollLeft(strip.scrollLeft > 2);
     setStripCanScrollRight(strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2);
   }, []);
   useEffect(() => {
@@ -315,6 +345,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   }, [current, searching, narrow, updateStripScroll]);
   useEffect(() => {
     if (!narrow) {
+      setStripCanScrollLeft(false);
       setStripCanScrollRight(false);
       return;
     }
@@ -451,6 +482,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                 ref={narrowStrip}
                 className="settings-nav-strip"
                 aria-label="Settings sections"
+                data-scroll-left={stripCanScrollLeft ? "true" : undefined}
                 data-scroll-right={stripCanScrollRight ? "true" : undefined}
                 onScroll={updateStripScroll}
                 onFocus={(event) => {
@@ -485,7 +517,11 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                   }
                 }}
               >
-                {narrowSearchOpen ? <X size={16} strokeWidth={1.5} aria-hidden /> : <Search size={16} strokeWidth={1.5} aria-hidden />}
+                {narrowSearchOpen ? (
+                  <><X size={14} strokeWidth={1.5} aria-hidden /><span>Close</span></>
+                ) : (
+                  <><Search size={14} strokeWidth={1.5} aria-hidden /><span>Search settings</span></>
+                )}
               </button>
             </div>
             {narrowSearchOpen ? (
@@ -497,14 +533,17 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
         ) : null}
         {/* The page owns the only h1; its sections start at h2. */}
         <header className="settings-head">
-          <h1 className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
+          <h1 ref={titleRef} className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (
               <div className="settings-note" role="status">
                 <span>{note.text}</span>
-                <NativeButton size="sm" onClick={() => setDismissed(note.key)}>Dismiss</NativeButton>
+                <NativeButton size="sm" onClick={(event) => {
+                  pendingNoteDismissFocus.current = event.currentTarget.contains(document.activeElement);
+                  setDismissed(note.key);
+                }}>Dismiss</NativeButton>
               </div>
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}

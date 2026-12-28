@@ -85,6 +85,18 @@ function PiCard({ entry }: { entry: CompactionEntry }) {
   );
 }
 
+function deepSeekFooter(entry: CompactionEntry): string {
+  if (entry.prune) return "Tool results pruned; counts read from local session log.";
+  if (entry.coveredTokens === null) {
+    return entry.coveredItems !== null
+      ? "Counts read from local session log; no covered token estimate is available."
+      : "Counts live in DSH's local session log; no covered token estimate is available.";
+  }
+  return entry.coveredTokensEstimated
+    ? "Counts read from local session log; covered tokens are estimated."
+    : "Counts read from local session log; covered tokens are reported.";
+}
+
 function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
   const items = entry.coveredItems;
   const tokens = entry.coveredTokens;
@@ -124,9 +136,7 @@ function DeepSeekCard({ entry }: { entry: CompactionEntry }) {
       </div>
       {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
       <p className="crew-explain-note">
-        {entry.prune
-          ? "Tool results pruned; counts read from local session log."
-          : "Counts read from local session log; covered tokens are estimated."}
+        {deepSeekFooter(entry)}
       </p>
     </div>
   );

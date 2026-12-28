@@ -115,7 +115,7 @@ describe("Grok Build (Cursor) usage limits and billed_cents", () => {
     expect(screen.getByText("Couldn’t read the limit.")).toBeInTheDocument();
     expect(screen.queryByText("No supported route yet")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again for Grok Build (Cursor)" }));
     expect(onRetry).toHaveBeenCalledWith("cursor");
   });
 });

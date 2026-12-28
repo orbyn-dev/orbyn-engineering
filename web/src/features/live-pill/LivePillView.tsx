@@ -18,6 +18,7 @@ import {
   invokeLivePillState,
   invokePillComputerPanicStop,
   invokePillComputerSafetyStop,
+  releaseLivePillFocus,
   startLivePillDrag,
   subscribeLivePillEvents,
 } from "./livePillBridge";
@@ -176,10 +177,13 @@ export function LivePillView({
         }));
       },
     });
-    return () => {
-      active = false;
-      unsub();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      void releaseLivePillFocus().catch(() => undefined);
     };
+    window.addEventListener("keydown", onKeyDown);
+    return () => { active = false; window.removeEventListener("keydown", onKeyDown); unsub(); };
   }, [disableBridge]);
 
   useEffect(() => {
@@ -528,7 +532,7 @@ export function LivePillView({
                 <button
                   type="button"
                   className="lp-action-btn lp-action-btn-danger"
-                  aria-label="Stop computer use (Esc×2)"
+                  aria-label="Esc×2 Stop — stop computer use"
                   onClick={handlePanicStop}
                 >
                   <ShieldAlert size={12} aria-hidden />

@@ -50,7 +50,7 @@ it("rebinds explicitly to an open step from the current revision and does not st
   expect(card.step?.revision).toBe(3);
   render(<StepWatchCard watch={card} />);
   expect(screen.queryByText("Review fix with Crew")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Rebind step" }));
+  await user.click(screen.getByRole("button", { name: "Rebind step for PR #184" }));
   await user.click(await screen.findByLabelText("Plan step"));
   await user.click(screen.getByRole("option", { name: "Verify CSV" }));
   expect(screen.getByText("Export invoices · Revision 4")).toBeVisible();
@@ -65,17 +65,17 @@ it.each([
   const user = userEvent.setup();
   mock.reset(`crew-step-watch-${state}`);
   render(<StepWatchCard watch={fixture()} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(reason);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("button", { name: "Stop watching" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Stop watching PR #184" })).toBeEnabled();
   expect(wireWrites().map((write) => write.path)).toEqual([path + "/review"]);
 });
 
 it("keeps the preview open without dispatch if handoff status becomes unavailable", async () => {
   const user = userEvent.setup();
   render(<StepWatchCard watch={fixture()} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
   mock.fail("/api/threads/t-done/session-plan/assignments", 1, 503, "unavailable", "Handoffs unavailable.", "GET");
   await user.click(dialog.getByRole("button", { name: "Start crew" }));
@@ -87,7 +87,7 @@ it("validates twice, preserves the draft and refuses a changed head before start
   const user = userEvent.setup();
   const card = fixture();
   render(<StepWatchCard watch={card} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
   expect(dialog.getByText("Keep column order.")).toBeVisible();
   expect(dialog.getByText("The exported CSV preserves every invoice total.")).toBeVisible();
@@ -104,7 +104,7 @@ it.each(["changed", "assigned"])("keeps the draft and refuses dispatch when the 
   const user = userEvent.setup();
   const card = fixture();
   render(<StepWatchCard watch={card} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
   const goal = dialog.getByLabelText("Goal");
   await user.clear(goal);
@@ -126,7 +126,7 @@ it("closes the preview if a refresh replaces the binding on the same commit", as
   const user = userEvent.setup();
   const card = fixture();
   const { rerender } = render(<StepWatchCard watch={card} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
   rerender(<StepWatchCard watch={{ ...card, step: { ...card.step!, revision: 4 } }} />);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -137,7 +137,7 @@ it("confirms a scoped fix without transferring raw check names into the brief", 
   const user = userEvent.setup();
   const card = fixture();
   render(<StepWatchCard watch={card} />);
-  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew for PR #184" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
   await user.click(dialog.getByRole("button", { name: "Start crew" }));
   await waitFor(() => expect(wireWrites().map((write) => write.path)).toEqual([path + "/review", path + "/review", "/api/crew/tasks"]));
@@ -164,7 +164,7 @@ it("routes a secondary repository stop by repository and prevents a primary-only
   render(<StepWatchCard watch={{ ...fixture(), repo_id: "other/one" }} />);
   expect(screen.getByText(/primary project/)).toBeVisible();
   expect(screen.queryByText("Review fix with Crew")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Stop watching" }));
+  await user.click(screen.getByRole("button", { name: "Stop watching PR #184" }));
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "DELETE", path: path + "?repo_id=other%2Fone" }]));
 });
 
@@ -176,8 +176,8 @@ it("keeps failure evidence in the shared Inbox and resolves it on a service refr
   render(<NeedsYouShared><NeedsYouInbox /></NeedsYouShared>);
   const card = within(await screen.findByRole("article", { name: "Watched checks for PR #184" }));
   expect(card.getByText(/CSV round trip/)).toBeVisible();
-  expect(card.getByRole("link", { name: "Open session" })).toHaveAttribute("href", "#/threads/t-done");
-  await user.click(card.getByRole("button", { name: "Stop watching" }));
+  expect(card.getByRole("link", { name: "Open session for PR #184" })).toHaveAttribute("href", "#/threads/t-done");
+  await user.click(card.getByRole("button", { name: "Stop watching PR #184" }));
   await waitFor(() => expect(screen.queryByRole("article", { name: "Watched checks for PR #184" })).toBeNull());
   expect(read).toHaveBeenCalledTimes(2);
 });
@@ -188,7 +188,9 @@ it("shows recovered and superseded history only for the selected project", async
   expect(await screen.findByText("Checks passed")).toBeVisible();
   expect(screen.getByText("Watch superseded")).toBeVisible();
   expect(screen.getByText(/Recovered/)).toBeVisible();
-  expect(screen.getAllByRole("button", { name: "Stop watching" })).toHaveLength(1);
+  expect(screen.getByRole("article", { name: "Watched checks for PR #184" })).toHaveAttribute("data-status", "passing");
+  expect(screen.getByRole("article", { name: "Superseded watched checks for PR #184 (7a3fe42)" })).toHaveAttribute("data-status", "superseded");
+  expect(screen.getAllByRole("button", { name: "Stop watching PR #184" })).toHaveLength(1);
   rerender(<StepWatchHistory project="elsewhere" />);
   expect(screen.queryByText("Checks passed")).toBeNull();
 });
@@ -209,8 +211,92 @@ it("keeps revoked access in Activity without an Inbox alert or a live watch", as
   expect(mock.handle("GET", "/api/threads/t-done/step-watches").body).toEqual([]);
   render(<StepWatchHistory project="p-app" />);
   expect(await screen.findByText("Access revoked")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Open session" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open session for PR #184" })).toBeVisible();
   expect(screen.queryByText("Stop watching")).toBeNull();
   expect(screen.queryByText("Review fix with Crew")).toBeNull();
   expect(screen.queryByText("View check")).toBeNull();
+});
+
+it("moves focus into StepWatchSetup on open and restores focus to the trigger on cancel", async () => {
+  const user = userEvent.setup();
+  const { unmount } = render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const planSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(planSelect).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Watch this step" })).toHaveFocus();
+  unmount();
+
+  mock.reset("crew-step-watch-stale");
+  render(<StepWatchCard watch={fixture()} />);
+  await user.click(screen.getByRole("button", { name: "Rebind step for PR #184" }));
+  const rebindSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(rebindSelect).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Rebind step for PR #184" })).toHaveFocus();
+});
+
+it.each(["blocked", "assigned"] as const)("UX-175: promotes Open session and demotes Review fix with Crew when %s, while keeping retry working", async (state) => {
+  const user = userEvent.setup();
+  mock.reset(`crew-step-watch-${state}`);
+  render(<StepWatchCard watch={fixture()} />);
+  const reviewBtn = screen.getByRole("button", { name: "Review fix with Crew for PR #184" });
+  const initialLink = screen.getByRole("link", { name: "Open session for PR #184" });
+  expect(reviewBtn).toHaveClass("btn-primary");
+  expect(initialLink).not.toHaveClass("btn-primary");
+
+  await user.click(reviewBtn);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  const promotedLink = screen.getByRole("link", { name: "Open session for PR #184" });
+  expect(promotedLink).toHaveClass("btn-primary");
+  expect(reviewBtn).toHaveClass("btn-secondary");
+  expect(reviewBtn).toBeEnabled();
+  const actions = promotedLink.closest(".sw-actions")!;
+  expect(actions.firstElementChild).toBe(promotedLink);
+
+  mock.reset("crew-step-watch-failed");
+  await user.click(reviewBtn);
+  expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
+});
+
+it("UX-272: uses shared Set up watch heading with distinct Watch checks and Watch this step submit labels", async () => {
+  const user = userEvent.setup();
+  render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const group = screen.getByRole("group", { name: "Watch checks for PR #184" });
+  expect(within(group).getByText("Set up watch")).toBeVisible();
+  expect(within(group).queryByText("Watch this step")).toBeNull();
+  expect(within(group).getByRole("button", { name: "Watch checks" })).toBeVisible();
+
+  await user.click(await within(group).findByLabelText("Plan step"));
+  await user.click(screen.getByRole("option", { name: "Verify CSV" }));
+  expect(within(group).getByText("Set up watch")).toBeVisible();
+  expect(within(group).getByRole("button", { name: "Watch this step" })).toBeVisible();
+});
+
+it("UX-273: keeps focus on Reload plan across repeated plan errors and save failures, never dropping to document.body", async () => {
+  const user = userEvent.setup();
+  const planSpy = vi.spyOn(stepWatchApi, "plan")
+    .mockRejectedValueOnce(new Error("first"))
+    .mockRejectedValueOnce(new Error("second"));
+  render(<PullStepWatch target={target} legacy={false} offline={false} />);
+  await user.click(screen.getByRole("button", { name: "Watch this step" }));
+  const reloadBtn = await screen.findByRole("button", { name: "Reload plan" });
+  await waitFor(() => expect(reloadBtn).toHaveFocus());
+
+  await user.click(reloadBtn);
+  await waitFor(() => expect(planSpy).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reload plan" })).toHaveFocus());
+  expect(document.activeElement).not.toBe(document.body);
+
+  planSpy.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Reload plan" }));
+  const planSelect = await screen.findByLabelText("Plan step");
+  await waitFor(() => expect(planSelect).toHaveFocus());
+
+  vi.spyOn(stepWatchApi, "start").mockRejectedValueOnce(new Error("save failed"));
+  await user.click(screen.getByRole("button", { name: "Watch checks" }));
+  const saveReload = await screen.findByRole("button", { name: "Reload plan" });
+  await waitFor(() => expect(saveReload).toHaveFocus());
+  expect(document.activeElement).not.toBe(document.body);
 });

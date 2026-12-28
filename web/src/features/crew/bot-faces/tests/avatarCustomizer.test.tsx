@@ -196,7 +196,8 @@ describe("BotAvatarPicker persistence and cross-surface propagation", () => {
     await user.click(within(colorGroup).getByRole("radio", { name: "Terracotta" }));
     expect(changes.at(-1)).toEqual({ face_shape: "block", face_color: "terracotta", faceStyle: "mochi" });
 
-    const shadesBtn = screen.getByRole("button", { name: "Toggle Wayfarer sunglasses for Builder" });
+    const shadesBtn = screen.getByRole("button", { name: "Shades (Wayfarer sunglasses) for Builder" });
+    expect(shadesBtn).toHaveTextContent("Shades");
     await user.click(shadesBtn);
     expect(shadesBtn).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector('.bf-avatar-preview-stage [data-eye-style="shades"]')).not.toBeNull();

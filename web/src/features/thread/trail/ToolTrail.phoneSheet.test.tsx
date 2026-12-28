@@ -133,7 +133,8 @@ describe("tc-phone-sheet: tool-call bottom sheet below 600 px", () => {
       />,
     );
 
-    const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 4.0s, failed" });
+    const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 4.0s" });
+    expect(group.getAttribute("aria-label")).not.toMatch(/,\s*failed$/i);
     await user.click(group);
     expect(group).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -196,5 +197,19 @@ describe("tc-phone-sheet: tool-call bottom sheet below 600 px", () => {
     expect(toolcallsCss).toMatch(/\.pulls-sheet:has\(\.tc-sheet-body\)\s*\{[^}]*max-height:\s*80vh;/);
     expect(toolcallsCss).toMatch(/\.tc-sheet-body\s*\{[^}]*overflow-x:\s*hidden;/);
     expect(toolcallsCss).toMatch(/\.tc-sheet-body\s+\.co\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/);
+  });
+
+  it("announces the exact multi-failure count once on a command group without a trailing duplicate failed suffix (UX-193)", () => {
+    render(
+      <Trail
+        items={[
+          bash("c1", "git status --short", 100, { result: "ok" }),
+          bash("c2", "npm test", 1900, { exitCode: 1, outcome: "failure", result: "AssertionError" }),
+          bash("c3", "npm run lint", 2000, { exitCode: 1, outcome: "failure", result: "lint error" }),
+        ]}
+      />,
+    );
+    const group = screen.getByRole("button", { name: "Ran 3 commands · 2 failed 4.0s" });
+    expect(group.getAttribute("aria-label")).not.toMatch(/,\s*failed$/i);
   });
 });

@@ -1,34 +1,49 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
-/**
- * A person's file action changed the folder a tab is reading. A tab whose path changed reads again, so a deleted
- * file's open tab says it is no longer there instead of keeping the bytes it had.
- */
-const versions = new Map<string, number>();
-const listeners = new Set<() => void>();
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-
-export function noteFilesChanged(paths: readonly string[]): void {
-  let changed = false;
-  for (const path of new Set(paths)) {
-    if (path === "") continue;
-    versions.set(path, (versions.get(path) ?? 0) + 1);
-    changed = true;
-  }
-  if (changed) for (const listener of [...listeners]) listener();
+interface Checkout {
+  projectId: string;
+  cwd: string;
+  repoId?: string;
+  /** Raw task-folder child name, never the sanitized repository label. */
+  repoFolder?: string;
 }
 
-/** How many times this path changed under an open tab; a file tab reads again when it changes. */
-export function useFileTabRefresh(path: string | null): number {
-  return useSyncExternalStore(
-    subscribe,
-    () => (path === null ? 0 : (versions.get(path) ?? 0)),
-    () => 0,
-  );
+function fileKey(path: string, checkout: Checkout) {
+  const folder = checkout.repoFolder ? `/${checkout.repoFolder}` : "";
+  const cwd = checkout.cwd.replaceAll("\\", "/").replace(/\/+$/, "");
+  return JSON.stringify([checkout.projectId, checkout.repoId ?? checkout.projectId, `${cwd}${folder}/${path}`]);
+}
+
+// Only mounted tabs retain a subscription. Editing many files in Code must not
+// leave a permanent entry per path or reload namesakes in other checkouts.
+const listeners = new Set<(path: string, key?: string) => void>();
+
+export function noteFilesChanged(paths: readonly string[], checkout?: Checkout): void {
+  if (!listeners.size) return;
+  for (const path of new Set(paths)) {
+    if (!path) continue;
+    const key = checkout && fileKey(path, checkout);
+    for (const listener of listeners) listener(path, key);
+  }
+}
+
+export function useFileTabRefresh(path: string | null, checkout?: Checkout): number {
+  const key = path && checkout ? fileKey(path, checkout) : undefined;
+  const tab = useMemo(() => {
+    let version = 0;
+    return {
+      subscribe(notify: () => void) {
+        const listener = (changed: string, savedKey?: string) => {
+          if (savedKey === undefined ? changed === path : savedKey === key) {
+            version++;
+            notify();
+          }
+        };
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      snapshot: () => version,
+    };
+  }, [path, key]);
+  return useSyncExternalStore(tab.subscribe, tab.snapshot, () => 0);
 }

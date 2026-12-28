@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Request, type Response } from "@playwright/test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
+import { linkEngine } from "./service/linkEngine";
 import { sendsPersonKey } from "../../src/api/personKey";
 import { desktopPerson } from "./desktop-person";
 import { settled, startService, threadIdOf, type Service } from "./service";
@@ -47,31 +48,10 @@ interface ApprovalRow {
   state: string;
 }
 
-const suffix = process.platform === "win32" ? ".exe" : "";
-const fakeEngine = join(
-  dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd")),
-  `orbyn-fake-engine${suffix}`,
-);
-
 let service: Service;
 let binDir = "";
 let projectId = "";
 let personKey = "";
-
-function linkEngine(name: string): string {
-  const target = join(binDir, `${name}${suffix}`);
-  if (!existsSync(target)) {
-    try {
-      symlinkSync(fakeEngine, target);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw error;
-      copyFileSync(fakeEngine, target);
-    }
-  }
-  chmodSync(target, 0o755);
-  return target;
-}
 
 const launchToken = () => new URL(service.page).searchParams.get("token") ?? "";
 
@@ -115,23 +95,22 @@ async function openThreadPage(page: Page, threadId: string): Promise<void> {
 }
 
 async function readOfferedPermissionLabels(page: Page): Promise<string[]> {
-  await page.getByRole("button", { name: "Composer actions" }).click();
-  const trigger = page.getByRole("menuitem", { name: /^Permissions: / });
+  const trigger = page.getByRole("button", { name: /^Permissions: / });
   await expect(trigger).toBeVisible();
   await trigger.click();
   const group = page.getByRole("group", { name: "Permissions" });
   await expect(group).toBeVisible();
   const labels = await group
     .getByRole("menuitemradio")
-    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? ""));
+    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? ""));
   return labels;
 }
 
 test.beforeAll(async () => {
   binDir = mkdtempSync(join(tmpdir(), "orbyn-permission-modes-"));
-  linkEngine("opencode");
-  linkEngine("fx");
-  linkEngine("omp");
+  linkEngine(binDir, "opencode");
+  linkEngine(binDir, "fx");
+  linkEngine(binDir, "omp");
   service = await startService({
     fakeEngines: true,
     discoverKnownEngines: true,
@@ -180,7 +159,7 @@ test("per-provider offered permission modes in the composer menu", async ({ page
   await openThreadPage(page, codexThread.id);
   expect(await readOfferedPermissionLabels(page)).toEqual([
     "Supervised",
-    "Auto-accept edits",
+    "Auto edits",
     "Auto",
     "Full access",
   ]);
@@ -189,7 +168,7 @@ test("per-provider offered permission modes in the composer menu", async ({ page
   await openThreadPage(page, opencodeThread.id);
   expect(await readOfferedPermissionLabels(page)).toEqual([
     "Supervised",
-    "Auto-accept edits",
+    "Auto edits",
     "Full access",
   ]);
   await expect(page.getByRole("menuitemradio", { name: "Auto", exact: true })).toHaveCount(0);
@@ -206,39 +185,40 @@ test("saved unsupported mode displays Supervised and switching draft engine from
   expect(patched.lifecycle?.permission_mode).toBe("auto");
 
   await openThreadPage(page, savedAutoThread.id);
-  await page.getByRole("button", { name: "Composer actions" }).click();
-  const trigger = page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true });
+  const trigger = page.getByRole("button", { name: "Permissions: Supervised", exact: true });
   await expect(trigger).toBeVisible();
   await expect(trigger).toContainText("Supervised");
   // Displaying Supervised does not overwrite the thread's stored mode.
   const reloaded = await service.api<ThreadRow>("GET", `/api/threads/${savedAutoThread.id}`);
   expect(reloaded.lifecycle?.permission_mode).toBe("auto");
 
-  // Draft view: pick Codex -> Auto, then switch to OpenCode and verify clamping + saved thread mode.
+  // Start with a named fixture model so the temporary button cannot satisfy the locator.
+  await personApi("PUT", "/api/preferences", { values: { default_engine: "codex", default_model: "fake-small" } });
   await page.goto(`${service.page}#/new/${projectId}`);
-  const box = page.getByRole("textbox", { name: /^Message/ });
+  const draft = page.getByRole("region", { name: "New chat", exact: true });
+  const box = draft.getByRole("textbox", { name: /^Message/ });
   await expect(box).toBeVisible({ timeout: 30_000 });
 
-  await page.locator("[data-model-trigger]").click();
+  await draft.getByRole("button", { name: "Fake Small", exact: true }).click();
   const codexPicker = page.getByRole("dialog", { name: "Choose a model" });
   await expect(codexPicker).toBeVisible();
   await codexPicker.getByRole("option", { name: /Fake Big/ }).click();
 
-  await page.getByRole("button", { name: /^Permissions: / }).click();
+  await draft.getByRole("button", { name: /^Permissions: / }).click();
   const autoItem = page.getByRole("menuitemradio", { name: "Auto", exact: true });
   await expect(autoItem).toBeVisible();
   await autoItem.click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Auto", exact: true })).toBeVisible();
+  await expect(draft.getByRole("button", { name: "Permissions: Auto", exact: true })).toBeVisible();
 
-  await page.locator("[data-model-trigger]").click();
+  await draft.getByRole("button", { name: "Fake Big", exact: true }).click();
   const opencodePicker = page.getByRole("dialog", { name: "Choose a model" });
   await expect(opencodePicker).toBeVisible();
   await opencodePicker.getByRole("toolbar", { name: "Provider" }).getByRole("button", { name: "OpenCode", exact: true }).click();
   await opencodePicker.getByRole("option", { name: /ACP Small/ }).click();
 
-  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Permissions: Supervised", exact: true }).click();
+  await expect(draft.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await draft.getByRole("button", { name: "Permissions: Supervised", exact: true }).click();
   await expect(page.getByRole("menuitemradio", { name: "Supervised", exact: true })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("menuitemradio", { name: "Auto", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");

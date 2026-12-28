@@ -166,7 +166,12 @@ export function DirectComposer({
   const primaryLabel = chief
     ? (trimmed ? "Ask Chief" : "Ask Chief about history")
     : (steerBlocked ? "Queue" : "Send");
-  const primaryTitle = chief ? primaryLabel : (steerBlocked ? `Queue for ${botName}` : model.primaryLabel);
+  const directTitle = steerBlocked
+    ? `Queue for ${botName}`
+    : model.primaryLabel === primaryLabel || model.primaryLabel.startsWith(`${primaryLabel} `)
+      ? model.primaryLabel
+      : `${primaryLabel} — ${model.primaryLabel}`;
+  const primaryTitle = chief ? primaryLabel : directTitle;
   const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && effectiveDirectAction !== null && attachmentsReady));
   const ariaLabel = chief ? "Ask Chief about " + botName : "Message " + botName;
   const placeholder = chief ? "Ask Chief about " + botName + "…" : "Message " + botName + "…";

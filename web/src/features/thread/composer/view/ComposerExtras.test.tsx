@@ -562,7 +562,7 @@ describe("StashDrawer", () => {
     expect(within(panel).getByText("first prompt")).toBeVisible();
     await user.click(within(panel).getByRole("button", { name: "first prompt" }));
     expect(onRestore).toHaveBeenCalledWith("a");
-    await user.click(within(panel).getAllByRole("button", { name: "Delete stash" })[1]!);
+    await user.click(within(panel).getByRole("button", { name: "Delete stash: second prompt" }));
     expect(onDelete).toHaveBeenCalledWith("b");
     await user.click(within(panel).getByRole("button", { name: "Close stash" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -583,7 +583,7 @@ describe("InlineLimits", () => {
     const read = deferred<EngineLimits>();
     vi.spyOn(api, "threadLimits").mockReturnValueOnce(read.promise);
     const view = render(<InlineLimits threadId="limits-loading" onClose={() => undefined} />);
-    expect(screen.getByText("Checking limits...")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking limits...");
     await act(async () => read.resolve(limits([{ id: "primary", label: "5h", used_percent: 37, window_minutes: null, resets_at: new Date(Date.now() - 3_600_000).toISOString() }])));
     expect(await screen.findByText(/5h: 37% used, resets /)).toBeVisible();
     view.unmount();
@@ -592,6 +592,6 @@ describe("InlineLimits", () => {
   it("says it could not read limits when there is no earlier answer", async () => {
     vi.spyOn(api, "threadLimits").mockRejectedValue(new ApiFailure("offline", "The service is offline.", 503));
     render(<InlineLimits threadId="limits-error" onClose={() => undefined} />);
-    expect(await screen.findByText("Couldn't read limits. The service is offline.")).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read limits. The service is offline.");
   });
 });

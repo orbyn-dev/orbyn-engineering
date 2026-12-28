@@ -19,6 +19,10 @@
   }
 }
 
+.cx-esc-detail .cx-t10hd > b[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 /* The escape table, drawn on the log and Possible pages, when the shared 460 px rule stacks it (.cx-t14pg .cx-aptb>div.cx-h
    is hidden there, in shared/design.css, as it is for every table): each stacked cell keeps the label its column header
    carried. Its columns are its own words, not the backtest report's: Gap and Counts against are the two cells that need a

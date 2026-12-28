@@ -111,7 +111,7 @@ export function HarnessStatusCard({
 
   return (
     <section
-      id="harness-default-model"
+      id="harness-status"
       tabIndex={-1}
       className="oh-card oh-status-card"
       aria-label="Orbyn Harness status and default model"
@@ -143,7 +143,6 @@ export function HarnessStatusCard({
           <select
             id={selectId}
             className="oh-select"
-            aria-label="Default model for this scope"
             value={selectedValue}
             disabled={loading || savingScope || offline || usableProfiles.length === 0}
             onChange={(event) => handleModelChange(event.target.value)}

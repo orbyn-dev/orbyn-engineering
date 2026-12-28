@@ -95,6 +95,10 @@ export function SourceControlTool({
     setActionError("");
   }, [session, row?.id, session.root.repoId]);
 
+  useEffect(() => {
+    if (!workspaceThread) setDialogPlanOpen(false);
+  }, [workspaceThread]);
+
   const runDiffLoad = useCallback(() => {
     if (!git) return;
     if (inFlightRef.current) {
@@ -160,6 +164,7 @@ export function SourceControlTool({
   );
 
   const primaryVcsStatus = isSecondaryRepo ? null : vcsStatus;
+  const checkoutBranch = primaryVcsStatus?.branch ?? row?.branch ?? null;
   const detached = primaryVcsStatus ? primaryVcsStatus.detached : Boolean(row?.detached || (row && !row.branch));
   const disabledReason = browserReadOnly
     ? "Requires the Orbyn desktop app."
@@ -579,6 +584,7 @@ export function SourceControlTool({
         <GitActionDialog
           thread={workspaceThread}
           plan={PLANS[2]!.plan}
+          checkoutBranch={checkoutBranch}
           repo={session.root.repoId ? { id: session.root.repoId, name: row?.name ?? session.root.repoId } : undefined}
           onClose={() => {
             setDialogPlanOpen(false);

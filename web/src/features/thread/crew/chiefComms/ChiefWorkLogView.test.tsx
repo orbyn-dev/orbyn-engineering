@@ -235,4 +235,20 @@ describe("ChiefWorkLogView", () => {
     expect(screen.getAllByText("Silent handoff").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Delegated to Builder, Reviewer/)).toBeVisible();
   });
+
+  it("restores focus when Clear filter unmounts after being activated while focused", async () => {
+    const user = userEvent.setup();
+    const log = applyEvents("t1", emptyLog, [
+      wire(1, { type: "RUN_STARTED", threadId: "t1", runId: "r1" }, "r1"),
+      wire(2, { type: "CUSTOM", name: "crew.chief_silent_handoff", value: { runId: "r1", delegatedBots: ["Builder"], activeWorkers: 1, pendingWakeBatches: 0 } }, "r1"),
+      wire(3, { type: "RUN_FINISHED", threadId: "t1", runId: "r1", outcome: { type: "success" } }, "r1"),
+    ]);
+    useThreadLogs.setState({ logs: { t1: log } });
+    render(<ChiefWorkLogView threadId="t1" activeRunId={null} />);
+    await user.type(screen.getByRole("searchbox", { name: "Search work log" }), "alpha");
+    const clearBtn = screen.getByRole("button", { name: "Clear filter" });
+    clearBtn.focus();
+    await user.click(clearBtn);
+    expect(screen.getByRole("searchbox", { name: "Search work log" })).toHaveFocus();
+  });
 });

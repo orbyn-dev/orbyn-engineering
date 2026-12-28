@@ -317,7 +317,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request, inherit
     rows?.worktrees.every(row => !row.checkout_revision);
   const stale = !request && !inheritedRow && !fellBack && !!choice.revision && choice.revision !== revision;
   const root = useMemo(() => active && revision
-    ? { projectId: project.id, repoId: repo, worktreeId: active.id, revision }
+    ? { projectId: project.id, repoId: repo, worktreeId: active.id, worktreePath: active.path, revision }
     : null, [active, revision, project.id, repo]);
   // Live two-way lock sync: refresh worktree ownership when agent runs start or finish.
   useEffect(() => {

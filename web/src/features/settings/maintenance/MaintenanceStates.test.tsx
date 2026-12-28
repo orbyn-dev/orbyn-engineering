@@ -287,6 +287,23 @@ it("says recent requests couldn’t be read, and Try again reads them", async ()
   expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toHaveLength(2);
 });
 
+it("shows a status message while recent requests are loading", async () => {
+  mock.setRecentRequests({ requests: [
+    { name: "GET /api/threads", duration_ms: 64, ended_at: localTime(0, 9, 40, 58), outcome: "succeeded" },
+  ] });
+  const slow = holdFetch("GET", "/api/diagnostics/trace");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await openDiagnostics(user);
+  await screen.findByRole("group", { name: "Service" });
+  await user.click(screen.getByRole("button", { name: "Show recent requests" }));
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("Loading recent requests…");
+  slow.release();
+  expect(await screen.findByRole("table", { name: "Recent requests" })).toBeVisible();
+  expect(screen.queryByText("Loading recent requests…")).toBeNull();
+});
+
 it("shows Stable as the only live update track, with Nightly dimmed and disabled without Planned pill", async () => {
   await setApp({}, { checked_at: hour(0) });
   render(<MaintenanceSection />);
@@ -350,18 +367,27 @@ it("keeps ready state disabled during active runs and distinguishes install fail
     update_error: "installer refused", failed_phase: "installing" });
   render(<MaintenanceSection />);
   expect(await screen.findByRole("button", { name: "Restart to update" })).toBeDisabled();
-  expect(screen.getByText("Wait for active runs to finish before updating.")).toBeVisible();
+  expect(screen.getByText("Wait for active runs to finish before installing the update.")).toBeVisible();
   expect(screen.getByText("Couldn’t install 0.43.0. Try again.")).toBeVisible();
   expect(screen.queryByText(/Couldn’t check for updates/)).toBeNull();
 });
 
-it("says to wait for active runs when an update is found but not yet downloaded", async () => {
+it("UX-154: distinguishes download and installation wording during active runs across blocked and downloadable states", async () => {
   mock.reset();
   await setApp({ latest: "0.43.0", phase: "available", release_id: "r1", operation: 1, can_apply: false,
     blocked_reason: "Finish or stop active runs first." });
   render(<MaintenanceSection />);
-  expect(await screen.findByText("Wait for active runs to finish before updating.")).toBeVisible();
+  expect(await screen.findByText("Wait for active runs to finish before downloading and installing the update.")).toBeVisible();
   expect(screen.getByText(/0\.43\.0 is available/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
+  await act(async () => {
+    await setApp({ latest: "0.43.0", phase: "available", release_id: "r1", operation: 1, can_apply: true,
+      blocked_reason: "Finish or stop active runs first." });
+  });
+  expect(screen.getByText("You can download this update now. Wait for active runs to finish before installing it.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeEnabled();
+  act(() => { useConnection.setState({ offline: true }); });
+  expect(screen.queryByText(/You can download this update now/)).toBeNull();
   expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
 });
 

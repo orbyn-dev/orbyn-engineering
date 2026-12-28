@@ -91,8 +91,7 @@ async function showPage(page: Page, { service, threadId }: Opened) {
   await page.goto(`${service.page}#/threads/${threadId}`);
   await openPanelTab(page, "Browser");
   const panel = page.getByRole("region", { name: "Browser panel", exact: true });
-  await expect(panel.getByRole("tab", { name: "Streaming page", exact: true })).toBeVisible();
-  const frame = panel.getByRole("img", { name: /Page at/ });
+  const frame = panel.getByRole("img", { name: `Page at ${origin}/`, exact: true });
   await expect(frame).toBeVisible();
   // Streaming for real: frames keep arriving on the socket and the picture itself keeps changing.
   await expect.poll(() => seen.frames, { timeout: 15_000 }).toBeGreaterThan(3);

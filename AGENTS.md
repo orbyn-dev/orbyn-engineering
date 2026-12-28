@@ -67,8 +67,8 @@ cd web && npm run check && npm test
 both commands above never build or test it: run `cargo test` in `desktop/src-tauri` too
 when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 
-Pull requests automatically run `Title`, `Commit trailers`, `PR AI usage`,
-`Arch guardrails`, `Real-spec smoke` (informational), and `Contributor licence agreement`.
+Verify the [automatic pull request checks](CONTRIBUTING.md#automatic-pull-request-checks)
+and the CLA workflow run before reporting results.
 [Manual CI](CONTRIBUTING.md#manual-ci) defaults to the full multi-OS suite. Check
 for an equivalent run first. Use `mode=affected` only for bounded, low-risk
 changes. Use `mode=diagnose-web` to investigate Web and E2E failures on a

@@ -32,7 +32,7 @@ export const SCAN_NOTE =
 
 /** The review page's banner and the sentence under its box. */
 export const REVIEW_BANNER =
-  "Not active until you press Approve.";
+  "Nothing is installed or active until you press Approve.";
 export const REVIEW_NOTE =
   "Generated from a fixed template and scanned for secrets. You can edit it before approving.";
 /** The same note once the write is out: nothing is editable then. */

@@ -271,14 +271,17 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         : "Unavailable. This service does not report a local speech synthesizer.";
   const effectiveLiveError = liveCallError ?? liveStatusError;
 
+  const localRecognizerUnavailable = Boolean(voiceStatus && !voiceStatus.ready && voiceStatus.error);
+  const localModelMissing = Boolean(voiceStatus && !voiceStatus.ready && !voiceStatus.error && !voiceStatus.model_installed);
+
   const liveBadge: { tone: "done" | "waiting" | "failed" | "idle"; label: string } =
     activeLiveProvider === "local_hybrid"
       ? statusFailureMessage ? { tone: "failed", label: "Local · Check failed" }
         : !voiceStatus ? { tone: "idle", label: "Local · Checking…" }
-          : effectiveLiveError ? { tone: "failed", label: "Local · Unavailable" }
-            : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
-              : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
-                : voiceStatus.error ? { tone: "failed", label: "Local · Unavailable" }
+          : effectiveLiveError || localRecognizerUnavailable ? { tone: "failed", label: "Local · Unavailable" }
+            : localModelMissing ? { tone: "failed", label: "Local · Setup needed" }
+              : !voice.enabled ? { tone: "idle", label: "Local · Disabled" }
+                : voiceStatus.ready ? { tone: "done", label: "Local · Ready" }
                   : { tone: "failed", label: "Local · Setup needed" }
       : liveStatusError && !liveStatusLoaded ? { tone: "failed", label: "Check failed" }
         : !liveKeyConfigured ? { tone: "waiting", label: "API key needed" }
@@ -291,9 +294,11 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
       ? statusFailureMessage ??
         (!voiceStatus ? "Checking local speech engine readiness…"
           : effectiveLiveError ??
-            (!voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
-              : !voiceStatus.ready ? voiceStatus.error ?? "Local speech recognition is not ready yet — configure a speech engine above."
-                : "Runs locally with no cloud API key required."))
+            (localRecognizerUnavailable ? voiceStatus.error!
+              : localModelMissing ? "Local speech model is missing — install or configure a speech engine above."
+                : !voice.enabled ? "Enable Streaming Voice above to use local full-duplex voice (no cloud API key required)."
+                  : !voiceStatus.ready ? "Local speech recognition is not ready yet — configure a speech engine above."
+                    : "Runs locally with no cloud API key required."))
       : liveStatusError && !liveStatusLoaded ? liveStatusError
         : !liveKeyConfigured ? "Add a provider API key in Settings to use cloud full-duplex voice."
           : effectiveLiveError ??

@@ -236,7 +236,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     expect(within(panel).queryByRole("radio")).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Send as new message" })).toBeNull();
     expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeVisible();
-    const sendBtn = within(panel).getByRole("button", { name: "Continue Builder" });
+    const sendBtn = within(panel).getByRole("button", { name: "Send — Continue Builder" });
     expect(sendBtn).toBeVisible();
     expect(sendBtn).toHaveTextContent("Send");
     expect(within(panel).getByRole("button", { name: "Ask Chief instead" })).toBeVisible();
@@ -329,7 +329,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     expect(header).toHaveAttribute("data-topbar-budget", "3");
     expect(header.querySelectorAll("[data-topbar-slot]")).toHaveLength(3);
     expect(within(header).getByText("Atlas")).toBeVisible();
-    expect(within(header).getByRole("button", { name: "Git" })).toHaveTextContent("wt/notify-prefs");
+    expect(within(header).getByRole("button", { name: "Git: wt/notify-prefs" })).toHaveTextContent("wt/notify-prefs");
     expect(within(header).queryByText("Supervised")).toBeNull();
     expect(header.querySelector(".topbar-access-pill")).toBeNull();
     expect(within(header).getByRole("button", { name: "Show side panel" })).toBeVisible();
@@ -353,7 +353,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     );
     expect(header).toHaveAttribute("data-topbar-budget", "2");
     expect(within(header).queryByText("Atlas")).toBeNull();
-    expect(within(header).queryByRole("button", { name: "Git" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: /^Git(:|$)/ })).toBeNull();
     expect(within(header).getAllByRole("button").map((btn) => btn.getAttribute("aria-label"))).toEqual([
       "Show side panel",
       "Thread menu",

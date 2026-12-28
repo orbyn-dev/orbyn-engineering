@@ -192,16 +192,28 @@ export function FileBytes({ threadId, path, size, as, repoId }: { threadId: stri
  */
 export function BytesFallback({ threadId, path, size, repoId }: { threadId: string; path: string; size: number; /** Another repository of a multi-repository thread; absent is the thread's own checkout. */ repoId?: string }) {
   const [showing, setShowing] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const pendingToggleFocus = useRef(false);
+
+  useEffect(() => {
+    if (!pendingToggleFocus.current) return;
+    pendingToggleFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [showing]);
+
   if (!showing) {
     return (
-      <Button small onClick={() => setShowing(true)}>
+      <Button ref={toggleRef} small onClick={() => { pendingToggleFocus.current = true; setShowing(true); }}>
         Show the file's bytes
       </Button>
     );
   }
   return (
     <div className="file-bytes-fallback">
-      <Button small tone="quiet" onClick={() => setShowing(false)}>
+      <Button ref={toggleRef} small tone="quiet" onClick={() => { pendingToggleFocus.current = true; setShowing(false); }}>
         Back to the reader
       </Button>
       <FileBytes threadId={threadId} path={path} size={size} as="hex" repoId={repoId} />

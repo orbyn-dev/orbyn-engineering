@@ -53,9 +53,16 @@ it("hunk-actions: a hunk's header offers Revert hunk and Copy hunk and its added
     expect(within(patch).getByRole("button", { name: "Revert hunk" })).toBeInTheDocument();
     const copyHunk = within(patch).getByRole("button", { name: "Copy hunk" });
     expect(copyHunk).toBeInTheDocument();
-    expect(within(patch).getAllByRole("button", { name: "Edit this line" })).toHaveLength(4);
+    const lineButtons = within(patch).getAllByRole("button", { name: /^Edit line \d+$/ });
+    expect(lineButtons).toHaveLength(4);
+    expect(lineButtons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Edit line 14",
+      "Edit line 15",
+      "Edit line 16",
+      "Edit line 17",
+    ]);
     const removed = patch.querySelector(".l.del")!;
-    expect(within(removed as HTMLElement).queryByRole("button", { name: "Edit this line" })).toBeNull();
+    expect(within(removed as HTMLElement).queryByRole("button", { name: /^Edit line \d+$/ })).toBeNull();
     await user.click(copyHunk);
     expect(writeText).toHaveBeenCalledWith(HUNK.trimEnd());
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Hunk copied"));
@@ -74,7 +81,7 @@ it("hunk-actions: offers neither outside the Working tree scope", async () => {
   await awaitPatch();
   expect(screen.queryByRole("button", { name: "Revert hunk" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy hunk" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Edit this line" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Edit line \d+$/ })).toBeNull();
 });
 
 // hunk-revert-confirm, hunk-reverted
@@ -164,7 +171,7 @@ it("labels the line-save hint for a Windows client", async () => {
   const user = userEvent.setup();
   setup();
   await open();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   expect(screen.getByText("Esc cancels · Ctrl+↵ saves to the file")).toBeInTheDocument();
 });
 
@@ -174,7 +181,7 @@ it("uses the Mac user agent for the line-save hint when navigator.platform is em
   const user = userEvent.setup();
   setup();
   await open();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   expect(screen.getByText("Esc cancels · ⌘↵ saves to the file")).toBeInTheDocument();
 });
 
@@ -184,8 +191,7 @@ it("hunk-edit: the pencil turns the line into a field; ⌘↵ writes only that l
   const user = userEvent.setup();
   const { save } = setup();
   await open();
-  const pens = screen.getAllByRole("button", { name: "Edit this line" });
-  await user.click(pens[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   const field = screen.getByRole("textbox", { name: "Edit line 16" });
   expect(field).toHaveValue("  return inside(next) ? next : \"/\"");
   expect(screen.getByText(/Esc cancels · ⌘↵ saves to the file/)).toBeInTheDocument();
@@ -205,7 +211,7 @@ it("hunk-edit-error: Save line writes it too, and a file that changed keeps the 
   const { save, diff } = setup();
   save.mockRejectedValue(new ApiFailure("file_conflict", "changed", 409));
   await open();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   await user.type(screen.getByRole("textbox", { name: "Edit line 16" }), "!");
   await user.click(screen.getByRole("button", { name: "Save line" }));
   const alert = await screen.findByRole("alert");
@@ -283,7 +289,7 @@ it("hunk-send-chip: a chip made from a selection takes the person back to its fi
   const label = screen.getByRole("button", { name: "auth/redirect.ts:15–16" });
   label.click();
   expect(useUi.getState().diffReveal).toMatchObject({ path: "auth/redirect.ts", threadId: "t" });
-  screen.getByRole("button", { name: "Remove file chip" }).click();
+  screen.getByRole("button", { name: "Remove file chip: auth/redirect.ts:15–16" }).click();
   expect(onRemove).toHaveBeenCalledWith("c");
 });
 
@@ -429,7 +435,7 @@ it("saves a line edit with the repo_id of a non-primary repository", async () =>
   const { save } = setup({ files: [inRepo("planner")] });
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   await open();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   await user.type(screen.getByRole("textbox", { name: "Edit line 16" }), "!");
   await user.keyboard("{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(save).toHaveBeenCalledWith("t", expect.objectContaining({ path: "auth/redirect.ts", repo_id: "planner" })));
@@ -466,7 +472,7 @@ it("hunk-revert-staged: a staged hunk turns Revert hunk and Edit a line off with
     expect(control).toHaveAccessibleDescription(STAGED_TIP);
   }
   expect(screen.getByRole("button", { name: "Copy hunk" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: "Edit this line" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Edit line \d+$/ })).toBeNull();
 });
 
 it("hunk-revert-partial: a partly staged hunk is off as well, with its own tip", async () => {
@@ -486,7 +492,7 @@ it("hunk-revert-staged: a hunk with nothing staged keeps both on", async () => {
   await open();
   expect(screen.getByRole("button", { name: "Revert hunk" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Edit a line" })).toBeEnabled();
-  expect(screen.getAllByRole("button", { name: "Edit this line" }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: /^Edit line \d+$/ }).length).toBeGreaterThan(0);
 });
 
 it("hunk-revert-staged: a diff without hunk_staging, or one that stops short of the hunk, keeps both on", async () => {
@@ -548,7 +554,7 @@ it("hunk-revert-staged: a line editor opened before the hunk was staged closes w
   const user = userEvent.setup();
   const { diff, save, read } = setup();
   await open();
-  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await user.click(screen.getByRole("button", { name: "Edit line 16" }));
   await screen.findByRole("textbox", { name: "Edit line 16" });
   diff.mockResolvedValue([withStaging(["staged"])]);
   await user.click(screen.getByRole("button", { name: "Refresh" }));

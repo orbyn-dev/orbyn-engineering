@@ -92,6 +92,6 @@ describe("Unified Browser settings in #/plugins/browser", () => {
     expect(pluginsCss).toMatch(/\.plugins-search-wrap\s+\.native-search-pill\s*\{[^}]*width:\s*100%;/s);
     expect(pluginsCss).toMatch(/\.plugins-detail-head\s*>\s*\.plugins-crumb-bar\s*\{[^}]*padding-right:/s);
     expect(pluginsCss).toMatch(/\.plugins-detail-title-left\s+h1\s*\{[^}]*font-size:\s*var\(--text-page\);/s);
-    expect(surfacesCss).toMatch(/\.plugins-devices-table\s+\.set-tr\.h\s*\{\s*display:\s*none;\s*\}/s);
+    expect(surfacesCss).toMatch(/\.plugins-devices-table\s+\.set-tr\.h\s*\{[^}]*clip-path:\s*inset\(50%\);/s);
   });
 });

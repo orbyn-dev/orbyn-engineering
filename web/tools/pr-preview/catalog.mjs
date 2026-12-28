@@ -227,7 +227,7 @@ const readingLayout = (width) => ({
 // Pass 613. These are real routes, ordinary Watch stays separate from the observation controls.
 const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
   route, scenario: `crew-step-watch-${state}`,
-  steps: [...(route.startsWith("#/threads/") ? [click("button", "Pull requests", { exact: true })] : []), ...steps],
+  steps: [...(route.startsWith("#/threads/") ? [click("button", "#184, Pull requests", { exact: true })] : []), ...steps],
 });
 const watchInbox = "#/crew/inbox";
 const watchActivity = "#/crew/activity?project=p-app";
@@ -279,7 +279,7 @@ export const FRAMES = { ...crewSelectionFrames,
     ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
   ]),
   "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
-    steps: [click("button", "Open gate", { exact: true })] },
+    steps: [click("button", "Gate history", { exact: true })] },
   "eng2-activity": invoiceActivity(),
   "eng2-activity-outcome": {
     ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
@@ -332,7 +332,7 @@ export const FRAMES = { ...crewSelectionFrames,
     click("menuitem", "Project overview", { exact: true }),
   ] },
   "eng2-run-decisions": { route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
-    steps: [click("button", "Diagram this run", { exact: true }), click("button", "Show evidence for decision 3", { exact: true })] },
+    steps: [click("button", "Diagram this run", { exact: true }), click("button", "Review · Fail · Finding · 2026-11-07 13:29:00 UTC", { exact: true })] },
   "eng2-run-diagram": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
     steps: [click("button", "Diagram this run", { exact: true })] },
   "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",

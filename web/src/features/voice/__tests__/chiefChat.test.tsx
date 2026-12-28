@@ -6,8 +6,11 @@ import { useUi } from "../../../product/state/ui";
 import { api } from "../../../api/client";
 import type { Thread, VoiceConfig } from "../../../api/types";
 import { beginModelWrite, requireChiefChat } from "../state/chiefChat";
+import { useDictationStore } from "../state/dictationStore";
 import { useLiveVoiceCallStore as live } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
+import { ChiefChatChooser } from "../ui/ChiefChatChooser";
+import { ChiefHandoff } from "../ui/ChiefHandoff";
 import { LiveVoiceCallOverlay } from "../ui/LiveVoiceCallOverlay";
 import { VoiceRuntime } from "../ui/VoiceRuntime";
 
@@ -43,7 +46,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.location.hash = "";
   requireChiefChat(false);
+  useDictationStore.getState().reset();
   live.getState().reset();
   useVoiceStore.getState().reset();
   vi.restoreAllMocks();
@@ -444,4 +449,142 @@ it("does not move focus back into the call after the user starts editing", async
   await act(async () => reject(new Error("Unavailable")));
   expect(await screen.findByRole("button", { name: "Retry live voice call" })).toBeVisible();
   expect(editor).toHaveFocus();
+});
+
+it("awaits async stopCall teardown and still starts dictation after ChiefChatChooser self-unmounts", async () => {
+  let resolveClose!: () => void;
+  vi.spyOn(useVoiceStore.getState(), "closePill").mockImplementationOnce(
+    () => new Promise<void>(resolve => { resolveClose = resolve; }),
+  );
+  const startDictation = vi.spyOn(useDictationStore.getState(), "startDictation").mockImplementation(() => undefined);
+  live.setState({ active: true, chiefChat: true, missingChief: true, status: "error", threadId: "t" });
+  render(<LiveVoiceCallOverlay threadId="t" projectId="p" />);
+  expect(screen.getByRole("region", { name: "Choose a Chief of Staff chat" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Use dictation" }));
+  expect(screen.queryByRole("region", { name: "Choose a Chief of Staff chat" })).toBeNull();
+  expect(startDictation).not.toHaveBeenCalled();
+  await act(async () => {
+    resolveClose();
+    await Promise.resolve();
+  });
+  expect(startDictation).toHaveBeenCalledTimes(1);
+  expect(startDictation).toHaveBeenCalledWith("t");
+});
+
+it("suppresses dictation if the user navigates away while stopCall is pending", async () => {
+  let resolveClose!: () => void;
+  vi.spyOn(useVoiceStore.getState(), "closePill").mockImplementationOnce(
+    () => new Promise<void>(resolve => { resolveClose = resolve; }),
+  );
+  const startDictation = vi.spyOn(useDictationStore.getState(), "startDictation").mockImplementation(() => undefined);
+  window.location.hash = "#/threads/t";
+  live.setState({ active: true, chiefChat: true, missingChief: true, status: "error", threadId: "t" });
+  render(<LiveVoiceCallOverlay threadId="t" projectId="p" />);
+  fireEvent.click(screen.getByRole("button", { name: "Use dictation" }));
+  expect(startDictation).not.toHaveBeenCalled();
+  window.location.hash = "#/threads/other";
+  await act(async () => {
+    resolveClose();
+    await Promise.resolve();
+  });
+  expect(startDictation).not.toHaveBeenCalled();
+});
+
+it("ignores duplicate Use dictation clicks while stopCall is pending", async () => {
+  const originalStopCall = live.getState().stopCall;
+  let resolveStop!: () => void;
+  const stopCall = vi.fn(() => new Promise<void>(resolve => { resolveStop = resolve; }));
+  const startDictation = vi.spyOn(useDictationStore.getState(), "startDictation").mockImplementation(() => undefined);
+  live.setState({ stopCall });
+  try {
+    render(<ChiefChatChooser projectId="p" threadId="t" />);
+    const button = screen.getByRole("button", { name: "Use dictation" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(stopCall).toHaveBeenCalledTimes(1);
+    expect(startDictation).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveStop();
+      await Promise.resolve();
+    });
+    expect(startDictation).toHaveBeenCalledTimes(1);
+    expect(startDictation).toHaveBeenCalledWith("t");
+  } finally {
+    act(() => { live.setState({ stopCall: originalStopCall }); });
+  }
+});
+
+it("recovers safely if call stop rejects when switching to dictation from ChiefChatChooser", async () => {
+  const originalStopCall = live.getState().stopCall;
+  const stopCall = vi.fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("stop failed"))
+    .mockResolvedValueOnce(undefined);
+  const startDictation = vi.spyOn(useDictationStore.getState(), "startDictation").mockImplementation(() => undefined);
+  live.setState({ stopCall });
+  try {
+    render(<ChiefChatChooser projectId="p" threadId="t" />);
+    const button = screen.getByRole("button", { name: "Use dictation" });
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(stopCall).toHaveBeenCalledTimes(1);
+    expect(startDictation).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(stopCall).toHaveBeenCalledTimes(2);
+    expect(startDictation).toHaveBeenCalledTimes(1);
+    expect(startDictation).toHaveBeenCalledWith("t");
+  } finally {
+    act(() => { live.setState({ stopCall: originalStopCall }); });
+  }
+});
+
+it("offers Retry when Chief chat list fails and keeps focus inside the chooser", async () => {
+  const user = userEvent.setup();
+  const projectsSpy = vi.spyOn(api, "projects")
+    .mockRejectedValueOnce(new Error("down"))
+    .mockResolvedValueOnce([{
+      id: "p", name: "Proj", path: "/repo", trusted: true, is_git: true,
+      managed: false, scratch: false, created_at: "2026-01-01",
+    }]);
+  vi.spyOn(api, "threads").mockResolvedValue([]);
+  render(<ChiefChatChooser projectId="p" threadId="t" />);
+  await user.click(screen.getByRole("button", { name: "Choose chat" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load Chief chats.");
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  await user.click(retry);
+  expect(projectsSpy).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+});
+
+it("hides View run when handoff receipt no longer matches active call context", () => {
+  live.setState({
+    chiefChat: true,
+    sessionId: callId,
+    threadId: "t",
+    handoff: {
+      type: "chief_handoff",
+      request_id: "a",
+      session_id: callId,
+      thread_id: "t",
+      queued_message_id: "q",
+      prompt: "Run checks",
+      run_id: "r-1",
+      state: "running",
+    },
+  });
+  const { rerender } = render(<ChiefHandoff />);
+  expect(screen.getByRole("button", { name: "View run" })).toBeVisible();
+
+  act(() => { live.setState({ threadId: "other" }); });
+  rerender(<ChiefHandoff />);
+  expect(screen.queryByRole("button", { name: "View run" })).toBeNull();
+
+  act(() => { live.setState({ threadId: "t", chiefChat: false }); });
+  rerender(<ChiefHandoff />);
+  expect(screen.queryByRole("button", { name: "View run" })).toBeNull();
 });

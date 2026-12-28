@@ -106,17 +106,20 @@ describe("the three macOS setup frames", () => {
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Open System Settings" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Test selection" })).toBeEnabled();
-    // The dialog has no Accessibility row (the setup flag is off), so the state is the only place the frame differs from setup-granted.
     const state = (await mock.invoke("snapshot_state")) as { permissions: { screen_recording: boolean; accessibility: boolean }; needs_setup: string | null };
     expect(state.permissions).toEqual({ screen_recording: true, accessibility: false });
     expect(state.needs_setup).toBeNull();
-    expect(within(dialog).queryByText(/Accessibility/)).toBeNull();
+    expect(within(dialog).getByText("Optional text")).toBeVisible();
+    expect(within(dialog).getByText("Optional")).toBeVisible();
+    expect(within(dialog).getByText(/Unavailable because macOS Accessibility is not enabled for Orbyn\./)).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
   });
 
   it("snapshot-setup-granted draws every permission granted", async () => {
     draw("snapshot-setup-granted");
     const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
     expect(within(dialog).getByText("Granted by macOS")).toBeVisible();
+    expect(within(dialog).getByText("Available")).toBeVisible();
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
     const state = (await mock.invoke("snapshot_state")) as { permissions: { screen_recording: boolean; accessibility: boolean } };
     expect(state.permissions).toEqual({ screen_recording: true, accessibility: true });
@@ -298,6 +301,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
       expect(dialog.querySelector("pre")).toBeNull();
       expect(within(dialog).queryByText(WARNING)).toBeNull();
       expect(within(dialog).queryByRole("button", { name: "Remove text" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Done" })).toHaveFocus();
       expect(within(dialog).getByText("com.apple.Safari")).toBeVisible();
       await user.click(within(dialog).getByRole("button", { name: "Done" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Point and Chat details" })).toBeNull());

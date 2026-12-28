@@ -341,7 +341,7 @@ test("the draft keeps its text and files through a project switch and adding a f
     buffer: Buffer.from("notes"),
   });
   await page.locator(".hero-project").click();
-  const search = page.getByRole("textbox", { name: "Search projects" });
+  const search = page.getByRole("combobox", { name: "Search projects" });
   await search.fill("market");
   await search.press("Enter");
   await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");
@@ -427,7 +427,7 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await expect(page.getByRole("button", { name: "Focus view" })).toHaveCount(0);
   await page.getByRole("button", { name: "Show side panel" }).click();
   await expect(panel).toBeVisible();
-  await nav.getByRole("button", { name: "Search chats" }).click();
+  await nav.getByRole("button", { name: "Quick jump, search chats" }).click();
   await page.getByRole("option", { name: /^Focus view/ }).click();
   await expect(nav).toHaveCount(0);
   await expect(panel).toBeHidden();

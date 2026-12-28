@@ -191,11 +191,11 @@ describe("K9-a Restore context dialog", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select Assistant message message:m-restore-assistant-1" }));
     await user.click(screen.getByRole("checkbox", { name: "Select Decision decision:d-restore-1" }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
-    expect(await screen.findByText("Pending · included once in the next run.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
+    expect(await screen.findByText("Included once in the next run.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "requested" });
     await user.click(screen.getByRole("button", { name: "Cancel selection" }));
-    expect(await screen.findByText("Cancelled · no run effect.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
+    expect(await screen.findByText("No run effect.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
     expect(targetWorker().context_restore).toMatchObject({ state: "cancelled" });
     expect(screen.getByRole("button", { name: "Choose recorded items" })).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
@@ -379,7 +379,9 @@ describe("K9-a Restore context dialog", () => {
     api.reset("crew-restore-context-pending");
     const pending = restoreSummaryOf(targetWorker());
     const { unmount } = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={pending} onClose={() => {}} />);
-    expect(screen.getByText("Pending · included once in the next run.", { selector: ".crew-restore-state-detail" })).toBeInTheDocument();
+    const pendingDetail = screen.getByText("Included once in the next run.", { selector: ".crew-restore-state-detail" });
+    expect(pendingDetail).toBeInTheDocument();
+    expect(pendingDetail.textContent).not.toMatch(/^Pending\b/);
     expect(screen.getByText("message:m-restore-assistant-1")).toBeInTheDocument();
     expect(screen.getByText("decision:d-restore-1")).toBeInTheDocument();
     expect(screen.getByText("approval:appr-restore-1")).toBeInTheDocument();
@@ -389,6 +391,11 @@ describe("K9-a Restore context dialog", () => {
     unmount();
     api.reset("crew-restore-context-applied");
     const applied = restoreSummaryOf(targetWorker())!;
+    const appliedDialog = render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={applied} onClose={() => {}} />);
+    const appliedDetail = appliedDialog.container.querySelector(".crew-restore-state-detail")!;
+    expect(appliedDetail).toHaveTextContent(/Delivered.*included once in the run\./);
+    expect(appliedDetail.textContent).not.toMatch(/^Applied\b/);
+    appliedDialog.unmount();
     expect(restoreStateDetail(applied)).toContain("Applied");
     const { container } = render(<RestoredContextSection restore={applied} />);
     const section = within(container);

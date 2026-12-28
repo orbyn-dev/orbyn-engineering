@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
@@ -83,7 +83,9 @@ export function RunPage({
   const noRunRead =
     runRead.error instanceof ApiFailure && runRead.error.status === 404;
   const runFailure = !liveTaskAbsent && !fromSavedFile && runRead.error && !noRunRead ? runRead.error : null;
-  const run = runRead.data ?? savedRun;
+  const findingsList = useRef<HTMLUListElement>(null);
+  // An unsuccessful foreground read can retain the last successful response.
+  const run = fromSavedFile && savedRun ? savedRun : runRead.error ? undefined : runRead.data ?? savedRun;
   const artifacts = artifactsRead.data ?? savedArtifacts;
   const model = useMemo(
     () => runPageModel(detail, new Date().toISOString(), run, artifacts),
@@ -198,6 +200,14 @@ export function RunPage({
   if (fetchRun && runRead.status === "loading" && savedRun === undefined) {
     return <RunPageShape slow={slow} />;
   }
+  const headChipText = proved && !proved.passed
+    ? `Run ${model.stateWord.toLowerCase()} · latest checks failed`
+    : stale
+      ? `Run ${model.stateWord.toLowerCase()} · stale`
+      : proved?.passed
+        ? `Run ${model.stateWord.toLowerCase()} · latest checks passed`
+        : model.stateWord;
+  const headChipFail = model.tone === "fail" || Boolean(proved && !proved.passed);
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
@@ -209,8 +219,8 @@ export function RunPage({
         <h2 tabIndex={-1} data-page-title>
           {model.title}
         </h2>
-        <span className={`rp-chip ${model.tone === "fail" ? "rp-fail" : ""}`}>
-          {model.stateWord}
+        <span className={`rp-chip ${headChipFail ? "rp-fail" : ""}`}>
+          {headChipText}
         </span>
         <span className="rp-muted">
           Crew {model.crew} · round {model.round} · {model.madeAt}
@@ -526,9 +536,9 @@ export function RunPage({
         {model.findings.length === 0 ? (
           <p className="rp-muted">No findings.</p>
         ) : (
-          <ul>
+          <ul ref={findingsList}>
             {model.findings.map((one, at) => (
-              <li key={at}>
+              <li key={at} tabIndex={-1}>
                 <b>{one.claim}</b>{" "}
                 {!liveTaskAbsent && one.path
                   ? <button type="button" className="rp-file-link" title={`Open ${one.where} in Code`} onClick={() => openRunFile(one.path, one.line > 0 ? one.line : null)}><code>{one.where}</code></button>
@@ -569,6 +579,11 @@ export function RunPage({
       ) : null}
 
       <RunProofDetail
+        showFinding={(index) => {
+          const row = findingsList.current?.children.item(index);
+          if (row instanceof HTMLElement) row.focus();
+        }}
+        listedCount={model.findings.length}
         detail={detail}
         run={run ?? null}
         taskId={taskId}

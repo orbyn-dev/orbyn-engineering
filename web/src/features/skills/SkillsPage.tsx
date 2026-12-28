@@ -6,6 +6,7 @@ import { useWaited } from "../../lib/motion";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { SkillDraftAction } from "./SkillDraftAction";
 import { navigate, routeHref, useRoute } from "../../product/state/route";
+import { useUi } from "../../product/state/ui";
 import { useVisibleProjects } from "../../product/state/workspace";
 import { NativeButton, SearchPill, StatusPill } from "../../ui/native";
 import { ErrorState, NarrowBack } from "../../product/ui/states";
@@ -80,9 +81,15 @@ export function SkillsPage({ skill }: { skill?: string }) {
   // A skill added from lessons is known only once its read has answered with the list: while it runs, and when it failed,
   // the address is not known to be stale, so a bookmark to a personal skill is never rewritten on a failed read.
   const crewSettled = crew.status === "ready" || crew.status === "off";
+  const announcedMissing = useRef<string | null>(null);
   // A stale bookmark must not remain behind the catalog in the Back trail.
   useEffect(() => {
     if (!entries || skill === undefined || known || !crewSettled) return;
+    if (announcedMissing.current !== skill) {
+      announcedMissing.current = skill;
+      const shown = skill.length > 40 ? `${skill.slice(0, 40)}…` : skill;
+      useUi.getState().pushToast(`Skill “${shown}” wasn’t found. Showing all skills.`);
+    }
     window.history.replaceState(window.history.state, "", routeHref({ name: "skills", projectId }));
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [entries, skill, known, crewSettled, projectId]);

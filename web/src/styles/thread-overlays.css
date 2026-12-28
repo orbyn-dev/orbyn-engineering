@@ -108,8 +108,15 @@
   color: var(--color-danger);
 }
 .thread-error > span {
-  flex: 1;
+  flex: 1 1 min(16rem, calc(100% - 28px));
   min-width: 0;
+}
+.thread-error-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 .thread-limit {
   flex-direction: column;
@@ -135,8 +142,9 @@
 }
 .subagent-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 48px;
   padding: 8px 8px 8px 20px;
   border: 1px solid var(--color-border);
@@ -147,6 +155,10 @@
 .subagent-bar strong {
   color: var(--color-text);
   font-weight: 500;
+}
+.subagent-bar-note {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 /* Target size (WCAG 2.2 AA 2.5.8): the changed-files toggle was a 19 px inline box. Its summary row already clears the
    minimum through the View diff button, so the crew links' 24 px box only extends the toggle's own click area. */

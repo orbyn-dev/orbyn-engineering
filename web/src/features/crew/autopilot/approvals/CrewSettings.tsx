@@ -1,5 +1,5 @@
 import { ChevronLeft } from "lucide-react";
-import { navigate, routeHref, useRoute } from "../../../../product/state/route";
+import { navigate, routeHref, useRoute, type CrewSettingsPage as CrewSettingsSubpage } from "../../../../product/state/route";
 import { LiveCapacity } from "../../capacity/live/LiveCapacity";
 import { LiveEscapes } from "../../escape/live/LiveEscapes";
 import { AutonomyAreas } from "./AutonomyAreas";
@@ -10,7 +10,7 @@ import { SkillProposalPage } from "../../lessons/proposals/SkillProposalPage";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 import "./autopilot.css";
 
-const CREW_SUBPAGE_TITLE: Record<string, string> = {
+const CREW_SUBPAGE_TITLE: Partial<Record<CrewSettingsSubpage, string>> = {
   areas: "Autopilot by area",
   capacity: "Review capacity",
   coverage: "Review coverage",
@@ -21,7 +21,7 @@ const CREW_SUBPAGE_TITLE: Record<string, string> = {
   lessons: "Lessons",
   lesson: "Lesson",
   "lesson-add": "Add a lesson",
-  proposal: "Skill proposal",
+  "skill-proposal": "Skill proposal",
 };
 
 /** Settings › Crew: main Crew settings page, plus its live sub-pages (Autopilot by area, capacity, coverage, escapes and lessons). */

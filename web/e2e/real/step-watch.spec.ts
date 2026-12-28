@@ -95,7 +95,7 @@ test("the service timer observes a failure while the browser is away and never w
       if (new URL(req.url()).pathname === "/api/watches/check") manual.push(req.method());
     });
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Pull requests", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "#8, Pull requests", exact: true }).press("Enter");
     const popover = page.getByRole("dialog", { name: "Pull requests" });
     const open = popover.getByRole("button", { name: "Watch this step" });
     await expect(open).toBeEnabled();

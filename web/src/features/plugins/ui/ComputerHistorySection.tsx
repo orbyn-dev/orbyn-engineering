@@ -1,10 +1,11 @@
 import { Monitor, RefreshCw, ShieldAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { AppConsentGrant, ComputerHistoryEntry } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, type NativeSelectOption } from "../../../ui/native";
+import { isFocusRestorable, useListRemovalFocus } from "./useListRemovalFocus";
 
 export interface ComputerHistorySectionProps {
   grants: readonly AppConsentGrant[];
@@ -64,6 +65,9 @@ export function ComputerHistorySection({
   const [appFilter, setAppFilter] = useState("");
   const [threadInput, setThreadInput] = useState("");
   const [appliedThread, setAppliedThread] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const threadInputRef = useRef<HTMLInputElement>(null);
+  const clearBtnRef = useRef<HTMLButtonElement>(null);
 
   const grantsByAppId = useMemo(
     () => new Map(grants.map((grant) => [grant.app_id, grant])),
@@ -92,6 +96,11 @@ export function ComputerHistorySection({
   );
 
   const hasActiveFilters = Boolean(appFilter || threadInput.trim() || appliedThread);
+  const revocableRows = useMemo(
+    () => visibleHistory.filter((entry) => Boolean(entry.app_id && grantsByAppId.has(entry.app_id))),
+    [grantsByAppId, visibleHistory],
+  );
+  const revokeFocus = useListRemovalFocus(revocableRows, (entry) => entry.id, headingRef);
 
   const handleApplyThread = (event: React.FormEvent) => {
     event.preventDefault();
@@ -101,16 +110,23 @@ export function ComputerHistorySection({
   };
 
   const handleClearFilters = () => {
+    const shouldFocusFilter = isFocusRestorable(clearBtnRef.current);
     setAppFilter("");
     setThreadInput("");
     setAppliedThread("");
     void onReloadHistory({ limit: 100 });
+    if (shouldFocusFilter) threadInputRef.current?.focus();
+  };
+
+  const handleRevoke = async (entryId: string, appId: string) => {
+    revokeFocus.track(entryId, revocableRows.findIndex((entry) => entry.id === entryId));
+    if (!(await onRevokeGrant(appId))) revokeFocus.clear(entryId);
   };
 
   return (
     <section className="plugins-detail-card" aria-label="Computer History">
       <div className="plugins-card-head">
-        <h2>Computer History (computer.act)</h2>
+        <h2 ref={headingRef} tabIndex={-1}>Computer History (computer.act)</h2>
         <Button
           small
           icon={<RefreshCw size={13} aria-hidden />}
@@ -138,6 +154,7 @@ export function ComputerHistorySection({
           onSubmit={handleApplyThread}
         >
           <input
+            ref={threadInputRef}
             type="text"
             className="plugins-history-thread-input"
             aria-label="Filter by thread ID"
@@ -148,7 +165,7 @@ export function ComputerHistorySection({
           <Button type="submit" small>
             Apply
           </Button>
-          <Button small tone="quiet" disabled={!hasActiveFilters} onClick={handleClearFilters}>
+          <Button ref={clearBtnRef} small tone="quiet" disabled={!hasActiveFilters} onClick={handleClearFilters}>
             Clear
           </Button>
         </form>
@@ -208,11 +225,12 @@ export function ComputerHistorySection({
                 />
                 {matchedGrant ? (
                   <Button
+                    ref={revokeFocus.refFor(entry.id)}
                     small
                     tone="quiet"
                     busy={savingIds[`grant:${matchedGrant.app_id}`] === true}
-                    title={`Revoke ${matchedGrant.display_name}`}
-                    onClick={() => void onRevokeGrant(matchedGrant.app_id)}
+                    aria-label={`Revoke ${matchedGrant.display_name}`}
+                    onClick={() => void handleRevoke(entry.id, matchedGrant.app_id)}
                   >
                     Revoke
                   </Button>

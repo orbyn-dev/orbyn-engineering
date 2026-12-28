@@ -190,4 +190,27 @@ describe("the setup dialog", () => {
       ),
     ).toBeVisible();
   });
+
+  it("UX-179: explains why optional text is unavailable on macOS while preserving skip and no Allow Accessibility button", async () => {
+    mock.setState(macState({ supported: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: null }));
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("switch", { name: "Point and Chat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Set up Point and Chat" });
+    expect(within(dialog).getByText("Optional text")).toBeVisible();
+    expect(within(dialog).getByText(/Unavailable because macOS Accessibility is not enabled for Orbyn\./)).toBeVisible();
+    expect(within(dialog).getByText("Optional")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Not now" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeEnabled();
+
+    act(() => {
+      mock.setState({ permissions: { screen_recording: true, accessibility: true }, needs_setup: null });
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await within(dialog).findByText("Available")).toBeVisible();
+    expect(within(dialog).getByText(/macOS Accessibility is enabled\./)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog", { name: "Set up Point and Chat" })).toBeNull();
+  });
 });

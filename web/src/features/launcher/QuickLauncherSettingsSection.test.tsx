@@ -209,7 +209,7 @@ it("allows Tab/Shift+Tab navigation without trapping focus", async () => {
   installLauncherTransport(transport);
   await useQuickLauncher.getState().start();
 
-  render(<QuickLauncherSettingsSection />);
+  render(<><button>Before</button><QuickLauncherSettingsSection /><button>After</button></>);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Change" }));
 
@@ -222,6 +222,17 @@ it("allows Tab/Shift+Tab navigation without trapping focus", async () => {
 
   await user.tab({ shift: true });
   expect(recorder).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  await user.tab();
+  expect(recorder).toHaveFocus();
+  await user.tab();
+  expect(cancelButton).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(useUi.getState().quickLauncherShortcut).toEqual(DEFAULT_QUICK_LAUNCHER_SHORTCUT);
 });
 
 it("lets Enter and Space activate Cancel and restores focus to Change", async () => {

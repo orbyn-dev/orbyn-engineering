@@ -1,7 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { useLayoutWidth, isWide } from "../../../lib/useLayout";
 import { allows, hostLink, openHostLabel } from "./pullHost";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PullRequestDetail } from "../../../api/types";
 import type { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../api";
@@ -115,19 +115,29 @@ export function TitleForm({
   setEditing(title: string | null): void;
   update(change: Parameters<typeof pullsApi.update>[2], done: string): Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  const cancel = () => { if (!busy && !saving.current) setEditing(null); };
+  const save = async () => {
+    if (saving.current || !(editing ?? "").trim()) return;
+    saving.current = true;
+    setBusy(true);
+    try { await update({ title: editing ?? "" }, "Title saved"); setEditing(null); } catch { /* keep form open */ }
+    finally { saving.current = false; setBusy(false); }
+  };
   return (
     <form
       className="pull-title-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void update({ title: editing ?? "" }, "Title saved").then(() => setEditing(null));
-      }}
+      onSubmit={(event) => { event.preventDefault(); void save(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } }}
     >
-      <input aria-label="Title" value={editing ?? ""} autoFocus onChange={(event) => setEditing(event.target.value)} />
-      <Button small tone="primary" type="submit" disabled={!(editing ?? "").trim()}>
+      <input ref={input} aria-label="Title" value={editing ?? ""} disabled={busy} autoFocus onChange={(event) => setEditing(event.target.value)} />
+      <Button small tone="primary" type="submit" busy={busy} disabled={!(editing ?? "").trim()}>
         Save
       </Button>
-      <Button small onClick={() => setEditing(null)}>
+      <Button small disabled={busy} onClick={cancel}>
         Cancel
       </Button>
     </form>

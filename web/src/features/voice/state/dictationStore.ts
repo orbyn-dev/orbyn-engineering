@@ -49,6 +49,26 @@ let nonProgressRestarts = 0;
 let consecutiveAborts = 0;
 let dictationSeq = 0;
 let syncingVoiceCleanup = false;
+let switchingToDictation = false;
+let switchSeq = 0;
+
+export async function switchLiveCallToDictation(threadId: string): Promise<void> {
+  if (switchingToDictation) return;
+  switchingToDictation = true;
+  const seq = ++switchSeq;
+  const startHash = typeof window !== "undefined" ? window.location.hash : null;
+  try {
+    await useLiveVoiceCallStore.getState().stopCall();
+  } catch {
+    return;
+  } finally {
+    if (seq === switchSeq) switchingToDictation = false;
+  }
+  if (seq !== switchSeq) return;
+  if (typeof window !== "undefined" && window.location.hash !== startHash) return;
+  if (useLiveVoiceCallStore.getState().active) return;
+  useDictationStore.getState().startDictation(threadId);
+}
 
 export function joinDictationText(prefix: string, suffix: string): string {
   const left = prefix.trim();
@@ -381,7 +401,7 @@ export const useDictationStore = create<DictationState>((set, get) => ({
     if (s.usedVoiceStore) cleanupOwnedVoiceStore(seq);
   },
 
-  reset() { discardPending(); dictationSeq += 1; stopBrowserRec(true); set(IDLE); },
+  reset() { discardPending(); dictationSeq += 1; switchSeq += 1; switchingToDictation = false; stopBrowserRec(true); set(IDLE); },
 }));
 
 useVoiceStore.subscribe((voice, prev) => {

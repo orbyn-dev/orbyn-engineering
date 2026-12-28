@@ -2,7 +2,7 @@ import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
 import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
@@ -65,18 +65,31 @@ function FileRow({
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
   const [writing, setWriting] = useState<{ line: number; text: string } | null>(null);
+  const commentButtons = useRef(new Map<number, HTMLButtonElement>());
+  const restoreLine = useRef<number | null>(null);
+  const bindCommentButton = (line: number) => (node: HTMLButtonElement | null) => {
+    if (node) commentButtons.current.set(line, node);
+    else commentButtons.current.delete(line);
+  };
+  const closeWriting = (line: number) => { restoreLine.current = line; setWriting(null); };
+  useEffect(() => {
+    const line = restoreLine.current;
+    if (line === null) return;
+    restoreLine.current = null;
+    if (!document.activeElement || document.activeElement === document.body) commentButtons.current.get(line)?.focus();
+  }, [writing, drafts]);
   const renderDraftControls = (held: ReviewLineComment | undefined, targetLine: number | null) => (
     <>
       {held ? (
         <div className="pull-draft">
           <span>{held.body}</span>
-          <IconButton label={`Discard comment on line ${held.line}`} onClick={() => onDraft({ path: file.path, line: held.line, body: null })}>
+          <IconButton label={`Discard comment on line ${held.line}`} onClick={() => { restoreLine.current = held.line; onDraft({ path: file.path, line: held.line, body: null }); }}>
             <X size={12} aria-hidden />
           </IconButton>
         </div>
       ) : null}
       {writing && targetLine !== null && writing.line === targetLine ? (
-        <div className="pull-draft-form">
+        <div className="pull-draft-form" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeWriting(writing.line); } }}>
           <textarea
             aria-label={`Comment for line ${writing.line}`}
             rows={2}
@@ -85,7 +98,7 @@ function FileRow({
             onChange={(event) => setWriting({ ...writing, text: event.target.value })}
           />
           <div className="pull-form-actions">
-            <Button small onClick={() => setWriting(null)}>
+            <Button small onClick={() => closeWriting(writing.line)}>
               Cancel
             </Button>
             <Button
@@ -93,8 +106,9 @@ function FileRow({
               tone="primary"
               disabled={!writing.text.trim()}
               onClick={() => {
-                onDraft({ path: file.path, line: writing.line, body: writing.text });
-                setWriting(null);
+                const line = writing.line;
+                onDraft({ path: file.path, line, body: writing.text });
+                closeWriting(line);
               }}
             >
               Add to review
@@ -126,7 +140,7 @@ function FileRow({
           <span className="pull-split-num">{lineNo ?? ""}</span>
         )}
         {side === "new" && row.newNo !== null && !readOnly ? (
-          <IconButton label={`Comment on line ${row.newNo} of ${file.path}`} onClick={() => setWriting({ line: row.newNo ?? 0, text: "" })}>
+          <IconButton ref={bindCommentButton(row.newNo)} label={`Comment on line ${row.newNo} of ${file.path}`} onClick={() => setWriting({ line: row.newNo ?? 0, text: "" })}>
             <MessageSquarePlus size={12} aria-hidden />
           </IconButton>
         ) : (
@@ -223,7 +237,7 @@ function FileRow({
                       <span className="pull-patch-num" data-side="new">{row.newNo ?? ""}</span>
                     )}
                     {targetLine !== null && !readOnly ? (
-                      <IconButton label={`Comment on line ${targetLine} of ${file.path}`} onClick={() => setWriting({ line: targetLine, text: "" })}>
+                      <IconButton ref={bindCommentButton(targetLine)} label={`Comment on line ${targetLine} of ${file.path}`} onClick={() => setWriting({ line: targetLine, text: "" })}>
                         <MessageSquarePlus size={12} aria-hidden />
                       </IconButton>
                     ) : (

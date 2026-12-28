@@ -76,3 +76,29 @@ it("keeps Continue shut and draws the vendor-installer note on a Missing xcrun r
   expect(screen.getByText("1 of 2 ready · agent-device is optional")).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
+
+it("uses neutral host copy without inferring Windows on Linux or remote clients and states Mac/Xcode once", () => {
+  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+  setDevicesApi(createDevicesMock());
+  const { container } = render(
+    <SetupHub platforms={[]} deviceToOpen={null} initialStep={1} initialPlatform="ios" onOpen={() => {}} onClose={() => {}} />,
+  );
+  const text = container.textContent ?? "";
+  expect(text).not.toContain("Windows");
+  expect(text.match(/Needs a Mac/gi)).toHaveLength(1);
+  expect(text.match(/Xcode/gi)).toHaveLength(1);
+  expect(screen.getByText("Android stays available on this computer.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+});
+
+it("keeps Xcode guidance readable on macOS without repeating Needs a Mac", () => {
+  setDevicesApi(createDevicesMock());
+  const { container } = render(
+    <SetupHub platforms={available} deviceToOpen={null} initialStep={1} initialPlatform="ios" host="mac" onOpen={() => {}} onClose={() => {}} />,
+  );
+  const ios = screen.getByRole("radio", { name: /iOS Simulator/ });
+  expect(ios).toBeEnabled();
+  expect(ios).toHaveTextContent("iPhone and iPad simulators from Xcode.");
+  expect(ios).toHaveTextContent("Available on this Mac");
+  expect(container.textContent).not.toMatch(/Needs a Mac/i);
+});

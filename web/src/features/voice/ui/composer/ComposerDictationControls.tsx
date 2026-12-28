@@ -1,5 +1,5 @@
 import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type JSX, type PointerEvent as ReactPointerEvent } from "react";
 import type { KeybindingRule } from "../../../../api/types";
 import { isMacClient } from "../../../../lib/platform";
 import { commandShortcutLabel } from "../../../../product/shell/shortcutLabels";
@@ -39,7 +39,6 @@ export interface ComposerDictateButtonProps {
 
 /** Secondary mic button supporting tap (< 300ms) toggle, hold (>= 300ms) push-to-talk, and ⌘D / Ctrl+D. */
 export function ComposerDictateButton({ threadId, disabled = false, onInsertTranscript }: ComposerDictateButtonProps): JSX.Element {
-  const tooltipId = useId();
   const active = useDictationStore((s) => s.active && s.threadId === threadId);
   const paused = useDictationStore((s) => s.paused);
   const mode = useDictationStore((s) => s.mode);
@@ -220,13 +219,13 @@ export function ComposerDictateButton({ threadId, disabled = false, onInsertTran
     <span className="dictate-btn-wrap">
       <button
         ref={btnRef} onBlur={() => setKeyboardStart(null)}
-        type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active} aria-describedby={tooltipId}
+        type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active}
         title={tooltipText} data-dictating={active ? "true" : "false"} data-dictate-mode={active ? mode : "idle"}
         data-testid="composer-dictate-btn" disabled={effectiveDisabled} onPointerDown={handlePointerDown} onClick={handleClick}
       >
         {active ? <Square size={11} fill="currentColor" aria-hidden /> : <Mic size={15} aria-hidden />}
       </button>
-      <span id={tooltipId} className="dictate-tooltip" role="tooltip">
+      <span className="dictate-tooltip" role="tooltip">
         {active || hasSalvageable ? (
           <span>{tooltipText}</span>
         ) : (
@@ -269,25 +268,40 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
   const rules = useShortcuts();
 
   const scopedError = threadMatches ? dictationError : null;
+  const isPaused = active && paused;
+  const displayError = scopedError || (active && usedVoiceStore && !isPaused ? voiceError : null);
   const actions = useRef<HTMLSpanElement>(null);
-  const lostFocus = useRef(false);
+  const lostFocus = useRef<{ done: boolean; container: Element | null } | null>(null);
   const trackAction = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
-    return () => { if (document.activeElement === button) lostFocus.current = true; };
+    return () => {
+      if (document.activeElement === button) {
+        lostFocus.current = {
+          done: button.classList.contains("dictate-inline-done"),
+          container: button.form ?? button.closest(".composer"),
+        };
+      }
+    };
   }, []);
   useLayoutEffect(() => {
-    // A failed capture removes Pause and, without text, Insert. Follow only the
-    // action that held focus when removed, leaving an editor or another control alone.
-    if (lostFocus.current && scopedError && document.activeElement === document.body) {
-      actions.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    // Follow only a dictation action that held focus when removed (error hides
+    // Pause/Done, or Done/Cancel unmounts the bar), never stealing external focus.
+    const lost = lostFocus.current;
+    lostFocus.current = null;
+    if (!lost || document.activeElement !== document.body) return;
+    if (actions.current) {
+      actions.current.querySelector<HTMLButtonElement>("button")?.focus();
+      return;
     }
-    lostFocus.current = false;
+    if (!lost.container) return;
+    const target = lost.done
+      ? lost.container.querySelector<HTMLElement>("textarea:not(:disabled)") ?? lost.container.querySelector<HTMLElement>(".dictate-mic-btn:not(:disabled)")
+      : lost.container.querySelector<HTMLElement>(".dictate-mic-btn:not(:disabled)") ?? lost.container.querySelector<HTMLElement>("textarea:not(:disabled)");
+    target?.focus();
   });
   if ((!active && !scopedError) || liveCallActive) return null;
 
-  const isPaused = active && paused;
   const shortcut = dictateShortcutInfo(rules);
-  const displayError = scopedError || (active && usedVoiceStore && !isPaused ? voiceError : null);
   const liveVoiceText = active && usedVoiceStore && !isPaused ? voicePartial.trim() || voiceFinal.trim() : "";
   const transcript = (threadMatches ? interimText.trim() : "") || liveVoiceText || (threadMatches ? committedPrefix.trim() : "");
   const levelState = displayError
@@ -359,8 +373,8 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
             type="button"
             ref={trackAction}
             className="dictate-inline-action dictate-inline-done"
-            aria-label="Insert dictation"
-            title="Insert dictation"
+            aria-label="Done, insert dictation"
+            title="Done, insert dictation"
             onClick={() => stopDictation(onInsertTranscript)}
           >
             <Check size={13} aria-hidden /><span>Done</span>
@@ -368,17 +382,12 @@ export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerD
         ) : null}
         <button
           type="button"
+          ref={trackAction}
           className="dictate-inline-action"
           data-dictation-cancel
           aria-label="Cancel dictation"
           title="Cancel dictation"
-          onClick={event => {
-            const button = event.currentTarget;
-            if (event.detail === 0 && document.activeElement === button) {
-              button.form?.querySelector<HTMLButtonElement>(".dictate-mic-btn")?.focus();
-            }
-            cancelDictation();
-          }}
+          onClick={cancelDictation}
         >
           <X size={13} aria-hidden />
         </button>
@@ -406,7 +415,7 @@ export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCa
     if (!button || connecting) return;
     keyboardStart.current = null;
     if (callActive && document.activeElement === button) {
-      const panel = button.form?.querySelector(".lvo-overlay");
+      const panel = (button.form ?? button.closest(".composer"))?.querySelector(".lvo-overlay");
       const retry = panel?.querySelector<HTMLButtonElement>("[data-voice-retry]");
       (retry ?? panel?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
     }
@@ -422,12 +431,17 @@ export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCa
     }
     if (startingRef.current) return;
     startingRef.current = true;
+    keyboardStart.current = event.detail === 0 ? event.currentTarget : null;
     let result: void | Promise<void>;
-    try { result = onStartCall(); } catch { startingRef.current = false; return; }
+    try { result = onStartCall(); } catch { startingRef.current = false; keyboardStart.current = null; return; }
     if (result && typeof (result as PromiseLike<void>).then === "function") {
-      void Promise.resolve(result).catch(() => undefined).finally(() => { startingRef.current = false; });
+      void Promise.resolve(result).catch(() => undefined).finally(() => {
+        startingRef.current = false;
+        if (!useLiveVoiceCallStore.getState().active) keyboardStart.current = null;
+      });
     } else {
       startingRef.current = false;
+      if (!useLiveVoiceCallStore.getState().active) keyboardStart.current = null;
     }
   };
 
@@ -435,7 +449,7 @@ export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCa
     <button
       type="button" className="send-btn voice-start-btn" aria-label={label} title={label} aria-pressed={callActive}
       data-composer-action="voice" data-active={callActive ? "true" : "false"} data-testid="composer-start-voice-btn"
-      disabled={disabled && !callActive} onClick={handleClick}
+      disabled={disabled && !callActive} onBlur={() => { keyboardStart.current = null; }} onClick={handleClick}
     >
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" />

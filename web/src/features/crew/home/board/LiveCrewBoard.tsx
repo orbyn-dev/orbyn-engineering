@@ -79,6 +79,7 @@ export function LiveCrewBoard({
   const pauseMenuRef = useRef<HTMLDivElement>(null);
   const pauseTriggerRef = useRef<HTMLButtonElement>(null);
   const pauseMenuListRef = useRef<HTMLDivElement>(null);
+  const pendingPauseFocusRef = useRef(false);
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const scrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
   const inspectorRef = useRef<HTMLElement>(null);
@@ -144,14 +145,16 @@ export function LiveCrewBoard({
     inspectorRef.current?.focus();
   }, [detailSheetOpen, inspectorFocusSeq]);
 
+  useLayoutEffect(() => {
+    if (!pendingPauseFocusRef.current || pauseMenuOpen) return;
+    pendingPauseFocusRef.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) pauseTriggerRef.current?.focus({ preventScroll: true });
+  }, [pauseMenuOpen]);
   useEffect(() => {
     if (!pauseMenuOpen) return;
-    const firstEnabled = pauseMenuListRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
-    firstEnabled?.focus();
+    pauseMenuListRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     const onPointerDown = (event: MouseEvent) => {
-      if (pauseMenuRef.current && !pauseMenuRef.current.contains(event.target as Node)) {
-        setPauseMenuOpen(false);
-      }
+      if (pauseMenuRef.current && !pauseMenuRef.current.contains(event.target as Node)) setPauseMenuOpen(false);
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -373,7 +376,7 @@ export function LiveCrewBoard({
                     role="menuitem"
                     data-pause-action="stop-new-work"
                     disabled={stale || !open || !onStopNewWork}
-                    onClick={() => { setPauseMenuOpen(false); void onStopNewWork?.(); }}
+                    onClick={() => { pendingPauseFocusRef.current = true; setPauseMenuOpen(false); void onStopNewWork?.(); }}
                   >
                     <b>{paused ? "Resume new work" : "Stop new work"}</b>
                     <small>{paused ? "Allow queued steps to start again" : "Finish active steps; do not start queued tasks"}</small>
@@ -384,7 +387,7 @@ export function LiveCrewBoard({
                     role="menuitem"
                     data-pause-action="stop-worker"
                     disabled={!canPauseWorker}
-                    onClick={() => { setPauseMenuOpen(false); if (targetWorkerId) void handlePauseWorker(targetWorkerId); }}
+                    onClick={() => { pendingPauseFocusRef.current = true; setPauseMenuOpen(false); if (targetWorkerId) void handlePauseWorker(targetWorkerId); }}
                   >
                     <b>Stop worker (pauses goal)</b>
                     <small>
@@ -399,7 +402,7 @@ export function LiveCrewBoard({
                     role="menuitem"
                     data-pause-action="cancel-run"
                     disabled={!canCancel || !onCancelRun}
-                    onClick={() => { setPauseMenuOpen(false); onCancelRun?.(); }}
+                    onClick={() => { pendingPauseFocusRef.current = true; setPauseMenuOpen(false); onCancelRun?.(); }}
                   >
                     <b>Cancel run</b>
                     <small>End active workers and keep recorded receipts</small>

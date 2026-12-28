@@ -154,6 +154,7 @@ export interface BotStatusPillProps {
 }
 
 export interface FocusedBotSession {
+  recovery?: { layoutKey: string; projectId: string; attemptId: string; returnFocus: () => void };
   id: string;
   role: BotRole;
   faceStyle?: BotFaceStyle;

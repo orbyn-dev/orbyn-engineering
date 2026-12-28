@@ -24,9 +24,10 @@ const CLONE_POLL_MS = 2000;
 function Row({ row, disabled, menuOpen, onAction, onMenu }: { row: RepoRow; disabled: boolean; menuOpen: boolean; onAction(kind: "trust" | "git" | "cancel-clone", row: RepoRow): void; onMenu(anchor: HTMLElement, row: RepoRow): void }) {
   const state = repoState(row);
   const note = cloneText(row);
+  const name = plain(row.name);
   return (
     <li className="repos-row" data-state={state}>
-      <span className="repos-name">{plain(row.name)}</span>
+      <span className="repos-name">{name}</span>
       <code className="repos-path" title={plain(row.path)}>{plain(row.path)}</code>
       <span className="repos-branch">
         {row.branch ? <><GitBranch size={13} aria-hidden />{plain(row.branch)}</> : branchText(row)}
@@ -37,15 +38,15 @@ function Row({ row, disabled, menuOpen, onAction, onMenu }: { row: RepoRow; disa
         ) : (
           <StatusPill tone={state === "trusted" ? "done" : state === "untrusted" ? "waiting" : "idle"} label={STATE_LABEL[state]} />
         )}
-        {row.clone?.state === "cloning" ? <NativeButton size="sm" disabled={disabled} onClick={() => onAction("cancel-clone", row)}>Cancel</NativeButton> : null}
-        {!note && state === "untrusted" ? <NativeButton size="sm" disabled={disabled} onClick={() => onAction("trust", row)}>Trust…</NativeButton> : null}
-        {!note && state === "not_git" ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => onAction("git", row)}>Set up Git</NativeButton> : null}
+        {row.clone?.state === "cloning" ? <NativeButton size="sm" disabled={disabled} aria-label={`Cancel cloning ${name}`} onClick={() => onAction("cancel-clone", row)}>Cancel</NativeButton> : null}
+        {!note && state === "untrusted" ? <NativeButton size="sm" disabled={disabled} aria-label={`Trust… ${name}`} onClick={() => onAction("trust", row)}>Trust…</NativeButton> : null}
+        {!note && state === "not_git" ? <NativeButton size="sm" variant="ghost" disabled={disabled} aria-label={`Set up Git for ${name}`} onClick={() => onAction("git", row)}>Set up Git</NativeButton> : null}
         <NativeButton
           variant="ghost"
           size="sm"
           className="icon-btn"
-          aria-label={`Actions for ${plain(row.name)}`}
-          title={`Actions for ${plain(row.name)}`}
+          aria-label={`Actions for ${name}`}
+          title={`Actions for ${name}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           disabled={disabled}
@@ -64,14 +65,15 @@ function Row({ row, disabled, menuOpen, onAction, onMenu }: { row: RepoRow; disa
  */
 function OwnFolderRow({ project, disabled, onSetup }: { project: Project; disabled: boolean; onSetup(): void }) {
   const state = repoState(project);
+  const name = plain(project.name);
   return (
     <li className="repos-row" data-state={state}>
-      <span className="repos-name">{plain(project.name)}</span>
+      <span className="repos-name">{name}</span>
       <code className="repos-path" title={plain(project.path)}>{plain(project.path)}</code>
       <span className="repos-branch">{branchText(project)}</span>
       <span className="repos-state">
         <StatusPill tone="idle" label={STATE_LABEL[state]} />
-        <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={onSetup}>Set up Git</NativeButton>
+        <NativeButton size="sm" variant="ghost" disabled={disabled} aria-label={`Set up Git for ${name}`} onClick={onSetup}>Set up Git</NativeButton>
       </span>
     </li>
   );

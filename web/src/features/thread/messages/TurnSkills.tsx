@@ -73,7 +73,7 @@ export function TurnSkills({ threadId, runId, skills }: Placement & { threadId: 
     {open && <ul>{skills.map((skill) => <li key={skill.seq}>
       <span>{skill.id}<small>{skill.source === "Device" ? "Device" :
         `Library · ${skill.revision?.slice(0, 12) ?? "Revision unknown"}`}</small></span>
-      <button type="button" aria-label={`See ${skill.id} in Activity`} onClick={() => reveal(skill)}>See in Activity</button>
+      <button type="button" aria-label={`See in Activity: ${skill.id}`} onClick={() => reveal(skill)}>See in Activity</button>
     </li>)}</ul>}
   </details>;
 }

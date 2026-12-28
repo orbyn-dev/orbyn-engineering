@@ -94,11 +94,11 @@ test("with the flag on and no tracker connected the page offers the five tracker
     const items = page.locator(".iss-connect li");
     await expect(items).toHaveCount(5);
     await expect(items.locator("b")).toHaveText(["GitHub", "GitLab", "Azure DevOps", "Forgejo", "Linear"]);
-    await expect(items.getByRole("button", { name: "Connect", exact: true })).toHaveCount(5);
+    await expect(items.getByRole("button", { name: /^Connect / })).toHaveCount(5);
     await expect(items.filter({ hasText: "Connected" })).toHaveCount(0);
     await expect(page.getByRole("group", { name: "State" })).toHaveCount(0);
 
-    await items.filter({ hasText: "Linear" }).getByRole("button", { name: "Connect", exact: true }).click();
+    await items.filter({ hasText: "Linear" }).getByRole("button", { name: "Connect Linear", exact: true }).click();
     await expect(page).toHaveURL(/#\/settings\/source-control\?tab=forges$/);
     await expect(page.getByRole("tab", { name: "Forges & Accounts" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
     // Going there changed nothing: no write was sent, and no token field was opened on the way.

@@ -13,7 +13,7 @@ import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
 import { cleanText, escapeHtml, escapeMd, fileNameOf, utc } from "./sanitize";
-import { pageEvidence } from "./pageEvidence";
+import { pageEvidence, pageEvidenceCut } from "./pageEvidence";
 
 export { cleanText, fileNameOf, utc };
 
@@ -133,6 +133,10 @@ export interface RunPagePull {
 
 export interface RunPageModel {
   title: string;
+  owner: string;
+  currentHead: string | null;
+  reportIncomplete: boolean;
+  reportTruncated: boolean;
   stateWord: string;
   tone: "ok" | "fail" | "run" | "stop";
   finished: boolean;
@@ -277,6 +281,8 @@ export function proofOf(proof: FlowRunProof | null | undefined, finished: boolea
   if (!proof || typeof proof.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(proof.head)) return null;
   if (proof.outcome !== "passed" && proof.outcome !== "failed") return null;
   const checks = Array.isArray(proof.checks) ? proof.checks : [];
+  if (checks.some((check) => !check || typeof check.label !== "string" || typeof check.proves !== "string" ||
+      typeof check.commit !== "string" || typeof check.outcome !== "string")) return null;
   return {
     head: proof.head.toLowerCase(),
     passed: proof.outcome === "passed",
@@ -302,13 +308,17 @@ function addedCheckOf(check: FlowRunAddedCheck): RunPageAddedCheck | null {
 }
 
 /** What the page and the comment say, from one Flow task read and, when the service answers them, the run and artifacts reads. */
-export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage, artifacts?: FlowTaskArtifacts): RunPageModel {
+export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage, artifacts?: FlowTaskArtifacts, currentHead?: string | null): RunPageModel {
   const { row } = detail;
+  if (run && (run.task !== row.id || run.crew !== detail.crew)) run = undefined;
+  if (artifacts && (artifacts.task !== row.id || artifacts.crew !== detail.crew)) artifacts = undefined;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
   const finished = run ? run.finished === true : isFinalState(row.state);
   const checks = cellOf(row, "checks");
   const confirmed = detail.findings.filter((one) => one.check === "confirmed").length;
   const runChecks = run ? brokeFirst(run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished))) : null;
+  const proofChecks = run?.pull?.proof?.checks;
+  const proofCut = Array.isArray(proofChecks) && (proofChecks.length > LIST_CAP || proofChecks.some((check) => pageEvidenceCut(check?.page)));
   const rawAddedChecks = run && run.finished === true && Array.isArray(run.added_checks) ? run.added_checks : [];
   const addedChecks = rawAddedChecks
     .slice(0, LIST_CAP)
@@ -327,6 +337,14 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     : null;
   return {
     title: cleanText(row.name || "Untitled task", CAP.title),
+    owner: cleanText(row.owner ?? "", CAP.short),
+    currentHead: textOrNull(currentHead, CAP.commit),
+    reportTruncated: proofCut || !!run?.checks.some((check) => pageEvidenceCut(check.page)) ||
+      detail.truncated || !!artifacts?.truncated || (run?.plan?.length ?? 0) > PLAN_CAP,
+    reportIncomplete: run?.state !== row.state || artifacts?.finished === false ||
+      (checks.passed != null && checks.of != null && (checks.passed !== checks.of || checks.of !== runChecks?.length)) ||
+      // Artifact checks span earlier attempts. Only the run identifies the latest verification round.
+      (run?.pull?.proof != null && !pull?.proof),
     stateWord: state.word,
     tone: state.tone,
     finished,
