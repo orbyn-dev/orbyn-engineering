@@ -48,3 +48,22 @@
   line-height: 1.5;
   white-space: nowrap;
 }
+.rp-evidence-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.rp-evidence-nav button {
+  color: var(--color-muted);
+  padding: 6px;
+  font: inherit;
+}
+.rp-evidence-nav button:disabled { opacity: .6; }
+.rp-evidence-detail summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 5px;
+  font-size: 12px;
+}
