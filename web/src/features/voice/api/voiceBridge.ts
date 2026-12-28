@@ -58,6 +58,9 @@ export {
 export type VoiceCaptureOwner = "http" | "native" | null;
 
 let activeCaptureOwner: VoiceCaptureOwner = null;
+// An HTTP capture with no ID is pending or already released, never an unknown owner.
+let httpSessionId: string | undefined;
+let captureGeneration = { reset: true };
 let activeStartupId: number | undefined;
 let lastStartupId = 0;
 
@@ -84,6 +87,8 @@ export function cancelManualStart(): void {
 
 /** Resets module-level voice bridge capture ownership state (used on store reset/tests). */
 export function resetVoiceBridgeState(): void {
+  captureGeneration = { reset: true };
+  httpSessionId = undefined;
   manualStart = null;
   activeStartupId = undefined;
   activeCaptureOwner = null;
@@ -160,6 +165,12 @@ export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<Vo
   const payload = buildVoiceStartPayload(req);
   const native = isNativeVoiceBridgeAvailable();
   const start: ManualStart | null = payload.manual_stop && native ? { id: nextStartupId() } : null;
+  const generation = { reset: false };
+  captureGeneration = generation;
+  if (!native) {
+    activeCaptureOwner = "http";
+    httpSessionId = undefined;
+  }
   manualStart = start;
   let response: VoiceStartResponse | null;
   let cancelled: VoiceStopResponse | null = null;
@@ -170,13 +181,31 @@ export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<Vo
     if (start?.cancel) cancelled = await start.cancel;
   }
   if (!response) throw new Error("Desktop voice bridge returned an invalid start response.");
+  if (generation !== captureGeneration) {
+    // A reset or replacement start won. Clean up the stale request directly,
+    // never through the new owner's stop path.
+    if (response.listening && !native && response.session_id) {
+      await stopHttpVoiceSession(true, response.session_id).catch(() => undefined);
+    } else if (response.listening && native && (start || captureGeneration.reset)) {
+      // Non-manual desktop capture has no startup ID. Only cancel it if
+      // there has been no replacement start since reset.
+      if (!cancelled?.stopped || cancelled.session_id !== response.session_id) {
+        await invokeNativeVoiceStop(true, start?.id).catch(() => undefined);
+      }
+    }
+    return { ...response, listening: false };
+  }
   if (cancelled?.stopped && cancelled.session_id && cancelled.session_id === response.session_id) {
     activeCaptureOwner = null;
     activeStartupId = undefined;
     return { ...response, listening: false };
   }
   activeStartupId = response.listening ? start?.id : undefined;
-  activeCaptureOwner = response.listening ? (native ? "native" : "http") : null;
+  if (!native && response.listening && !response.session_id) {
+    throw new Error("Voice start returned no session ID.");
+  }
+  httpSessionId = !native && response.listening ? response.session_id : undefined;
+  activeCaptureOwner = native ? (response.listening ? "native" : null) : "http";
   if (native && response.listening) void stopVoiceTts();
   return response;
 }
@@ -185,13 +214,18 @@ export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<Vo
 export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<VoiceStopResponse> {
   const cancel = opts?.cancel === true;
   const owner = activeCaptureOwner;
+  const generation = captureGeneration;
+  const sessionId = owner === "http" ? httpSessionId : undefined;
+  if (owner === "http" && !sessionId) return { stopped: false };
 
   if (owner === "native" || (owner === null && isNativeVoiceBridgeAvailable())) {
     try {
       const parsed = await invokeNativeVoiceStop(cancel, owner === "native" ? activeStartupId : undefined);
       if (parsed) {
-        activeStartupId = undefined;
-        activeCaptureOwner = null;
+        if (generation === captureGeneration) {
+          activeStartupId = undefined;
+          activeCaptureOwner = null;
+        }
         return parsed;
       }
     } catch (error) {
@@ -205,13 +239,15 @@ export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<Voi
     }
   }
 
+  if (generation !== captureGeneration) return { stopped: false };
   try {
-    const response = await stopHttpVoiceSession(cancel);
-    activeCaptureOwner = null;
+    const response = await stopHttpVoiceSession(cancel, sessionId);
+    // Keep the HTTP owner after release so duplicate cleanup stays local.
+    if (generation === captureGeneration) httpSessionId = undefined;
     return response;
   } catch (error) {
     // A failed HTTP stop does not transfer ownership to the desktop bridge.
-    if (owner === "http") throw error;
+    if (owner === "http" || generation !== captureGeneration) throw error;
     if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
       try {
         const parsed = await invokeNativeVoiceStop(cancel);

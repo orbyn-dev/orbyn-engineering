@@ -332,14 +332,17 @@ pub struct VoiceStartResponse {
 }
 
 /// Optional request payload for `POST /api/voice/stop`.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VoiceStopRequest {
     #[serde(default)]
     pub cancel: bool,
+    /// Capture acknowledged by Start. Omitting it preserves the legacy global stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// JSON response returned by `POST /api/voice/stop`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VoiceStopResponse {
     pub stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

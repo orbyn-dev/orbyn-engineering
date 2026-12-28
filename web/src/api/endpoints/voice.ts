@@ -451,8 +451,8 @@ export const voiceEndpoints = {
   voiceStart: (body: VoiceStartRequest = {}) =>
     request<VoiceStartResponse>("POST", "/api/voice/start", body),
 
-  /** Stops or cancels the currently active Streaming Voice session, if any. */
-  voiceStop: (body?: { cancel?: boolean }) =>
+  /** With a session_id, stop only the matching Streaming Voice capture. */
+  voiceStop: (body?: { cancel?: boolean; session_id?: string }) =>
     request<VoiceStopResponse>("POST", "/api/voice/stop", body),
 
   /** Immediately stops active OS TTS playback, or toggles runtime mute when `muted` is provided. */
