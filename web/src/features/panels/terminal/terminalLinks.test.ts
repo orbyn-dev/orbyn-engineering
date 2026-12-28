@@ -28,6 +28,17 @@ describe("findFileLinks", () => {
     ]);
   });
 
+  it("keeps quoted Windows paths whole without linking the quotes or adjacent text", () => {
+    const path = "D:\\Team Tools\\O'Brien\\read me.ts";
+    const text = `"${path}:12:5" '${path.replace("'", "''")}' src/next.ts`;
+    const second = text.indexOf("D:", 2);
+    expect(findFileLinks(text)).toEqual([
+      { path, line: 12, column: 5, start: 1, end: text.indexOf('"', 1) },
+      { path, line: null, column: null, start: second, end: text.lastIndexOf("'") },
+      { path: "src/next.ts", line: null, column: null, start: text.indexOf("src/"), end: text.length },
+    ]);
+  });
+
   it("keeps a line and column suffix off the path", () => {
     expect(findFileLinks("src/app.ts:12:5 and src/b.ts:7.").map(({ path, line, column }) => [path, line, column])).toEqual([
       ["src/app.ts", 12, 5],
@@ -95,6 +106,19 @@ describe("linkProvider", () => {
       expect(link.range).toEqual({ start: { x: 6, y: 1 }, end: { x: 5, y: 2 } });
       link.activate({} as MouseEvent, link.text);
       expect(activate).toHaveBeenLastCalledWith(expect.objectContaining({ path: "/a/b", line: 3, column: 2 }));
+    }
+    terminal.dispose();
+  });
+
+  it("activates a wrapped PowerShell path with the literal apostrophe and source location", async () => {
+    const { links, activate, terminal } = await output("'C:\\A B\\O''Brien.ts:7'");
+    for (const row of [1, 2, 3]) {
+      const found = links(row);
+      expect(found).toHaveLength(1);
+      const link = found[0]!;
+      expect(link.range).toEqual({ start: { x: 2, y: 1 }, end: { x: 5, y: 3 } });
+      link.activate({} as MouseEvent, link.text);
+      expect(activate).toHaveBeenLastCalledWith(expect.objectContaining({ path: "C:\\A B\\O'Brien.ts", line: 7 }));
     }
     terminal.dispose();
   });
