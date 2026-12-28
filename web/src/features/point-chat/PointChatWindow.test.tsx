@@ -14,6 +14,24 @@ const view: PointChatView = {
 };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+it("keeps typing, paste and cancelling a desktop question on the Point and Chat bridge", async () => {
+  const user = userEvent.setup();
+  let receive!: (event: unknown) => void;
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, unregisterCallback: vi.fn(), transformCallback(handler: typeof receive) { receive = handler; return 1; } });
+  render(<PointChatWindow session="synthetic" />);
+  act(() => receive({ index: 0, message: view }));
+  const question = screen.getByLabelText("Question");
+  await user.type(question, "Synthetic ");
+  await user.paste("question");
+  expect(question).toHaveValue("Synthetic question");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(invoke.mock.calls.map(([command, args]) => [command, args.action.kind])).toEqual([
+    ["point_chat_action", "ready"], ["point_chat_action", "discard"],
+  ]);
+});
+
 it("keeps the prompt while reviewing picks and changing the audience, then confirms discard", () => {
   const send = vi.fn();
   const { rerender } = render(<Panel view={view} act={send} />);
