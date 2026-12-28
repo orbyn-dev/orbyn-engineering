@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api, queryProjectScopes } from "../api";
 import type { Project, ServerSettings } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
@@ -113,4 +113,71 @@ export function useStableActions<T extends { [K in keyof T]: (...args: never[]) 
     }
     return out;
   }, []);
+}
+
+const HOVER_DELAY_MS = 150;
+const HIGHER_OVERLAY =
+  'dialog[open], [aria-modal="true"]:not(.sidebar-drawer):not([data-closing]):not([inert]), [data-menu-root]:not([data-closing]):not([inert]), [data-popover-root]:not([data-closing]):not([inert])';
+const OVERLAID_DRAWER = '.sidebar-drawer[aria-modal="true"], .shell[data-drawer="open"]';
+
+/** Delayed hover/focus preview card state with menu suppression and desktop Escape dismissal. */
+export function useRowHover(rowEl: RefObject<HTMLAnchorElement | null>, dragging: boolean) {
+  const [hover, setHover] = useState<DOMRect | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const menuFromRow = useRef(false);
+  const suppressed = useRef(false);
+
+  const stop = useCallback(() => { clearTimeout(timer.current); timer.current = undefined; setHover(null); }, []);
+  const dismissOnEscape = useCallback((event: KeyboardEvent | React.KeyboardEvent) => {
+    suppressed.current = true;
+    stop();
+    if (!rowEl.current?.closest(OVERLAID_DRAWER)) { event.preventDefault(); event.stopPropagation(); }
+  }, [rowEl, stop]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!hover || dragging) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector(HIGHER_OVERLAY)) return;
+      dismissOnEscape(event);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [hover, dragging, dismissOnEscape]);
+
+  const start = useCallback((rect: DOMRect) => {
+    if (suppressed.current) return;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      if (!menuFromRow.current && !suppressed.current) setHover(rect);
+    }, HOVER_DELAY_MS);
+  }, []);
+
+  return {
+    hover,
+    stop,
+    onKeyDown: useCallback((event: React.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (!dragging && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+          !document.querySelector(HIGHER_OVERLAY) && (hover !== null || timer.current !== undefined)) {
+          dismissOnEscape(event);
+        }
+        return;
+      }
+      menuFromRow.current = false;
+    }, [dragging, hover, dismissOnEscape]),
+    onFocus: useCallback((event: React.FocusEvent<HTMLAnchorElement>) => {
+      if (event.target === event.currentTarget) suppressed.current = false;
+      if (event.currentTarget.matches(":focus-visible")) start(event.currentTarget.getBoundingClientRect());
+    }, [start]),
+    onBlur: useCallback(() => { suppressed.current = false; stop(); }, [stop]),
+    onPointerEnter: useCallback((event: React.PointerEvent<HTMLAnchorElement>) => {
+      menuFromRow.current = false;
+      suppressed.current = false;
+      start(event.currentTarget.getBoundingClientRect());
+    }, [start]),
+    onPointerLeave: useCallback(() => { suppressed.current = false; stop(); }, [stop]),
+    onMenuOpen: useCallback(() => { menuFromRow.current = true; stop(); }, [stop]),
+  };
 }

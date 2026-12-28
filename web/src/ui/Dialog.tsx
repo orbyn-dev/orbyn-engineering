@@ -6,6 +6,8 @@ import { tabbables } from "./focusReturn";
 
 type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onClose"> & {
   title: ReactNode;
+  /** Optional secondary line rendered inside the fixed header below the title so scrolling never clips it. */
+  subtitle?: ReactNode;
   /** Explicit dialog element id, for a trigger's aria-controls. */
   id?: string;
   /** Ids of the visible explainer rows that describe this dialog. */
@@ -43,7 +45,7 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, fallbackFocus, children, footer, ...rest }: DialogProps) {
+export function Dialog({ title, subtitle, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, fallbackFocus, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -133,7 +135,14 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
       }}
     >
       <header className="dialog-head">
-        <h2 id={titleId}>{title}</h2>
+        {subtitle ? (
+          <div className="dialog-head-copy">
+            <h2 id={titleId}>{title}</h2>
+            <div className="dialog-subtitle">{subtitle}</div>
+          </div>
+        ) : (
+          <h2 id={titleId}>{title}</h2>
+        )}
         {hasClose ? (
           <IconButton label="Close" onClick={onClose} disabled={busy}>
             <X size={16} aria-hidden />

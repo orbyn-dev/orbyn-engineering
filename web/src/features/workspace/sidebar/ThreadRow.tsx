@@ -14,6 +14,7 @@ import type { DropVerb, SidebarSection } from "./groups";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./groups";
+import { useRowHover } from "./sidebarHooks";
 import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
 import { delegatedSubtitle, deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
@@ -21,7 +22,6 @@ import { warmThread } from "../../../product/state/threadLogs";
 
 const LazyIssueMark = lazy(() => import("../../issues").then((module) => ({ default: module.IssueMark })));
 
-const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
 
 
@@ -264,10 +264,9 @@ export const ThreadRow = memo(function ThreadRow({
   const unmanaged = isUnmanaged(engine);
   const projectName = thread.scratch ? "No project" : (project?.name ?? "Unknown project");
   const engineName = engine?.name ?? thread.engine;
-  const [hover, setHover] = useState<DOMRect | null>(null);
   const [fileOver, setFileOver] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const rowEl = useRef<HTMLAnchorElement>(null);
+  const rowHover = useRowHover(rowEl, dragging);
   const lifecycle = thread.lifecycle;
   const pinned = Boolean(lifecycle?.pinned_at);
   const unread = lifecycle?.unread === true;
@@ -296,25 +295,15 @@ export const ThreadRow = memo(function ThreadRow({
     .join(" · ");
   // Project, branch and engine left the visible row; screen readers and keyboard users get them here.
   const detailsId = `thread-row-details-${thread.id}`;
-  const stopHover = () => {
-    clearTimeout(timer.current);
-    setHover(null);
-  };
-  // A right-click focuses the row after the menu opens, which would start the card
-  // again over the menu. No card starts after a menu was opened from this row, until
-  // the pointer comes back or a key is pressed on it. Another row's or surface's menu
-  // does not hold this card back.
-  const menuFromRow = useRef(false);
   // Touch has no hover, so a long press opens the context menu, which carries the same actions as the row's strip.
-  const latest = useRef({ actions, thread });
-  latest.current = { actions, thread };
+  const latest = useRef({ actions, thread, onMenuOpen: rowHover.onMenuOpen });
+  latest.current = { actions, thread, onMenuOpen: rowHover.onMenuOpen };
   const longPress = useMemo(() => createLongPress((at) => {
-    menuFromRow.current = true;
+    latest.current.onMenuOpen();
     latest.current.actions.onMenu(at, latest.current.thread);
   }), []);
   useEffect(() => () => longPress.dispose(), [longPress]);
   // Touch also swipes: left reveals the Snooze and Settle strip, right (or a tap elsewhere) puts it away.
-  const rowEl = useRef<HTMLAnchorElement>(null);
   const [revealed, setRevealed] = useState(false);
   const swipe = useMemo(() => createSwipeReveal(setRevealed), []);
   useEffect(() => () => swipe.dispose(), [swipe]);
@@ -326,13 +315,6 @@ export const ThreadRow = memo(function ThreadRow({
     window.addEventListener("pointerdown", away, true);
     return () => window.removeEventListener("pointerdown", away, true);
   }, [revealed, swipe]);
-  const startHover = (rect: DOMRect) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      if (menuFromRow.current) return;
-      setHover(rect);
-    }, HOVER_DELAY_MS);
-  };
 
   const badge = verb ? (
     <span className="row-drop-badge" role="status">
@@ -515,7 +497,7 @@ export const ThreadRow = memo(function ThreadRow({
         }}
         onPointerDown={(event) => {
           warmThread(thread.id);
-          stopHover();
+          rowHover.stop();
           longPress.down(event);
           swipe.down(event);
           actions.onPressStart(event, thread, section);
@@ -535,26 +517,21 @@ export const ThreadRow = memo(function ThreadRow({
         onFocus={(event) => {
           warmThread(thread.id);
           actions.onRowFocus(thread.id);
-          if (!event.currentTarget.matches(":focus-visible")) return;
-          startHover(event.currentTarget.getBoundingClientRect());
+          rowHover.onFocus(event);
         }}
-        onBlur={stopHover}
-        onKeyDown={() => {
-          menuFromRow.current = false;
-        }}
+        onBlur={rowHover.onBlur}
+        onKeyDown={rowHover.onKeyDown}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
           warmThread(thread.id);
-          menuFromRow.current = false;
-          startHover(event.currentTarget.getBoundingClientRect());
+          rowHover.onPointerEnter(event);
         }}
-        onPointerLeave={stopHover}
+        onPointerLeave={rowHover.onPointerLeave}
         onContextMenu={(event) => {
           event.preventDefault();
           // A long press already opened the menu (Android also sends a contextmenu event); the keyboard's key is never skipped.
           if (longPress.contextMenu() === "skip") return;
-          menuFromRow.current = true;
-          stopHover();
+          rowHover.onMenuOpen();
           actions.onMenu(event, thread);
         }}
       >
@@ -577,7 +554,7 @@ export const ThreadRow = memo(function ThreadRow({
       <span id={detailsId} className="sr-only">
         {details}
       </span>
-      {hover && !dragging ? (
+      {rowHover.hover && !dragging ? (
         <ThreadHoverCard
           thread={thread}
           projectName={projectName}
@@ -586,7 +563,7 @@ export const ThreadRow = memo(function ThreadRow({
           engine={engine}
           engineName={engineName}
           subtitle={subtitle}
-          anchor={hover}
+          anchor={rowHover.hover}
         />
       ) : null}
     </li>

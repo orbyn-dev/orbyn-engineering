@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { NativeSelect } from "../../../ui/native/NativeSelect";
 import { ToolbarPopover } from "./ToolbarPopover";
 
 afterEach(() => {
@@ -187,4 +188,41 @@ it("constrains desktop popover max-height at 720px and flips above when more roo
   expect(aboveDialog.style.bottom).toBe("84px");
   expect(aboveDialog.style.maxHeight).toBe("484px");
   expect(aboveDialog.style.transformOrigin).toBe("bottom right");
+});
+
+it("UX-507: keeps a phone sheet open when selecting a portalled NativeSelect option, layers Escape, and still dismisses on outside scrim clicks", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(window.history, "back").mockImplementation(() => undefined);
+  function SheetWithSelect() {
+    const [open, setOpen] = useState<HTMLElement | null>(null);
+    const [step, setStep] = useState("");
+    return <>
+      <button type="button" onClick={(e) => setOpen(e.currentTarget)}>Open sheet</button>
+      {open ? <ToolbarPopover anchor={open} layout="sheet" label="Watch setup" onClose={() => setOpen(null)}>{() =>
+        <NativeSelect ariaLabel="Plan step" value={step} onChange={setStep} options={[{ value: "", label: "Checks only" }, { value: "verify", label: "Verify CSV" }]} />
+      }</ToolbarPopover> : null}
+    </>;
+  }
+  render(<SheetWithSelect />);
+  await user.click(screen.getByRole("button", { name: "Open sheet" }));
+  const sheet = await screen.findByRole("dialog", { name: "Watch setup" });
+  const picker = screen.getByRole("button", { name: "Plan step" });
+
+  await user.click(picker);
+  const option = await screen.findByRole("option", { name: "Verify CSV" });
+  expect(sheet.contains(option)).toBe(false);
+  await user.click(option);
+  expect(screen.getByRole("dialog", { name: "Watch setup" })).toBeVisible();
+  expect(picker).toHaveTextContent("Verify CSV");
+  expect(picker).toHaveFocus();
+
+  await user.click(picker);
+  expect(await screen.findByRole("listbox", { name: "Plan step" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Watch setup" })).toBeVisible();
+  expect(picker).toHaveFocus();
+
+  fireEvent.mouseDown(document.querySelector<HTMLElement>(".pulls-scrim")!);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Watch setup" })).toBeNull());
 });

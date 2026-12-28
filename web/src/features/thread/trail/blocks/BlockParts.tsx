@@ -1,5 +1,5 @@
 import { Check, Copy } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 
 /** The copy button; it says Copied for a moment. */
 export function CopyButton({ value, label }: { value: string; label: string }) {
@@ -28,9 +28,9 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 /** A bar under capped content: the control on the left, a quiet note on the right. */
-export function MoreBar({ icon, label, note, pressed, expanded, onClick }: { icon: ReactNode; label: string; note: string; pressed?: boolean; expanded?: boolean; onClick(): void }) {
+export function MoreBar({ ref, icon, label, note, pressed, expanded, onClick }: { ref?: Ref<HTMLButtonElement>; icon: ReactNode; label: string; note: string; pressed?: boolean; expanded?: boolean; onClick(): void }) {
   return (
-    <button type="button" className="mo" aria-expanded={expanded} aria-pressed={pressed} onClick={onClick}>
+    <button ref={ref} type="button" className="mo" aria-expanded={expanded} aria-pressed={pressed} onClick={onClick}>
       {icon}
       {label}
       <span className="sp" />

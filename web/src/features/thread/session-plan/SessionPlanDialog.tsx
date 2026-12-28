@@ -298,7 +298,10 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;
-  return <Dialog id={dialogId} title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
+  const subtitle = view !== "summary" && view !== "history" && !conflict
+    ? <p className="sp-note">Current revision {current.revision}</p>
+    : undefined;
+  return <Dialog id={dialogId} title={title} subtitle={subtitle} onClose={close} busy={busy} className="session-plan" footer={footer}>
     {view === "summary" && (
       <div className="sp-meta-row" aria-label="Session metadata">
         {thread?.worktree?.branch && (
@@ -320,7 +323,6 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       </div>
     )}
     {notice && <p role="status">{notice}</p>}
-    {view !== "summary" && view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
     {editing && <fieldset className="sp-stack" disabled={busy}>
       <p className="sp-note">Saved plans guide future turns without starting work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
