@@ -167,7 +167,7 @@ test("stash saves and restores a draft", async ({ page }) => {
   await box(page).press("ControlOrMeta+s");
   await page.getByRole("button", { name: "Composer actions" }).click();
   await page.getByRole("menuitem", { name: /^Stashed prompts/ }).click();
-  await page.getByRole("region", { name: "Stashed prompts" }).getByRole("button", { name: "keep this for later" }).click();
+  await page.getByRole("region", { name: "Stashed prompts" }).getByRole("button", { name: "keep this for later", exact: true }).click();
   await expect(box(page)).toHaveValue("keep this for later");
   await box(page).fill("");
   await box(page).press("ControlOrMeta+s");

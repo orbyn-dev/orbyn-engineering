@@ -118,8 +118,8 @@ async fn neural_tts_streams_in_order_syncs_aec_and_completes_on_noop_sink() {
     assert!(!noop.is_speaking() && *nrx.borrow() > nb);
 }
 
-#[test]
-fn neural_tts_barge_in_stop_pause_resume_and_panic_unwind() {
+#[tokio::test]
+async fn neural_tts_barge_in_stop_pause_resume_and_panic_unwind() {
     let cs = vec![vec![0.3; 480], vec![0.4; 480], vec![0.5; 480]];
     let (m1, g1, d1) = Mock::gated(cs.clone(), PLAYBACK_SAMPLE_RATE_HZ);
     let (e1, s1) = mem(m1);
@@ -136,12 +136,21 @@ fn neural_tts_barge_in_stop_pause_resume_and_panic_unwind() {
     let (m2, g2, d2) = Mock::gated(cs, PLAYBACK_SAMPLE_RATE_HZ);
     let (e2, s2) = mem(m2);
     assert!(!e2.pause().unwrap() && !e2.resume().unwrap());
+    let mut resumed = e2.subscribe_completion().unwrap();
+    let before = *resumed.borrow();
     e2.speak("Pause and resume", None).unwrap();
     assert!(e2.pause().unwrap() && !e2.pause().unwrap() && e2.is_paused() && s2.is_paused());
     g2.send(()).unwrap();
     assert!(e2.resume().unwrap() && !e2.resume().unwrap() && !e2.is_paused());
     assert_eq!((d2.recv().unwrap(), s2.buffered_samples()), (3, 1440));
+    assert_eq!(*resumed.borrow(), before);
     let _ = s2.drain_samples(1440);
+    // The mock reports its chunk count before the worker drops its synthesis guard.
+    tokio::time::timeout(std::time::Duration::from_secs(5), resumed.changed())
+        .await
+        .expect("resumed playback did not finish after draining")
+        .expect("completion sender dropped");
+    assert_eq!(*resumed.borrow(), before + 1);
     assert!(!e2.is_speaking() && !e2.is_paused());
 
     let (m3, g3, d3) = Mock::gated(
