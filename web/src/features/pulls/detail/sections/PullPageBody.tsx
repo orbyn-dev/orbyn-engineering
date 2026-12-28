@@ -164,7 +164,7 @@ export function PullPageBody({
                 />
               </>
             ) : tab === "run" && runTask !== null ? (
-              <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
+              <RunTab task={runTask} projectId={projectId} pull={number} currentHead={current.head_sha} />
             ) : tab === "run" ? (
               <Loading label="Opening the run page" />
             ) : (

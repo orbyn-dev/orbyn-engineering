@@ -16,6 +16,8 @@ import type { FlowTaskGates } from "../../../../generated/FlowTaskGates";
 import { isFinalProofTask, LIVE_ABSENT_REASON, proofSummary, SIGN_FINAL_ONLY } from "./proofSummary";
 import { VerifyAction } from "../SignedProof";
 import { runReceipt, useRunVerify } from "../useRunVerify";
+import { DraftFollowUp } from "./DraftFollowUp";
+import { returningFinding } from "./followUp";
 import "./proof.css";
 
 export interface RunProofDetailProps {
@@ -27,6 +29,7 @@ export interface RunProofDetailProps {
   /** The pull request's head now, from the pull request page's read; null/undefined when unread -> Unknown. */
   currentHead?: string | null;
   liveTaskAbsent?: boolean;
+  readOnly?: boolean;
   /** `SessionContextAttempt.brief_digest` when a caller can join it; otherwise Not recorded. */
   briefDigest?: string | null;
   /** Goal acceptance when an existing caller has it; otherwise Not recorded. */
@@ -52,7 +55,7 @@ export function RunProofDetail(props: RunProofDetailProps) {
 }
 
 function ReceiptDetail({
-  showFinding, listedCount,
+  showFinding, listedCount, readOnly,
   detail,
   run,
   taskId,
@@ -200,7 +203,7 @@ function ReceiptDetail({
       </dl>
       {final && taskId && taskId === detail.row.id && run?.task === taskId && run.crew === detail.crew
         && detail.findings.some((item) => isHead(item.commit) || item.evidence?.trim()) ? (
-          <FindingEvidence key={detail.crew} findings={detail.findings} showFinding={showFinding} listedCount={listedCount} />
+          <FindingEvidence key={detail.crew} run={run} readOnly={readOnly || liveTaskAbsent} findings={detail.findings} showFinding={showFinding} listedCount={listedCount} />
         ) : null}
       <p className="rp-proof-sources">{summary.sourcesText}</p>
     </section>
@@ -213,7 +216,9 @@ function findingKey(item: FlowFinding) {
   return JSON.stringify([item.id, item.lane, item.round, item.commit]);
 }
 
-function FindingEvidence({ findings, showFinding, listedCount }: {
+function FindingEvidence({ run, readOnly, findings, showFinding, listedCount }: {
+  run: FlowRunPage;
+  readOnly?: boolean;
   findings: FlowFinding[];
   showFinding?: (index: number) => void;
   listedCount?: number;
@@ -221,14 +226,16 @@ function FindingEvidence({ findings, showFinding, listedCount }: {
   const counts = new Map<string, number>();
   for (const finding of findings) counts.set(finding.id, (counts.get(finding.id) ?? 0) + 1);
   const unique = findings.slice(0, listedCount).filter((item) => item.id?.trim() && counts.get(item.id) === 1);
-  return unique.length ? <EvidencePicker items={unique} showFinding={showFinding ? (item) => showFinding(findings.indexOf(item)) : undefined} /> : null;
+  return unique.length ? <EvidencePicker run={run} readOnly={readOnly} items={unique} showFinding={showFinding ? (item) => showFinding(findings.indexOf(item)) : undefined} /> : null;
 }
 
-function EvidencePicker({ items: findings, showFinding }: {
+function EvidencePicker({ run, readOnly, items: findings, showFinding }: {
+  run: FlowRunPage;
+  readOnly?: boolean;
   items: FlowFinding[];
   showFinding?: (item: FlowFinding) => void;
 }) {
-  const [selected, select] = useState(() => findingKey(findings[0]!));
+  const [selected, select] = useState(() => returningFinding(run) ?? findingKey(findings[0]!));
   const keys = findings.map(findingKey);
   const index = keys.indexOf(selected);
   const item = findings[index];
@@ -279,6 +286,9 @@ function EvidencePicker({ items: findings, showFinding }: {
           </dd>
         </div>
       </dl>
+      {!readOnly && run.follow_up && (
+        <DraftFollowUp key={JSON.stringify([run.follow_up, item])} run={run} item={item} findingKey={selected} />
+      )}
     </section>
   );
 }

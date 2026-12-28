@@ -7,6 +7,14 @@ import { setViewportWidth } from "../../../../test-support";
 import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { RunProofDetail } from "./RunProofDetail";
 
+const openFollowUp = vi.hoisted(() => vi.fn(() => true));
+vi.mock("./followUp", () => ({
+  useOpenFollowUp: () => openFollowUp,
+  useFollowUpAvailable: () => true,
+  returningFinding: () => undefined,
+  restoreFollowUp: () => undefined,
+}));
+
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 const renderDetail = (props: Partial<Parameters<typeof RunProofDetail>[0]> = {}) =>
@@ -21,6 +29,7 @@ const renderDetail = (props: Partial<Parameters<typeof RunProofDetail>[0]> = {})
   );
 
 beforeEach(() => {
+  openFollowUp.mockClear();
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (init?.method === "POST" && String(url).endsWith("/verify")) {
       return Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
@@ -278,4 +287,53 @@ it("skips blank and ambiguous finding IDs without trapping the reader", () => {
   renderDetail({ detail });
   expect(screen.getByText("Only valid preview")).toBeVisible();
   expect(screen.queryByRole("navigation", { name: "Check evidence" })).toBeNull();
+});
+
+describe("follow-up revalidation", () => {
+  const run = withProof(HEAD, true, { follow_up: { project_id: "project", thread_id: "source" } });
+  const detail = taskDetail();
+  detail.findings[0]!.commit = HEAD;
+  const button = () => screen.getByRole("button", { name: "Draft follow-up" });
+
+  it.each(["target", "receipt", "finding", "duplicate", "access"])("rejects changed %s before opening a draft", async (change) => {
+    const fresh = structuredClone(run);
+    const task = structuredClone(detail);
+    if (change === "target") fresh.follow_up!.thread_id = "other";
+    if (change === "receipt") fresh.pull!.proof!.at = "2026-11-07T16:10:00Z";
+    if (change === "finding") task.findings[0]!.status = "regressed";
+    if (change === "duplicate") task.findings.push(task.findings[0]!);
+    vi.mocked(fetch).mockResolvedValueOnce(answer(task, change === "access" ? 403 : 200)).mockResolvedValueOnce(answer(fresh));
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+    expect(openFollowUp).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused handoff after both records match", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(answer(detail)).mockResolvedValueOnce(answer(run));
+    openFollowUp.mockReturnValueOnce(false);
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(await screen.findByText(/Follow-up unavailable/)).toBeVisible();
+    expect(openFollowUp).toHaveBeenCalledTimes(1);
+    expect(button()).toBeEnabled();
+  });
+
+  it("ignores a late read after selecting another finding", async () => {
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((done) => { finish = done; })).mockResolvedValueOnce(answer(run));
+    renderDetail({ run, detail });
+    await userEvent.click(button());
+    expect(button()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => finish(answer(detail)));
+    expect(openFollowUp).not.toHaveBeenCalled();
+    expect(button()).toBeEnabled();
+  });
+
+  it("keeps archives read-only even when their original chat still exists", () => {
+    renderDetail({ run, detail, readOnly: true });
+    expect(screen.queryByRole("button", { name: "Draft follow-up" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
