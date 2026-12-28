@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotDrainSnapshot, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole,
-    DelegationOrigin, ProjectCrewProfile,
+    ActionKind, AgUiEvent, BotDrainSnapshot, BotSessionState, ChiefCommsMode, CrewBotConfig,
+    CrewBotRole, DelegationOrigin, PolicyEffect, ProjectCrewProfile, Run, RunState,
 };
 use serde_json::json;
 
@@ -19,6 +19,7 @@ pub(in crate::crew::channel_runner) struct BotOutcomePost<'a> {
     pub role: CrewBotRole,
     pub task_id: &'a str,
     pub child_thread_id: Option<&'a str>,
+    pub child_run: Option<&'a Run>,
     pub worktree: Option<&'a str>,
     pub status: &'a str,
     pub summary: Option<&'a str>,
@@ -208,6 +209,7 @@ impl Core {
             role: failed.role,
             task_id: failed.task_id,
             child_thread_id: None,
+            child_run: None,
             worktree: failed.worktree_path,
             status: "Failed",
             summary: None,
@@ -244,6 +246,7 @@ impl Core {
             role,
             task_id,
             child_thread_id,
+            child_run,
             worktree,
             status,
             summary,
@@ -264,6 +267,23 @@ impl Core {
             "error": error,
             "messageId": message_id,
         });
+        // Only report a fact from this exact failed child. A denied tool need not
+        // have caused the failure. Never publish its target or infer a role from it.
+        if status == "Failed"
+            && let Some(run) = child_run
+            && run.state == RunState::Failed
+            && child_thread_id == Some(run.thread_id.as_str())
+            && let Ok(rows) = self
+                .store
+                .list_audit_by_action("action.deny", child_thread_id, 1)
+            && let Some(row) = rows.first()
+            && row.run_id.as_deref() == Some(run.id.as_str())
+            && row.decision == Some(PolicyEffect::Deny)
+            && row.detail["kind"] == json!(ActionKind::Tool)
+        {
+            payload["parentThreadId"] = json!(parent_thread_id);
+            payload["recovery"] = json!("tool_denied");
+        }
         if let Some(run_id) = caller_run_id.filter(|r| !r.trim().is_empty())
             && let Some(obj) = payload.as_object_mut()
         {

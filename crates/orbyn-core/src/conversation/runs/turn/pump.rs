@@ -457,7 +457,7 @@ impl RunManager {
             .into_iter()
             .filter(|event| {
                 // Only the service may attest a skill read, context, plan, attachment block,
-                // monitoring notice delivery/clearance or restored-context record.
+                // worker outcome, monitoring notice delivery/clearance or restored-context record.
                 !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name))
             })
             .collect();
@@ -532,6 +532,7 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "engine.responses_settings"
             | "session_plan.prepared"
             | "session_plan.included"
+            | "crew.bot_result"
             | "crew.monitoring"
             | "crew_attachments"
             | "crew.plan_restore"
@@ -565,6 +566,7 @@ mod tests {
             "context.recovery",
             "instructions.read",
             "crew.monitoring",
+            "crew.bot_result",
             "crew_attachments",
             "crew.plan_restore",
             "crew.context_restore",
