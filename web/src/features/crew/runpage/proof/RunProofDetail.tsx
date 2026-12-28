@@ -33,7 +33,20 @@ export interface RunProofDetailProps {
  * freshness → recorded/links. The Verify action runs only on click and signs only the final
  * work task; the signing time is never shown before an explicit verify response.
  */
-export function RunProofDetail({
+export function RunProofDetail(props: RunProofDetailProps) {
+  const { taskId, detail, run, liveTaskAbsent = false } = props;
+  const pull = run?.pull;
+  // A task can be proved again, even on the same head. Retire the old
+  // verification and any in-flight response before showing a different receipt.
+  // The observed forge head alone changes freshness, not the stored receipt.
+  const receipt = JSON.stringify([
+    taskId, detail.row.id, run?.task, run?.crew, isFinalProofTask(detail, run), liveTaskAbsent,
+    run?.commit, pull?.number, pull?.commit, pull?.head, pull?.proof ?? run?.checks,
+  ]);
+  return <ReceiptDetail key={receipt} {...props} />;
+}
+
+function ReceiptDetail({
   detail,
   run,
   taskId,
