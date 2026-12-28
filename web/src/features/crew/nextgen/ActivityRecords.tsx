@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from "react";
 import { getCrewSettings, getProjectCrewProfile } from "../home/crewChannelApi";
 import type { AlwaysOnObservationKind } from "../../../generated/AlwaysOnObservationKind";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
@@ -197,13 +197,15 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
         }} />
         <RecordSlot onReady={onOpenerReady} view={compare} id="compare" label="Compare evidence" render={(data, view) => {
           const run = data.runs[0];
+          const candidateCount = run ? `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"}` : "";
           const outcome = !run ? { tone: "good" as const, mark: "✓", state: "empty", summary: "No comparisons yet." }
             : run.status === "no_winner" || run.status === "inconclusive" ? { tone: "wait" as const, mark: "?", state: "ready", summary: "No winner · Inconclusive" }
             : run.status === "cancelled" ? { tone: "muted" as const, mark: "↻", state: "ready", summary: "Comparison cancelled" }
-            : run.status === "proposed" || run.status === "running" ? { tone: "blue" as const, mark: "↻", state: "running", summary: `Comparison running · ${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"}` }
+            : run.status === "proposed" ? { tone: "wait" as const, mark: "•", state: "queued", summary: "Comparison queued · Waiting for measurements" }
+            : run.status === "running" ? { tone: "blue" as const, mark: "↻", state: "running", summary: `Comparison running · ${candidateCount}` }
             : { tone: "blue" as const, mark: "↻", state: "ready", summary: "Comparison complete · Owner decision required" };
-          const running = run?.status === "proposed" || run?.status === "running";
-          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision}` : undefined;
+          const running = run?.status === "running";
+          const meta = run ? `${running ? "" : `${candidateCount} · `}Base ${run.baseRevision}` : undefined;
           return <Receipt id="compare" label="Compare evidence" {...outcome} summary={outcome.summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act" aria-label="Open compare evidence detail" {...opener("compare")}>Open</button>} />;
         }} />
@@ -230,18 +232,26 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
   );
 }
 
-function DestinationRecord<T extends { projectId: string }>({ projectId, load, name, children }: {
+function DestinationRecord<T extends { projectId: string }>({ projectId, load, name, retryFallbackRef, children }: {
   projectId: string; load: (project: string, signal: AbortSignal) => Promise<T>; name: string;
+  retryFallbackRef?: RefObject<HTMLElement | null>;
   children: (data: T, write: Write, busy: boolean) => ReactNode;
 }): JSX.Element {
   const { data, error, writeError, busy, write, retry } = useRecord<T>(projectId, load);
+  const errorRetryRef = useRef<HTMLButtonElement>(null);
+  const writeRetryRef = useRef<HTMLButtonElement>(null);
+  const retryWithFocus = (button: HTMLButtonElement | null) => {
+    const hadFocus = button !== null && document.activeElement === button;
+    retry();
+    if (hadFocus) retryFallbackRef?.current?.focus({ preventScroll: true });
+  };
   if (error) {
-    return <div className="cng-dest-error" role="alert">Could not refresh {name}. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
+    return <div className="cng-dest-error" role="alert">Could not refresh {name}. <button ref={errorRetryRef} type="button" className="cng-rec-act" onClick={() => retryWithFocus(errorRetryRef.current)}>Retry</button></div>;
   }
   if (!data) return <p role="status" className="cng-dest-loading">Loading…</p>;
   return (
     <>
-      {writeError !== null ? <p className="cng-dest-error" role="alert">{writeError || `Could not update ${name}.`} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+      {writeError !== null ? <p className="cng-dest-error" role="alert">{writeError || `Could not update ${name}.`} <button ref={writeRetryRef} type="button" className="cng-rec-act" onClick={() => retryWithFocus(writeRetryRef.current)}>Retry</button></p> : null}
       {children(data, write, busy)}
     </>
   );
@@ -398,7 +408,7 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
             {(state, write, busy) => <AlwaysOnCard state={state} disabled={busy} onDismissObservation={(observation) => write(() => api.dismissObservation(observation.id), "Could not dismiss observation.")} />}
           </DestinationRecord>
         ) : destination === "compare" ? (
-          <DestinationRecord projectId={projectId} load={reality} name="compare evidence">
+          <DestinationRecord projectId={projectId} load={reality} name="compare evidence" retryFallbackRef={back}>
             {(data, write, busy) => <RealityRecords projectId={projectId} data={data} write={write} busy={busy} />}
           </DestinationRecord>
         ) : (

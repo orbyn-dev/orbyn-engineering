@@ -175,6 +175,27 @@ describe("inline Activity receipts", () => {
     expect(await screen.findByText(/No paused checkpoints/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   });
+  it("distinguishes proposed queued comparisons from running comparisons in the Compare evidence receipt", async () => {
+    mockApi({
+      "GET /api/crew/projects/p1/reality": () => reality({
+        runs: [{ status: "proposed", baseRevision: "a41c9e2", fixtureDigest: "fixture-e421c7", candidates: [{}, {}] } as never],
+      }),
+    });
+    const view = render(<ActivityRecords projectId="p1" />);
+    const queuedRow = (await screen.findByText(/Comparison queued · Waiting for measurements/)).closest("[data-record='compare']") as HTMLElement;
+    expect(queuedRow).toHaveAttribute("data-state", "queued");
+    expect(queuedRow).not.toHaveTextContent("Comparison running");
+    view.unmount();
+
+    mockApi({
+      "GET /api/crew/projects/p1/reality": () => reality({
+        runs: [{ status: "running", baseRevision: "a41c9e2", fixtureDigest: "fixture-e421c7", candidates: [{}, {}] } as never],
+      }),
+    });
+    render(<ActivityRecords projectId="p1" />);
+    const runningRow = (await screen.findByText(/Comparison running · 2 candidates/)).closest("[data-record='compare']") as HTMLElement;
+    expect(runningRow).toHaveAttribute("data-state", "running");
+  });
 });
 
 const makeDecision = (id: string, title: string, ruleSummary: string, extra: Partial<CrewDecisionProject["decisions"][number]> = {}) => ({
