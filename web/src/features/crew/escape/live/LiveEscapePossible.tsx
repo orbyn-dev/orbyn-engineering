@@ -10,9 +10,9 @@ import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
 import { againstOf, count, dayMoment, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
-import { EscapeTable, StateChip } from "./parts";
+import { EscapeLogPager, EscapeTable, StateChip } from "./parts";
 import { escapeApi } from "./api";
-import { useEscapeLog, usePossible } from "./useEscapes";
+import { useEscapeLog, useEscapeLogPages, usePossible } from "./useEscapes";
 
 /** What a card says under its acts when a write could not be made: the service's own plain words, so nothing is invented here. */
 const why = (failure: ApiFailure) => (failure.code === NETWORK_ERROR ? failure.message : failure.code === "stale" ? failure.message : `${failure.code}: ${failure.message}`);
@@ -73,7 +73,9 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   const possible = usePossible(project);
   // The tab strip's count and the window the empty state names come from the log read, as the log's own Possible tile does.
   const all = useEscapeLog(project);
-  const confirmed = useEscapeLog(project, "confirmed");
+  const confirmedPages = useEscapeLogPages(project, "confirmed");
+  const confirmed = confirmedPages.read;
+  const confirmedListRef = useRef<HTMLDivElement>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
@@ -214,18 +216,26 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
             </div>
           ) : null}
           {confirmed.status === "ready" && !(rows && total === 0) ? (
-            <>
+            <div ref={confirmedListRef} style={{ display: "contents" }}>
               <h5 className="cx-t10h5">
-                Confirmed escapes <span className="cx-t10r">{count(confirmed.data.total)} in all</span>
-                {confirmed.data.total > confirmed.data.rows.length ? <span className="cx-t10r"> · Showing {count(confirmed.data.rows.length)} of {count(confirmed.data.total)}</span> : null}
+                Confirmed escapes <span className="cx-t10r">{count(confirmedPages.total)} in all</span>
+                {confirmedPages.total > confirmedPages.rows.length ? <span className="cx-t10r"> · Showing {count(confirmedPages.rows.length)} of {count(confirmedPages.total)}</span> : null}
               </h5>
               <EscapeTable
-                rows={confirmed.data.rows}
+                rows={confirmedPages.rows}
                 onOpen={(id) => {
                   window.location.hash = href({ page: "escape", id });
                 }}
               />
-            </>
+              <EscapeLogPager
+                hasMore={confirmedPages.hasMore}
+                loading={confirmedPages.loadingMore}
+                error={confirmedPages.moreError}
+                shown={confirmedPages.rows.length}
+                onLoadMore={confirmedPages.loadMore}
+                listRootRef={confirmedListRef}
+              />
+            </div>
           ) : null}
         </div>
       </div>

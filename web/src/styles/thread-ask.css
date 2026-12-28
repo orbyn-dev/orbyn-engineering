@@ -167,6 +167,11 @@
 .approval-more-target {
   padding-left: 24px;
 }
+.approval-confirm-targets {
+  margin: 6px 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
 .approval-line {
   display: flex;
   align-items: center;

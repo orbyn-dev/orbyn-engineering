@@ -263,3 +263,103 @@ describe("the route counts card on the real counts route", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("escape log paging for older entries (UX-521)", () => {
+  const makeRows = (count: number, offset = 0, sameTime = false) =>
+    Array.from({ length: count }, (_, idx) => {
+      const n = offset + idx + 1;
+      return row({
+        id: `esc-${String(n).padStart(4, "0")}`,
+        state: "confirmed",
+        reason: `Escape row ${n}`,
+        found_unix: sameTime ? 1_762_500_000 : 1_762_500_000 - n,
+        decided_unix: 1_762_501_000,
+        decided_by: "person",
+      });
+    });
+
+  it.each([49, 50])("omits Load more when all %i entries fit on the first page", async (total) => {
+    answers.log = { status: 200, body: log({ total, rows: makeRows(total) }) };
+    render(<LiveEscapes view="log" />);
+    expect(await screen.findByText(`Escape row ${total}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("loads the 51st entry with offset=50, focuses the newly loaded row, and hides Load more at the end", async () => {
+    const user = userEvent.setup();
+    const all = makeRows(51);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        calls.push({ url });
+        if (url.includes("/api/crew/escapes?")) {
+          const offset = Number(new URL(url, "http://localhost").searchParams.get("offset") ?? "0");
+          return new Response(JSON.stringify(log({ total: 51, rows: all.slice(offset, offset + 50) })), { status: 200 });
+        }
+        return new Response(JSON.stringify([project]), { status: 200 });
+      }),
+    );
+    render(<LiveEscapes view="log" />);
+    const loadMore = await screen.findByRole("button", { name: "Load more" });
+    expect(screen.getByText(/Showing 50 of 51/)).toBeInTheDocument();
+    loadMore.focus();
+    await user.keyboard("{Enter}");
+    const row51 = await screen.findByRole("button", { name: "Escape row 51" });
+    expect(row51).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(calls.some(({ url }) => url === "/api/crew/escapes?project=p-app&offset=50")).toBe(true);
+  });
+
+  it("pages 5,000 entries with equal timestamps in narrow window mode, handles failed load and retry, and preserves state filter on Possible", async () => {
+    const user = userEvent.setup();
+    stubWidth(390);
+    const page1 = makeRows(50, 0, true);
+    const page2 = makeRows(50, 50, true);
+    let failSecond = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        calls.push({ url });
+        if (url.includes("/api/crew/escapes?")) {
+          const params = new URL(url, "http://localhost").searchParams;
+          const offset = Number(params.get("offset") ?? "0");
+          if (offset === 50 && failSecond) {
+            failSecond = false;
+            return new Response(JSON.stringify({ code: "unreadable", message: "Busy." }), { status: 503 });
+          }
+          return new Response(JSON.stringify(log({ total: 5000, rows: offset === 0 ? page1 : page2 })), { status: 200 });
+        }
+        if (url.includes("/api/crew/escapes/possible")) {
+          return new Response(JSON.stringify({ project: "p-app", as_of: 1, total: 1, rows: [row({ id: "p-1" })] }), { status: 200 });
+        }
+        return new Response(JSON.stringify([project]), { status: 200 });
+      }),
+    );
+
+    const { unmount } = render(<LiveEscapes view="log" />);
+    expect(await screen.findByText(/Showing 50 of 5,000 · newest found first/)).toBeInTheDocument();
+    const loadMore = screen.getByRole("button", { name: "Load more" });
+    loadMore.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn’t load older escapes/);
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry).toHaveFocus();
+    expect(screen.getByText("Escape row 50")).toBeInTheDocument();
+
+    await user.keyboard("{Enter}");
+    const row51 = await screen.findByRole("button", { name: "Escape row 51" });
+    expect(row51).toHaveFocus();
+    expect(screen.getByText("Escape row 100")).toBeInTheDocument();
+    expect(screen.getByText(/Showing 100 of 5,000 · newest found first/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+    unmount();
+
+    // Confirmed escapes table on Possible preserves state=confirmed when paging older entries.
+    render(<LiveEscapes view="possible" />);
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: "Escape row 100" })).toBeInTheDocument();
+    expect(calls.some(({ url }) => url === "/api/crew/escapes?project=p-app&state=confirmed&offset=50")).toBe(true);
+  });
+});
