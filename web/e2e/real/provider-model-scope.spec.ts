@@ -65,3 +65,74 @@ test("an unavailable project selection cannot submit a custom model edit", async
     expect(models).toEqual(initial);
   } finally { await service.stop(); }
 });
+
+test("Harness model preferences survive a Crew override and a rejected image keeps the draft", async ({ page }) => {
+  const { service, projectId } = await startProject({ fakeEngines: true });
+  try {
+    const id = "vendor/chat:1";
+    const model = "local:" + id;
+    const profiles = "/api/harness/profiles";
+    await service.api("POST", profiles, {
+      profile_id: "local", name: "Fixture local", model_id: id, allowed_models: [id],
+      endpoint_url: service.url + "/v1", protocol: "open_ai_chat_completions",
+      url_mode: "base_url", auth_mode: "none_local_trusted", explicit_local_trust: true,
+    });
+    await page.goto(service.page + "#/settings/harness");
+    await page.getByRole("button", { name: "Edit Fixture local", exact: true }).click();
+    await page.getByText("Model details", { exact: true }).click();
+    const levels = page.getByRole("group", { name: "Effort levels" });
+    for (const name of ["Low", "High"]) await levels.getByRole("checkbox", { name, exact: true }).check();
+    await page.getByRole("button", { name: "Preferred effort" }).click();
+    await page.getByRole("option", { name: "Low", exact: true }).click();
+    await page.getByLabel("Context window", { exact: true }).fill("8192");
+    const save = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === profiles);
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    expect((await save).ok()).toBe(true);
+    const saved = { model_settings: { [id]: { preferred_effort: "low", overrides: { context_window: 8192 } } } };
+    expect(await service.api("GET", profiles)).toMatchObject({ profiles: [saved] });
+
+    await page.goto(service.page + "#/settings/crew");
+    const trigger = page.getByRole("button", { name: /^Model for Builder:/ });
+    await trigger.click();
+    const group = page.getByRole("dialog", { name: "Model for Builder" }).getByRole("group", { name: "Orbyn Harness" });
+    await group.getByRole("option").filter({ hasText: id }).click();
+    await expect(trigger).toHaveAttribute("data-model", model);
+    const effort = page.getByRole("button", { name: "Effort for Builder" });
+    await effort.click();
+    const write = page.waitForResponse((r) => {
+      if (r.request().method() !== "PUT" || !new URL(r.url()).pathname.endsWith("/selection")) return false;
+      const { selection } = r.request().postDataJSON();
+      return selection?.model === model && selection.effort?.id === "high";
+    });
+    await page.getByRole("option", { name: "High", exact: true }).click();
+    const reply = await write;
+    expect(reply.ok()).toBe(true);
+    expect(await service.api("GET", new URL(reply.url()).pathname)).toMatchObject({
+      resolved: { provider: "orbyn-harness", model, effort: "high" },
+    });
+    await page.reload();
+    await expect(trigger).toHaveAttribute("data-model", model);
+    await expect(effort).toHaveText(/High/);
+    expect(await service.api("GET", profiles)).toMatchObject({ profiles: [saved] });
+
+    const thread = await service.api<{ id: string }>("POST", "/api/threads", {
+      project_id: projectId, engine: "orbyn-harness", model, title: "Image test", worktree: null, skill_profile: null,
+    });
+    await page.goto(service.page + "#/threads/" + thread.id);
+    const runs: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/runs")) runs.push(new URL(r.url()).pathname);
+    });
+    const draft = page.getByRole("textbox", { name: /^Message/ });
+    await draft.fill("Keep my caption");
+    await page.getByLabel("Attach files").first().setInputFiles({
+      name: "sample.png", mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+    });
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText(/Choose a model that accepts images/)).toBeVisible();
+    await expect(draft).toHaveValue("Keep my caption");
+    await expect(page.getByRole("list", { name: "Attachments" })).toContainText("sample.png");
+    expect(runs).toEqual([]);
+  } finally { await service.stop(); }
+});
