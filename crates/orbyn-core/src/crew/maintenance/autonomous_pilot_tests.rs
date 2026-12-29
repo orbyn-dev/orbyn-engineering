@@ -1,0 +1,270 @@
+//! Mandatory 10-step unattended Counterexamples pilot + ALL 9 adversarial control tests.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use async_trait::async_trait;
+use orbyn_contracts::{
+    AuthState, AutonomousJobStatus, AutonomousMaintenanceMode, EngineCapabilities, EngineTier,
+    FindingState, NeedsYouKind, PermissionMode, RunStatus, ScenarioStatus,
+};
+use tokio::sync::mpsc;
+
+use super::autonomous_pilot_support::{PilotEnv, PilotRunner, wait_until};
+use crate::agents::driver::{
+    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
+};
+use crate::error::{CoreError, Result};
+
+struct PilotDriver(Arc<PilotRunner>);
+
+#[async_trait]
+impl EngineDriver for PilotDriver {
+    fn descriptor(&self) -> EngineDescriptor {
+        let caps = EngineCapabilities {
+            streaming: true,
+            approvals: true,
+            resume: true,
+            mcp: true,
+            sandbox: true,
+            managed: true,
+            permission_modes: PermissionMode::ALL.to_vec(),
+            ..Default::default()
+        };
+        EngineDescriptor {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            tier: EngineTier::Acp,
+            capabilities: caps,
+        }
+    }
+    async fn probe(&self) -> EngineProbe {
+        EngineProbe {
+            path: std::env::current_exe().ok(),
+            version: Some("1".into()),
+            auth: Some(AuthState::NotApplicable),
+            ..Default::default()
+        }
+    }
+    async fn models(&self) -> Result<Option<ModelCatalog>> {
+        Ok(Some(ModelCatalog::engine(Vec::new())))
+    }
+    async fn start_run(&self, _: RunSpec, _: mpsc::Sender<EngineEvent>) -> Result<RunHandle> {
+        if self.0.auto_fix.load(Ordering::SeqCst) {
+            self.0.pass.store(true, Ordering::SeqCst);
+        }
+        Err(CoreError::Invalid("unexpected".into()))
+    }
+}
+
+#[tokio::test]
+async fn unattended_counterexamples_pilot_end_to_end() {
+    let env = PilotEnv::open_with(false, true, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+
+    let scenario = env.draft("Provisional detail identity check");
+    assert_eq!(scenario.status, ScenarioStatus::Draft);
+    let run = env.start_provisional(&scenario).await.unwrap();
+    let finished = env.wait_run(&run.id).await;
+    assert_eq!(finished.status, RunStatus::Failed);
+    assert!(
+        finished
+            .report
+            .as_ref()
+            .is_some_and(|r| r.reduced.is_some())
+    );
+
+    wait_until(
+        || {
+            let v = env
+                .core
+                .store
+                .counterexample_finding_for_run(&env.project, &run.id)
+                .unwrap()
+                .is_some_and(|f| f.state == FindingState::Verified);
+            let d = env.jobs().iter().any(|j| {
+                j.feature_key.as_deref() == Some(scenario.id.as_str())
+                    && j.status == AutonomousJobStatus::Completed
+            });
+            v && d
+        },
+        "verified finding and completed job",
+    )
+    .await;
+    assert_eq!(
+        env.core
+            .store
+            .counterexample_scenario(&env.project, &scenario.id, None)
+            .unwrap()
+            .status,
+        ScenarioStatus::Draft
+    );
+    let finding = env.wait_finding(&run.id).await;
+    let assign = finding.assignment.unwrap();
+    assert_ne!(assign.owner_bot_id, assign.verifier_bot_id.unwrap());
+    let ver = finding.verification.unwrap();
+    assert!(ver.passed && ver.run_id.is_some() && ver.variation_run_id.is_some());
+
+    let briefing = env.core.crew_return_briefing(&env.project).unwrap();
+    assert!(
+        briefing
+            .verified_outcomes
+            .iter()
+            .any(|i| i.source == "autonomous_maintenance"),
+        "{briefing:?}"
+    );
+
+    // Observe mode runs provisional check & records finding with ZERO automatic repair.
+    env.set_mode(AutonomousMaintenanceMode::Observe);
+    env.runner.auto_fix.store(false, Ordering::SeqCst);
+    env.runner.pass.store(false, Ordering::SeqCst);
+    assert_eq!(env.reg("obs", "f-obs").status, AutonomousJobStatus::Blocked);
+    let obs_run = env
+        .start_provisional(&env.draft("Observe provisional check"))
+        .await
+        .unwrap();
+    assert_eq!(env.wait_run(&obs_run.id).await.status, RunStatus::Failed);
+    let obs_f = env.wait_finding(&obs_run.id).await;
+    assert_eq!(obs_f.state, FindingState::Open);
+    assert!(obs_f.assignment.is_none());
+
+    // Continuous mode admits a scheduled revalidation tick.
+    env.set_mode(AutonomousMaintenanceMode::Continuous);
+    let tick = env.trig("scheduled_revalidation", "tick-1", None);
+    assert_eq!(tick.decision, "admit");
+    assert_eq!(tick.status, AutonomousJobStatus::Queued);
+    env.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn adversarial_controls_all_nine_hold_end_to_end() {
+    let env = PilotEnv::open_with(false, false, |r| Arc::new(PilotDriver(r))).await;
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+
+    // 1. Duplicate events -> single logical job (CoalesceDuplicate, 1 row).
+    let first = env.reg("ev-dup", "feat-dup");
+    let dup = env.reg("ev-dup", "feat-dup");
+    assert_eq!(first.decision, "admit");
+    assert_eq!(dup.decision, "coalesce_duplicate");
+    assert_eq!(first.job_key, dup.job_key);
+    assert_eq!(env.jobs().len(), 1);
+
+    // 2. Real Core::open restart mid-run -> uncertain external effect pauses, safe requeues, confirmed completes.
+    let key_a = first.job_key.unwrap();
+    let key_b = env.reg("ev-safe", "feat-safe").job_key.unwrap();
+    let key_c = env.reg("ev-done", "feat-done").job_key.unwrap();
+    env.mark_running(&key_a, true, false);
+    env.mark_running(&key_b, false, false);
+    env.mark_running(&key_c, true, true);
+    let env = env.reopen().await;
+    let st = |e: &PilotEnv, k: &str| {
+        e.jobs()
+            .into_iter()
+            .find(|j| j.job_key == k)
+            .unwrap()
+            .status
+    };
+    assert_eq!(st(&env, &key_a), AutonomousJobStatus::PausedUncertainEffect);
+    assert_eq!(st(&env, &key_b), AutonomousJobStatus::Queued);
+    assert_eq!(st(&env, &key_c), AutonomousJobStatus::Completed);
+
+    // 3. Emergency pause cancels active/queued jobs & blocks new dispatches.
+    assert!(
+        env.core
+            .pause_autonomous_maintenance(&env.project, true, "person")
+            .unwrap()
+            .paused
+    );
+    assert_eq!(st(&env, &key_b), AutonomousJobStatus::Cancelled);
+    assert_eq!(
+        env.reg("ev-paused", "feat-dup").status,
+        AutonomousJobStatus::Blocked
+    );
+    env.core
+        .pause_autonomous_maintenance(&env.project, false, "person")
+        .unwrap();
+
+    // 4. Exhausted budget (real persisted spend >= budget, zero override) -> blocked cleanly.
+    env.set_mode_budget(AutonomousMaintenanceMode::Autonomous, 2);
+    assert_eq!(
+        env.reg("ev-budget", "feat-dup").status,
+        AutonomousJobStatus::Blocked
+    );
+    let budget_draft = env.draft("Over budget check");
+    assert!(env.start_provisional(&budget_draft).await.is_err());
+    env.set_mode(AutonomousMaintenanceMode::Autonomous);
+
+    // 5. Missing runner -> blocked, never a pass.
+    env.core.set_counterexample_runner_for_test(None);
+    assert_eq!(
+        env.reg("ev-norun", "feat-dup").status,
+        AutonomousJobStatus::Blocked
+    );
+    let draft = env.draft("No runner check");
+    assert!(env.start_provisional(&draft).await.is_err());
+    env.core
+        .set_counterexample_runner_for_test(Some(env.runner.clone()));
+
+    // 6. Failed verification -> 2 real attempts then 3rd escalates ONCE across reopen (no override).
+    let esc_run = env.start_provisional(&draft).await.unwrap();
+    assert_eq!(env.wait_run(&esc_run.id).await.status, RunStatus::Failed);
+    let esc_pred = || {
+        env.core
+            .store
+            .counterexample_finding_for_run(&env.project, &esc_run.id)
+            .unwrap()
+            .is_some_and(|f| f.state == FindingState::Escalated)
+    };
+    wait_until(esc_pred, "escalated").await;
+    assert_eq!(env.wait_finding(&esc_run.id).await.attempts, 2);
+    assert!(
+        env.core
+            .crew_needs_you()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| i.kind == NeedsYouKind::TaskNeedsPerson)
+    );
+    let env = env.reopen().await;
+    let esc3 = env.reg("ev-3rd", &draft.id);
+    assert_eq!(esc3.status, AutonomousJobStatus::Escalated);
+    let esc_dup = env.reg("ev-3rd", &draft.id);
+    assert_eq!(esc_dup.decision, "coalesce_duplicate");
+    let br = env.core.crew_return_briefing(&env.project).unwrap();
+    assert!(!br.decisions_needing_attention.is_empty());
+
+    // 7. Stale revision (real moved git HEAD, zero override) -> rejected cleanly.
+    let mut env = env;
+    let old_head = env.head.clone();
+    env.git_commit("advance");
+    let stale = env.reg_at(&old_head, "ev-stale", "feat-dup");
+    assert_eq!(stale.status, AutonomousJobStatus::Blocked);
+
+    // 8. Cancellation -> active run stops cleanly without becoming a pass.
+    env.runner.hold_cancel.store(true, Ordering::SeqCst);
+    let cancel_draft = env.draft("Cancel mid run");
+    let cancel_run = env.start_provisional(&cancel_draft).await.unwrap();
+    env.core
+        .crew_counterexample_cancel(&env.project, &cancel_run.id)
+        .unwrap();
+    assert_eq!(
+        env.wait_run(&cancel_run.id).await.status,
+        RunStatus::Cancelled
+    );
+
+    // 9. Recursive trigger attempts (`RepairOutcome` / `VerifierOutcome`) -> RecursiveRepairBlocked.
+    for origin in ["repair_outcome", "verifier_outcome"] {
+        let rec = env.trig(origin, &format!("ev-{origin}"), Some("feat-dup"));
+        assert_eq!(rec.status, AutonomousJobStatus::Blocked);
+        assert!(rec.reason.contains("recursive"), "{rec:?}");
+    }
+
+    // Revoked authorization blocks subsequent provisional execution too.
+    let rev = env
+        .core
+        .revoke_autonomous_maintenance(&env.project, "person")
+        .unwrap();
+    assert!(rev.revoked);
+    assert!(env.start_provisional(&cancel_draft).await.is_err());
+    env.core.runs.shutdown().await;
+}

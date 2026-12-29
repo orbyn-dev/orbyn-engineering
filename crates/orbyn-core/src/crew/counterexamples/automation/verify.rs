@@ -59,6 +59,7 @@ impl Core {
         if !claimed_now {
             return Ok(());
         }
+        let started_verify = std::time::Instant::now();
         let outcome = match self
             .counterexample_run_verification(&claimed, verifier_task_id)
             .await
@@ -69,6 +70,12 @@ impl Core {
                 None
             }
         };
+        let elapsed_secs = started_verify
+            .elapsed()
+            .as_secs()
+            .try_into()
+            .unwrap_or(u32::MAX)
+            .max(1);
         let Some((verification, passed)) = outcome else {
             // No usable fresh observation: no attempt is spent and no verdict is invented. Clear
             // the verifier task and claim and escalate with a person-facing Needs you row rather
@@ -81,8 +88,14 @@ impl Core {
                 )
                 .await;
         };
-        self.counterexample_record_verification(&claimed, verifier_task_id, verification, passed)
-            .await
+        self.counterexample_record_verification(
+            &claimed,
+            verifier_task_id,
+            verification,
+            passed,
+            elapsed_secs,
+        )
+        .await
     }
 
     async fn counterexample_escalate_blocked_verification(
@@ -115,6 +128,16 @@ impl Core {
         )?;
         if updated.state == FindingState::Escalated {
             self.escalate_counterexample_finding(&updated);
+            self.settle_autonomous_counterexample_job(
+                &updated.project_id,
+                &updated.scenario_id,
+                &updated.source_revision,
+                false,
+                "Independent verification blocked or runner unavailable",
+                Some("verification runner unavailable or blocked"),
+                1,
+                1,
+            );
         }
         Ok(())
     }
@@ -132,7 +155,10 @@ impl Core {
             &finding.scenario_id,
             Some(finding.scenario_version),
         )?;
-        if scenario.digest != finding.scenario_digest || scenario.status != ScenarioStatus::Active {
+        let status_ok = scenario.status == ScenarioStatus::Active
+            || (scenario.status == ScenarioStatus::Draft
+                && self.allows_provisional_counterexample_repair(project, scenario.spec.fixture));
+        if scenario.digest != finding.scenario_digest || !status_ok {
             return Ok(None);
         }
         let status = self.counterexample_runner_status().await;
@@ -152,6 +178,17 @@ impl Core {
         let Some(runner) = self.crew.counterexamples.runner() else {
             return Ok(None);
         };
+        if let Some(pin) = self
+            .store
+            .get_maintenance_policy(project)?
+            .filter(|p| {
+                p.mode != orbyn_contracts::AutonomousMaintenanceMode::Off && !p.paused && !p.revoked
+            })
+            .and_then(|p| p.approved_runner_digest)
+            && !pin.eq_ignore_ascii_case(&capabilities.digest)
+        {
+            return Ok(None);
+        }
         let budget = EngineBudget {
             max_schedules: capabilities.max_schedules.clamp(1, VERIFY_MAX_SCHEDULES),
             repeats: VERIFY_REPEATS,
@@ -286,6 +323,7 @@ impl Core {
         verifier_task_id: &str,
         verification: FindingVerification,
         passed: bool,
+        elapsed_secs: u32,
     ) -> Result<()> {
         let project = finding.project_id.clone();
         let previous_task_id = finding
@@ -340,10 +378,44 @@ impl Core {
                 Ok(())
             },
         )?;
+        if updated.state == FindingState::Verified {
+            self.settle_autonomous_counterexample_job(
+                &project,
+                &updated.scenario_id,
+                &updated.source_revision,
+                true,
+                &format!(
+                    "Verified provisional counterexample repair '{}'",
+                    updated.title
+                ),
+                None,
+                elapsed_secs,
+                1,
+            );
+        }
         if just_escalated {
             self.escalate_counterexample_finding(&updated);
+            self.settle_autonomous_counterexample_job(
+                &project,
+                &updated.scenario_id,
+                &updated.source_revision,
+                false,
+                "Repair attempt limit (2) exhausted",
+                Some("repair attempt limit (2) exhausted; escalated to human owner"),
+                elapsed_secs,
+                1,
+            );
         }
         if redispatch {
+            self.advance_autonomous_repair_attempt(
+                &project,
+                &updated.scenario_id,
+                &updated.source_revision,
+                &updated.digest,
+                updated.attempts.saturating_add(1),
+                elapsed_secs,
+                1,
+            );
             self.counterexample_redispatch_owner(
                 &project,
                 &updated.id,
@@ -353,5 +425,24 @@ impl Core {
             .await?;
         }
         Ok(())
+    }
+
+    pub(super) fn escalate_counterexample_and_settle_job(
+        self: &Arc<Self>,
+        finding: &CounterexampleFinding,
+        summary: &str,
+        reason: &str,
+    ) {
+        self.escalate_counterexample_finding(finding);
+        self.settle_autonomous_counterexample_job(
+            &finding.project_id,
+            &finding.scenario_id,
+            &finding.source_revision,
+            false,
+            summary,
+            Some(reason),
+            1,
+            1,
+        );
     }
 }

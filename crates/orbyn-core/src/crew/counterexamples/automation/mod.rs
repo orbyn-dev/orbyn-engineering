@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     CounterexampleFinding, CounterexampleFixture, FindingState, PermissionMode, RepairAssignment,
-    Thread,
+    ScenarioStatus, Thread,
 };
 use serde_json::json;
 
@@ -63,7 +63,7 @@ impl Core {
     /// Queues the automatic repair owner for a newly created finding, then records the task id.
     /// Called once after a repeatable failure creates a finding; a re-run of the same scenario
     /// version writes no new finding and never resets an active one.
-    pub(super) async fn counterexample_auto_dispatch_finding(
+    pub(crate) async fn counterexample_auto_dispatch_finding(
         self: &Arc<Self>,
         project: &str,
         finding_id: &str,
@@ -85,11 +85,17 @@ impl Core {
             project,
             &finding.scenario_id,
             Some(finding.scenario_version),
-        ) && is_test_scaffolding_fixture(scenario.spec.fixture)
-        {
-            // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
-            // their findings stay for a person and never enter the automatic repair loop.
-            return Ok(());
+        ) {
+            if is_test_scaffolding_fixture(scenario.spec.fixture) {
+                // Calibration and P6 hand-authored pages are test scaffolding, not product defects;
+                // their findings stay for a person and never enter the automatic repair loop.
+                return Ok(());
+            }
+            if scenario.status == ScenarioStatus::Draft
+                && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
+            {
+                return Ok(());
+            }
         }
         let (owner, verifier) = self
             .counterexample_auto_repair_bots(project)
@@ -173,7 +179,11 @@ impl Core {
                     if let Ok(updated) = escalated
                         && updated.state == FindingState::Escalated
                     {
-                        self.escalate_counterexample_finding(&updated);
+                        self.escalate_counterexample_and_settle_job(
+                            &updated,
+                            "Automatic repair dispatch failed",
+                            &error.message,
+                        );
                     }
                 }
                 return Err(CoreError::Invalid(error.message));
@@ -241,6 +251,15 @@ impl Core {
         let Some(assignment) = current.assignment.as_ref() else {
             return Ok(());
         };
+        if let Ok(scenario) = self.store.counterexample_scenario(
+            &project,
+            &current.scenario_id,
+            Some(current.scenario_version),
+        ) && scenario.status == ScenarioStatus::Draft
+            && !self.allows_provisional_counterexample_repair(&project, scenario.spec.fixture)
+        {
+            return Ok(());
+        }
         if assignment.verifier_task_id.is_some() || assignment.verification_started {
             return Ok(());
         }
@@ -344,7 +363,11 @@ impl Core {
                     if let Ok(updated) = escalated
                         && updated.state == FindingState::Escalated
                     {
-                        self.escalate_counterexample_finding(&updated);
+                        self.escalate_counterexample_and_settle_job(
+                            &updated,
+                            "Independent verifier dispatch failed",
+                            &error.message,
+                        );
                     }
                 }
                 return Err(CoreError::Invalid(error.message));
@@ -376,6 +399,15 @@ impl Core {
         let Some(assignment) = current.assignment.as_ref() else {
             return Ok(());
         };
+        if let Ok(scenario) = self.store.counterexample_scenario(
+            project,
+            &current.scenario_id,
+            Some(current.scenario_version),
+        ) && scenario.status == ScenarioStatus::Draft
+            && !self.allows_provisional_counterexample_repair(project, scenario.spec.fixture)
+        {
+            return Ok(());
+        }
         if assignment.task_id.is_some() || assignment.verification_started {
             return Ok(());
         }
@@ -553,7 +585,11 @@ impl Core {
             },
         )?;
         if updated.state == FindingState::Escalated {
-            self.escalate_counterexample_finding(&updated);
+            self.escalate_counterexample_and_settle_job(
+                &updated,
+                "Automatic repair redispatch failed",
+                "repair redispatch failed",
+            );
         }
         Ok(())
     }

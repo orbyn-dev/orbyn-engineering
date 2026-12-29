@@ -1,0 +1,445 @@
+//! Core Autonomous Engineering Maintenance runtime: policy lifecycle, dispatch gating,
+//! deduplication, bounded repair tracking, pause/revoke emergency stop, and restart reconcile.
+
+use std::sync::Arc;
+
+use orbyn_contracts::{
+    AutonomousJobStatus, AutonomousMaintenanceJob, AutonomousMaintenanceMode,
+    AutonomousMaintenancePolicy, AutonomousTriggerOutcome, AutonomousTriggerRequest,
+    AutonomousWorkflow, CounterexampleFixture, CounterexampleScenario, ScenarioStatus,
+    SetMaintenancePolicyRequest,
+};
+use orbyn_crew::maintenance::{
+    DispatchDecision, JobIdentityInput, MaintenanceMode, MaintenancePolicy, RequestedAction,
+    TriggerOrigin, compute_job_key, evaluate_dispatch,
+};
+
+use super::autonomous_helpers::{
+    build_ctx, cx_job, default_action, parse_origin, persist_outcome, policy_to_engine, serde_conv,
+};
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::util::now;
+
+#[derive(Debug, Clone, Default)]
+pub struct MaintenanceContextOverrides {
+    pub current_revision: Option<String>,
+}
+
+impl Core {
+    pub fn set_autonomous_maintenance_policy(
+        &self,
+        project_id: &str,
+        req: SetMaintenancePolicyRequest,
+        actor: &str,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        self.maintenance_access(project_id)?;
+        let ts = now();
+        let mut val = serde_json::to_value(req)?;
+        let obj = val
+            .as_object_mut()
+            .ok_or_else(|| CoreError::Internal("object".into()))?;
+        obj.insert("projectId".into(), project_id.into());
+        obj.insert("policyVersion".into(), "".into());
+        obj.insert("updatedAt".into(), ts.clone().into());
+        let mut wire: AutonomousMaintenancePolicy = serde_json::from_value(val)?;
+        let engine = policy_to_engine(&wire, true)?;
+        engine
+            .validate()
+            .map_err(|msg| CoreError::Invalid(msg.into()))?;
+        wire.policy_version = engine.policy_version();
+        let saved = self
+            .store
+            .upsert_maintenance_policy(project_id, &wire, actor)?;
+        if wire.paused || wire.revoked || wire.mode == AutonomousMaintenanceMode::Off {
+            self.store.cancel_active_maintenance_jobs(
+                project_id,
+                "policy paused, revoked, or turned off",
+                &ts,
+            )?;
+        }
+        Ok(saved)
+    }
+
+    fn update_policy_hold(
+        &self,
+        project_id: &str,
+        paused: Option<bool>,
+        revoke: bool,
+        actor: &str,
+        cancel_reason: Option<&str>,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        self.maintenance_access(project_id)?;
+        let ts = now();
+        let mut wire: AutonomousMaintenancePolicy =
+            match self.store.get_maintenance_policy(project_id)? {
+                Some(p) => p,
+                None => serde_json::from_value(serde_json::json!({
+                    "projectId": project_id, "mode": "off", "maxConcurrency": 0,
+                    "timeBudgetSecs": 0, "costBudgetCents": 0, "policyVersion": "", "updatedAt": ts
+                }))?,
+            };
+        if let Some(p) = paused {
+            wire.paused = p;
+        }
+        if revoke {
+            wire.revoked = true;
+        }
+        wire.updated_at = ts.clone();
+        wire.policy_version = policy_to_engine(&wire, true)?.policy_version();
+        let saved = self
+            .store
+            .upsert_maintenance_policy(project_id, &wire, actor)?;
+        if let Some(reason) = cancel_reason {
+            self.store
+                .cancel_active_maintenance_jobs(project_id, reason, &ts)?;
+        }
+        Ok(saved)
+    }
+
+    pub fn pause_autonomous_maintenance(
+        &self,
+        project_id: &str,
+        paused: bool,
+        actor: &str,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        self.update_policy_hold(
+            project_id,
+            Some(paused),
+            false,
+            actor,
+            paused.then_some("paused by person"),
+        )
+    }
+
+    pub fn revoke_autonomous_maintenance(
+        &self,
+        project_id: &str,
+        actor: &str,
+    ) -> Result<AutonomousMaintenancePolicy> {
+        self.update_policy_hold(project_id, None, true, actor, Some("revoked by person"))
+    }
+
+    pub fn trigger_autonomous_maintenance(
+        &self,
+        project_id: &str,
+        req: AutonomousTriggerRequest,
+        ctx_overrides: Option<MaintenanceContextOverrides>,
+    ) -> Result<AutonomousTriggerOutcome> {
+        self.maintenance_access(project_id)?;
+        let ov = ctx_overrides.unwrap_or_default();
+        let owner = self.store.project(project_id)?;
+        let (policy, jobs, id, ctx) =
+            self.prepare_dispatch(project_id, &req, &ov, owner.trusted, owner.is_git)?;
+        let origin = parse_origin(&req.trigger_origin, req.parent_job_key.as_deref())?;
+        let action = default_action(&req, policy.mode);
+        let decision = evaluate_dispatch(&policy, &origin, &action, &id, &ctx);
+        persist_outcome(self, project_id, &req, decision, &id, &jobs)
+    }
+
+    pub fn reconcile_autonomous_maintenance_on_startup(&self) -> Result<usize> {
+        self.store.reconcile_maintenance_jobs_on_startup(&now())
+    }
+
+    fn prepare_dispatch(
+        &self,
+        project_id: &str,
+        req: &AutonomousTriggerRequest,
+        ov: &MaintenanceContextOverrides,
+        trusted: bool,
+        is_git: bool,
+    ) -> Result<(
+        MaintenancePolicy,
+        Vec<AutonomousMaintenanceJob>,
+        JobIdentityInput,
+        orbyn_crew::maintenance::RuntimeContext,
+    )> {
+        let policy = match self.store.get_maintenance_policy(project_id)? {
+            Some(saved) => policy_to_engine(&saved, trusted)?,
+            None => MaintenancePolicy {
+                project_trusted: trusted,
+                mode: MaintenanceMode::Off,
+                ..Default::default()
+            },
+        };
+        let jobs = self.store.list_maintenance_jobs(project_id)?;
+        let id = JobIdentityInput {
+            project_id: project_id.to_owned(),
+            workflow: serde_conv(&req.workflow)?,
+            source_revision: req.source_revision.clone(),
+            trigger_evidence_digest: req.trigger_evidence_digest.clone(),
+            policy_version: policy.policy_version(),
+            schedule_bucket: req.schedule_bucket.clone(),
+        };
+        let ctx = build_ctx(self, project_id, req, ov, &jobs, is_git)?;
+        Ok((policy, jobs, id, ctx))
+    }
+
+    pub(crate) fn validate_provisional_counterexample(
+        &self,
+        project_id: &str,
+        scenario: &CounterexampleScenario,
+        digest_verified: bool,
+    ) -> Result<Option<String>> {
+        if scenario.status != ScenarioStatus::Draft {
+            return Err(CoreError::Invalid(
+                "Provisional execution only admits draft scenarios.".into(),
+            ));
+        }
+        let owner = self.store.project(project_id)?;
+        let saved = self
+            .store
+            .get_maintenance_policy(project_id)?
+            .ok_or_else(|| CoreError::Invalid("Autonomous policy is not configured.".into()))?;
+        let req = AutonomousTriggerRequest {
+            workflow: AutonomousWorkflow::Counterexamples,
+            source_revision: "provisional".into(),
+            trigger_origin: "observe_check".into(),
+            trigger_evidence_digest: format!("prov:{}:{}", scenario.id, crate::util::new_id()),
+            feature_key: None,
+            parent_job_key: None,
+            schedule_bucket: None,
+        };
+        let ov = MaintenanceContextOverrides {
+            current_revision: Some("provisional".into()),
+        };
+        let (engine, _, id, ctx) =
+            self.prepare_dispatch(project_id, &req, &ov, owner.trusted, false)?;
+        let act = RequestedAction::ProvisionalCounterexample {
+            is_calibration: scenario.spec.fixture
+                == CounterexampleFixture::ReviewsSwitchIdentityFixture,
+            schema_valid: true,
+            digest_verified,
+        };
+        match evaluate_dispatch(
+            &engine,
+            &TriggerOrigin::ReproducibleRegression,
+            &act,
+            &id,
+            &ctx,
+        ) {
+            DispatchDecision::Admit { .. } => Ok(saved.approved_runner_digest),
+            other => Err(CoreError::Invalid(format!(
+                "Provisional execution blocked or deferred: {other:?}"
+            ))),
+        }
+    }
+
+    pub(crate) fn allows_provisional_counterexample_repair(
+        &self,
+        project_id: &str,
+        fixture: CounterexampleFixture,
+    ) -> bool {
+        fixture != CounterexampleFixture::ReviewsSwitchIdentityFixture
+            && self
+                .store
+                .get_maintenance_policy(project_id)
+                .ok()
+                .flatten()
+                .is_some_and(|p| {
+                    !p.paused
+                        && !p.revoked
+                        && p.enabled_workflows
+                            .contains(&AutonomousWorkflow::Counterexamples)
+                        && matches!(
+                            p.mode,
+                            AutonomousMaintenanceMode::Autonomous
+                                | AutonomousMaintenanceMode::Continuous
+                        )
+                })
+    }
+
+    pub(crate) fn record_provisional_execution_spend(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        revision: &str,
+        time_secs: u32,
+        cost_cents: u32,
+    ) {
+        let mut job = cx_job(
+            format!("prov-exec:{run_id}"),
+            project_id,
+            revision,
+            "observe_check",
+            format!("Executed provisional Counterexamples run {run_id}"),
+        );
+        job.status = AutonomousJobStatus::Completed;
+        job.provisional_only = true;
+        job.receipt_confirmed = true;
+        job.spent_time_secs = time_secs.max(1);
+        job.spent_cost_cents = cost_cents.max(1);
+        let _ = self.store.insert_or_coalesce_maintenance_job(&job);
+    }
+
+    fn active_cx_job(
+        &self,
+        project_id: &str,
+        feature_key: &str,
+        source_revision: &str,
+    ) -> Option<AutonomousMaintenanceJob> {
+        self.store
+            .list_maintenance_jobs(project_id)
+            .ok()?
+            .into_iter()
+            .find(|j| {
+                j.workflow == AutonomousWorkflow::Counterexamples
+                    && j.feature_key.as_deref() == Some(feature_key)
+                    && j.source_revision == source_revision
+                    && matches!(
+                        j.status,
+                        AutonomousJobStatus::Queued | AutonomousJobStatus::Running
+                    )
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn advance_autonomous_repair_attempt(
+        &self,
+        project_id: &str,
+        feature_key: &str,
+        source_revision: &str,
+        finding_digest: &str,
+        next_attempt: u32,
+        add_time_secs: u32,
+        add_cost_cents: u32,
+    ) {
+        let Some(prev) = self.active_cx_job(project_id, feature_key, source_revision) else {
+            return;
+        };
+        let _ = self.store.update_maintenance_job_state(
+            project_id,
+            &prev.job_key,
+            AutonomousJobStatus::Cancelled,
+            true,
+            false,
+            prev.spent_time_secs.saturating_add(add_time_secs.max(1)),
+            prev.spent_cost_cents.saturating_add(add_cost_cents.max(1)),
+            &format!("Repair attempt failed verification; redispatched attempt {next_attempt}"),
+            None,
+            &now(),
+        );
+        let pv = self
+            .store
+            .get_maintenance_policy(project_id)
+            .ok()
+            .flatten()
+            .map(|p| p.policy_version)
+            .unwrap_or_default();
+        let Ok(wf) = serde_conv(&AutonomousWorkflow::Counterexamples) else {
+            return;
+        };
+        let key = compute_job_key(&JobIdentityInput {
+            project_id: project_id.to_owned(),
+            workflow: wf,
+            source_revision: source_revision.to_owned(),
+            trigger_evidence_digest: format!("{finding_digest}:attempt:{next_attempt}"),
+            policy_version: pv,
+            schedule_bucket: None,
+        });
+        let mut next = cx_job(
+            key,
+            project_id,
+            source_revision,
+            "reproducible_regression",
+            format!("Dispatched repair attempt {next_attempt}"),
+        );
+        next.parent_job_key = Some(prev.job_key);
+        next.feature_key = Some(feature_key.to_owned());
+        next.had_external_side_effect = true;
+        let _ = self.store.insert_or_coalesce_maintenance_job(&next);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settle_autonomous_counterexample_job(
+        &self,
+        project_id: &str,
+        feature_key: &str,
+        source_revision: &str,
+        passed: bool,
+        summary: &str,
+        escalation: Option<&str>,
+        add_time_secs: u32,
+        add_cost_cents: u32,
+    ) {
+        let Some(job) = self.active_cx_job(project_id, feature_key, source_revision) else {
+            return;
+        };
+        let status = if passed {
+            AutonomousJobStatus::Completed
+        } else {
+            AutonomousJobStatus::Escalated
+        };
+        let _ = self.store.update_maintenance_job_state(
+            project_id,
+            &job.job_key,
+            status,
+            job.had_external_side_effect,
+            passed,
+            job.spent_time_secs.saturating_add(add_time_secs),
+            job.spent_cost_cents.saturating_add(add_cost_cents),
+            summary,
+            escalation,
+            &now(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn dispatch_provisional_counterexample_finding(
+        self: &Arc<Self>,
+        project: &str,
+        scenario_id: &str,
+        fixture: CounterexampleFixture,
+        revision: &str,
+        finding_id: &str,
+        finding_digest: &str,
+    ) {
+        if !self.allows_provisional_counterexample_repair(project, fixture) {
+            return;
+        }
+        let req = AutonomousTriggerRequest {
+            workflow: AutonomousWorkflow::Counterexamples,
+            source_revision: revision.to_owned(),
+            trigger_origin: "reproducible_regression".into(),
+            trigger_evidence_digest: finding_digest.to_owned(),
+            feature_key: Some(scenario_id.to_owned()),
+            parent_job_key: None,
+            schedule_bucket: None,
+        };
+        let Ok(out) = self.trigger_autonomous_maintenance(project, req, None) else {
+            return;
+        };
+        if out.status != AutonomousJobStatus::Queued {
+            return;
+        }
+        if let Some(k) = out.job_key.as_deref() {
+            let _ = self.store.update_maintenance_job_state(
+                project,
+                k,
+                AutonomousJobStatus::Running,
+                true,
+                false,
+                1,
+                1,
+                "Dispatched repair",
+                None,
+                &now(),
+            );
+        }
+        if let Err(err) = self
+            .counterexample_auto_dispatch_finding(project, finding_id)
+            .await
+        {
+            self.settle_autonomous_counterexample_job(
+                project,
+                scenario_id,
+                revision,
+                false,
+                "Repair dispatch failed",
+                Some(&err.to_string()),
+                0,
+                0,
+            );
+        }
+    }
+}

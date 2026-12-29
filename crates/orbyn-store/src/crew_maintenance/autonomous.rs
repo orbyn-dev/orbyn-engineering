@@ -287,7 +287,12 @@ impl Store {
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM crew_maintenance_jobs
              WHERE project_id = ?1 AND feature_key = ?2 AND source_revision = ?3
-               AND provisional_only = 0 AND status NOT IN ('blocked', 'deferred', 'escalated')",
+               AND provisional_only = 0
+               AND (
+                 status IN ('queued', 'running', 'completed', 'paused_uncertain_effect')
+                 OR (status IN ('escalated', 'cancelled', 'blocked')
+                     AND (had_external_side_effect = 1 OR spent_time_secs > 0 OR spent_cost_cents > 0))
+               )",
             params![project_id, feature_key, source_revision],
             |row| row.get(0),
         )?;
