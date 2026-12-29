@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { ApiFailure } from "../../../api/client";
 import { NETWORK_ERROR } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
@@ -318,8 +318,103 @@ export function EvidenceIds({ evidence }: { evidence: readonly LessonEvidence[] 
   );
 }
 
+/**
+ * Preserves keyboard focus across a ReadError retry: keeps focus on "Try again" across repeated failures,
+ * restores focus synchronously in useLayoutEffect when "Try again" unmounts on recovery, and never steals
+ * focus if the user deliberately moved elsewhere during a delayed load.
+ */
+export function useReadRetryFocus({
+  isError,
+  refreshing,
+  error,
+  onRetry,
+  onRecover,
+}: {
+  isError: boolean;
+  refreshing: boolean;
+  error?: unknown;
+  onRetry: () => void;
+  onRecover: () => void;
+}) {
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const movedAwayRef = useRef(false);
+  const wasErrorRef = useRef(isError);
+  const wasRefreshingRef = useRef(refreshing);
+  const prevErrorRef = useRef(error);
+  const onRecoverRef = useRef(onRecover);
+  useLayoutEffect(() => {
+    onRecoverRef.current = onRecover;
+  });
+
+  useEffect(() => {
+    if (!isError) return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (!pendingRef.current) return;
+      const target = event.target as Node | null;
+      if (target) movedAwayRef.current = !bannerRef.current?.contains(target);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!pendingRef.current) return;
+      const target = event.target as Node | null;
+      if (!target || !bannerRef.current?.contains(target)) movedAwayRef.current = true;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [isError]);
+
+  useLayoutEffect(() => {
+    const wasError = wasErrorRef.current;
+    const wasRefreshing = wasRefreshingRef.current;
+    const prevError = prevErrorRef.current;
+    wasErrorRef.current = isError;
+    wasRefreshingRef.current = refreshing;
+    prevErrorRef.current = error;
+    if (!pendingRef.current || (isError && refreshing)) return;
+
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === document.documentElement || !active.isConnected;
+    if (wasError && !isError) {
+      pendingRef.current = false;
+      const moved = movedAwayRef.current;
+      movedAwayRef.current = false;
+      if (!moved && lost) onRecoverRef.current();
+    } else if (isError && ((wasRefreshing && !refreshing) || (error !== undefined && error !== prevError))) {
+      pendingRef.current = false;
+      const moved = movedAwayRef.current;
+      movedAwayRef.current = false;
+      const retry = retryRef.current;
+      if (!moved && lost && retry && !retry.disabled && !retry.closest("[hidden], [inert]")) {
+        retry.focus({ preventScroll: true });
+      }
+    }
+  }, [isError, refreshing, error]);
+
+  const handleRetry = () => {
+    pendingRef.current = retryRef.current !== null && document.activeElement === retryRef.current;
+    movedAwayRef.current = false;
+    onRetry();
+  };
+
+  return { bannerRef, retryRef, handleRetry };
+}
+
+export interface ReadErrorProps {
+  failure: ApiFailure;
+  onRetry: () => void;
+  title?: string;
+  bannerRef?: RefObject<HTMLDivElement | null>;
+  retryRef?: RefObject<HTMLButtonElement | null>;
+  retrying?: boolean;
+}
+
 /** The one red banner of an unreadable list: nothing was changed here, and the person may try again or copy the error. */
-export function ReadError({ failure, onRetry, title = "Can’t read the lessons" }: { failure: ApiFailure; onRetry: () => void; title?: string }) {
+export function ReadError({ failure, onRetry, title = "Can’t read the lessons", bannerRef, retryRef, retrying = false }: ReadErrorProps) {
   const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
   const copy = () => {
     try {
@@ -329,7 +424,7 @@ export function ReadError({ failure, onRetry, title = "Can’t read the lessons"
     }
   };
   return (
-    <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
+    <div ref={bannerRef} className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
       <Ic n="alert" sm />
       <span>
         <b>{title}</b>
@@ -339,7 +434,7 @@ export function ReadError({ failure, onRetry, title = "Can’t read the lessons"
         <button type="button" className="cx-ghost" onClick={copy}>
           Copy the error
         </button>
-        <button type="button" className="cx-btn" onClick={onRetry}>
+        <button ref={retryRef} type="button" className="cx-btn" aria-busy={retrying || undefined} onClick={onRetry}>
           Try again
         </button>
       </span>
