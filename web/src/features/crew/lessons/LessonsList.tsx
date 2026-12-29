@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -15,7 +15,7 @@ import { useLessons, type LessonsReady } from "./useLessons";
 import { ProposalsSection } from "./proposals/ProposalsSection";
 import { RuleProposalsInbox } from "./rules/RuleProposalsInbox";
 import { LessonUndoToast } from "./UndoToast";
-import { LessonSkillPill, ReadError } from "./LessonParts";
+import { LessonSkillPill, ReadError, useReadRetryFocus } from "./LessonParts";
 import { Loading } from "../../../product/ui/states";
 import "./lessons.css";
 
@@ -46,6 +46,24 @@ export function LessonsList({
 }) {
   const [filter, setFilter] = useState<LessonFilter>("all");
   const read = useLessons(project, filter);
+  const headingRef = useRef<HTMLElement>(null);
+  const missingHeadingRef = useRef<HTMLHeadingElement>(null);
+  const readyRef = useRef<HTMLDivElement>(null);
+  const retryFocus = useReadRetryFocus({
+    isError: read.status === "error",
+    refreshing: read.refreshing,
+    onRetry: () => void read.reload(),
+    onRecover: () => {
+      if (read.status === "missing") {
+        missingHeadingRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const control = readyRef.current?.querySelector<HTMLElement>(
+        'button[role="switch"], button:not(:disabled), a[href]',
+      );
+      (control ?? headingRef.current)?.focus({ preventScroll: true });
+    },
+  });
   // A service without the lessons routes answers 404 not_found: keep the page header and explain
   // that the service doesn't support Lessons without showing empty-list creation actions.
   if (read.status === "missing") {
@@ -58,7 +76,7 @@ export function LessonsList({
               <span className="cx-rtag cx-lo">This device only</span>
             </div>
             <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 500, color: "var(--color-text)" }}>
+              <h3 ref={missingHeadingRef} tabIndex={-1} style={{ margin: 0, fontSize: 15, fontWeight: 500, color: "var(--color-text)" }}>
                 Lessons aren’t available on this service
               </h3>
               <p role="status">This service doesn’t include the Lessons feature yet.</p>
@@ -81,7 +99,7 @@ export function LessonsList({
         <div className="cx-cwpg">
           <div className="cx-t14pg">
             <div className="cx-t10hd">
-              <b>Lessons</b>
+              <b ref={headingRef} tabIndex={-1}>Lessons</b>
               <span className="cx-rtag cx-lo">This device only</span>
               <span className="cx-t10sp">
                 <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
@@ -97,9 +115,13 @@ export function LessonsList({
               </span>
             </p>
             {read.status === "loading" ? <Loading label="Reading lessons" rows={3} /> : null}
-            {read.status === "error" ? <ReadError failure={read.failure} onRetry={() => void read.reload()} /> : null}
+            {read.status === "error" ? (
+              <ReadError failure={read.failure} onRetry={retryFocus.handleRetry} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={read.refreshing} />
+            ) : null}
             {read.status === "ready" ? (
-              <Ready read={read} project={project} name={name} filter={filter} onFilter={setFilter} />
+              <div ref={readyRef} style={{ display: "contents" }}>
+                <Ready read={read} project={project} name={name} filter={filter} onFilter={setFilter} />
+              </div>
             ) : null}
           </div>
         </div>
@@ -247,6 +269,7 @@ function Ready({
   const list = read.list;
   const repoLessons = list.lessons.filter((lesson) => lesson.scope === "repo");
   const globalLessons = list.lessons.filter((lesson) => lesson.scope === "global");
+  const addRef = useRef<HTMLButtonElement>(null);
   const add = () => navigate({ name: "settings", section: "crew", crewPage: "lesson-add", repo: project });
   return (
     <>
@@ -269,7 +292,7 @@ function Ready({
           Hidden (over 50) · {list.counts.hidden}
         </button>
         <span className="cx-lsadd">
-          <Button tone="primary" onClick={add}>
+          <Button ref={addRef} tone="primary" onClick={add}>
             Add a lesson
           </Button>
         </span>
@@ -279,8 +302,9 @@ function Ready({
         name={name}
         lessons={filter === "all" ? list.lessons : undefined}
         onLessonsChanged={() => void read.reload()}
+        onEmptyRecovery={() => addRef.current?.focus({ preventScroll: true })}
       />
-      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty />
+      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty onEmptyRecovery={() => addRef.current?.focus({ preventScroll: true })} />
       {list.lessons.length === 0 ? (
         filter === "hidden" ? (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>

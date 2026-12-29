@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useConnection } from "../../../product/state/connection";
 import { LiveLessons } from "./LiveLessons";
@@ -183,4 +183,113 @@ describe("the lessons list on the real route", () => {
     await user.click(screen.getAllByRole("button", { name: /^Open lesson:/ })[0]!);
     expect(window.location.hash).toBe("#/settings/crew/lessons/lesson?repo=p-app&id=les-1");
   });
+
+  it("UX-573: keyboard Try again restores focus and keeps Tab logical on empty recovery", async () => {
+    answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "Service unavailable." } };
+    const user = userEvent.setup();
+    render(<LiveLessons view="list" />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+    answers.list = { status: 200, body: list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] }) };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Nothing learned yet")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Use lessons in orbyn-engineering" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "All lessons" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Hidden (over 50) · 0" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Add a lesson" })).toHaveFocus();
+  });
+
+  it("UX-573: keyboard Try again restores focus and keeps Tab logical on populated recovery", async () => {
+    answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "Service unavailable." } };
+    const user = userEvent.setup();
+    render(<LiveLessons view="list" />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+    answers.list = { status: 200, body: list() };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: /^This repository · orbyn-engineering/ })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Use lessons in orbyn-engineering" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "All lessons" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Hidden (over 50) · 0" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Add a lesson" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getAllByRole("button", { name: /^Open lesson:/ })[0]).toHaveFocus();
+  });
+
+  it("UX-573: keeps focus on Try again across repeated failures until recovery", async () => {
+    answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "First failure." } };
+    const user = userEvent.setup();
+    render(<LiveLessons view="list" />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+
+    answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "Second failure." } };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/Second failure\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+
+    answers.list = { status: 200, body: list() };
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: /^This repository · orbyn-engineering/ })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Use lessons in orbyn-engineering" })).toHaveFocus();
+  });
+
+  it.each(["recover", "fail"] as const)(
+    "UX-573: preserves deliberate focus move away during delayed retry (%s)",
+    async (outcome) => {
+      const otherProject = { ...project, id: "p-docs", name: "orbyn-docs" };
+      useWorkspace.setState({ projects: { data: [project, otherProject], loading: false, error: null } });
+      answers.projects = { status: 200, body: [project, otherProject] };
+      answers.list = { status: 503, body: { code: "temporarily_unavailable", message: "Initial failure." } };
+      const user = userEvent.setup();
+      render(<LiveLessons view="list" initial="p-app" />);
+      const retry = await screen.findByRole("button", { name: "Try again" });
+
+      const realFetch = vi.mocked(fetch).getMockImplementation()!;
+      let resolveDelayed!: (response: Response) => void;
+      vi.mocked(fetch).mockImplementation((input, init) => {
+        if (String(input).includes("/api/crew/lessons?")) {
+          return new Promise<Response>((resolve) => {
+            resolveDelayed = resolve;
+          });
+        }
+        return realFetch(input, init);
+      });
+
+      retry.focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(resolveDelayed).toBeTypeOf("function"));
+
+      const projectBtn = screen.getByRole("button", { name: "orbyn-engineering" });
+      await user.tab({ shift: true });
+      await user.tab({ shift: true });
+      expect(projectBtn).toHaveFocus();
+
+      await act(async () => {
+        resolveDelayed(
+          new Response(
+            JSON.stringify(
+              outcome === "recover"
+                ? list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] })
+                : { code: "temporarily_unavailable", message: "Delayed failure." },
+            ),
+            { status: outcome === "recover" ? 200 : 503 },
+          ),
+        );
+      });
+
+      if (outcome === "recover") {
+        expect(await screen.findByText("Nothing learned yet")).toBeInTheDocument();
+      } else {
+        expect(await screen.findByText(/Delayed failure\./)).toBeInTheDocument();
+      }
+      expect(projectBtn).toHaveFocus();
+    },
+  );
 });

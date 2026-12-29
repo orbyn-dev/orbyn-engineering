@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useLayoutWidth, type LayoutWidth } from "../../../../lib/useLayout";
 import { navigate, routeHref } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { Ic } from "../../shared/parts";
-import { EvidenceIds, ReadError } from "../LessonParts";
+import { EvidenceIds, ReadError, useReadRetryFocus } from "../LessonParts";
 import { moment, sourceWord } from "../model";
 import type { Lesson } from "../types";
 import { useLessons } from "../useLessons";
@@ -50,6 +50,7 @@ export function ProposalsSection({
   name,
   lessons: pageLessons,
   onLessonsChanged,
+  onEmptyRecovery,
 }: {
   project: string;
   name: string;
@@ -57,18 +58,36 @@ export function ProposalsSection({
   lessons?: readonly Lesson[];
   /** The page's own lessons are read again after an approval, because its lessons now carry "Added as skill". */
   onLessonsChanged?: () => void;
+  /** Called when a keyboard retry recovers with no visible proposal section (for example, zero open proposals). */
+  onEmptyRecovery?: () => void;
 }) {
   const proposals = useProposals(project);
   const [added, setAdded] = useState<{ name: string; lessons: number } | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const addedRef = useRef<HTMLDivElement>(null);
+  const retryFocus = useReadRetryFocus({
+    isError: pageLessons !== undefined && proposals.status === "error",
+    refreshing: proposals.refreshing,
+    onRetry: () => void proposals.reload(),
+    onRecover: () => {
+      const target = headingRef.current ?? addedRef.current;
+      if (target) target.focus({ preventScroll: true });
+      else onEmptyRecovery?.();
+    },
+  });
   // The review page leaves after a write and hands the skill it added over here, to be said once.
   useEffect(() => {
     const justAdded = takeSkillAdded();
     if (justAdded) setAdded(justAdded);
   }, []);
   // Under the Hidden filter the page's list is not the whole repository: the section reads the whole one itself.
-  if (pageLessons === undefined) return <OwnLessons project={project} name={name} proposals={proposals} added={added} onSetAdded={setAdded} onLessonsChanged={onLessonsChanged} />;
+  if (pageLessons === undefined) {
+    return <OwnLessons project={project} name={name} proposals={proposals} added={added} onSetAdded={setAdded} onLessonsChanged={onLessonsChanged} onEmptyRecovery={onEmptyRecovery} />;
+  }
   if (proposals.status === "missing") return null;
-  if (proposals.status === "error") return <ReadError failure={proposals.failure} onRetry={() => void proposals.reload()} title={PROPOSALS_READ_ERROR} />;
+  if (proposals.status === "error") {
+    return <ReadError failure={proposals.failure} onRetry={retryFocus.handleRetry} title={PROPOSALS_READ_ERROR} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={proposals.refreshing} />;
+  }
   if (proposals.status !== "ready") return null;
   return (
     <SectionBody
@@ -79,6 +98,8 @@ export function ProposalsSection({
       added={added}
       onSetAdded={setAdded}
       onLessonsChanged={onLessonsChanged}
+      headingRef={headingRef}
+      addedRef={addedRef}
     />
   );
 }
@@ -91,6 +112,7 @@ function OwnLessons({
   added,
   onSetAdded,
   onLessonsChanged,
+  onEmptyRecovery,
 }: {
   project: string;
   name: string;
@@ -98,16 +120,36 @@ function OwnLessons({
   added: { name: string; lessons: number } | null;
   onSetAdded(mark: { name: string; lessons: number } | null): void;
   onLessonsChanged?: () => void;
+  onEmptyRecovery?: () => void;
 }) {
   const lessons = useLessons(project, "all");
-  if (proposals.status === "missing" || lessons.status === "missing") return null;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const addedRef = useRef<HTMLDivElement>(null);
+  const missing = proposals.status === "missing" || lessons.status === "missing";
+  const isError = !missing && (proposals.status === "error" || lessons.status === "error");
+  const refreshing = proposals.refreshing || lessons.refreshing;
   // Either read failing says so, and Try again reads again whichever failed, so one recovering cannot leave the other silent.
   const retry = () => {
     if (proposals.status === "error") void proposals.reload();
     if (lessons.status === "error") void lessons.reload();
   };
-  if (proposals.status === "error") return <ReadError failure={proposals.failure} onRetry={retry} title={PROPOSALS_READ_ERROR} />;
-  if (lessons.status === "error") return <ReadError failure={lessons.failure} onRetry={retry} />;
+  const retryFocus = useReadRetryFocus({
+    isError,
+    refreshing,
+    onRetry: retry,
+    onRecover: () => {
+      const target = headingRef.current ?? addedRef.current;
+      if (target) target.focus({ preventScroll: true });
+      else onEmptyRecovery?.();
+    },
+  });
+  if (missing) return null;
+  if (proposals.status === "error") {
+    return <ReadError failure={proposals.failure} onRetry={retryFocus.handleRetry} title={PROPOSALS_READ_ERROR} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={refreshing} />;
+  }
+  if (lessons.status === "error") {
+    return <ReadError failure={lessons.failure} onRetry={retryFocus.handleRetry} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={refreshing} />;
+  }
   if (proposals.status !== "ready" || lessons.status !== "ready") return null;
   return (
     <SectionBody
@@ -118,6 +160,8 @@ function OwnLessons({
       added={added}
       onSetAdded={onSetAdded}
       onLessonsChanged={onLessonsChanged}
+      headingRef={headingRef}
+      addedRef={addedRef}
     />
   );
 }
@@ -131,6 +175,8 @@ function SectionBody({
   added,
   onSetAdded,
   onLessonsChanged,
+  headingRef,
+  addedRef,
 }: {
   project: string;
   name: string;
@@ -139,6 +185,8 @@ function SectionBody({
   added: { name: string; lessons: number } | null;
   onSetAdded(mark: { name: string; lessons: number } | null): void;
   onLessonsChanged?: () => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  addedRef: RefObject<HTMLDivElement | null>;
 }) {
   const [asked, setAsked] = useState<{ kind: "approve" | "dismiss"; id: string } | null>(null);
   const open = openProposals(proposals.list.proposals);
@@ -173,7 +221,7 @@ function SectionBody({
   return (
     <>
       {added ? (
-        <div className="cx-cwbn cx-green" role="status" style={{ margin: "0" }}>
+        <div ref={addedRef} tabIndex={-1} className="cx-cwbn cx-green" role="status" style={{ margin: "0" }}>
           <Ic n="ok" sm />
           <span>
             <b>Added to skills-local.</b>{" "}
@@ -190,7 +238,7 @@ function SectionBody({
       ) : null}
       {open.length > 0 ? (
         <>
-          <h5 className="cx-t10h5">
+          <h5 ref={headingRef} tabIndex={-1} className="cx-t10h5">
             Skill proposals
             <span className="cx-t10r" style={{ textDecoration: "none" }}>
               {open.length}

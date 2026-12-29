@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "reac
 import type { ApiFailure } from "../../../../api/client";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
 import { isCrewTaskId, routeHref } from "../../../../product/state/route";
-import { ReadError } from "../LessonParts";
+import { ReadError, useReadRetryFocus } from "../LessonParts";
 import {
   ruleProposalsApi,
   type ProjectRuleProposal,
@@ -50,10 +50,12 @@ export function RuleProposalsInbox({
   project,
   name,
   hideWhenEmpty = false,
+  onEmptyRecovery,
 }: {
   project: string;
   name: string;
   hideWhenEmpty?: boolean;
+  onEmptyRecovery?: () => void;
 }) {
   const read = useAsync(`crew-rule-proposals:${project}`, (signal) => ruleProposalsApi.list(project, signal));
   const [overrides, setOverrides] = useState<Record<string, ProjectRuleProposal>>({});
@@ -62,6 +64,15 @@ export function RuleProposalsInbox({
   const sectionHeadingRef = useRef<HTMLHeadingElement>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const pendingFocusRef = useRef<{ ruleId: string; fromState: ProposedRuleState; fallbackId: string | null } | null>(null);
+  const retryFocus = useReadRetryFocus({
+    isError: read.status === "error" && read.error.status !== 404,
+    refreshing: read.refreshing,
+    onRetry: () => void read.reload(),
+    onRecover: () => {
+      if (sectionHeadingRef.current) sectionHeadingRef.current.focus({ preventScroll: true });
+      else onEmptyRecovery?.();
+    },
+  });
 
   const proposals = useMemo(
     () => (read.status === "ready" ? read.data.proposals.map((item) => overrides[item.id] ?? item) : []),
@@ -94,7 +105,7 @@ export function RuleProposalsInbox({
 
   if (read.status === "error") {
     if (read.error.status === 404) return null;
-    return <ReadError failure={read.error} onRetry={() => void read.reload()} title={READ_ERROR_TITLE} />;
+    return <ReadError failure={read.error} onRetry={retryFocus.handleRetry} title={READ_ERROR_TITLE} bannerRef={retryFocus.bannerRef} retryRef={retryFocus.retryRef} retrying={read.refreshing} />;
   }
   if (read.status !== "ready") return null;
 
