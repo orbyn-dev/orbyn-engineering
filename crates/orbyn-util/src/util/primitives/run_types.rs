@@ -168,15 +168,28 @@ pub fn resolve_existing(path: &Path) -> Option<PathBuf> {
     resolved_any.then_some(cur)
 }
 
-/// True when `path` is one of `data_dir`'s protected files.
+/// True for protected files and the private Harness credential directory.
 pub fn is_protected(data_dir: &Path, path: &Path) -> bool {
     let (Some(path), Some(data_dir)) = (resolve_existing(path), resolve_existing(data_dir)) else {
         return false;
     };
+    is_protected_resolved(&data_dir, &path)
+}
+
+/// For recursive checkout copies with canonical roots and no symlink traversal.
+pub fn is_protected_resolved(data_dir: &Path, path: &Path) -> bool {
+    // Protect the whole store, including the lock and any staged replacements.
+    let harness = data_dir.join("harness");
+    if path
+        .ancestors()
+        .any(|ancestor| same_path(ancestor, &harness))
+    {
+        return true;
+    }
     let Some(parent) = path.parent() else {
         return false;
     };
-    same_path(parent, &data_dir)
+    same_path(parent, data_dir)
         && path
             .file_name()
             .and_then(|name| name.to_str())
@@ -184,6 +197,13 @@ pub fn is_protected(data_dir: &Path, path: &Path) -> bool {
 }
 
 impl WriteScope {
+    /// Check the actual file target again after opening it.
+    pub fn protects(&self, path: &Path) -> bool {
+        self.data_dir
+            .as_deref()
+            .is_some_and(|root| is_protected(root, path))
+    }
+
     /// `path` as this engine means it, so a person reads the real target and a
     /// relative path can never be taken for one in the checkout.
     pub fn absolute(&self, path: &str) -> String {
@@ -199,11 +219,7 @@ impl WriteScope {
     /// symlink in the part of the path that exists, and is not one of the data
     /// folder's protected files.
     pub fn permits(&self, path: &str) -> bool {
-        if self
-            .data_dir
-            .as_deref()
-            .is_some_and(|data_dir| is_protected(data_dir, &self.engine_cwd.join(path)))
-        {
+        if self.protects(&self.engine_cwd.join(path)) {
             return false;
         }
         let Some(resolved) = self.resolved(path) else {
