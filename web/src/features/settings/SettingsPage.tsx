@@ -3,7 +3,7 @@ import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
 import { rowKeyForSettingId, settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
-import { usePlannerAccess } from "./sections/PlannerConnection";
+import { usePlannerAccess } from "./sections/connected-apps/PlannerConnection";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";

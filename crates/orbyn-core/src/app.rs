@@ -14,8 +14,7 @@ mod tests;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::agents::driver::codex::auth::CodexAuthDesk;
-use crate::agents::driver::codex::runtime::shadow_home_dir;
+use crate::agents::driver::codex::{auth::CodexAuthDesk, runtime::shadow_home_dir};
 use crate::agents::engines::EngineManager;
 use crate::agents::usage::UsageCenter;
 use crate::browser::preview::PreviewManager;
@@ -196,7 +195,8 @@ impl Core {
         let harness_credentials: Arc<
             dyn crate::agents::driver::harness::HarnessCredentialResolver,
         > = Arc::new(
-            crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
+            crate::agents::driver::harness::credentials::LocalHarnessCredentialResolver::new(
+                &config.data_dir,
                 crate::credentials::InstanceSecrets::new(
                     harness_backend,
                     crate::credentials::default_instance_env_service(),

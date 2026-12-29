@@ -1,5 +1,5 @@
 // DEVELOPMENT ONLY. Preview frames for the Settings pages, spread into the catalog.
-import { click } from "./crewSessionFrames.mjs";
+import { click } from "../crewSessionFrames.mjs";
 
 export const settingsFrames = {
   // Settings: one page for each section.

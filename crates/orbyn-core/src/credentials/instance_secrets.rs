@@ -306,6 +306,35 @@ impl InstanceSecrets {
         })
     }
 
+    /// Explicit import only, after checking the saved destination. Unlike
+    /// best-effort spawn reads, propagate denial on either Keychain item.
+    pub(crate) fn read_legacy_harness_key(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<SpawnSecret>, InstanceSecretError> {
+        check_instance_id(instance_id)?;
+        if !instance_id.starts_with(HARNESS_SECRET_INSTANCE_PREFIX) {
+            return Err(InstanceSecretError::InvalidInstanceId);
+        }
+        let key = "API_KEY";
+        if !self
+            .read_index(instance_id)
+            .map_err(map_failure)?
+            .contains(key)
+        {
+            return Ok(None);
+        }
+        let Some(bytes) = self
+            .backend
+            .get(&self.service, &Self::value_account(instance_id, key))
+            .map_err(map_failure)?
+        else {
+            return Ok(None);
+        };
+        let value = std::str::from_utf8(&bytes).map_err(|_| InstanceSecretError::InvalidValue)?;
+        Ok(Some(SpawnSecret::from_value("", value.to_owned())))
+    }
+
     fn take_for_spawn_with(
         &self,
         instance_id: &str,

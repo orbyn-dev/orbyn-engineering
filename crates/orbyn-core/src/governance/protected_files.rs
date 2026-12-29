@@ -1,5 +1,5 @@
 //! The data folder's private files: the account key-store marker, the sealed
-//! snapshot and the local service token. `WriteScope` refuses them for writes
+//! snapshot, Harness credentials and the local service token. `WriteScope` refuses them for writes
 //! and checkout reads. The approval gate also refuses an action whose text
 //! names one; that text check is best effort and is not a boundary.
 
@@ -61,7 +61,7 @@ fn names_protected_file(data_dir: &str, text: &str) -> bool {
                 .get(name_at..)
                 .map(name_before_boundary)
                 .unwrap_or_default();
-            if is_protected_name(name) {
+            if name == "harness" || is_protected_name(name) {
                 return true;
             }
             from = name_at;
@@ -145,6 +145,57 @@ mod tests {
     }
 
     #[test]
+    fn harness_store_is_private_only_under_the_service_data_root() {
+        let (dir, data) = data_dir();
+        std::fs::create_dir(data.join("workspace")).unwrap();
+        for relative in [
+            "harness",
+            "harness/auth.json",
+            "workspace/../harness/./auth.lock",
+            "harness/pending/.auth.tmp",
+        ] {
+            assert!(is_protected(&data, &data.join(relative)), "{relative}");
+        }
+        let data_path = crate::util::canonicalize(&data).unwrap();
+        assert!(names_protected(
+            &data,
+            &format!("cat {}/harness/auth.json", data_path.display())
+        ));
+        for ordinary in [
+            dir.path().join("harness/auth.json"),
+            data.join("workspace/harness/auth.json"),
+            data.join("harness-tools/auth.json"),
+        ] {
+            assert!(!is_protected(&data, &ordinary));
+            assert!(!names_protected(
+                &data,
+                &format!("cat {}", ordinary.display())
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn harness_store_is_private_through_file_and_directory_aliases() {
+        use std::os::unix::fs::symlink;
+
+        let (dir, data) = data_dir();
+        let private = data.join("harness");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::write(private.join("auth.json"), "fixture").unwrap();
+        symlink(&private, dir.path().join("alias")).unwrap();
+        symlink(private.join("auth.json"), dir.path().join("notes.txt")).unwrap();
+        for path in [
+            "notes.txt",
+            "alias/auth.json",
+            "alias/pending.tmp",
+            "alias/../harness/auth.json",
+        ] {
+            assert!(is_protected(&data, &dir.path().join(path)), "{path}");
+        }
+    }
+
+    #[test]
     fn direct_account_and_service_files_are_protected() {
         let (_dir, data) = data_dir();
         for name in [
@@ -174,6 +225,7 @@ mod tests {
             &data.join("ACCOUNT-KEYS-DEFAULT.STORE")
         ));
         assert!(is_protected(&data, &data.join("SERVICE.JSON")));
+        assert!(is_protected(&data, &data.join("HARNESS/Auth.json")));
         assert!(is_protected(&data, &data.join("CREW-SIGNING.KEY")));
         assert!(names_protected(
             &data,

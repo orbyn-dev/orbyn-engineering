@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { installMockFetch } from "../../../test-support";
-import { useConnection } from "../../../product/state/connection";
-import { searchSettings } from "../settingsSearch";
-import { GeneralSection } from "./GeneralSection";
+import { installMockFetch } from "../../../../test-support";
+import { useConnection } from "../../../../product/state/connection";
+import { searchSettings } from "../../settingsSearch";
+import { GeneralSection } from "../GeneralSection";
 
 const path = "/api/connected/planner";
 const title = "Connect Orbyn Planner";

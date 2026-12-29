@@ -148,7 +148,7 @@ test("the list sorts, switches state from the pills and comes back from a pull r
   const panel = page.getByRole("dialog", { name: "Filters" });
   const sorted = async (item: string) => {
     await page.getByRole("button", { name: /^Sort:/ }).click();
-    await page.getByRole("menuitemradio", { name: item }).click();
+    await page.getByRole("menuitemradio", { name: item, exact: true }).click();
     await expect(page.locator(".pulls-pop")).toHaveCount(0);
   };
   await sorted("Oldest");

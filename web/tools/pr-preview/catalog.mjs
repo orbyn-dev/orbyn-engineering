@@ -2,7 +2,7 @@
 import { workspaceFrames } from "./workspace.mjs";
 import { crewSelectionFrames } from "./crewSelectionFrames.mjs";
 import { click } from "./crewSessionFrames.mjs";
-import { settingsFrames } from "./settingsFrames.mjs";
+import { settingsFrames } from "./frames/settings.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted

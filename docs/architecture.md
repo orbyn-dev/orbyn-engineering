@@ -51,6 +51,33 @@ reset. Explicit effort defaults on the incoming selection stay intact.
 A later reset marker retires an in-flight run's context updates in the same
 transaction as its usage write. The request ledger and run totals still update.
 
+Direct Harness connections keep managed API keys in the active service data
+folder at `harness/auth.json`. This versioned file contains plaintext. Programs
+running as the same user and system backups can read it. Core requires an
+owner-only directory and file (0700 and 0600 on Unix, a private Windows ACL),
+serializes updates under a separate lock and replaces the file atomically.
+Only `harness:{profile_id}/API_KEY` uses this store. External references,
+vendor sign-ins, engine credentials and other keychain users stay separate.
+
+Core checks the destination, authentication scheme and saved revision before
+releasing a key. Clients receive status only. `GET /api/harness/profiles`
+returns `local_credential_store: true` even for an empty profile list. This
+identifies the storage method. Each profile reports key availability
+separately. Keep the file out of Orbyn
+exports, sync, diagnostics and agent context. Ordinary saves and reads never
+consult the legacy keychain slot. A local person can enter a new key or
+explicitly import an eligible old key. Import leaves the original in place.
+Removing that copy requires a working local key and a separate request. Both legacy actions use
+`PUT /api/harness/profiles/{id}/secret` with the current `expected_revision`
+and an `action` of `import_legacy` or `remove_legacy`. A normal save sends
+`api_key`. Key replacements and profile edits also send `expected_revision`
+to reject stale changes. Delete and revoke actions pass the revision shown
+at confirmation as the `expected_revision` query parameter. Older clients can
+omit it. Revoking a managed local key advances the revision, so an earlier
+editor cannot silently restore the key. A `local_credential_sync`
+error leaves the prior profile active. A `local_credential_cleanup` error
+means the profile change committed but an old key may remain on disk.
+
 Harness connections store model declarations and preferences under each exact enabled ID.
 On the same route, omitting the map preserves settings and an empty map clears all.
 A nonempty map replaces only named entries. Send an empty entry for one ID
@@ -130,7 +157,8 @@ inherit the parent's admitted effort and limits when restricting their tools.
    without explicit binding; the native login path never shows a credential prompt. Under
    Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
    zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
-   SQLite, or plain `settings.json`**:
+   SQLite, or plain `settings.json`**. Direct Harness API keys follow the private
+   `harness/auth.json` rule above. The following rules apply to spawned engine instances.
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and

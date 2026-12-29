@@ -31,20 +31,68 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
   const threads = useWorkspace((state) => state.threads);
   const [linking, setLinking] = useState(false);
   const known = threadIds.flatMap((id) => (threads[id] ? [threads[id]] : []));
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const firstLinkRef = useRef<HTMLAnchorElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const wasFailedRef = useRef(failed);
+  const pendingRetryFocusRef = useRef(false);
+  const firstKnownId = known[0]?.id ?? null;
+  const issueId = `${issue.tracker}\0${issue.scope}\0${issue.key}`;
+  const prevIssueRef = useRef(issueId);
+
+  useLayoutEffect(() => {
+    if (prevIssueRef.current !== issueId) {
+      prevIssueRef.current = issueId;
+      pendingRetryFocusRef.current = false;
+      wasFailedRef.current = failed;
+      return;
+    }
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active === document.documentElement;
+    if (failed) {
+      wasFailedRef.current = true;
+      if (pendingRetryFocusRef.current && lost) {
+        retryRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!wasFailedRef.current || !loaded) return;
+    wasFailedRef.current = false;
+    const shouldRestore = pendingRetryFocusRef.current;
+    pendingRetryFocusRef.current = false;
+    if (!shouldRestore || !lost) return;
+    const target = firstKnownId ? firstLinkRef.current : headingRef.current;
+    target?.focus({ preventScroll: true });
+  }, [issueId, failed, loaded, firstKnownId]);
+
+  const retryButtonProps = {
+    ref: retryRef,
+    onFocus: () => {
+      pendingRetryFocusRef.current = true;
+    },
+    onBlur: () => {
+      if (retryRef.current?.isConnected) pendingRetryFocusRef.current = false;
+    },
+    onClick: () => {
+      pendingRetryFocusRef.current = document.activeElement === retryRef.current;
+      void retry();
+    },
+  };
+
   return (
     <section className="iss-card" role="group" aria-label="Linked threads">
-      <h2>Linked threads</h2>
+      <h2 ref={headingRef} tabIndex={-1}>Linked threads</h2>
       {known.length === 0 && failed ? (
         // The thread links are their own read: only this card says it failed, and the facts and the pull requests stay.
         <div className="iss-start-fail" role="alert">
           <span className="iss-quiet">Couldn’t read the linked threads. Nothing changed.</span>
-          <Button onClick={() => void retry()}>Retry</Button>
+          <Button {...retryButtonProps}>Retry</Button>
         </div>
       ) : known.length === 0 ? <p className="iss-quiet">{loaded ? "No thread is linked to this issue yet." : ""}</p> : (
         <ul className="iss-threads">
-          {known.map((thread) => (
+          {known.map((thread, index) => (
             <li key={thread.id}>
-              <a href={routeHref({ name: "thread", id: thread.id })}>
+              <a ref={index === 0 ? firstLinkRef : undefined} href={routeHref({ name: "thread", id: thread.id })}>
                 <b>{thread.title}</b>
                 <span className="iss-quiet">{thread.active_run ? "Running" : compactAge(thread.updated_at)}</span>
                 <span className="iss-quiet">{[thread.engine, thread.worktree?.branch].filter(Boolean).join(" · ")}</span>
@@ -59,7 +107,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
         // (the link write itself already succeeded and is not repeated).
         <div className="iss-start-fail" role="alert">
           <span className="iss-quiet">Couldn’t refresh the linked threads. The list may be out of date.</span>
-          <Button onClick={() => void retry()}>Retry</Button>
+          <Button {...retryButtonProps}>Retry</Button>
         </div>
       ) : null}
       <div className="iss-thread-acts">

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { canSendPersonKey } from "../../../api/personKey";
-import { toFailure } from "../../../lib/useAsync";
-import { useConnection } from "../../../product/state/connection";
-import { Button } from "../../../ui/controls";
-import { createPlannerCode, readPlannerConnection, removePlannerCode } from "../api";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { settingsLabel } from "../settingsSearch";
+import { canSendPersonKey } from "../../../../api/personKey";
+import { toFailure } from "../../../../lib/useAsync";
+import { useConnection } from "../../../../product/state/connection";
+import { Button } from "../../../../ui/controls";
+import { createPlannerCode, readPlannerConnection, removePlannerCode } from "../../api";
+import { SettingGroup, SettingRow } from "../../rows/SettingRow";
+import { settingsLabel } from "../../settingsSearch";
 
 export function usePlannerAccess() {
   const remote = useConnection((state) => state.remote);

@@ -12,7 +12,7 @@ import { PreferenceGroups } from "../rows/PreferenceRows";
 import { ChatSection } from "./ChatSection";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
-import { PlannerConnection, usePlannerAccess } from "./PlannerConnection";
+import { PlannerConnection, usePlannerAccess } from "./connected-apps/PlannerConnection";
 import { ACTIVITY_PROFILE_DESCRIPTION, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 export function GeneralSection() {
