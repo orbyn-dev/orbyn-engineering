@@ -173,6 +173,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/futures/{experiment}/decide"],
   ["POST", "/api/crew/projects/{id}/futures/{experiment}/cancel"],
   ["DELETE", "/api/crew/projects/{id}/futures/{experiment}"],
+  ["POST", "/api/crew/projects/{id}/time-machine/replay"],
   ["PUT", "/api/crew/projects/{id}/profile"],
   ["DELETE", "/api/crew/projects/{id}/profile"],
   ["PUT", "/api/crew/projects/{project_id}/bots/{bot_id}/selection"],

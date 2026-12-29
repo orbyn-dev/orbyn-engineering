@@ -24,6 +24,7 @@ pub mod oracle;
 pub mod review;
 pub mod routing;
 pub mod task_lifecycle;
+pub mod time_machine;
 pub mod workspace;
 
 pub use orbyn_redaction::{find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold};

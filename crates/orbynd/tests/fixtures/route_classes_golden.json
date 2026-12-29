@@ -595,6 +595,7 @@
     ["POST","/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve","person"],
     ["POST","/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable","person"],
     ["POST","/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject","person"],
+    ["POST","/api/crew/projects/{id}/time-machine/replay","person"],
     ["POST","/api/crew/projects/{id}/window-capacity/pause","person"],
     ["POST","/api/crew/projects/{id}/worker-provider/set","person"],
     ["POST","/api/crew/projects/{id}/workflow-changes/preview","person"],
