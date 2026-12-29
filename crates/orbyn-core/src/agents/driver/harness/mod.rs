@@ -62,7 +62,6 @@ use orbyn_harness::{HarnessEvent, ToolOutcome, TurnInput, TurnLimits, TurnOutcom
 
 use crate::agents::driver::{EngineEvent, EngineOutcome, RunSpec};
 
-#[cfg(any(test, feature = "harness-test-driver"))]
 use std::path::{Path, PathBuf};
 #[cfg(any(test, feature = "harness-test-driver"))]
 use std::sync::Arc;
