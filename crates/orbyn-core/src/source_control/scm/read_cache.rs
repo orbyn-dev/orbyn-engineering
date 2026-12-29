@@ -569,9 +569,15 @@ mod pulls_detail_tests {
     #[test]
     fn missing_pulls_map_to_not_found() {
         for (forge, msg) in [
-            (Forge::GitHub, "Could not resolve to a PullRequest with the number of 999"),
+            (
+                Forge::GitHub,
+                "Could not resolve to a PullRequest with the number of 999",
+            ),
             (Forge::GitLab, "GET /merge_requests/999: 404 Not Found"),
-            (Forge::Azure, "TF401180: The requested pull request was not found."),
+            (
+                Forge::Azure,
+                "TF401180: The requested pull request was not found.",
+            ),
         ] {
             assert!(matches!(
                 map_missing_pull(forge, CoreError::Git(msg.into())),
