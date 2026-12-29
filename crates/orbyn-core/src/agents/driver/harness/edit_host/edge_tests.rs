@@ -176,7 +176,7 @@ async fn rejects_checkout_canonical_mismatch_and_concurrent_duplicate_call_id() 
     let rev = f.notes_rev();
 
     let err = apply_verified_edit(
-        &f.checkout,
+        &super::super::host_port::checkout_scope(f.checkout.clone()),
         &f.outside,
         "notes.txt",
         &rev,
@@ -230,6 +230,51 @@ async fn rejects_checkout_canonical_mismatch_and_concurrent_duplicate_call_id() 
     release.notify_one();
     assert!(matches!(
         t1.await.expect("join"),
+        ToolOutcome::Completed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn harness_tools_deny_the_service_store_but_allow_project_auth_files() {
+    let f = setup_fixture().await;
+    let gate = Arc::new(StaticGrantIdGate {
+        grant_id: "unused".into(),
+        calls: AtomicUsize::new(0),
+    });
+    let host = f
+        .host(gate.clone())
+        .with_data_dir(Some(f.checkout.join("service")));
+    for path in ["service/harness/auth.json", "harness/auth.json"] {
+        let file = f.checkout.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "fixture").unwrap();
+    }
+    let read = |id: &str, path: &str| orbyn_harness::ToolProposal {
+        call_id: id.into(),
+        name: "read_file".into(),
+        arguments: serde_json::json!({"path":path}),
+    };
+    let private = "service/harness/auth.json";
+    assert!(matches!(
+        host.execute_tool(read("private", private), CancellationToken::new())
+            .await,
+        ToolOutcome::Denied { .. }
+    ));
+    assert!(matches!(
+        host.execute_tool(
+            edit_call("change", private, &sha256_hex(b"fixture"), "fixture", "new"),
+            CancellationToken::new()
+        )
+        .await,
+        ToolOutcome::Denied { .. }
+    ));
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        host.execute_tool(
+            read("project", "harness/auth.json"),
+            CancellationToken::new()
+        )
+        .await,
         ToolOutcome::Completed { .. }
     ));
 }

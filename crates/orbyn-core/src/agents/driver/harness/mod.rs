@@ -130,6 +130,16 @@ impl ScriptedHarnessDriver {
     }
 }
 
+fn service_data_dir(spec: &RunSpec) -> Option<PathBuf> {
+    // Core creates each run in <data>/runs/<id>, even without confinement.
+    spec.confine.as_ref().map(|c| c.data.clone()).or_else(|| {
+        spec.run_dir
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    })
+}
+
 /// Translates `RunSpec` into the pure `orbyn-harness` `TurnInput`.
 ///
 /// Keeps `user_prompt` and `context` separate and excludes internal URLs,
@@ -257,13 +267,16 @@ impl EngineDriver for ScriptedHarnessDriver {
         let run_id = spec.run_id.clone();
         let host: Arc<dyn HostPort> = match self.store.as_ref() {
             Some(store) => match store.thread(&spec.thread_id) {
-                Ok(thread) => Arc::new(ReadOnlyHostPort::new(
-                    Arc::clone(store),
-                    thread.project_id,
-                    spec.run_id.clone(),
-                    spec.thread_id.clone(),
-                    spec.checkout.clone(),
-                )),
+                Ok(thread) => Arc::new(
+                    ReadOnlyHostPort::new(
+                        Arc::clone(store),
+                        thread.project_id,
+                        spec.run_id.clone(),
+                        spec.thread_id.clone(),
+                        spec.checkout.clone(),
+                    )
+                    .with_data_dir(service_data_dir(&spec)),
+                ),
                 Err(_) => Arc::new(NoToolsHost),
             },
             None => Arc::new(NoToolsHost),
