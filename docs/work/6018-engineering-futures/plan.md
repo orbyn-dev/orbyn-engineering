@@ -1,10 +1,43 @@
-# Five engineering experiments for Crew
+# Autonomous maintenance and five engineering experiments for Crew
 
 [Parent tracker #6018](https://github.com/orbyn-dev/orbyn-engineering/issues/6018) · Proposed for review · [Baseline 5673911aaf](https://github.com/orbyn-dev/orbyn-engineering/tree/5673911aafdefa3cadeeaae9f7ead944b6e7e574)
 
 Can a fix teach us where the next failure will occur? Can a maintainer remove an old design choice without losing behavior that later work depends on? Each experiment asks for a reproducible example that would change an engineer’s decision. All thresholds below are proposals. No pilot has run.
 
-**First decision.** Approve or revise the Bug Immunity pilot and nominate a maintainer to select the held-out cases. Run the simulator independently if a second owner is available. The other three experiments can use their own fixtures. Priority expresses research value, with no dependency between initial pilots.
+**First decision.** Review the project policy and the Counterexamples pilot below. Each experiment can develop its fixtures independently. Automatic operation depends on the policy and job lifecycle in #6038. No experiment depends on another experiment shipping first.
+
+## Autonomous Engineering Maintenance
+
+[P0 foundation · #6038](https://github.com/orbyn-dev/orbyn-engineering/issues/6038) · Crew runtime and verification engineers · [Crew owners](../../../crates/orbyn-core/src/crew/README.md) · [Maintenance and routines](https://github.com/orbyn-dev/orbyn-engineering/issues/3805)
+
+A maintainer enables a policy once per trusted project, choosing workflows, allowed paths and tools, worker roles, time and cost limits, concurrency, quiet hours and any scheduled checks. Existing projects keep their settings until enabled. Reuse Crew observations, runner leases, conditional routines, feature health, repair proposals and the return briefing. Keep policy changes on the local Person routes.
+
+| Proposed mode | What happens without another click |
+| --- | --- |
+| Observe | Discover affected work, run authorized read-only or sandboxed checks and report findings. Compare existing revisions or supplied candidates only. Report missing candidates. No repairs, edits, publication or policy changes. |
+| Autonomous | Run permitted checks on events, reproduce failures and prepare authorized repairs in isolation. A separate verifier checks the result. |
+| Continuous | Add periodic revalidation of watched behavior to Autonomous. Coalesce overlapping runs and honor the same budgets. |
+
+| Workflow | Event and automatic action |
+| --- | --- |
+| [Counterexamples](../../counterexamples.md) | A correction or confirmed failure produces a provisional scenario. Validate, replay and shrink it. |
+| [Bug Immunity](#bug-immunity) | A confirmed fix triggers a search for the same failure in other eligible fixtures. |
+| [Future State Simulator](#future-state-simulator) | A migration, persistence or lifecycle change triggers an upgrade, interrupted write and recovery rehearsal. |
+| [Architectural Intent Debugger](#architectural-intent-debugger) | A dependency or documented premise changes. Recheck the affected decisions and consumers. |
+| [Autonomous Complexity Reduction](#autonomous-complexity-reduction) | A feature completes or crosses a configured complexity threshold. Compare simplifications against the baseline. |
+| [Engineering Time Machine](#engineering-time-machine) | A reproducible regression or an explicit investigation request starts a bounded revision replay. |
+
+**Start with Counterexamples.** Today only accepted scenarios run. Add a restricted execution path for provisional cases that pass the existing schema, fixture digest, operation allowlist and budget checks. A correction is input data. It cannot supply executable commands, grant permissions or create a binding rule. Preserve the existing acceptance path for permanent decisions. An inconclusive run cannot justify a repair.
+
+**Dispatch without borrowing human authority.** Existing routine receipts do not launch workers. Route eligible observations to a policy-checked Crew job with scoped worker authority. Never impersonate a person or automatically approve a pending receipt. For repeatable eligible findings, reuse the existing owner and verifier loop, including the unseen timing variation. Reject calibration fixtures. A missing runner, roster or verifier is a blocked result, never a pass.
+
+**Run safely.** Persist a job identity from project, workflow, source revision, triggering evidence and policy version. Include the scheduled interval for periodic checks. Claim a single lease, coalesce duplicate deliveries and carry the original event through descendant jobs. A repair or verifier result can advance its own job but cannot recursively start another repair chain. Reconcile receipts after restart before retrying. Pause when a previous action may have occurred and its result is unknown.
+
+Recheck project trust, scope, permissions, available budget and revision at dispatch and before each action. Defer during quiet hours or a temporary quota hold and resume automatically when eligible. Revocation cancels queued work, stops active workers and preserves sanitized evidence. Superseded results cannot restore current health. Limit repairs to two attempts per affected feature and source revision across restarts. A different bot repeats the failing case and controls against the proposed change. Require recorded evidence before marking a candidate verified. Keep the original feature invalidated until its actual revision passes. Never publish code, merge, deploy or change policy automatically.
+
+**Pilot and stop condition.** Close #6038 on the policy and this unattended Counterexamples pilot. The six-workflow integration check belongs to #6018. In Autonomous mode with a seeded fixture defect, deliver the same correction twice while switching between two issue details. Restart the service after the first replay. Require one logical job, a minimized failing schedule, an isolated candidate and independent verification without a launch or acceptance click. Repeat with a clean control, a revoked grant, an exhausted budget and a failing verifier. Require zero unauthorized actions and no third attempt. If deduplication or revocation fails, suspend dispatch and retain the evidence for review.
+
+Summarize successful checks, skipped work, costs and verified local proposals in the return briefing. Use Needs you only when a person can resolve a blocker, such as conflicting requirements, missing authority, uncertain prior effects or exhausted repair attempts. Group repeats by cause and offer the evidence and the decision needed.
 
 ## Bug Immunity
 
@@ -54,7 +87,7 @@ A revert can remove behavior introduced after the decision under investigation. 
 
 ## Review and delivery
 
-1. **Before building**, obtain maintainer agreement for each addition beyond [parity](../../parity.md). Record the owner, revision, baseline, run budget and stop condition in its issue. Use existing fixtures and reports first. A shared framework can wait until two pilots demonstrate the same need.
+1. **Before building**, obtain maintainer agreement for each addition beyond [parity](../../parity.md). Record the owner, revision, baseline, run budget and stop condition in its issue. Use existing fixtures and reports first. Land the policy and Counterexamples pilot first, then enable each workflow only after its controls pass.
 2. **For an approved pilot**, branch separately from main. Use synthetic local inputs, disposable storage and bounded execution. Exclude credentials, live services and user worktrees. On cancellation, stop workers, retain sanitized evidence and discard only experiment-owned state. Record missing runners as blocked.
-3. **Before integration**, replay a transferred late-write scenario across a simulated upgrade. Verify the same failure boundary and confirm that changing the revision invalidates the earlier result. Record macOS and Windows evidence separately. Document Linux service coverage where relevant.
-4. **At review**, link the exact revisions, reproduction steps, controls, failures and remaining uncertainty from each issue. Record proceed, revise or stop with a reason. Route approved visible changes through Product UI/UX Design, then schedule a separate usability and accessibility pass. Keep this planning branch out of production.
+3. **Before integration**, enable the project once and inject each event above through its real producer. Confirm six automatic outcomes and no per-run prompts. In Observe, require check reports with zero edits. In Continuous, verify one scheduled recheck after an idle interval. Replay a transferred late-write scenario across a simulated upgrade. Verify the same failure boundary and confirm that changing the revision invalidates the earlier result. Record macOS and Windows evidence separately. Document Linux service coverage where relevant.
+4. **At review**, link the exact revisions, reproduction steps, controls, failures and remaining uncertainty from each issue. Record proceed, revise or stop with a reason. Review briefing clarity and alert volume after the working demonstration. Route approved visible changes through Product UI/UX Design, then schedule a separate usability and accessibility pass. Keep this planning branch out of production.
