@@ -49,4 +49,37 @@ describe("ComputerUsePage UX-146 & UX-138 states", () => {
     act(() => { useComputerControlStore.getState().applyTccStatus({ supported: false, open: false, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 }); });
     await waitFor(() => expect(screen.getByTestId("bots-computer-card")).toHaveAttribute("data-computer-state", "unavailable"));
   });
+
+  it("UX-576: restores focus to Retry System Settings on ComputerUsePage when step-2 Screen Recording failure closes the guide", async () => {
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "computer_permissions_status" || cmd === "computer_permissions_stop_poll") {
+        return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      }
+      if (cmd === "open_computer_use_grant_companion") {
+        return { supported: true, open: true, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 };
+      }
+      return cmd === "plugin:event|listen" ? 99 : null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+    const user = userEvent.setup();
+    render(<ComputerUsePage />);
+
+    const grantBtn = await screen.findByRole("button", { name: "Grant Computer Access" });
+    grantBtn.focus();
+    await user.keyboard("{Enter}");
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(dismissBtn);
+
+    act(() => {
+      useComputerControlStore.getState().applyTccStatus({
+        supported: true, open: false, accessibility: true, screen_recording: false, all_granted: false,
+        step: "screen_recording", step_index: 2, total_steps: 2,
+        pane_open_error: "Could not open Screen Recording in System Settings.",
+      });
+    });
+
+    expect(screen.getByTestId("bots-computer-grant-error")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+    expect(screen.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  });
 });
