@@ -500,6 +500,9 @@ pub(super) fn normalize_allowed_models(
 
 pub(super) fn map_credential_error(error: CredentialError) -> HarnessConnectionError {
     match error {
+        CredentialError::Damaged | CredentialError::PublicationUncertain => {
+            HarnessConnectionError::LocalCredentialStore
+        }
         CredentialError::InvalidSecret => HarnessConnectionError::InvalidCredential(
             "the API key is empty, too long, or contains invalid characters".into(),
         ),

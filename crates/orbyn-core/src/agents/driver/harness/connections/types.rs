@@ -30,6 +30,16 @@ pub enum HarnessConnectionError {
     InvalidScope(String),
     #[error("invalid credential: {0}")]
     InvalidCredential(String),
+    #[error("Check the local Harness auth.json file and its permissions, then retry.")]
+    LocalCredentialStore,
+    #[error(
+        "The profile change was saved. An old API key may remain in auth.json. Refresh the provider list before taking further action."
+    )]
+    LocalCredentialCleanup,
+    #[error(
+        "The profile was not changed. Orbyn could not confirm the new key was saved to disk. Check the data folder and retry."
+    )]
+    LocalCredentialSync,
     #[error("there is no usable keychain on this computer")]
     CredentialUnavailable,
     #[error("the keychain refused for now; unlock it and try again")]
