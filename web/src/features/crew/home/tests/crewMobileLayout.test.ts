@@ -8,9 +8,12 @@ const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "u
 describe("Crew mobile chrome and >= 44px touch targets (UX-052)", () => {
   it("collapses the mobile Crew header to a single row and hides the secondary project chip below 420px", () => {
     const crewHome = read("features/crew/home/crewHome.css");
+    const projectCrew = read("features/crew/home/styles/projectCrew.css");
     expect(crewHome).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-header\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*min-height:\s*52px;/s);
     expect(crewHome).toMatch(/@media \(max-width: 640px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-tabs\s*\{\s*display:\s*none;/s);
     expect(crewHome).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-project-wrap\s*\{\s*display:\s*none;/s);
+    expect(projectCrew).toMatch(/\.ch-missing-project-picker\s*\{[^}]*display:\s*none;/s);
+    expect(projectCrew).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.ch-root\.project-crew \.ch-missing-project-picker\s*\{\s*display:\s*flex;/s);
     expect(crewHome).toMatch(/@media \(max-width: 640px\), \(pointer: coarse\)\s*\{[\s\S]*?\.ch-header-actions \.native-btn[\s\S]*?min-height:\s*var\(--hit\);/s);
   });
 

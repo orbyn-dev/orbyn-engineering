@@ -1,4 +1,5 @@
 import { readProjects } from "../../../lib/async/readProjects";
+import { useMediaQuery } from "../../../lib/useLayout";
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
@@ -38,6 +39,8 @@ export interface CrewHomeProps {
   initialTaskId?: string;
   initialProjectId?: string;
 }
+
+const MISSING_PROJECT_SENTINEL = "__crew_missing_project__";
 
 const HOME_TABS: readonly { id: CrewHomeTab; label: string }[] = [
   { id: "team", label: "Team" },
@@ -247,6 +250,18 @@ function CrewHomeContent({
       })),
     [projects],
   );
+  const projectPickerOptions = useMemo<NativeSelectOption[]>(
+    () =>
+      tab === "inbox"
+        ? [{ value: "", label: "All projects" }, ...projectOptions]
+        : isDashboardView
+          ? [{ value: "*", label: "All projects" }, ...projectOptions]
+          : projectOptions,
+    [tab, isDashboardView, projectOptions],
+  );
+  const hasAlternativeProjects = projects.length > 0;
+  const headerPickerHidden = useMediaQuery("(max-width: 420px)");
+  const missingPickerId = `${baseId}-missing-project`;
 
   const handleSelectProject = (repo: string) => {
     setPickedProjectId(repo || null);
@@ -268,18 +283,12 @@ function CrewHomeContent({
           <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
             <NativeSelect
-              options={
-                tab === "inbox"
-                  ? [{ value: "", label: "All projects" }, ...projectOptions]
-                  : isDashboardView
-                    ? [{ value: "*", label: "All projects" }, ...projectOptions]
-                    : projectOptions
-              }
+              options={projectPickerOptions}
               value={dashboardAllProjects ? "*" : selectedProjectId ?? ""}
               onChange={handleSelectProject}
               placeholder={missingProject ? "Select a project" : tab === "inbox" || isDashboardView ? "All projects" : "No projects"}
               ariaLabel="Project"
-              disabled={projects.length === 0}
+              disabled={!hasAlternativeProjects}
               className="cr-project-select"
             />
           </div>
@@ -329,7 +338,38 @@ function CrewHomeContent({
         className="ch-body-flush"
       >
         {missingProject ? (
-          <p className="ch-body" role="status">This project is unavailable. Choose another project to continue.</p>
+          <div className="ch-body ch-missing-project">
+            {hasAlternativeProjects ? (
+              <>
+                <p className="ch-missing-project-message" role="status">
+                  This project is unavailable. Choose another project to continue.
+                </p>
+                {headerPickerHidden ? (
+                  <div className="ch-missing-project-picker">
+                    <label className="ch-missing-project-label" htmlFor={missingPickerId}>
+                      Project
+                    </label>
+                    <NativeSelect
+                      id={missingPickerId}
+                      options={projectPickerOptions}
+                      value={MISSING_PROJECT_SENTINEL}
+                      onChange={handleSelectProject}
+                      placeholder="Select a project"
+                      ariaLabel="Project"
+                      className="ch-missing-project-select"
+                    />
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <div className="ch-missing-project-empty" role="status">
+                <strong className="ch-missing-project-title">This project is unavailable</strong>
+                <p className="ch-missing-project-message">
+                  No other projects are available yet. Open a project to continue.
+                </p>
+              </div>
+            )}
+          </div>
         ) : tab === "team" ? (
           <CrewTeamTab
             projectId={selectedProjectId}
