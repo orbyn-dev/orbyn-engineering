@@ -26,6 +26,8 @@ import { LinkThreadDialog } from "../linking/LinkThreadDialog";
 import { reloadIssueLinks, useIssueThreads } from "../model/links";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 
+const LINKED_FOCUS_MARGIN = { scrollMarginBlock: "12px" } as const;
+
 function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId: string): Promise<boolean>; onLinked(): void }) {
   const { threadIds, loaded, failed, retry } = useIssueThreads(issue);
   const threads = useWorkspace((state) => state.threads);
@@ -64,7 +66,8 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
       wasFailedRef.current = true;
       if (pendingRetryFocusRef.current && lost) {
         retryRef.current?.focus({ preventScroll: true });
-      } else if (known.length > prevKnownCount) {
+      }
+      if (known.length > prevKnownCount) {
         revealCardFocus();
       }
       return;
@@ -86,6 +89,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
 
   const retryButtonProps = {
     ref: retryRef,
+    style: LINKED_FOCUS_MARGIN,
     onFocus: () => {
       pendingRetryFocusRef.current = true;
     },
@@ -100,7 +104,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
 
   return (
     <section ref={cardRef} className="iss-card" role="group" aria-label="Linked threads">
-      <h2 ref={headingRef} tabIndex={-1}>Linked threads</h2>
+      <h2 ref={headingRef} tabIndex={-1} style={LINKED_FOCUS_MARGIN}>Linked threads</h2>
       {known.length === 0 && failed ? (
         // The thread links are their own read: only this card says it failed, and the facts and the pull requests stay.
         <div className="iss-start-fail" role="alert">
@@ -111,7 +115,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
         <ul className="iss-threads">
           {known.map((thread, index) => (
             <li key={thread.id}>
-              <a ref={index === 0 ? firstLinkRef : undefined} href={routeHref({ name: "thread", id: thread.id })}>
+              <a ref={index === 0 ? firstLinkRef : undefined} href={routeHref({ name: "thread", id: thread.id })} style={LINKED_FOCUS_MARGIN}>
                 <b>{thread.title}</b>
                 <span className="iss-quiet">{thread.active_run ? "Running" : compactAge(thread.updated_at)}</span>
                 <span className="iss-quiet">{[thread.engine, thread.worktree?.branch].filter(Boolean).join(" · ")}</span>
@@ -130,7 +134,7 @@ function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId
         </div>
       ) : null}
       <div className="iss-thread-acts">
-        <Button onClick={() => setLinking(true)}>Link to a thread…</Button>
+        <Button style={LINKED_FOCUS_MARGIN} onClick={() => setLinking(true)}>Link to a thread…</Button>
       </div>
       {linking ? <LinkThreadDialog issue={issue} link={link} onClose={() => setLinking(false)} onLinked={onLinked} /> : null}
     </section>

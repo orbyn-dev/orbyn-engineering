@@ -71,29 +71,44 @@ it("restores focus to the first linked thread on keyboard Retry without auto-nav
   const mock = createIssuesMock({ links: { "thread-1": [refOf("412")], "thread-2": [refOf("412")] } });
   mock.failNext("links");
   setIssuesApi(mock);
-  const user = userEvent.setup();
-  renderIssue();
-  const card = await screen.findByRole("group", { name: "Linked threads" });
-  const retry = await within(card).findByRole("button", { name: "Retry" });
-  retry.focus();
-  expect(retry).toHaveFocus();
-  await user.keyboard("{Enter}");
-  const first = await within(card).findByRole("link", { name: /Fix login redirect/ });
-  const second = within(card).getByRole("link", { name: /Try cookie-based redirect/ });
-  const linkBtn = within(card).getByRole("button", { name: "Link to a thread…" });
-  await waitFor(() => expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull());
-  expect(first).toHaveFocus();
-  expect(window.location.hash).toBe("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
-  await user.tab();
-  expect(second).toHaveFocus();
-  await user.tab();
-  expect(linkBtn).toHaveFocus();
-  await user.tab({ shift: true });
-  expect(second).toHaveFocus();
-  await user.tab({ shift: true });
-  expect(first).toHaveFocus();
-  await user.tab({ shift: true });
-  expect(card.contains(document.activeElement)).toBe(false);
+  const scrollIntoView = vi.fn();
+  const originalScroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrollIntoView;
+  try {
+    const user = userEvent.setup();
+    renderIssue();
+    const card = await screen.findByRole("group", { name: "Linked threads" });
+    const retry = await within(card).findByRole("button", { name: "Retry" });
+    expect(retry).toHaveStyle({ scrollMarginBlock: "12px" });
+    retry.focus();
+    expect(retry).toHaveFocus();
+    scrollIntoView.mockClear();
+    await user.keyboard("{Enter}");
+    const first = await within(card).findByRole("link", { name: /Fix login redirect/ });
+    const second = within(card).getByRole("link", { name: /Try cookie-based redirect/ });
+    const linkBtn = within(card).getByRole("button", { name: "Link to a thread…" });
+    await waitFor(() => expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull());
+    expect(first).toHaveFocus();
+    expect(first).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(second).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(linkBtn).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(scrollIntoView.mock.instances[0]).toBe(first);
+    expect(window.location.hash).toBe("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
+    await user.tab();
+    expect(second).toHaveFocus();
+    await user.tab();
+    expect(linkBtn).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(second).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(card.contains(document.activeElement)).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = originalScroll;
+  }
 });
 
 it("restores focus to the Linked threads heading when keyboard Retry recovers zero links", async () => {
@@ -110,6 +125,7 @@ it("restores focus to the Linked threads heading when keyboard Retry recovers ze
   expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
   const heading = within(card).getByRole("heading", { name: "Linked threads" });
   expect(heading).toHaveFocus();
+  expect(heading).toHaveStyle({ scrollMarginBlock: "12px" });
   await user.tab();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toHaveFocus();
 });
@@ -227,6 +243,9 @@ it.each([
     expect(first).toBeVisible();
     expect(second).toBeVisible();
     expect(linkBtn).toHaveFocus();
+    expect(linkBtn).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(first).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(second).toHaveStyle({ scrollMarginBlock: "12px" });
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect(scrollIntoView.mock.instances[0]).toBe(linkBtn);
@@ -320,6 +339,54 @@ it("reveals focused Link to a thread when a failed post-link refresh expands the
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect(scrollIntoView.mock.instances[0]).toBe(linkBtn);
+  } finally {
+    Element.prototype.scrollIntoView = originalScroll;
+  }
+});
+
+it("reveals restored Retry focus when known links grow while refresh remains failed", async () => {
+  useWorkspace.setState({
+    threads: {
+      "thread-2": thread("thread-2", "Try cookie-based redirect"),
+    },
+  });
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const scrollIntoView = vi.fn();
+  const originalScroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrollIntoView;
+  try {
+    const user = userEvent.setup();
+    renderIssue();
+    const card = await screen.findByRole("group", { name: "Linked threads" });
+    await within(card).findByText("No thread is linked to this issue yet.");
+    await user.click(within(card).getByRole("button", { name: "Link to a thread…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link a thread" });
+    await user.click(within(dialog).getByRole("option", { name: /Try cookie-based redirect/ }));
+    mock.failNext("links");
+    await user.click(within(dialog).getByRole("button", { name: "Link" }));
+    const retry = await within(card).findByRole("button", { name: "Retry" });
+    retry.focus();
+    expect(retry).toHaveFocus();
+
+    scrollIntoView.mockClear();
+    await act(async () => {
+      useWorkspace.setState({
+        threads: {
+          "thread-1": thread("thread-1", "Fix login redirect"),
+          "thread-2": thread("thread-2", "Try cookie-based redirect"),
+        },
+      });
+    });
+
+    expect(await within(card).findByRole("link", { name: /Fix login redirect/ })).toBeVisible();
+    const restoredRetry = within(card).getByRole("button", { name: "Retry" });
+    expect(restoredRetry).not.toBe(retry);
+    expect(restoredRetry).toHaveFocus();
+    expect(restoredRetry).toHaveStyle({ scrollMarginBlock: "12px" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(scrollIntoView.mock.instances[0]).toBe(restoredRetry);
   } finally {
     Element.prototype.scrollIntoView = originalScroll;
   }
