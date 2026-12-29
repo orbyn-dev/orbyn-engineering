@@ -478,6 +478,7 @@ describe("the toolbar frames", () => {
       expect(sortMenu).not.toHaveAttribute("inert");
       expect(within(sortMenu).getByRole("menuitemradio", { name: "Oldest" })).toHaveAttribute("aria-checked", "true");
       expect(within(sortMenu).getByRole("menuitemradio", { name: "Oldest first" })).toHaveAttribute("aria-checked", "true");
+      expect(within(sortMenu).getByRole("menuitemradio", { name: "Oldest first" })).toHaveFocus();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -361,7 +361,7 @@ export function ToolbarPopover({
   };
 
   const arrows = (event: React.KeyboardEvent) => {
-    if (role !== "menu") return;
+    if (role !== "menu" || event.altKey || event.ctrlKey || event.metaKey) return;
     const inInput = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     const items = [
       ...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? []),

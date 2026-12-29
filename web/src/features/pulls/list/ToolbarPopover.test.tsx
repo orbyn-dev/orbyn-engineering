@@ -265,6 +265,8 @@ it("navigates role=menu items across groups with ArrowDown, ArrowUp, Home, and E
   // Home/End inside input stay on input; ArrowUp from input jumps to last enabled menuitem; ArrowDown from input jumps to first.
   await user.keyboard("{Home}");
   expect(search).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(search).toHaveFocus();
   await user.keyboard("{ArrowUp}");
   expect(last).toHaveFocus();
   await user.keyboard("{ArrowDown}");

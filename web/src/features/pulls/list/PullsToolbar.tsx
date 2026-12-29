@@ -354,7 +354,7 @@ export function PullsToolbar(props: ToolbarProps) {
         <ToolbarPopover anchor={menu.anchor} triggerLabel={sortLabel} label="Sort" role="menu" width={200} onClose={() => setMenu(null)}>
           {(dismiss) => (
             <>
-              <div role="group" aria-labelledby={sortByHeadingId}>
+              <div className="pulls-mc" role="group" aria-labelledby={sortByHeadingId}>
                 <div id={sortByHeadingId} className="pulls-mh">Sort by</div>
                 {(
                   [
@@ -383,12 +383,13 @@ export function PullsToolbar(props: ToolbarProps) {
                   ))}
               </div>
               <hr className="pulls-msep" />
-              <div role="group" aria-labelledby={sortDirHeadingId}>
+              <div className="pulls-mc" role="group" aria-labelledby={sortDirHeadingId}>
                 <div id={sortDirHeadingId} className="pulls-mh">Direction</div>
                 <div className="pulls-msub">
                   <div
                     className="segmented"
                     onKeyDown={(event) => {
+                      if (event.altKey || event.ctrlKey || event.metaKey) return;
                       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                       const buttons = [
                         ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'),
