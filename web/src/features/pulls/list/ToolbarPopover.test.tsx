@@ -226,3 +226,56 @@ it("UX-507: keeps a phone sheet open when selecting a portalled NativeSelect opt
   fireEvent.mouseDown(document.querySelector<HTMLElement>(".pulls-scrim")!);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Watch setup" })).toBeNull());
 });
+
+it("navigates role=menu items across groups with ArrowDown, ArrowUp, Home, and End while keeping search input Home/End intact", async () => {
+  const user = userEvent.setup();
+  function MenuWithSearchAndGroups() {
+    const [open, setOpen] = useState<HTMLElement | null>(null);
+    return (
+      <>
+        <button type="button" onClick={(e) => setOpen(e.currentTarget)}>Open menu</button>
+        {open ? (
+          <ToolbarPopover anchor={open} role="menu" label="Options" onClose={() => setOpen(null)}>
+            {() => (
+              <>
+                <input aria-label="Search options" defaultValue="abc" />
+                <div role="group" aria-label="Primary">
+                  <button type="button" role="menuitemradio" aria-checked="true">First</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" disabled>Disabled</button>
+                </div>
+                <div role="group" aria-label="Secondary">
+                  <button type="button" role="menuitemradio" aria-checked="false" aria-disabled="true">Aria disabled</button>
+                  <button type="button" role="menuitemradio" aria-checked="false">Last</button>
+                </div>
+              </>
+            )}
+          </ToolbarPopover>
+        ) : null}
+      </>
+    );
+  }
+
+  render(<MenuWithSearchAndGroups />);
+  await user.click(screen.getByRole("button", { name: "Open menu" }));
+  const search = screen.getByRole("textbox", { name: "Search options" });
+  const first = screen.getByRole("menuitemradio", { name: "First" });
+  const last = screen.getByRole("menuitemradio", { name: "Last" });
+  expect(search).toHaveFocus();
+
+  // Home/End inside input stay on input; ArrowUp from input jumps to last enabled menuitem; ArrowDown from input jumps to first.
+  await user.keyboard("{Home}");
+  expect(search).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(search).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(last).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(first).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(last).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(first).toHaveFocus();
+  search.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(first).toHaveFocus();
+});
