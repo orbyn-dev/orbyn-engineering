@@ -1,11 +1,16 @@
 //! Coordinate the private auth file with the committed profile in SQLite.
+#[cfg(test)]
+mod tests;
+
 use orbyn_harness::{AuthMode, VerificationState};
 
 use super::{
     CredentialStatus, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
     PersistedConnectionsState, canonical_harness_credential_ref, map_credential_error, revision,
 };
-use crate::agents::driver::harness::credentials::{CredentialError, RedactedSecret};
+use crate::agents::driver::harness::credentials::{
+    CredentialError, RedactedSecret, validate_secret_value,
+};
 
 impl ManagedProviderProfile {
     pub(super) fn owns_key(&self) -> bool {
@@ -163,4 +168,84 @@ impl HarnessConnectionsManager {
         self.refresh_has_credential(&mut profile);
         Ok(profile)
     }
+
+    pub fn import_legacy_secret(
+        &self,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
+        let _guard = self.lock_writes()?;
+        let mut state = self.load_state()?;
+        let (profile, slot) = legacy_profile(&state, id, expected_revision)?;
+        if !profile.owns_key()
+            || profile.credential_revoked
+            || profile.verification == VerificationState::Restricted
+            || profile.auth_mode == AuthMode::NoneLocalTrusted
+            || profile.credential_status != CredentialStatus::Legacy
+            || self.credentials.credential_status(
+                &slot,
+                &profile.normalized_route,
+                profile.revision,
+                profile.auth_mode,
+            ) != CredentialStatus::Missing
+        {
+            return Err(HarnessConnectionError::InvalidCredential(
+                "enter a new key for this destination".into(),
+            ));
+        }
+        let secret = self
+            .credentials
+            .legacy_secret(&slot, &profile.normalized_route)
+            .map_err(map_credential_error)?;
+        validate_secret_value(secret.expose()).map_err(map_credential_error)?;
+        self.replace_secret(&mut state, profile, secret)
+    }
+
+    pub fn remove_legacy_secret(
+        &self,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
+        let _guard = self.lock_writes()?;
+        let mut state = self.load_state()?;
+        let (mut profile, slot) = legacy_profile(&state, id, expected_revision)?;
+        self.refresh_has_credential(&mut profile);
+        if !self.credentials.uses_local_store() || !profile.owns_key() || !profile.has_credential {
+            return Err(HarnessConnectionError::InvalidCredential(
+                "save a working local API key before removing the keychain copy".into(),
+            ));
+        }
+        self.credentials
+            .remove_legacy(&slot)
+            .map_err(map_credential_error)?;
+        profile.legacy_key_possible = false;
+        state
+            .profiles
+            .insert(profile.profile_id.clone(), profile.clone());
+        self.save_state(&state)?;
+        self.refresh_has_credential(&mut profile);
+        Ok(profile)
+    }
+}
+
+fn legacy_profile(
+    state: &PersistedConnectionsState,
+    id: &str,
+    expected_revision: u64,
+) -> Result<(ManagedProviderProfile, String), HarnessConnectionError> {
+    let profile = state
+        .profiles
+        .get(id.trim())
+        .ok_or_else(|| HarnessConnectionError::NotFound(id.to_owned()))?;
+    if profile.revision != expected_revision {
+        return Err(HarnessConnectionError::EndpointChangedRebindRequired {
+            profile_id: profile.profile_id.clone(),
+            session_revision: expected_revision,
+            current_revision: profile.revision,
+        });
+    }
+    let slot = canonical_harness_credential_ref(&profile.profile_id)
+        .filter(|_| profile.profile_id == id.trim() && profile.legacy_key_possible)
+        .ok_or_else(|| HarnessConnectionError::InvalidCredential("no legacy key".into()))?;
+    Ok((profile.clone(), slot))
 }
