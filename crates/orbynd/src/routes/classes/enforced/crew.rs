@@ -67,6 +67,7 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
     ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
+    ("POST", "/api/crew/projects/{id}/futures/rehearsal"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
     (
         "POST",

@@ -245,50 +245,88 @@ impl RehearsalDb {
     }
 }
 
+pub(super) async fn execute_disposable_rehearsal(
+    req: DisposableProfileRehearsalRequest,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<DisposableProfileRehearsalReport> {
+    let m = req.fault_mode;
+    if is_cancelled(&mut cancel) {
+        return Ok(DisposableProfileRehearsalReport {
+            source_revision: req.source_revision,
+            simulation: SimulationReport {
+                mode: m,
+                control_trace: Vec::new(),
+                candidate_trace: Vec::new(),
+                first_divergent_write: None,
+            },
+            minimized_scenario: None,
+            durable_steps: Vec::new(),
+            final_durable_choice: None,
+            final_schema_version: 0,
+            downgrade_refused_fail_closed: false,
+            cancelled: true,
+            disposable_db_path: temp_rehearsal_path().join("rehearsal.sqlite3"),
+        });
+    }
+    let sim_s = req.scenario.clone();
+    let (mut sim, mut min) = tokio::task::spawn_blocking(move || {
+        (
+            simulate_and_compare(&sim_s, m),
+            minimize_divergence(&sim_s, m),
+        )
+    })
+    .await
+    .map_err(|_| CoreError::Internal("simulation failed".into()))?;
+    let mut steps = Vec::new();
+    let mut cancelled = is_cancelled(&mut cancel);
+    let (path, refused) = if cancelled {
+        sim.first_divergent_write = None;
+        min = None;
+        (temp_rehearsal_path().join("rehearsal.sqlite3"), false)
+    } else {
+        let mut db = RehearsalDb::new()?;
+        for (idx, op) in req.scenario.operations.iter().take(256).enumerate() {
+            if is_cancelled(&mut cancel) {
+                cancelled = true;
+                sim.first_divergent_write = None;
+                min = None;
+                break;
+            }
+            let op_c = op.clone();
+            let (next, rec) = tokio::task::spawn_blocking(move || db.step(idx, op_c))
+                .await
+                .map_err(|_| CoreError::Internal("rehearsal failed".into()))?;
+            db = next;
+            steps.push(rec?);
+            tokio::task::yield_now().await;
+        }
+        (db.db(), db.refused)
+    };
+    Ok(DisposableProfileRehearsalReport {
+        source_revision: req.source_revision,
+        simulation: sim,
+        minimized_scenario: min,
+        final_durable_choice: steps.last().and_then(|x| x.durable_choice.clone()),
+        final_schema_version: steps.last().map_or(0, |x| x.schema_version),
+        durable_steps: steps,
+        downgrade_refused_fail_closed: refused,
+        cancelled,
+        disposable_db_path: path,
+    })
+}
+
 impl Core {
     /// Runs a disposable SQLite profile migration rehearsal for a trusted project.
     pub async fn rehearse_disposable_profile_migration(
         &self,
         project_id: &str,
         req: DisposableProfileRehearsalRequest,
-        mut cancel: watch::Receiver<bool>,
+        cancel: watch::Receiver<bool>,
     ) -> Result<DisposableProfileRehearsalReport> {
         self.crew_preview_only()?;
         if !self.store.project(project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
-        let (s, m) = (&req.scenario, req.fault_mode);
-        let (sim, min) = (simulate_and_compare(s, m), minimize_divergence(s, m));
-        let (mut steps, mut cancelled) = (Vec::new(), is_cancelled(&mut cancel));
-        let (path, refused) = if cancelled {
-            (temp_rehearsal_path().join("rehearsal.sqlite3"), false)
-        } else {
-            let mut db = RehearsalDb::new()?;
-            for (idx, op) in s.operations.iter().take(256).enumerate() {
-                if is_cancelled(&mut cancel) {
-                    cancelled = true;
-                    break;
-                }
-                let op_c = op.clone();
-                let (next, rec) = tokio::task::spawn_blocking(move || db.step(idx, op_c))
-                    .await
-                    .map_err(|_| CoreError::Internal("rehearsal failed".into()))?;
-                db = next;
-                steps.push(rec?);
-                tokio::task::yield_now().await;
-            }
-            (db.db(), db.refused)
-        };
-        Ok(DisposableProfileRehearsalReport {
-            source_revision: req.source_revision,
-            simulation: sim,
-            minimized_scenario: min,
-            final_durable_choice: steps.last().and_then(|x| x.durable_choice.clone()),
-            final_schema_version: steps.last().map_or(0, |x| x.schema_version),
-            durable_steps: steps,
-            downgrade_refused_fail_closed: refused,
-            cancelled,
-            disposable_db_path: path,
-        })
+        execute_disposable_rehearsal(req, cancel).await
     }
 }
