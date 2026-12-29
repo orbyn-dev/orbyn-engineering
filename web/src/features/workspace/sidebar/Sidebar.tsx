@@ -582,10 +582,10 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         {menu ? <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} trigger={menu.trigger} onClose={closeMenu} /> : null}
       </Presence>
       {renamingThread ? (
-        <RenameThreadDialog thread={renamingThread} fallbackFocus={threadLinkFallback([renamingThread], tree.current)} onClose={() => setRenaming(null)} />
+        <RenameThreadDialog thread={renamingThread} fallbackFocus={threadLinkFallback([renamingThread], () => tree.current)} onClose={() => setRenaming(null)} />
       ) : null}
       {snoozing ? (
-        <CustomSnoozeDialog threads={snoozing} fallbackFocus={threadLinkFallback(snoozing, tree.current)} onClose={() => setSnoozing(null)} />
+        <CustomSnoozeDialog threads={snoozing} fallbackFocus={threadLinkFallback(snoozing, () => tree.current)} onClose={() => setSnoozing(null)} />
       ) : null}
       {deleting ? (
         <Suspense fallback={null}>

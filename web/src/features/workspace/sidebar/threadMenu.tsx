@@ -306,8 +306,11 @@ export function useSidebarMenu(tree: React.RefObject<HTMLDivElement | null>) {
   return { menu, setMenu, closeMenu };
 }
 
-export const threadLinkFallback = (threads: readonly Thread[], container?: ParentNode | null) => () => {
-  const root = container ?? document;
+export const threadLinkFallback = (
+  threads: readonly Thread[],
+  container?: ParentNode | null | (() => ParentNode | null),
+) => () => {
+  const root = (typeof container === "function" ? container() : container) ?? document;
   for (const entry of threads) {
     const link = threadRowLink(root, entry.id);
     if (link) return link;
@@ -324,6 +327,14 @@ function fallbackToThreadRowLink(
   if (!threadId || !trigger || !trigger.isConnected || isElementVisible(trigger)) return;
   const active = document.activeElement;
   if (active instanceof Element && active.closest("[data-menu-root]")) return;
+  const isFocusReturnFallback =
+    !active ||
+    active === document.body ||
+    active === document.documentElement ||
+    (active instanceof Element &&
+      !active.closest("dialog[open], [aria-modal='true']") &&
+      (Boolean(container?.contains(active)) || active.matches("main, [role='main']")));
+  if (!isFocusReturnFallback) return;
   const rowLink = threadRowLink(container, threadId);
   if (rowLink && isElementVisible(rowLink) && active !== rowLink && !rowLink.contains(active)) {
     rowLink.focus({ preventScroll: true });

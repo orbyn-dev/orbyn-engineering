@@ -352,7 +352,7 @@ export const ThreadRow = memo(function ThreadRow({
                   className="row-action"
                   aria-label={`Snooze chat: ${thread.title}`}
                   aria-haspopup="menu"
-                  aria-expanded={snoozeOpen || undefined}
+                  aria-expanded={snoozeOpen}
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();

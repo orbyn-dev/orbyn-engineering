@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../../api/types";
+import { forgetKept } from "../../../../lib/keptData";
 import type { Route } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -52,6 +53,7 @@ const seedTwoThreads = () =>
   ]);
 
 beforeEach(() => {
+  forgetKept("sidebar:");
   installMockFetch();
   document.elementFromPoint = () => null;
   window.location.hash = "#/threads/t-done";
@@ -68,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept("sidebar:");
   vi.restoreAllMocks();
 });
 
@@ -104,7 +107,7 @@ describe("UX-595: Snooze menu focus return on docked sidebar", () => {
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Snooze chat" })).toBeNull());
     expect(snoozeButton).toHaveFocus();
     expect(rowLink).not.toHaveAttribute("data-menu-open");
-    expect(snoozeButton).not.toHaveAttribute("aria-expanded");
+    expect(snoozeButton).toHaveAttribute("aria-expanded", "false");
     expect(window.location.hash).toBe("#/threads/t-done");
   });
 
@@ -131,7 +134,7 @@ describe("UX-595: Snooze menu focus return on docked sidebar", () => {
     expect(window.location.hash).toBe("#/threads/t-done");
   });
 
-  it("moves focus to the row's own chat link on Shift+Tab from the Snooze menu", async () => {
+  it("moves focus to the row's own chat link on Shift+Tab from the Snooze menu, including on an unselected row", async () => {
     seedTwoThreads();
     const user = userEvent.setup();
     render(<Sidebar route={currentRoute} />);
@@ -144,6 +147,19 @@ describe("UX-595: Snooze menu focus return on docked sidebar", () => {
     await user.keyboard("{Shift>}{Tab}{/Shift}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Snooze chat" })).toBeNull());
     expect(rowLink).toHaveFocus();
+    expect(window.location.hash).toBe("#/threads/t-done");
+
+    const unselectedRowLink = screen.getByRole("link", { name: /Upgrade tokio and fix the fallout/ });
+    const unselectedSnoozeButton = screen.getByRole("button", { name: "Snooze chat: Upgrade tokio and fix the fallout" });
+    expect(unselectedRowLink).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.click(unselectedSnoozeButton);
+    await screen.findByRole("menu", { name: "Snooze chat" });
+    expect(unselectedRowLink).toHaveAttribute("tabindex", "0");
+
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Snooze chat" })).toBeNull());
+    expect(unselectedRowLink).toHaveFocus();
     expect(window.location.hash).toBe("#/threads/t-done");
   });
 
@@ -175,6 +191,34 @@ describe("UX-595: Snooze menu focus return on docked sidebar", () => {
     expect(window.location.hash).toBe("#/threads/t-done");
   });
 
+  it("does not steal focus when the menu closes via away while focus is outside the sidebar", async () => {
+    seedTwoThreads();
+    const user = userEvent.setup();
+    render(
+      <>
+        <Sidebar route={currentRoute} />
+        <main>
+          <textarea aria-label="Composer" />
+        </main>
+      </>,
+    );
+
+    const snoozeButton = screen.getByRole("button", { name: "Snooze chat: Explain how the event log resumes" });
+    const actionsStrip = snoozeButton.closest(".row-actions") as HTMLElement;
+    const composer = screen.getByRole("textbox", { name: "Composer" });
+
+    await user.click(snoozeButton);
+    await screen.findByRole("menu", { name: "Snooze chat" });
+
+    actionsStrip.style.visibility = "hidden";
+    act(() => {
+      composer.focus();
+    });
+    fireEvent.keyDown(composer, { key: "a" });
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Snooze chat" })).toBeNull());
+    expect(composer).toHaveFocus();
+  });
+
   it("handles custom presets and falls back to its own chat link when cancelling Custom snooze with a hidden button", async () => {
     await fetch("/api/settings", {
       method: "PUT",
@@ -197,11 +241,19 @@ describe("UX-595: Snooze menu focus return on docked sidebar", () => {
     const snoozeButton = screen.getByRole("button", { name: "Snooze chat: Explain how the event log resumes" });
     const actionsStrip = snoozeButton.closest(".row-actions") as HTMLElement;
 
-    await waitFor(async () => {
-      await user.click(snoozeButton);
-      const menu = await screen.findByRole("menu", { name: "Snooze chat" });
-      expect(within(menu).queryByRole("menuitem", { name: /^Later today/ })).not.toBeNull();
-    });
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([url, init]) => (init?.method ?? "GET") === "GET" && String(url).includes("/api/settings"),
+        ),
+      ).toBe(true),
+    );
+    await act(async () => {});
+
+    await user.click(snoozeButton);
+    const menu = await screen.findByRole("menu", { name: "Snooze chat" });
+    expect(within(menu).getByRole("menuitem", { name: /^Later today/ })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: /^Tomorrow morning/ })).toBeVisible();
 
     await user.keyboard("{ArrowUp}{ArrowDown}{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Snooze chat" })).toBeNull());
