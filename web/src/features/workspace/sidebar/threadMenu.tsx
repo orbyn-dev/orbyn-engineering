@@ -23,7 +23,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { runHandlersOrQueue } from "../../../product/shell/shortcuts";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { SnoozePreset } from "../../../generated/SnoozePreset";
 import { navigate } from "../../../product/state/route";
@@ -262,8 +262,84 @@ const pad = (value: number) => String(value).padStart(2, "0");
 const localInput = (at: Date) =>
   `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
 
+export const threadRowLink = (container: ParentNode | null, threadId: string): HTMLElement | null =>
+  container?.querySelector<HTMLElement>(`[data-thread-item="${CSS.escape(threadId)}"] a.thread-row`) ?? null;
+
+export const isElementVisible = (element: Element | null | undefined): element is HTMLElement => {
+  if (!element || !element.isConnected || !(element instanceof HTMLElement)) return false;
+  if (element.closest("[inert], [hidden]")) return false;
+  if (element.matches(":disabled")) return false;
+  const style = getComputedStyle(element);
+  if (style.display === "none" || style.visibility === "hidden") return false;
+  if (element.checkVisibility && style.display !== "contents") return element.checkVisibility();
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).display === "none") return false;
+  }
+  return true;
+};
+
+export interface SidebarMenuState {
+  x: number;
+  y: number;
+  label: string;
+  items: MenuItem[];
+  threadId?: string;
+  kind?: "row" | "snooze";
+  trigger?: HTMLElement;
+  hash?: string;
+}
+
+export function useSidebarMenu(tree: React.RefObject<HTMLDivElement | null>) {
+  const [menu, setMenu] = useState<SidebarMenuState | null>(null);
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  useEffect(() => {
+    if (menu) void ensureTranscriptHost();
+  }, [menu]);
+  const closeMenu = useCallback(() => {
+    const current = menuRef.current;
+    if (current?.kind === "snooze" && current.hash === window.location.hash) {
+      fallbackToThreadRowLink(tree.current, current.threadId, current.trigger);
+    }
+    setMenu(null);
+  }, [tree]);
+  return { menu, setMenu, closeMenu };
+}
+
+export const threadLinkFallback = (threads: readonly Thread[], container?: ParentNode | null) => () => {
+  const root = container ?? document;
+  for (const entry of threads) {
+    const link = threadRowLink(root, entry.id);
+    if (link) return link;
+  }
+  return null;
+};
+
+/** Falls back to the thread's own chat link if its Snooze button remained in the DOM but became hidden. */
+function fallbackToThreadRowLink(
+  container: ParentNode | null,
+  threadId: string | undefined,
+  trigger: HTMLElement | undefined,
+) {
+  if (!threadId || !trigger || !trigger.isConnected || isElementVisible(trigger)) return;
+  const active = document.activeElement;
+  if (active instanceof Element && active.closest("[data-menu-root]")) return;
+  const rowLink = threadRowLink(container, threadId);
+  if (rowLink && isElementVisible(rowLink) && active !== rowLink && !rowLink.contains(active)) {
+    rowLink.focus({ preventScroll: true });
+  }
+}
+
 /** The design's Rename thread dialog: one field, Cancel and Save. Enter saves; Escape cancels. */
-export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClose(): void }) {
+export function RenameThreadDialog({
+  thread,
+  fallbackFocus,
+  onClose,
+}: {
+  thread: Thread;
+  fallbackFocus?: () => HTMLElement | null;
+  onClose(): void;
+}) {
   const [value, setValue] = useState(thread.title);
   const next = value.trim();
   const save = () => {
@@ -274,6 +350,7 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
   return (
     <Dialog
       title="Rename chat"
+      fallbackFocus={fallbackFocus ?? threadLinkFallback([thread])}
       onClose={onClose}
       footer={
         <>
@@ -305,7 +382,15 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
   );
 }
 
-export function CustomSnoozeDialog({ threads, onClose }: { threads: Thread[]; onClose(): void }) {
+export function CustomSnoozeDialog({
+  threads,
+  fallbackFocus,
+  onClose,
+}: {
+  threads: Thread[];
+  fallbackFocus?: () => HTMLElement | null;
+  onClose(): void;
+}) {
   const [mode, setMode] = useState<"time" | "duration">("time");
   const [time, setTime] = useState(() => localInput(new Date(Date.now() + 3_600_000)));
   const [hours, setHours] = useState("1");
@@ -314,6 +399,7 @@ export function CustomSnoozeDialog({ threads, onClose }: { threads: Thread[]; on
   return (
     <Dialog
       title="Custom snooze"
+      fallbackFocus={fallbackFocus ?? threadLinkFallback(threads)}
       onClose={onClose}
       footer={
         <>

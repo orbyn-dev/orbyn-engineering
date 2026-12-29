@@ -11,7 +11,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { useNow } from "../../../lib/useNow";
-import { Menu, type MenuItem } from "../../../ui/Menu";
+import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { ProjectImageActivity } from "../../../product/ui/badges";
@@ -35,7 +35,7 @@ import {
 import { trackPress } from "./pressGesture";
 import { ProjectFilter } from "../palette/ProjectFilter";
 import { deleteThreads, dismissWoke, settleThreads, unpinThreads, unsettleThreads, wakeThreads } from "./threadActions";
-import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems } from "./threadMenu";
+import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadLinkFallback, threadMenuItems, useSidebarMenu } from "./threadMenu";
 import { ThreadRow, type RowActions } from "./ThreadRow";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
@@ -44,7 +44,7 @@ import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, th
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
-import { ensureTranscriptHost, useBotSessionFocusedThreadId } from "../crewShell";
+import { useBotSessionFocusedThreadId } from "../crewShell";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
 
 const DeleteThreadsDialog = lazy(() =>
@@ -60,13 +60,6 @@ const filterThreadsByProject = (threads: Record<string, Thread>, filter: readonl
   for (const [id, thread] of Object.entries(threads)) if (filter.includes(thread.project_id)) next[id] = thread;
   return next;
 };
-
-interface MenuState {
-  x: number;
-  y: number;
-  label: string;
-  items: MenuItem[];
-}
 
 interface SidebarProps {
   route: Route;
@@ -119,10 +112,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const renamingThread = useWorkspace((state) => (renaming ? state.threads[renaming] : undefined));
-  const [menu, setMenu] = useState<MenuState | null>(null);
-  useEffect(() => {
-    if (menu) void ensureTranscriptHost();
-  }, [menu]);
+  const nav = useRef<HTMLElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  const { menu, setMenu, closeMenu } = useSidebarMenu(tree);
   const [snoozing, setSnoozing] = useState<Thread[] | null>(null);
   const [deleting, setDeletingState] = useState<Thread[] | null>(null);
   const setDeleting = (threads: Thread[]) => {
@@ -133,8 +125,6 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [sweep, setSweep] = useState<{ verb: DropVerb; ids: ReadonlySet<string> } | null>(null);
   const [activeOnly, setActiveOnly] = useState(false);
 
-  const nav = useRef<HTMLElement>(null);
-  const tree = useRef<HTMLDivElement>(null);
   const pointerY = useRef(0);
   const grabOffset = useRef(0);
   const selectedThread = route.name === "thread" ? route.id : null;
@@ -297,6 +287,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         return;
       }
       setSelection(new Set());
+      setFocusId(thread.id);
       const project = list.find((p) => p.id === thread.project_id);
       const branch =
         thread.worktree?.branch ??
@@ -307,6 +298,8 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         x: event.clientX,
         y: event.clientY,
         label: `Actions for ${thread.title}`,
+        threadId: thread.id,
+        kind: "row",
         items: threadMenuItems({
           thread,
           branch,
@@ -325,10 +318,16 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     onWake: (thread) => void wakeThreads([thread]),
     onUnpin: (thread) => void unpinThreads([thread]),
     onSnooze(event, thread) {
+      const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+      setFocusId(thread.id);
       setMenu({
         x: event.clientX,
         y: event.clientY,
         label: "Snooze chat",
+        threadId: thread.id,
+        kind: "snooze",
+        trigger,
+        hash: window.location.hash,
         items: snoozeChildren([thread], presets, () => setSnoozing([thread])),
       });
     },
@@ -417,7 +416,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     return (
       <ThreadRow
         key={thread.id}
-        jumpHint={jumpHeld ? jumpRank.get(thread.id) ?? null : null}
+        jumpHint={jumpHeld && menu?.threadId !== thread.id ? jumpRank.get(thread.id) ?? null : null}
         thread={thread}
         section={section}
         selected={thread.id === selectedThread}
@@ -433,6 +432,8 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         actions={actions}
         disambiguator={disambiguators.get(thread.id) ?? null}
         bots={bots}
+        menuOpen={menu?.threadId === thread.id}
+        snoozeOpen={menu?.threadId === thread.id && menu?.kind === "snooze"}
       />
     );
   };
@@ -484,7 +485,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       if (!collapsed && !hasThreads) header.push(<li key={`${key}:empty`} className="folder-empty">{summary.emptyLabel}</li>);
       return { header, threads: collapsed ? [] : folder.threads };
     });
-  }, [folders, emptyProjects, projectGroupingOverrides, setPrefs, closedGroups, shown, waitingTerminals, toggleGroup, projectGrouping]);
+  }, [folders, emptyProjects, projectGroupingOverrides, setPrefs, closedGroups, shown, waitingTerminals, toggleGroup, projectGrouping, setMenu]);
 
   return (
     <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
@@ -577,9 +578,15 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         </div>
       <SidebarFoot route={route} />
       <SidebarRail />
-      <Presence>{menu ? <Menu {...menu} onClose={() => setMenu(null)} /> : null}</Presence>
-      {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}
-      {snoozing ? <CustomSnoozeDialog threads={snoozing} onClose={() => setSnoozing(null)} /> : null}
+      <Presence>
+        {menu ? <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} trigger={menu.trigger} onClose={closeMenu} /> : null}
+      </Presence>
+      {renamingThread ? (
+        <RenameThreadDialog thread={renamingThread} fallbackFocus={threadLinkFallback([renamingThread], tree.current)} onClose={() => setRenaming(null)} />
+      ) : null}
+      {snoozing ? (
+        <CustomSnoozeDialog threads={snoozing} fallbackFocus={threadLinkFallback(snoozing, tree.current)} onClose={() => setSnoozing(null)} />
+      ) : null}
       {deleting ? (
         <Suspense fallback={null}>
           <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
