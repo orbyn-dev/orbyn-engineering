@@ -332,7 +332,7 @@ function fallbackToThreadRowLink(
     active === document.body ||
     active === document.documentElement ||
     (active instanceof Element &&
-      !active.closest("dialog[open], [aria-modal='true']") &&
+      !active.closest("dialog[open], [aria-modal='true']:not(.sidebar-drawer)") &&
       (Boolean(container?.contains(active)) || active.matches("main, [role='main']")));
   if (!isFocusReturnFallback) return;
   const rowLink = threadRowLink(container, threadId);
