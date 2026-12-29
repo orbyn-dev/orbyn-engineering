@@ -4,10 +4,13 @@
 mod dna;
 pub use orbyn_crew::futures::{paradox, scenarios};
 mod runtime;
+pub mod simulator;
 
 #[cfg(test)]
 pub(crate) use dna::resolve as dna_resolve_for_test;
 pub(crate) use dna::{changed_obligations, obligations};
 
+#[cfg(test)]
+mod simulator_tests;
 #[cfg(test)]
 mod tests;
