@@ -292,4 +292,76 @@ describe("PermissionsSafetySection", () => {
     act(() => useComputerControlStore.getState().applyTccStatus(tcc(false, true)));
     expect(screen.getByTestId("safety-computer-tcc-steps")).toHaveTextContent("✓ Accessibility → 2/2 Screen Recording");
   });
+
+  it("UX-576: restores focus synchronously to Retry on second-step Screen Recording failure in Safety, supports repeated keyboard Retry, and preserves deliberate focus moves", async () => {
+    let attempt = 0;
+    const tccOpen = (ax: boolean) => ({
+      supported: true, open: true, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2,
+    });
+    const tccErr = (ax: boolean, msg: string) => ({
+      supported: true, open: false, accessibility: ax, screen_recording: false, all_granted: false,
+      step: ax ? "screen_recording" : "accessibility", step_index: ax ? 2 : 1, total_steps: 2, pane_open_error: msg,
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "computer_permissions_status") return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      if (cmd === "computer_use_tcc_status") return { supported: true, open: false, accessibility: false, screen_recording: false, all_granted: false, step: "accessibility", step_index: 1, total_steps: 2 };
+      if (cmd === "open_computer_use_grant_companion") {
+        attempt += 1;
+        if (attempt === 1) return tccOpen(false);
+        if (attempt === 2) {
+          useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings."));
+          throw new Error("Could not open Screen Recording in System Settings.");
+        }
+        return tccOpen(true);
+      }
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+    const user = userEvent.setup();
+    render(<PermissionsSafetySection />);
+
+    const grantBtn = await screen.findByRole("button", { name: "Grant Computer Access" });
+    grantBtn.focus();
+    await user.keyboard("{Enter}");
+    const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+    expect(document.activeElement).toBe(dismissBtn);
+
+    // Second-step Screen Recording failure closes guide while Dismiss guide held focus.
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(screen.queryByRole("button", { name: "Dismiss guide" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(screen.getByTestId("safety-computer-manual-path")).toHaveTextContent("System Settings → Privacy & Security → Screen & System Audio Recording");
+    expect(screen.getByText("Off by default")).toBeVisible();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Keyboard Retry with repeated failure keeps focus on Retry System Settings.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(attempt).toBe(2));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open Screen Recording in System Settings.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Next keyboard Retry reopens guide; another step-2 failure restores focus again.
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Dismiss guide" });
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
+
+    // Deliberate focus move to Add protected app is preserved when guide closes with error.
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Dismiss guide" });
+    const addAppInput = screen.getByRole("textbox", { name: "Add protected app" });
+    addAppInput.focus();
+    expect(document.activeElement).toBe(addAppInput);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(addAppInput);
+
+    // Blurring Dismiss guide to body before closure does not steal focus back.
+    await user.click(screen.getByRole("button", { name: "Retry System Settings" }));
+    const dismissBeforeBlur = await screen.findByRole("button", { name: "Dismiss guide" });
+    dismissBeforeBlur.blur();
+    expect(document.activeElement).toBe(document.body);
+    act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
+    expect(document.activeElement).toBe(document.body);
+  });
 });
