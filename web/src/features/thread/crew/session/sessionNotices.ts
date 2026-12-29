@@ -50,14 +50,18 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       title = `Stuck on one to-do${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} Ask for a checkpoint; never cancel work solely on elapsed time.`;
       break;
-    case "verification_pending":
-      title = `Checklist complete · Verification pending${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
-      body = `${reason} Dependent work stays held until the required check arrives; the checklist alone is not Verified.`;
+    case "verification_pending": {
+      const taskCompleted = !task || task.state === "completed";
+      title = `${taskCompleted ? "Checklist complete · Verification pending" : "Verification pending"}${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
+      body = `${reason} Dependent work stays held until the required check arrives; ${taskCompleted ? "the checklist alone is not Verified." : "the task is not Verified."}`;
       break;
-    case "verification_unknown":
-      title = `Completed · Verification unknown${taskTitle ? ` · ${taskTitle}` : ""}`;
+    }
+    case "verification_unknown": {
+      const taskCompleted = !task || task.state === "completed";
+      title = `${taskCompleted ? "Completed · Verification unknown" : "Verification unknown"}${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} No evidence arrived for the current candidate, so the task is not shown as Verified.`;
       break;
+    }
     case "write_overlap":
       title = `Unexpected overlap${workerName ? ` · ${workerName}` : ""}`;
       body = `${reason} Only competing writes are reported. Intentional review and shared reads are not overlap; nothing was deleted or stopped by this notice.`;
@@ -176,7 +180,7 @@ export function taskDetailModel(
     title: task.title,
     stateLabel: row?.meta ?? task.state,
     stateTone: row?.tone ?? "muted",
-    verification: verificationCopyOf(task.verification),
+    verification: verificationCopyOf(task.verification, task.state),
     brief,
     briefSource: taskBrief ? "task" : goalObjective ? "goal" : null,
     acceptance,
@@ -285,15 +289,15 @@ export function heldTaskOf(view: Pick<ThreadSessionView, "shared_tasks"> | null 
 let nextTaskFocusSeq = 1;
 
 interface SessionTaskFocusState {
-  target: { threadId: string; taskId: string; seq: number } | null;
-  focus(threadId: string, taskId: string): void;
+  target: { threadId: string; taskId: string; seq: number; trigger?: HTMLElement | null } | null;
+  focus(threadId: string, taskId: string, trigger?: HTMLElement | null): void;
   clear(threadId?: string): void;
 }
 
 /** Pending shared-task focus request when opening the thread's Session panel from outside. */
 export const useSessionTaskFocus = create<SessionTaskFocusState>((set) => ({
   target: null,
-  focus: (threadId, taskId) => set({ target: { threadId, taskId, seq: nextTaskFocusSeq++ } }),
+  focus: (threadId, taskId, trigger = null) => set({ target: { threadId, taskId, seq: nextTaskFocusSeq++, trigger } }),
   clear: (threadId) =>
     set((state) => (!threadId || state.target?.threadId === threadId ? { target: null } : state)),
 }));

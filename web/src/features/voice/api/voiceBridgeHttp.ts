@@ -97,8 +97,8 @@ export function startHttpVoiceSession(req: VoiceStartRequest = {}): Promise<Voic
   return api.voiceStart(buildVoiceStartPayload(req));
 }
 
-export function stopHttpVoiceSession(cancel: boolean): Promise<VoiceStopResponse> {
-  return api.voiceStop({ cancel });
+export function stopHttpVoiceSession(cancel: boolean, sessionId?: string): Promise<VoiceStopResponse> {
+  return api.voiceStop(sessionId === undefined ? { cancel } : { cancel, session_id: sessionId });
 }
 
 /** Subscribes to the shared window voice topic with fallback to the standalone SSE route. */

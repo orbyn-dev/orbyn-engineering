@@ -11,6 +11,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
 import { taskStatus, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { submitTaskAction, useTaskActions } from "../../../product/tasks/taskActions";
 import { useTaskList } from "./manualRuns";
 import { ScheduleList, ScheduleScope, TaskRowScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
@@ -488,14 +489,12 @@ export function ScheduledTasksPage() {
     if (linkedId !== undefined) select(deleted ? undefined : linkedId);
   };
 
-  const act = (work: Promise<unknown>) =>
-    work.then(tasks.reload, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`));
+  const pending = useTaskActions();
   const newTask = (
     <NativeButton size="sm" variant="primary" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>
       New task
     </NativeButton>
   );
-  // The empty state carries its own New task, so the header's waits until there are tasks.
   const empty = tasks.status === "ready" && tasks.data.length === 0;
   const content = linkedId !== undefined && tasks.status === "ready" && !openTask ? (
     <div className="tasks-body tasks-missing">
@@ -505,7 +504,7 @@ export function ScheduledTasksPage() {
       </Empty>
     </div>
   ) : openTask ? (
-    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
+    <TaskView refreshing={tasks.refreshing || tasks.status !== "ready"} key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
       <PageBar actions={empty ? undefined : newTask}>
@@ -552,9 +551,11 @@ export function ScheduledTasksPage() {
                   </span>
                   <span role="cell">
                     <ToggleSwitch
-                      disabled={offline}
+                      disabled={offline || tasks.refreshing || pending.has(task.id)}
                       checked={task.enabled}
-                      onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
+                      onChange={(checked) => void submitTaskAction(task.id, "toggle", async () => {
+                        await setScheduledTaskEnabled(task.id, checked);
+                      }).catch((failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`))}
                       label={`Enable ${task.name}`}
                       hideLabel
                     />

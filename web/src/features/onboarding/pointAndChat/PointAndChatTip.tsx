@@ -34,10 +34,12 @@ export function PointAndChatTip({ onDismissFocus }: { onDismissFocus?: () => voi
   if (dismissed || status !== "ready" || !snapshotState?.supported || !snapshotState.enabled || !snapshotEnabled || !target) {
     return null;
   }
-  const shortcut = snapshotShortcutLabel(snapshotShortcut, snapshotState.platform === "macos");
+  const shortcut = snapshotState.shortcut_registered
+    ? snapshotShortcutLabel(snapshotShortcut, snapshotState.platform === "macos")
+    : null;
   return (
     <div className="point-chat-tip" role="region" aria-label="Point and Chat tip" data-point-and-chat-tip="true">
-      <div className="point-chat-tip-copy"><Sparkles size={15} strokeWidth={1.6} aria-hidden /><span><strong>Select anything, anywhere</strong> · Point and Chat <kbd className="point-chat-tip-kbd">{shortcut}</kbd></span></div>
+      <div className="point-chat-tip-copy"><Sparkles size={15} strokeWidth={1.6} aria-hidden /><span><strong>Select anything, anywhere</strong> · Point and Chat{shortcut ? <> <kbd className="point-chat-tip-kbd">{shortcut}</kbd></> : null}</span></div>
       <div className="point-chat-tip-actions">
         <NativeButton size="sm" variant="secondary" onClick={triggerPointAndChat}>Try Point and Chat</NativeButton>
         <button

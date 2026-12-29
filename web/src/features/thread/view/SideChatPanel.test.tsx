@@ -21,7 +21,12 @@ vi.mock("../Transcript", () => ({
 }));
 
 vi.mock("../composer/Composer", () => ({
-  Composer: ({ thread }: { thread: { id: string } }) => <div data-testid="composer">{`Composer for ${thread.id}`}</div>,
+  Composer: ({ thread }: { thread: { id: string } }) => (
+    <div data-testid="composer">
+      {`Composer for ${thread.id}`}
+      <textarea aria-label="Message Side chat" />
+    </div>
+  ),
 }));
 
 const lifecycle = (over: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
@@ -293,4 +298,65 @@ it("closing a directly opened side thread returns to its parent and keeps both s
   expect(useWorkspace.getState().threads[previous.id]).toBeDefined();
   expect(useWorkspace.getState().threads[opened.id]).toBeDefined();
   expect(wireWrites()).toEqual([]);
+});
+
+it("UX-538: moves keyboard focus to the side-chat composer after Start a side chat succeeds and recovers on failure", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("side-focus", { title: "Side chat", lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  vi.spyOn(api, "startSideChat")
+    .mockRejectedValueOnce(new ApiFailure("unavailable", "Try again.", 503))
+    .mockResolvedValueOnce(chat)
+    .mockRejectedValueOnce(new ApiFailure("unavailable", "Second start failed.", 503));
+
+  show([], null, parent);
+  const startBtn = screen.getByRole("button", { name: "Start a side chat" });
+  startBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+  expect(screen.getByRole("button", { name: "Start a side chat" })).toHaveFocus();
+
+  await user.keyboard("{Enter}");
+  const composerInput = await screen.findByRole("textbox", { name: "Message Side chat" });
+  expect(composerInput).toHaveFocus();
+
+  // Failing "New side chat" while a side chat is already open returns focus to "New side chat", not the old composer.
+  const newBtn = screen.getByRole("button", { name: "New side chat" });
+  newBtn.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Second start failed.");
+  expect(screen.getByRole("button", { name: "New side chat" })).toHaveFocus();
+});
+
+it("UX-538: preserves deliberate user focus outside SideChatPanel while starting a side chat", async () => {
+  const user = userEvent.setup();
+  const parent = thread();
+  const chat = side("side-slow", { title: "Side chat", lifecycle: lifecycle({ relation: "side_chat", parent_thread_id: parent.id }) });
+  let resolveStart!: (value: Thread) => void;
+  vi.spyOn(api, "startSideChat").mockImplementationOnce(
+    () => new Promise<Thread>((resolve) => { resolveStart = resolve; }),
+  );
+
+  useWorkspace.setState({ threads: { [parent.id]: parent } });
+  useUi.setState({ sideChat: null, toasts: [] });
+  render(
+    <>
+      <button type="button">Main composer</button>
+      <SideChatPanel parent={parent} />
+    </>,
+  );
+
+  const startBtn = screen.getByRole("button", { name: "Start a side chat" });
+  startBtn.focus();
+  await user.keyboard("{Enter}");
+
+  const outside = screen.getByRole("button", { name: "Main composer" });
+  await user.click(outside);
+  expect(outside).toHaveFocus();
+
+  await act(async () => {
+    resolveStart(chat);
+  });
+  expect(await screen.findByRole("textbox", { name: "Message Side chat" })).toBeVisible();
+  expect(outside).toHaveFocus();
 });

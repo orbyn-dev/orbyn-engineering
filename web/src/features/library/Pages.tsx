@@ -234,7 +234,13 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
       await libraryApi().removeKey(set.id, key);
       onChanged();
     } catch (error) {
-      setProblem(error instanceof ApiFailure && error.code === "keychain_blocked" ? "The keychain is locked or the prompt was cancelled. Unlock it, then try again." : "Couldn’t remove the value. Try again.");
+      if (error instanceof ApiFailure && error.code === "keychain_blocked") {
+        setProblem("The keychain is locked or the prompt was cancelled. Unlock it, then try again.");
+      } else if (error instanceof ApiFailure && error.code === "keychain_access_denied") {
+        setProblem("macOS refused this build access to the saved value. Allow Orbyn in Keychain Access, then try again.");
+      } else {
+        setProblem("Couldn’t remove the value. Try again.");
+      }
     } finally {
       pending.current = false;
       setRemoving(null);

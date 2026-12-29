@@ -232,13 +232,17 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
     expect(screen.getByText(/Same-engine Security review raises this task to High risk\./)).toBeVisible();
   });
 
-  it("proof-stale: shows amber Stale badge and Check <nowShort> action that refreshes run on proof", async () => {
+  it.each(["settled", "pending"])("proof-stale: Check refreshes the receipt and retires %s verification", async (phase) => {
+    let resolve!: (response: Response) => void;
+    const response = new Promise<Response>((done) => { resolve = done; });
+    const deliver = () => act(async () => resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" })));
     const user = userEvent.setup();
     let proved = false;
     const baseFetch = mockRoutes();
     // Override run handler to evaluate dynamic `proved`
     baseFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/verify")) return response;
       if (init?.method === "POST" && url.endsWith("/prove-head")) {
         proved = true;
         return answer({ task: "task-redirect", pull: 142, head: NOW_HEAD, total: 1, ran: 1, passed: 1, refused: 0, skipped: 0, gate: "pass" });
@@ -277,6 +281,11 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
     expect(
       screen.getByText("New commits since this run: proof covers a41c9e2; pull request is now at e7d03bb."),
     ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    if (phase === "settled") {
+      await deliver();
+      expect(screen.getByText("Verified")).toBeVisible();
+    }
     await user.click(screen.getByRole("button", { name: "Check e7d03bb" }));
     expect(
       await screen.findByRole("heading", { name: "Run the checks on the pull request’s latest commit?" }),
@@ -285,6 +294,11 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
 
     await waitFor(() => expect(screen.queryByText("Stale")).toBeNull());
     expect(screen.getByText("1 of 1 passed on e7d03bb")).toBeVisible();
+    if (phase === "pending") await deliver();
+    expect(screen.queryByText("Verified")).toBeNull();
+    expect(screen.getByText("Verify this device's signature")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+    expect(baseFetch.mock.calls.filter(([url]) => String(url).endsWith("/verify"))).toHaveLength(1);
   });
 
   it("retires a confirmation when the pull request head moves on", async () => {

@@ -1,6 +1,6 @@
 import "../../../styles/thread/side-chat.css";
 import { CornerUpLeft, Trash2, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure, api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
@@ -146,8 +146,32 @@ export function SideChatPanel({ parent }: { parent: Thread }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const startBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<{ parentId: string; left: boolean } | null>(null);
   const { id: parentId, project_id: projectId } = parent;
-  useEffect(() => () => request.current?.abort(), [parent.id]);
+  useEffect(() => {
+    pendingFocusRef.current = null;
+    return () => request.current?.abort();
+  }, [parent.id]);
+  useEffect(() => {
+    if (!starting) return;
+    const markLeft = (target: EventTarget | null) => {
+      const pending = pendingFocusRef.current;
+      if (!pending || !(target instanceof Node)) return;
+      if (target === panelRef.current || target === startBtnRef.current) return;
+      if (startBtnRef.current?.contains(target)) return;
+      pending.left = true;
+    };
+    const onFocusIn = (event: FocusEvent) => markLeft(event.target);
+    const onPointerDown = (event: PointerEvent) => markLeft(event.target);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [starting]);
   useEffect(() => {
     // Recover persisted chats missing from the main list. Never replace fresher live state.
     if (family.family?.thread_id !== parentId) return;
@@ -162,6 +186,7 @@ export function SideChatPanel({ parent }: { parent: Thread }) {
     if (request.current) return;
     const ticket = new AbortController();
     request.current = ticket;
+    pendingFocusRef.current = { parentId, left: false };
     setStarting(true);
     setError(null);
     try {
@@ -175,13 +200,52 @@ export function SideChatPanel({ parent }: { parent: Thread }) {
     }
   };
   const shown = side && isSideOf(side, parent) ? side : null;
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || pending.parentId !== parentId) return;
+    if (pending.left) {
+      if (!starting) pendingFocusRef.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    const outsidePanel = Boolean(
+      active && active !== document.body && active !== document.documentElement && !panelRef.current?.contains(active),
+    );
+    if (outsidePanel) {
+      pendingFocusRef.current = null;
+      return;
+    }
+    if (starting) {
+      if (!active || active === document.body || active === document.documentElement) {
+        panelRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (error) {
+      pendingFocusRef.current = null;
+      startBtnRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (shown) {
+      pendingFocusRef.current = null;
+      const input = panelRef.current?.querySelector<HTMLElement>(
+        '[data-side-chat] textarea:not(:disabled), [data-side-chat] [contenteditable="true"]',
+      );
+      if (input) {
+        input.focus({ preventScroll: true });
+      } else {
+        const fallback = panelRef.current?.querySelector<HTMLElement>("[data-side-chat] button:not(:disabled)") ?? panelRef.current;
+        fallback?.focus({ preventScroll: true });
+      }
+    }
+  }, [shown?.id, starting, error, parentId, shown]);
   const launch = canStartSide(parent) && (
-    <Button small className="side-chat-start" tone={shown ? "quiet" : "primary"} disabled={starting} onClick={() => void start()}>
+    <Button ref={startBtnRef} small className="side-chat-start" tone={shown ? "quiet" : "primary"} disabled={starting} onClick={() => void start()}>
       {starting ? "Starting…" : shown ? "New side chat" : "Start a side chat"}
     </Button>
   );
   return (
-    <div className="side-chat-panel">
+    <div ref={panelRef} tabIndex={-1} className="side-chat-panel">
       <SideChatChips parent={parent} shown={shown?.id ?? null} />
       {error && <p role="alert">{error}</p>}
       {family.status === "error" && <Button small tone="quiet" onClick={family.reload}>Retry loading side chats</Button>}

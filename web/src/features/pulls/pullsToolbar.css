@@ -534,11 +534,11 @@
 /* Author search results: avatar, name and handle, the typed text in ink and the rest muted.
    One row is the active one. A chosen person sits below as a removable chip. */
 .pulls-people {
-  display: flex;
+  display: flex; flex: none;
   flex-direction: column;
 }
 .pulls-prs {
-  display: flex;
+  display: flex; flex: none;
   align-items: center;
   gap: 8px;
   height: 30px;
@@ -582,7 +582,7 @@
   font-size: var(--text-caption);
 }
 .pulls-none {
-  margin: 0;
+  flex: none; margin: 0;
   padding: 4px 9px;
   color: var(--color-muted);
   font-size: var(--text-meta);

@@ -7,6 +7,8 @@ import { installSnapshotTransport } from "./shell";
 import { resetSnapshotRuntimeForTests, useSnapshot } from "./runtime";
 import { SnapshotRuntime } from "./SnapshotRuntime";
 import { SnapshotSettingsSection } from "./SnapshotSettingsSection";
+import { useSnapshotDraftFlow } from "./useSnapshotDraftFlow";
+import { PointAndChatTip } from "../onboarding/pointAndChat/PointAndChatTip";
 import { macState } from "./snapshotFixture.test-support";
 
 let mock: ReturnType<typeof createSnapshotMock>;
@@ -212,5 +214,37 @@ describe("the setup dialog", () => {
     expect(within(dialog).getByText(/macOS Accessibility is enabled\./)).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Not now" }));
     expect(screen.queryByRole("dialog", { name: "Set up Point and Chat" })).toBeNull();
+  });
+
+  it("UX-467: omits unregistered shortcut hints in toolbar button, composer menu item and tip while keeping click access", async () => {
+    mock.setState(macState({ supported: true, enabled: true, shortcut_registered: false, shortcut_message: "Another app uses Option+Space.", permissions: { screen_recording: true, accessibility: true }, needs_setup: null }));
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await useSnapshot.getState().start();
+    const user = userEvent.setup();
+    function Harness({ menu }: { menu: boolean }) {
+      const flow = useSnapshotDraftFlow({ kind: "draft", threadId: null, label: "new", menu, receive: async () => undefined });
+      return <>{flow.button}</>;
+    }
+    const toolbar = render(<Harness menu={false} />);
+    const btn = screen.getByRole("button", { name: "Point and Chat" });
+    expect(btn).toHaveAttribute("title", "Point and Chat");
+    expect(btn.querySelector(".snapshot-button-hint")).toBeNull();
+    await user.click(btn);
+    await waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_capture")).toBe(true));
+    toolbar.unmount();
+
+    const menuView = render(<Harness menu />);
+    const item = screen.getByRole("menuitem", { name: "Point and Chat" });
+    expect(item).toHaveAttribute("title", "Point and Chat");
+    expect(item.textContent).toBe("Point and Chat");
+    expect(item.querySelector("kbd")).toBeNull();
+    menuView.unmount();
+
+    useSnapshot.setState({ target: { kind: "draft", label: "new", receive: vi.fn(), phase: vi.fn() } });
+    render(<PointAndChatTip />);
+    const tip = screen.getByRole("region", { name: "Point and Chat tip" });
+    expect(tip).not.toHaveTextContent("⌥ Space");
+    expect(tip.querySelector("kbd")).toBeNull();
+    expect(within(tip).getByRole("button", { name: "Try Point and Chat" })).toBeEnabled();
   });
 });

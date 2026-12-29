@@ -1,12 +1,20 @@
-import { expect, test, type Page } from "@playwright/test";
-import { startProject, type PullFixture, type Service } from "./service";
+import { expect, test as base, type Page } from "@playwright/test";
+import type { PullFixture, Service } from "./service";
+import { startReviewProject } from "./workspace/reviewFixtures";
 
-/**
- * A spent GitHub limit makes the service pause its details reads for two minutes (forge/cache.rs). That pause is the
- * service's, so it outlives the test that caused it: these two tests run in a service of their own, so nothing in
- * pulls.spec.ts reads a paused page (the "Request changes" test failed there when it followed the viewed-mark test). Inside this file
- * the filter test goes first: it needs the reviewer details unpaused, which the viewed-mark test's spent limit takes away for two minutes.
- */
+// The service caches a spent GitHub limit for two minutes even after the fake
+// forge resets. Isolate each case so neither starts with the other's pause.
+const test = base.extend<{ service: Service }>({
+  service: async ({ page }, runTest) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const { service } = await startReviewProject(fixtures);
+    try {
+      await runTest(service);
+    } finally {
+      await service.stop();
+    }
+  },
+});
 
 const PATCH = "@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more";
 const fixtures: PullFixture[] = [
@@ -26,20 +34,12 @@ const fixtures: PullFixture[] = [
   },
 ];
 
-let service: Service;
 const detail = (page: Page, title: string) => page.getByRole("article", { name: title });
 
-test.beforeAll(async () => {
-  ({ service } = await startProject({ fakeEngines: true, forge: fixtures }));
-});
-test.afterAll(() => service.stop());
-test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 1000 }));
-
-test("a spent rate limit pauses the details filters: every row, a neutral banner, a paused chip", async ({ page }) => {
+test("a spent rate limit pauses the details filters: every row, a neutral banner, a paused chip", async ({ page, service }) => {
   await page.goto(`${service.page}#/pulls`);
   await page.getByRole("button", { name: "More review options" }).click();
   await page.getByRole("menuitem", { name: "Table view" }).click();
-  // Earlier tests left some pull requests closed, so only that there are rows is asserted.
   await expect(page.locator(".pull-rows > li").first()).toBeVisible();
   // The reviewer filter is offered once reviews are known.
   await page.getByRole("button", { name: /^Filters/ }).click();
@@ -58,22 +58,25 @@ test("a spent rate limit pauses the details filters: every row, a neutral banner
   }
 });
 
-test("a viewed mark GitHub does not save is kept here and the toast says so", async ({ page }) => {
+test("a viewed mark GitHub does not save is kept here and the toast says so", async ({ page, service }) => {
   await page.goto(`${service.page}#/pulls`);
   await page.getByRole("button", { name: "Merged", exact: true }).click();
   await page.getByRole("option", { name: /Marked later/ }).click();
   const article = detail(page, "Marked later");
   await expect(article).toBeVisible();
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(article.getByRole("status")).toHaveText("0 of 2 files viewed");
+  const files = article.getByRole("tabpanel", { name: /^Files changed/ });
+  const count = files.getByRole("status").filter({ has: page.getByRole("progressbar", { name: "Review progress" }) });
+  await expect(count).toHaveText("0 of 2 files viewed");
+  await expect(article.getByText(/GitHub is limiting requests/)).toHaveCount(0);
   // GitHub's GraphQL limit is spent, as it is for a busy account, so the mark mutation cannot
   // run. The person's mark is kept by this service, and the toast says GitHub did not save it.
   service.ghEdit(0, { rateLimited: true });
   try {
-    await article.getByRole("checkbox", { name: "Viewed src/g.ts" }).click();
-    await expect(page.getByText(/It is kept in Orbyn/)).toBeVisible();
-    await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
-    await expect(article.getByRole("checkbox", { name: "Viewed src/g.ts" })).toBeChecked();
+    await files.getByRole("checkbox", { name: "Viewed src/g.ts" }).click();
+    await expect(page.getByText(/GitHub did not save the viewed mark for src\/g\.ts\. It is kept in Orbyn\./)).toBeVisible();
+    await expect(count).toHaveText("1 of 2 files viewed");
+    await expect(files.getByRole("checkbox", { name: "Viewed src/g.ts" })).toBeChecked();
   } finally {
     service.ghEdit(0, { rateLimited: false });
   }

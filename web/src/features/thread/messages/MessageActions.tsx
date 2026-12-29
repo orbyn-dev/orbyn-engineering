@@ -12,6 +12,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { IconButton } from "../../../ui/controls";
 import { CHIP_EXCERPT_LIMIT, chipId } from "../../../product/composer/composerContext";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { Menu } from "../../../ui/Menu";
 import { RestoreFilesDialog } from "../../panels";
 
 /** The thread these messages belong to, when it isn't the one the page is on. */
@@ -29,6 +30,7 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
   const [restoreFiles, setRestoreFiles] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [forking, setForking] = useState(false);
+  const [quoteMenu, setQuoteMenu] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
   const forkingRef = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -117,9 +119,36 @@ export function MessageActions({ text, runId, role, done, at, quoteToBot }: { do
         </IconButton>
       ) : null}
       {!readOnly && role === "assistant" && threadId && quoteToBot && text.trim() ? (
-        <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
-          <Quote size={14} aria-hidden />
-        </IconButton>
+        quoteToBot.targets && quoteToBot.targets.length > 1 && quoteToBot.onQuoteTo ? (
+          <IconButton
+            label="Quote to bot"
+            aria-haspopup="menu"
+            aria-expanded={quoteMenu !== null}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setQuoteMenu({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
+            }}
+          >
+            <Quote size={14} aria-hidden />
+          </IconButton>
+        ) : (
+          <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
+            <Quote size={14} aria-hidden />
+          </IconButton>
+        )
+      ) : null}
+      {quoteMenu && quoteToBot?.targets && quoteToBot.onQuoteTo ? (
+        <Menu
+          x={quoteMenu.x}
+          y={quoteMenu.y}
+          trigger={quoteMenu.trigger}
+          label="Quote to bot"
+          items={quoteToBot.targets.map((target) => ({
+            label: `Quote to ${target.botName}`,
+            onSelect: () => quoteToBot.onQuoteTo?.(target, text, at),
+          }))}
+          onClose={() => setQuoteMenu(null)}
+        />
       ) : null}
       {!readOnly && thread?.lifecycle?.relation !== "side_chat" && role === "assistant" && runId ? (
         <IconButton label="Fork from this response" busy={forking} onClick={() => void fork()}>

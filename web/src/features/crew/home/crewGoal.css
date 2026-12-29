@@ -68,6 +68,19 @@ button.cg-row {
   background: repeating-linear-gradient(90deg, var(--color-border) 0 1px, transparent 1px 25%);
   border-right: 1px solid var(--color-border);
 }
+.cg-timeline-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cg-duration {
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .cg-track i { position: absolute; top: 6px; height: 14px; background: currentColor; border-radius: 4px; }
 .cg-track [data-state="queued"] { background: transparent; border: 1px dashed var(--color-muted); }
 .cg-detail, .cg-attempt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

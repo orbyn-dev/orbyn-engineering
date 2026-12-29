@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type JSX } from "react";
+import { ApiFailure } from "../../../api/client";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
 import type { RoutineActionKind } from "../../../generated/RoutineActionKind";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
 import type { OutcomeDigestQuery, OutcomeDigestReport } from "../brief/outcomeDigestApi";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
@@ -25,7 +27,7 @@ export interface ReturnBriefingCardProps {
   outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
   onApproveRoutine?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onKeepRoutinePaused?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
-  onStopRoutine?: (routine: CrewRoutineChain) => void;
+  onStopRoutine?: (routine: CrewRoutineChain) => void | Promise<unknown>;
   disabled?: boolean;
 }
 
@@ -90,6 +92,12 @@ export function ReturnBriefingCard({
   onStopRoutine,
   disabled = false,
 }: ReturnBriefingCardProps): JSX.Element {
+  const [pendingDelete, setPendingDelete] = useState<CrewRoutineChain | null>(null);
+  useEffect(() => {
+    setPendingDelete((current) =>
+      current && briefing.routines.some((routine) => routine.id === current.id) ? current : null,
+    );
+  }, [briefing.projectId, briefing.routines]);
   const buckets: BucketSpec[] = [
     {
       // The ledger's verified outcomes are decisions/checkpoints/observations/feature/routine
@@ -231,16 +239,40 @@ export function ReturnBriefingCard({
               <button
                 type="button"
                 className="cng-btn cng-btn-danger"
-                aria-label={`Stop routine ${routine.name}`}
+                aria-label={`Delete routine ${routine.name}`}
                 disabled={disabled}
-                onClick={() => onStopRoutine(routine)}
+                onClick={() => setPendingDelete(routine)}
               >
-                Stop routine
+                Delete routine
               </button>
             ) : null}
           </div>
         </div>
       ))}
+
+      {pendingDelete && onStopRoutine ? (
+        <ConfirmDialog
+          title={`Delete routine “${pendingDelete.name}”?`}
+          confirmLabel="Delete routine"
+          cancelLabel="Cancel"
+          tone="danger"
+          cancelFocus
+          onClose={() => setPendingDelete(null)}
+          onConfirm={async () => {
+            const result = await onStopRoutine(pendingDelete);
+            if (result === false) {
+              throw new ApiFailure("routine_delete_failed", `Could not delete routine ${pendingDelete.name}.`, 0);
+            }
+          }}
+        >
+          <p className="cng-body">
+            This permanently removes the saved routine <strong>{pendingDelete.name}</strong> ({formatRoutineAction(pendingDelete.actionKind)}) and cannot be undone.
+          </p>
+          <p className="cng-muted">
+            Choose Cancel to keep the routine saved and leave this step paused.
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </section>
   );
 }
@@ -331,6 +363,21 @@ export function ProjectReturnBriefing({
       return false;
     }).finally(() => { setPending((count) => count - 1); });
   };
+  const deleteRoutine = (routine: CrewRoutineChain) => {
+    restoreFocusRef.current = true;
+    setPending((count) => count + 1);
+    return api.deleteRoutineChain(routine.id).then(() => {
+      setWriteError(null);
+      setStatusMessage(`Deleted routine ${routine.name}.`);
+      setVersion((count) => count + 1);
+      notifyBriefingChanged(projectId);
+      onBriefingChanged?.();
+    }, () => {
+      restoreFocusRef.current = false;
+      setStatusMessage(null);
+      throw new ApiFailure("routine_delete_failed", "Could not delete routine.", 0);
+    }).finally(() => { setPending((count) => count - 1); });
+  };
   if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
   if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
   return <div ref={containerRef} className="cng-section">{writeError ? <p className="cng-rec-alert" role="alert">{writeError} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
@@ -338,7 +385,7 @@ export function ProjectReturnBriefing({
     {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
       <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
         onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }), "Could not approve routine.", `Approved next step for ${routine.name}.`)}
-        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id), "Could not stop routine.", `Stopped routine ${routine.name}.`)} />
+        onStopRoutine={deleteRoutine} />
     ) : (
       <>
         <p>No updates yet.</p>

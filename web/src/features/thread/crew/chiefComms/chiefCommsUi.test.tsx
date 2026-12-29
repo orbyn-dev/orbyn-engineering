@@ -315,7 +315,7 @@ describe("Quiet Chief accessibility, G11ReplyFooter guard, and calm live status"
 
     const warn = container.querySelector('[data-notice-kind="engine_warning"]')!;
     expect(warn).toHaveClass("notice-info");
-    expect(warn).toHaveTextContent("Ran on fallback-model — retired-model unavailable");
+    expect(warn).toHaveTextContent(`Engine warning: ${warningItem.text}`);
   });
 
   it("reports a toast error instead of leaking an unhandled rejection when Unsettle fails", async () => {

@@ -286,6 +286,9 @@ fn map_error(error: HarnessConnectionError) -> ApiFailure {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_unavailable")
         }
         HarnessConnectionError::CredentialBlocked => (StatusCode::CONFLICT, "keychain_blocked"),
+        HarnessConnectionError::KeychainAccessDenied => {
+            (StatusCode::CONFLICT, "keychain_access_denied")
+        }
         HarnessConnectionError::CredentialStoreFailed => {
             (StatusCode::SERVICE_UNAVAILABLE, "keychain_failed")
         }

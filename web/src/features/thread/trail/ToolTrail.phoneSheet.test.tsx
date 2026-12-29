@@ -212,4 +212,33 @@ describe("tc-phone-sheet: tool-call bottom sheet below 600 px", () => {
     const group = screen.getByRole("button", { name: "Ran 3 commands · 2 failed 4.0s" });
     expect(group.getAttribute("aria-label")).not.toMatch(/,\s*failed$/i);
   });
+
+  it("UX-525: first Escape closes only Full log and restores Open full log inside the phone sheet; second Escape closes the sheet", async () => {
+    const user = userEvent.setup();
+    const longOutput = Array.from({ length: 40 }, (_, i) => `line ${i + 1}: pytest passed`).join("\n");
+    render(<Trail items={[bash("c-long", "pytest -q", 1200, { result: longOutput })]} />);
+
+    const row = screen.getByRole("button", { name: "pytest -q 1.2s" });
+    await user.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "pytest -q" });
+    const fullLogButton = within(sheet).getByRole("button", { name: /Open full log/ });
+
+    // Open Full log via pointer click.
+    await user.click(fullLogButton);
+    const fullLogDialog = await screen.findByRole("dialog", { name: "Full log" });
+    expect(fullLogDialog).toHaveAttribute("open");
+
+    // First Escape: browser fires keydown Escape then dialog cancel; sheet MUST remain open.
+    fireEvent.keyDown(fullLogDialog, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "pytest -q" })).not.toHaveAttribute("data-closing");
+    fireEvent(fullLogDialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Full log" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "pytest -q" })).toBeVisible();
+    await waitFor(() => expect(fullLogButton).toHaveFocus());
+
+    // Second Escape: closes the phone sheet and restores focus to the command row.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "pytest -q" })).toBeNull());
+    await waitFor(() => expect(row).toHaveFocus());
+  });
 });

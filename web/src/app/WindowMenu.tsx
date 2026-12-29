@@ -39,19 +39,21 @@ function isContentEditableElement(element: HTMLElement): boolean {
   return false;
 }
 
-function captureRangeIn(element: HTMLElement): Range | null {
+// A cloned DOM Range is live: replacing the document can silently move it
+// onto unrelated text. Keep the original nodes and selection direction instead.
+function captureRangeIn(element: HTMLElement) {
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
-  return element.contains(range.commonAncestorContainer) ? range.cloneRange() : null;
-}
-
-function restoreRangeIn(element: HTMLElement, range: Range | null): void {
-  if (!range || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
-  const selection = window.getSelection();
-  if (!selection) return;
-  selection.removeAllRanges();
-  selection.addRange(range.cloneRange());
+  if (!selection?.anchorNode || !selection.focusNode) return null;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const text = element.textContent;
+  const valid = () => element.contains(anchorNode) && element.contains(focusNode) && element.textContent === text;
+  if (!valid()) return null;
+  return {
+    valid,
+    restore: () => selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset),
+    matches: () => selection.anchorNode === anchorNode && selection.anchorOffset === anchorOffset &&
+      selection.focusNode === focusNode && selection.focusOffset === focusOffset,
+  };
 }
 
 function insertTextAtSelection(element: HTMLElement, text: string): boolean {
@@ -83,7 +85,7 @@ function insertTextAtSelection(element: HTMLElement, text: string): boolean {
 type PasteTarget = (() => boolean | Promise<boolean>) | null;
 
 interface EditTarget {
-  restore(): boolean;
+  restore(changesText: boolean): boolean;
   paste: PasteTarget;
 }
 
@@ -91,7 +93,16 @@ interface EditTarget {
 const pageItem = (label: string, command: string, target: EditTarget | null): MenuItem => ({
   label,
   onSelect: () => {
-    if (target && !target.restore()) return;
+    const changesText = command !== "copy" && command !== "selectAll";
+    if (target && !target.restore(changesText)) return;
+    // CodeMirror handles history in beforeinput, outside the browser undo stack.
+    const editor = document.activeElement;
+    if (editor?.matches(".cm-content") && (command === "undo" || command === "redo")) {
+      const event = new InputEvent("beforeinput", {
+        bubbles: true, cancelable: true, inputType: command === "undo" ? "historyUndo" : "historyRedo",
+      });
+      if (!editor.dispatchEvent(event)) return;
+    }
     execDocumentCommand(command);
   },
 });
@@ -107,11 +118,13 @@ function editTarget(from: EventTarget | null): EditTarget | null {
   }
   const route = window.location.href;
   if (from instanceof HTMLTextAreaElement || from instanceof HTMLInputElement) {
-    const { selectionStart, selectionEnd, selectionDirection } = from;
-    const restore = () => {
-      if (!from.isConnected || window.location.href !== route) return false;
+    const { selectionStart, selectionEnd, selectionDirection, type, value } = from;
+    const valid = (changesText: boolean) => from.isConnected && window.location.href === route &&
+      from.type === type && from.value === value && !from.matches(":disabled") && (!changesText || !from.readOnly);
+    const restore = (changesText: boolean) => {
+      if (!valid(changesText)) return false;
       from.focus({ preventScroll: true });
-      if (document.activeElement !== from) return false;
+      if (document.activeElement !== from || !valid(changesText)) return false;
       if (selectionStart !== null && selectionEnd !== null) {
         try {
           from.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
@@ -124,41 +137,47 @@ function editTarget(from: EventTarget | null): EditTarget | null {
     return {
       restore,
       paste: () => {
-        if (from.disabled || from.readOnly || !restore()) return false;
+        if (!restore(true)) return false;
         return execDocumentCommand("paste");
       },
     };
   }
   if (isContentEditableElement(from)) {
     const savedRange = captureRangeIn(from);
-    const restore = () => {
-      if (!from.isConnected || window.location.href !== route) return false;
+    const valid = (changesText: boolean) => from.isConnected && window.location.href === route &&
+      isContentEditableElement(from) && savedRange?.valid() &&
+      !from.closest('[inert], [hidden], [aria-disabled="true"]') &&
+      (!changesText || !from.closest('[aria-readonly="true"]'));
+    const ownsSelection = () => document.activeElement === from && valid(true) && savedRange?.matches();
+    const restore = (changesText: boolean) => {
+      if (!savedRange || !valid(changesText)) return false;
       from.focus({ preventScroll: true });
-      if (document.activeElement !== from) return false;
-      restoreRangeIn(from, savedRange);
-      return true;
+      if (document.activeElement !== from || !valid(changesText)) return false;
+      savedRange.restore();
+      return document.activeElement === from && savedRange.matches();
     };
     return {
       restore,
       paste: () => {
-        if (!isContentEditableElement(from) || !restore()) return false;
+        if (!restore(true)) return false;
         try {
           if (execDocumentCommand("paste")) return true;
         } catch {
           // Fall through to async clipboard read when scripted paste is rejected.
         }
         const readText = navigator.clipboard?.readText;
-        if (typeof readText !== "function") return false;
+        if (typeof readText !== "function" || !ownsSelection()) return false;
         return readText.call(navigator.clipboard).then(
           (text) => {
-            if (!isContentEditableElement(from) || !restore()) return false;
+            // A late clipboard response must never reclaim focus or overwrite a later edit.
+            if (!ownsSelection()) return false;
             if (!text) return true;
             try {
               if (execDocumentCommand("insertText", text)) return true;
             } catch {
               // Fall through to direct selection insertion when insertText is unavailable.
             }
-            return insertTextAtSelection(from, text);
+            return !!ownsSelection() && insertTextAtSelection(from, text);
           },
           () => false,
         );

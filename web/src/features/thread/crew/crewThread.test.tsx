@@ -661,7 +661,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(within(doneCard).getByText("Full summary")).toBeVisible();
 
     const failedCard = screen.getByRole("article", { name: "Reviewer result: Failed" });
-    expect(within(failedCard).getByRole("alert")).toHaveTextContent("provider unavailable");
+    expect(within(failedCard).getByRole("alert")).toHaveTextContent("The worker couldn’t finish this task.");
 
     const stoppedCard = screen.getByRole("article", { name: "Researcher result: Stopped" });
     expect(within(stoppedCard).getByText("Stopped")).toBeVisible();

@@ -664,9 +664,23 @@ and tier, filled from the catalog when unset, and Standard is a `null` tier. A m
 default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
 never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
-thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
+thread. Each accepted driver start records `CUSTOM engine.selection` and
+`engine.routing` together on the run. Routing records the attempt (1 or 2 after
+session loss), requested and driver model/effort IDs when available, and
+`model_unavailable` only for a verified catalog fallback. This describes the
+driver input. It cannot establish what the provider received or served.
+Older thread-only selections have no attempt attribution. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
 session record.
+
+New Orbyn Harness starts mark `engine.routing` with `responses_settings: true`.
+Ignore evidence without that marker on the matching selection and routing pair.
+For completed turns using the Responses protocol, Core adds
+`engine.responses_settings` on that run and attempt. It records only the final
+request's model and reasoning effort IDs from the HTTP body (`sent`) and explicit
+values from `response.completed` (`reported`). Provider readback is a claim by
+that endpoint. Missing or unsafe fields stay absent. Usage, engine custom events
+and later selections cannot supply them.
 
 If Codex rejects `thread/resume` because the saved thread already has an active
 writer, Orbyn retries that same resume after 250 ms, 500 ms and 1 s. This happens
@@ -1487,7 +1501,11 @@ optional and read-only, with its own Admin API key under the keychain namespace 
 reads provider capability and connection status from `GET /api/usage/billing/org`, connects or
 reconnects through `PUT /api/usage/billing/org/{provider}`, disconnects through `DELETE`, and shows
 UTC-aligned reconciliation from `GET /api/usage/billing/org/{provider}/reconcile` with separate
-matched, unmatched external and delayed buckets and UTC days. Organization statements are never
+matched, unmatched external and delayed buckets and UTC days. If a disconnect, rebind or key
+rotation supersedes the connection before the sync timestamp is saved, reconciliation returns
+HTTP 409 (`org_billing_connection_changed`) without a report. The client clears the old totals.
+Retry reloads the connections and reconciles only if the provider is still connected, even when
+the replacement key has the same public metadata. Organization statements are never
 added to local rate-card estimates or attributed to individual bots, empty buckets are not zero
 claims, and an account statement is never an organization total. Cursor keeps no local history of its own: its
 spend is billed to the account, so the core keeps the account's billed events in `billed_events`,
@@ -4224,7 +4242,7 @@ Activity types are `approval` (content is the `Approval`), `plan`
 (`{steps: [{title, status}]}`), `diff` (`{files: [{path, additions, deletions}]}`)
 and `unmanaged`. `question` (content is the `QuestionRequest`), and `CUSTOM` carries `tool.output`,
 `tool.finished`, `subagent.activity`, `usage`, `goal.updated`, `engine.warning`,
-`engine.retrying`, `engine.selection`, `engine.sign_in_required`,
+`engine.retrying`, `engine.selection`, `engine.routing`, `engine.responses_settings`, `engine.sign_in_required`,
 `engine.session_lost`, `run.force_stopped` and `permission.updated`. A run copies its
 permission mode when it starts, so a mode changed while a run is starting, running or
 waiting on an approval applies from the next run; the change then logs
@@ -5249,6 +5267,13 @@ label is surfaced; typed free-text answers and secret answers (masked as `[hidde
 never leave the store through this view. Question text, labels and options are capped and redacted;
 at most 100 rows, 10 prompts and 20 options are returned.
 
+Only Core may write `crew.bot_result`. A failed outcome can include
+`recovery: "tool_denied"` when the latest denial for that worker thread records
+a tool refusal on the exact failed child run. Its `parentThreadId` binds the hint
+to the receiving thread so a copied history omits it. This records a denial, without
+attributing the failure to it or granting a retry. Older results and absent
+evidence carry no recovery hint. Engine text cannot supply one.
+
 **Trusted tool groups.** `GET /api/crew/threads/{id}/tool-groups` (`Local`, Crew Preview
 only, `404` for an unknown thread) returns the Explain read model for grouping Code Mode calls
 without guessing: `ThreadToolGroups { thread_id, groups: ToolCallGroup[] }`. A group is
@@ -6217,7 +6242,7 @@ a task whose worker never ran, one waiting on a person's `manual` check, a revie
 task past its minutes are refused. A task whose
 brief's minutes or turns are spent stops on its next failed attempt with the reason `budget`: the turns are the worker's runs and
 the approvals reserved against the same budget, and a result counts them. A crew's turns are the same tally summed over its tasks:
-a device-local turn budget (`crew_turn_budget`, whole turns; 0 or unset is no budget; set in Settings › General) refuses a new task once its crew
+a device-local turn budget (`crew_turn_budget`, whole turns; 0 or unset is no budget; set in Settings › Crew & Bots › Advanced) refuses a new task once its crew
 has spent them, before anything is stored or sent, and never stops a task already running. That budget fails closed: a budget or a spend
 no read can settle refuses the start, so an unknown count is never read as under budget. A worker's file change is checked
 against its lease at the gate, before the write, and refused with the lease's own refusal; a command it runs is not read.

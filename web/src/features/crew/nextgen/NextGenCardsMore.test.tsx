@@ -428,3 +428,63 @@ it.each([["queued", "Queued"], ["running", "Running"], ["timed_out", "Timed out"
     expect(gates).not.toHaveTextContent(/Pass|Fail/);
   },
 );
+
+it("UX-515: requires confirmation before deleting a saved routine, restores focus on Cancel/Escape, and recovers from failure", async () => {
+  const user = userEvent.setup();
+  let deleted = false;
+  let failDelete = true;
+  const deleteCalls: string[] = [];
+  const onBriefingChanged = vi.fn();
+
+  vi.spyOn(client, "request").mockImplementation(async (method, url) => {
+    if (method === "GET" && url === "/api/crew/projects/p1/briefing") {
+      return {
+        ...sampleBriefing,
+        routines: deleted ? [] : sampleBriefing.routines,
+        pausedRoutineReceipts: deleted ? [] : sampleBriefing.pausedRoutineReceipts,
+      };
+    }
+    if (method === "DELETE" && url === "/api/crew/projects/p1/routines/rt-1") {
+      deleteCalls.push(url);
+      if (failDelete) throw new Error("delete failed");
+      deleted = true;
+      return null;
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  render(<ProjectReturnBriefing projectId="p1" onBriefingChanged={onBriefingChanged} />);
+  const trigger = await screen.findByRole("button", { name: "Delete routine Deploy staging preview" });
+  expect(screen.queryByRole("button", { name: /Stop routine/ })).toBeNull();
+
+  // Opening confirmation does not issue DELETE and focuses Cancel first.
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+  expect(dialog).toHaveTextContent(/permanently removes the saved routine/i);
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(deleteCalls).toHaveLength(0);
+
+  // Cancel preserves the paused card, issues zero DELETE requests, and returns focus to trigger.
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(deleteCalls).toHaveLength(0);
+  expect(screen.getByText("Routine chain paused · Approval needed")).toBeVisible();
+  await waitFor(() => expect(trigger).toHaveFocus());
+
+  // Failed DELETE shows alert inside the dialog, keeps routine intact, and allows retry after recovery.
+  await user.click(trigger);
+  const retryDialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+  await user.click(within(retryDialog).getByRole("button", { name: "Delete routine" }));
+  expect(await within(retryDialog).findByRole("alert")).toHaveTextContent("Could not delete routine.");
+  expect(screen.queryByTestId("routine-approval-status")).toBeNull();
+  expect(onBriefingChanged).not.toHaveBeenCalled();
+
+  failDelete = false;
+  await user.click(within(retryDialog).getByRole("button", { name: "Delete routine" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const status = await screen.findByTestId("routine-approval-status");
+  expect(status).toHaveTextContent("Deleted routine Deploy staging preview.");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Delete routine Deploy staging preview" })).toBeNull());
+  await waitFor(() => expect(status).toHaveFocus());
+  expect(onBriefingChanged).toHaveBeenCalledTimes(1);
+});

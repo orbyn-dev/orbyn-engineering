@@ -54,9 +54,25 @@ export function BatchReview({ data, onLooksGood }: { data: BatchData; onLooksGoo
   );
 }
 
-export function BatchScreen({ data }: { data: BatchData }) {
+export function BatchScreen({ data, onBack }: { data: BatchData; onBack?(): void }) {
   return (
-    <CrewFrame tab="Review" reviewCount={7} mergeCount={3} crumbs={<b>{data.heading}</b>}>
+    <CrewFrame
+      tab="Review"
+      reviewCount={7}
+      mergeCount={3}
+      crumbs={
+        onBack ? (
+          <>
+            <button type="button" className="crew-link crew-muted" onClick={onBack}>
+              Review queue
+            </button>
+            <b>{data.heading}</b>
+          </>
+        ) : (
+          <b>{data.heading}</b>
+        )
+      }
+    >
       <BatchReview data={data} />
     </CrewFrame>
   );

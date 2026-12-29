@@ -45,6 +45,72 @@ describe("thread layouts", () => {
     expect(ui().panelTab).toBe("activity");
   });
 
+  it.each(["https://example.test/preview", { tabId: "terminal-preview" }])(
+    "keeps a queued browser request with its thread across collapse and a project switch (%j)",
+    (request) => {
+      ui().setLayoutKey("a");
+      ui().openPanelTab("terminal");
+      ui().openFileTab({ kind: "thread", path: "a.ts" });
+      ui().showInBrowser(request);
+      const order = ui().panelTabOrder;
+      ui().closePanel();
+
+      ui().setLayoutKey("b");
+      expect(ui().panelOpen).toBe(false);
+      expect(ui().panelTabOrder).not.toContain(fileTabId({ kind: "thread", path: "a.ts" }));
+      ui().openPanelTab("browser");
+      expect(ui().consumePreview("b", request)).toBe(false);
+      expect(ui().previewRequest).toBe(request);
+
+      ui().setLayoutKey("a");
+      expect(ui().panelTabOrder).toEqual(order);
+      expect(ui().panelTabsClosed).not.toContain("terminal");
+      expect(ui().panelTab).toBe("browser");
+      expect(ui().consumePreview("a", request)).toBe(true);
+      expect(ui().consumePreview("a", request)).toBe(false);
+    },
+  );
+
+  it("restores the chosen sibling when a failed attempt retires across collapse and project changes", () => {
+    ui().setLayoutKey("a");
+    ui().openFileTab({ kind: "thread", path: "a.ts" });
+    ui().openPanelTab("terminal");
+    const order = ui().panelTabOrder;
+    ui().openRecoveryTab(botTabId("review"));
+    expect(ui().layouts.a?.panelTab).toBe("terminal");
+    ui().closePanel();
+    ui().setLayoutKey("b");
+    ui().openPanelTab("browser");
+    ui().setLayoutKey("a");
+    expect(ui().panelTabOrder).toEqual(order);
+    expect(ui().panelTab).toBe("terminal");
+    ui().reopenLastClosedPanelTab();
+    expect(ui().panelTabOrder).not.toContain(botTabId("review"));
+  });
+
+  it("does not restore a closed or superseded sibling after recovery", () => {
+    ui().openPanelTab("terminal");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().closePanelTab("terminal");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).not.toBe("terminal");
+    ui().openPanelTab("diff");
+    ui().openRecoveryTab(botTabId("review"));
+    ui().openPanelTab("browser");
+    ui().retireRecoveryTab();
+    expect(ui().panelTab).toBe("browser");
+  });
+
+  it("hands a queued draft preview only to the thread that adopts it", () => {
+    const request = "https://example.test/draft";
+    ui().showInBrowser(request);
+    ui().setLayoutKey("other");
+    expect(ui().consumePreview("other", request)).toBe(false);
+    ui().setLayoutKey(DRAFT_LAYOUT);
+    ui().adoptDraftLayout("created");
+    expect(ui().consumePreview("created", request)).toBe(true);
+  });
+
   it("hands a sent draft's layout to its thread and starts the next draft fresh", () => {
     ui().setPanelOpen(true);
     ui().adoptDraftLayout("t1");

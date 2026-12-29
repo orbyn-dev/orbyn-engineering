@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type PullFixture, type Service } from "./service";
+import { configureReviewOrigin } from "./workspace/reviewFixtures";
 import { makeRepo, trustRepository } from "./service/multiRepo";
 
 /**
@@ -110,7 +111,7 @@ function commit(path: string, message: string, file: string, text: string) {
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, forge: fixtures }));
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, forge: fixtures, env: { ORBYN_E2E_GH_ACCOUNT: "me" } }));
   // The primary's fixture remote; the second repository gets one of its own below, so each push can be read
   // back from the remote it was meant for and from no other.
   primaryRemote = service.remote;
@@ -141,6 +142,9 @@ test.beforeAll(async () => {
   secondWorktree = join(folder.root, secondName);
   expect(git(primaryWorktree, "rev-parse", "--abbrev-ref", "HEAD")).toBe(threadBranch);
   expect(git(secondWorktree, "rev-parse", "--abbrev-ref", "HEAD")).toBe(threadBranch);
+
+  configureReviewOrigin(service.repo, primaryRemote);
+  configureReviewOrigin(secondRepo, secondRemote, "https://github.com/o/second.git");
 
   // Each thread branch moves differently, so the two pushes prove their own repository's commit was sent.
   commit(primaryWorktree, "Primary push", "primary-push.txt", "Only the primary thread branch has this.\n");
@@ -193,6 +197,7 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   await page.getByRole("menu", { name: "Git actions" }).getByRole("menuitem", { name: "Push", exact: true }).click();
   const primaryDialog = page.getByRole("dialog", { name: "Push", exact: true });
   await expect(primaryDialog).toContainText(`Acts on ${primaryName} only.`);
+  await expect(primaryDialog.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
   const primarySent = page.waitForRequest((request) => {
     return request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/git/action`;
   });
@@ -216,6 +221,7 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   await secondMenu.getByRole("menuitem", { name: "Push", exact: true }).click();
   const secondDialog = page.getByRole("dialog", { name: "Push", exact: true });
   await expect(secondDialog).toContainText(`Acts on ${secondName} only.`);
+  await expect(secondDialog.getByRole("button", { name: "Push", exact: true })).toBeEnabled();
   const secondSent = page.waitForRequest((request) => {
     return request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/git/action`;
   });

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { viewportBounds } from "../../../../ui/usePopover";
 import { Act, Box, EffectTag, RiskChip, reasonIcon, Tag } from "./Parts";
 import { Banner } from "./Banner";
 import { CrewFrame } from "./CrewFrame";
@@ -34,24 +35,98 @@ export function RiskCard({ report, heading }: { report: RiskReport; heading?: st
   );
 }
 
+const POP_EDGE = 8, POP_GAP = 6, POP_WIDTH = 380;
+
+/** Clamps the risk popover inside the visual viewport around its trigger without overflowing narrow screens. */
+export function placeRiskPopover(
+  trigger: Pick<DOMRect, "left" | "top" | "bottom">,
+  viewport: { left?: number; top?: number; width: number; height: number },
+  size?: { width: number; height: number },
+): { left: number; top: number; maxWidth: number; maxHeight: number } {
+  const originLeft = viewport.left ?? 0, originTop = viewport.top ?? 0;
+  const maxWidth = Math.min(POP_WIDTH, Math.max(0, viewport.width - POP_EDGE * 2));
+  const maxHeight = Math.max(0, viewport.height - POP_EDGE * 2);
+  const popWidth = Math.min(size?.width || maxWidth, maxWidth);
+  const popHeight = Math.min(size?.height || 200, maxHeight);
+  const minLeft = originLeft + POP_EDGE, minTop = originTop + POP_EDGE;
+  const maxLeft = Math.max(minLeft, originLeft + viewport.width - POP_EDGE - popWidth);
+  const maxTop = Math.max(minTop, originTop + viewport.height - POP_EDGE - popHeight);
+  const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+  const below = trigger.bottom + POP_GAP;
+  const above = trigger.top - POP_GAP - popHeight;
+  const top = below + popHeight <= originTop + viewport.height - POP_EDGE ? below : above >= minTop ? above : clamp(below, minTop, maxTop);
+  return { left: clamp(trigger.left, minLeft, maxLeft), top, maxWidth, maxHeight };
+}
+
+function riskViewport() {
+  const bounds = viewportBounds(), vv = window.visualViewport;
+  if (vv && Number.isFinite(vv.width) && vv.width > 0 && Number.isFinite(vv.height) && vv.height > 0) {
+    return {
+      viewport: {
+        left: Math.max(0, vv.offsetLeft) / bounds.scale,
+        top: Math.max(0, vv.offsetTop) / bounds.scale,
+        width: Math.min(bounds.width, vv.width / bounds.scale),
+        height: Math.min(bounds.height, vv.height / bounds.scale),
+      },
+      scale: bounds.scale,
+    };
+  }
+  return { viewport: { left: 0, top: 0, width: bounds.width, height: bounds.height }, scale: bounds.scale };
+}
+
 /** The reasons for a tier, opened from its chip. Escape or the chip closes it. */
 export function RiskPopover({ tier, initiallyOpen }: { tier: "low" | "medium" | "high"; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(Boolean(initiallyOpen));
+  const [layout, setLayout] = useState<{ left: number; top: number; maxWidth: number; maxHeight: number } | null>(null);
   const id = useId();
-  const root = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  const reposition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const { viewport, scale } = riskViewport();
+    const raw = trigger.getBoundingClientRect();
+    const rect = scale === 1 ? raw : { left: raw.left / scale, top: raw.top / scale, bottom: raw.bottom / scale };
+    const pop = popRef.current;
+    const size = pop && pop.offsetWidth > 0 && pop.offsetHeight > 0 ? { width: pop.offsetWidth, height: pop.offsetHeight } : undefined;
+    const next = placeRiskPopover(rect, viewport, size);
+    setLayout((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.maxWidth === next.maxWidth && prev.maxHeight === next.maxHeight ? prev : next));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    reposition();
+  }, [open, reposition, layout?.maxWidth, layout?.maxHeight]);
+
   useEffect(() => {
     if (!open) return;
+    const vv = window.visualViewport, pop = popRef.current;
+    const observer = typeof ResizeObserver === "undefined" || !pop ? null : new ResizeObserver(reposition);
+    if (pop) observer?.observe(pop);
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setOpen(false);
-      root.current?.querySelector<HTMLElement>("button")?.focus();
+      triggerRef.current?.focus();
     };
     document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [open]);
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    vv?.addEventListener("resize", reposition);
+    vv?.addEventListener("scroll", reposition);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("keydown", close);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      vv?.removeEventListener("resize", reposition);
+      vv?.removeEventListener("scroll", reposition);
+    };
+  }, [open, reposition]);
   return (
-    <span className="crew-popover-root" ref={root}>
+    <span className="crew-popover-root">
       <button
+        ref={triggerRef}
         type="button"
         className={`crew-risk crew-risk-${tier}`}
         aria-haspopup="dialog"
@@ -62,7 +137,14 @@ export function RiskPopover({ tier, initiallyOpen }: { tier: "low" | "medium" | 
         {TIER_LABEL[tier]}
       </button>
       {open ? (
-        <div className="crew-pop" id={id} role="dialog" aria-label={`Why ${TIER_LABEL[tier]}`}>
+        <div
+          ref={popRef}
+          className="crew-pop"
+          id={id}
+          role="dialog"
+          aria-label={`Why ${TIER_LABEL[tier]}`}
+          style={layout ?? undefined}
+        >
           <h6>Why {TIER_LABEL[tier]}</h6>
           <dl className="crew-kv">
             {popoverRows.map((row) => (

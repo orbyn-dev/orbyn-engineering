@@ -107,6 +107,94 @@ describe("the Run page after a save", () => {
     expect(useUi.getState().toasts).toHaveLength(0);
   });
 
+  it("keeps the report open when native Save is cancelled and copies selected JSON without another save", async () => {
+    desktop();
+    answers.save_run_page = () => Promise.resolve(null);
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(await screen.findByRole("button", { name: "Save as file" }));
+    await user.click(screen.getByRole("checkbox", { name: "Findings" }));
+    await user.click(screen.getByText("Preview what is saved or copied"));
+    const preview = within(screen.getByRole("dialog"));
+    expect(preview.queryByText("Save JSON")).toBeNull();
+    await user.click(preview.getByText("Save as file…"));
+    expect(preview.getByText("Save as file…")).toHaveFocus();
+    expect(write).not.toHaveBeenCalled();
+    await user.click(preview.getByText("Copy JSON"));
+    expect(await preview.findByRole("status")).toHaveTextContent("JSON copied.");
+    expect(JSON.parse(write.mock.calls[0]![0])).not.toHaveProperty("findings");
+    expect(calls.map((call) => call.command)).toEqual(["save_run_page"]);
+  });
+
+  it("waits for initial artifact data before binding the report", async () => {
+    let release!: (value: Response) => void;
+    const pending = new Promise<Response>((done) => { release = done; });
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/artifacts")
+      ? pending : Promise.resolve(new Response(JSON.stringify(runPage())))));
+    render(<RunPage detail={taskDetail()} />);
+    const save = await screen.findByRole("button", { name: "Save as file" });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeDisabled();
+    await act(async () => release(new Response("{}", { status: 404 })));
+    await waitFor(() => expect(save).toBeEnabled());
+  });
+
+  it("retires a failed native save and its retry when the proof changes", async () => {
+    desktop();
+    answers.save_run_page = () => Promise.reject({ code: "write_failed" });
+    const user = userEvent.setup();
+    const detail = taskDetail();
+    const view = render(<RunPage detail={detail} currentHead="aaaaaaa" />);
+    await user.click(await screen.findByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog")).getByText("Save as file"));
+    expect(await screen.findByText("Choose another place")).toBeVisible();
+    view.rerender(<RunPage detail={detail} currentHead="bbbbbbb" />);
+    expect(screen.queryByText("Choose another place")).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("discards the old prompt-enabled retry after cancelling a new prompt-free save", async () => {
+    desktop();
+    answers.save_run_page = () => Promise.reject({ code: "write_failed" });
+    const user = userEvent.setup();
+    render(<RunPage detail={taskDetail()} />);
+    await user.click(await screen.findByRole("button", { name: "Save as file" }));
+    await user.click(screen.getByRole("checkbox", { name: "Prompt" }));
+    await user.click(within(screen.getByRole("dialog")).getByText("Save as file"));
+    expect(await screen.findByText("Choose another place")).toBeVisible();
+    answers.save_run_page = () => Promise.resolve(null);
+    await saveAgain(user);
+    expect(calls[0]?.args?.contents).toContain("<h2>Prompt</h2>");
+    expect(calls[1]?.args?.contents).not.toContain("<h2>Prompt</h2>");
+    expect(screen.queryByText("Choose another place")).toBeNull();
+  });
+
+  it.each(["revision", "Back"])("ignores a pending reply after %s without closing the next view", async (change) => {
+    desktop();
+    let finish!: (path: string) => void;
+    answers.save_run_page = () => new Promise((resolve) => { finish = resolve; });
+    const user = userEvent.setup();
+    const detail = taskDetail();
+    const view = render(<RunPage detail={detail} currentHead="aaaaaaa" />);
+    await user.click(await screen.findByRole("button", { name: "Save as file" }));
+    await user.click(screen.getByText("Preview what is saved or copied"));
+    await user.dblClick(screen.getByText("Save as file…"));
+    expect(calls).toHaveLength(1);
+    if (change === "Back") {
+      await user.click(screen.getByText("Back"));
+      await user.click(screen.getByRole("checkbox", { name: "Prompt" }));
+    } else {
+      view.rerender(<RunPage detail={detail} currentHead="bbbbbbb" />);
+      await user.click(screen.getByText("Close"));
+      await user.click(screen.getByRole("button", { name: "Save as file" }));
+    }
+    await act(async () => finish(PATH));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(screen.queryByText(PATH)).toBeNull();
+  });
+
   it("runpage-published: in a browser the download works as before and the host-only buttons are absent", async () => {
     await saveOnce();
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Download started"));

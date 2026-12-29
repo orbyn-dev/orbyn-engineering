@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
 import type { CrewRealityRun } from "../../../generated/CrewRealityRun";
+import { RecordDestination } from "./ActivityRecords";
+import { RealityCompareCard } from "./RealityCompareCard";
 import { RealityRecords } from "./RealityRecord";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -92,6 +94,10 @@ describe("RealityRecord controls", () => {
   it("reflects updated run props for the same run id instead of shadowing them with stale inspected state", () => {
     const write = (action: () => Promise<unknown>) => { void action(); };
     const { rerender } = render(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("proposed")] }} write={write} busy={false} />);
+    expect(screen.getByText("Comparison queued · Waiting for measurements")).toBeVisible();
+    expect(screen.queryByText("Comparison running")).toBeNull();
+    expect(screen.getByText(/indicates no measurement or gate result/)).toBeVisible();
+    rerender(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("running")] }} write={write} busy={false} />);
     expect(screen.getByText("Comparison running")).toBeVisible();
     rerender(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("cancelled")] }} write={write} busy={false} />);
     expect(screen.getByText("Comparison cancelled")).toBeVisible();
@@ -144,5 +150,158 @@ describe("RealityRecord controls", () => {
     finishFirst(true);
     await waitFor(() => expect(screen.getByRole("form", { name: "Start a Parallel Reality run" })).toBeVisible());
     expect(screen.getByLabelText("Title")).toHaveValue("Fresh draft");
+  });
+
+  it("UX-502: moves focus to the binding confirmation after busy bind, restores on refusal, and preserves deliberate navigation", async () => {
+    const user = userEvent.setup();
+    const proposed = run("proposed");
+    let resolveBind!: (value: unknown) => void;
+    let rejectBind!: (reason: unknown) => void;
+    let bindCalls = 0;
+    vi.spyOn(client, "request").mockImplementation((async (method: string, path: string) => {
+      if (method === "GET" && path === "/api/crew/projects/p1/reality") return { projectId: "p1", runs: [proposed] };
+      if (method === "POST" && path.endsWith("/bind")) {
+        bindCalls += 1;
+        return new Promise((resolve, reject) => { resolveBind = resolve; rejectBind = reject; });
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    }) as never);
+
+    render(<RecordDestination projectId="p1" destination="compare" onBack={vi.fn()} />);
+    await screen.findByText("Comparison queued · Waiting for measurements");
+    await user.click(screen.getByText("Bind and import Counterexamples measurements"));
+    await user.type(screen.getByLabelText("Comparison ID"), "cmp-42");
+    await user.type(screen.getByLabelText("Comparison candidate ID for Candidate A"), "cmp-a");
+    await user.type(screen.getByLabelText("Comparison candidate ID for Candidate B"), "cmp-b");
+
+    const dropFocusToBody = () => {
+      document.body.tabIndex = -1;
+      document.body.focus();
+      document.body.removeAttribute("tabindex");
+    };
+    const bindBtn = screen.getByRole("button", { name: "Bind comparison" });
+    bindBtn.focus();
+    await user.click(bindBtn);
+    expect(bindBtn).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: /Bind comparison to/ }));
+    expect(bindCalls).toBe(1);
+    // Simulate real-browser focus loss to BODY when a focused button becomes disabled.
+    dropFocusToBody();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      resolveBind({ comparisonId: "cmp-42", realityRunId: "real-1", state: "bound", bindingDigest: "a".repeat(64), updatedAt: TS });
+    });
+    const status = await screen.findByRole("status", { name: "Reality binding" });
+    await waitFor(() => expect(status).toHaveFocus());
+
+    // Refusal restores focus to Bind comparison and keeps inputs intact.
+    bindBtn.focus();
+    await user.click(bindBtn);
+    dropFocusToBody();
+    await act(async () => { rejectBind(new Error("mismatch")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not update compare evidence.");
+    await waitFor(() => expect(bindBtn).toHaveFocus());
+    expect(screen.getByLabelText("Comparison ID")).toHaveValue("cmp-42");
+
+    // Deliberate focus movement while bind is pending must not be overridden.
+    bindBtn.focus();
+    await user.click(bindBtn);
+    const importId = screen.getByLabelText("Bound comparison ID");
+    importId.focus();
+    await act(async () => {
+      resolveBind({ comparisonId: "cmp-42", realityRunId: "real-1", state: "bound", bindingDigest: "c".repeat(64), updatedAt: TS });
+    });
+    await waitFor(() => expect(bindBtn).toBeEnabled());
+    expect(importId).toHaveFocus();
+  });
+
+  it("UX-529: keeps focus on Inspect during held load, success, 404 failure, Retry, and respects deliberate Tab", async () => {
+    const user = userEvent.setup();
+    const compared = run("compared");
+    const fresh = { ...compared, candidates: compared.candidates.map((c) => ({ ...c, evidenceUri: "artifact://held" })) };
+    let finishGet!: (value: CrewRealityRun) => void;
+    let failGet!: (reason: unknown) => void;
+    let getRunCalls = 0;
+    vi.spyOn(client, "request").mockImplementation((async (method: string, path: string) => {
+      if (method === "GET" && path === "/api/crew/projects/p1/reality") return { projectId: "p1", runs: [compared] };
+      if (method === "GET" && path === "/api/crew/projects/p1/reality/real-1") {
+        getRunCalls += 1;
+        return new Promise<CrewRealityRun>((resolve, reject) => { finishGet = resolve; failGet = reject; });
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    }) as never);
+
+    render(<RecordDestination projectId="p1" destination="compare" onBack={vi.fn()} />);
+    const inspectA = await screen.findByRole("button", { name: "Inspect Candidate A" });
+    const inspectB = screen.getByRole("button", { name: "Inspect Candidate B" });
+
+    inspectA.focus();
+    fireEvent.click(inspectA);
+    fireEvent.click(inspectA);
+    expect(getRunCalls).toBe(1);
+    expect(inspectA).toHaveFocus();
+    expect(inspectA).toHaveAttribute("aria-busy", "true");
+    expect(inspectA).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("region", { name: "Inspected candidate Candidate A" })).toHaveAttribute("aria-busy", "true");
+    await user.click(inspectA);
+    expect(getRunCalls).toBe(1);
+
+    await act(async () => { finishGet(fresh); });
+    expect(await screen.findByRole("region", { name: "Inspected candidate Candidate A" })).toHaveTextContent("artifact://held");
+    expect(inspectA).toHaveFocus();
+
+    // 404 failure keeps focus on Inspect B; Retry moves focus cleanly off the unmounting alert.
+    inspectB.focus();
+    await user.click(inspectB);
+    expect(inspectB).toHaveFocus();
+    await act(async () => { failGet(new Error("404")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not update compare evidence.");
+    expect(inspectB).toHaveFocus();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    retry.focus();
+    await user.click(retry);
+    expect(screen.getByRole("button", { name: "Back to Activity" })).toHaveFocus();
+
+    // Deliberate navigation while loading is preserved.
+    inspectA.focus();
+    await user.click(inspectA);
+    inspectB.focus();
+    await act(async () => { finishGet(fresh); });
+    await waitFor(() => expect(inspectA).not.toHaveAttribute("aria-busy"));
+    expect(inspectB).toHaveFocus();
+  });
+
+  it("UX-549 & UX-551: explains gate-profile omission prerequisites and honest owner-decision next steps", async () => {
+    const user = userEvent.setup();
+    const write = (action: () => Promise<unknown>) => { void action(); };
+    const { rerender, container } = render(
+      <RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("proposed")] }} write={write} busy={false} />,
+    );
+    await user.click(screen.getByText("Bind and import Counterexamples measurements"));
+    const profileField = screen.getByLabelText("Independent gate profile JSON (optional)");
+    expect(profileField).toHaveAccessibleDescription(/Leave blank only if every mapped candidate already has verified gate results/i);
+    expect(profileField).toHaveAccessibleDescription(/provide a gate profile JSON/i);
+
+    rerender(<RealityRecords projectId="p1" data={{ projectId: "p1", runs: [run("compared")] }} write={write} busy={false} />);
+    expect(screen.getByText(/No single candidate was singled out by the comparison rules/)).toBeVisible();
+    expect(screen.getByText(/use Inspect below to review/)).toBeVisible();
+    expect(screen.getByText(/adopt or merge your chosen branch in Git or your pull-request workflow/)).toBeVisible();
+    expect(container.textContent).not.toMatch(/AI recommended|Best pick|Auto-selected winner|AI preference/i);
+
+    rerender(
+      <RealityRecords
+        projectId="p1"
+        data={{ projectId: "p1", runs: [{ ...run("compared"), winningCandidateId: "cand-0" }] }}
+        write={write}
+        busy={false}
+      />,
+    );
+    expect(screen.getByText(/The deterministic comparison rules singled out/)).toHaveTextContent("Candidate A");
+    expect(screen.getByText(/never selects or merges a candidate branch automatically/)).toBeVisible();
+
+    rerender(<RealityCompareCard run={run("compared")} />);
+    expect(screen.queryByText(/use Inspect below/)).toBeNull();
+    expect(screen.getByText(/Next step: review each candidate’s branch/)).toBeVisible();
   });
 });

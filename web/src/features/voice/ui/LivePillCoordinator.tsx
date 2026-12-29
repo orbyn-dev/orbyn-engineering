@@ -324,7 +324,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
   useEffect(() => {
     if (!isConfirmedLiveVoice || !isUnfocused) return;
     const ui = useLiveVoiceUiStore.getState();
-    if (!ui.handedOffToPill) {
+    if (!ui.handedOffToPill && !ui.manualHandoffPending) {
       ui.handOffToPill(true);
       void invokeLivePillShow({ mode: "voice" });
     }
@@ -342,7 +342,7 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
         return;
       }
       if (!isLiveVoice) return;
-      if (!ui.handedOffToPill) {
+      if (!ui.handedOffToPill && !ui.manualHandoffPending) {
         ui.handOffToPill(true);
         void invokeLivePillShow({ mode: "voice" });
       }
@@ -352,6 +352,9 @@ export function LivePillCoordinator({ threadId }: LivePillCoordinatorProps = {})
       const ui = useLiveVoiceUiStore.getState();
       ui.setMainWindowFocused(true);
       shownComputerKeyRef.current = null;
+      if (ui.manualHandoffPending) {
+        ui.cancelManualPopOut();
+      }
       const shouldHideVoice = ui.handedOffToPill && ui.autoHandedOff;
       const shouldHideComputer =
         autoShownComputerPillRef.current && (!ui.handedOffToPill || ui.autoHandedOff);

@@ -26,6 +26,7 @@ import {
   firstLines,
   lessonsOnly,
   lessonsWord,
+  linesWord,
   proposalName,
   skillText,
   sourceLessons,
@@ -236,7 +237,7 @@ export const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || 
 /** The lines a card previews of the text, and the label that says so: 8 when wide, 6 when narrow. */
 const previewOf = (lines: number, narrow: boolean): { shown: number; label: string } => {
   const most = narrow ? 6 : 8;
-  return lines > most ? { shown: most, label: `first ${most} of ${lines} lines` } : { shown: lines, label: `${lines} lines` };
+  return lines > most ? { shown: most, label: `first ${most} of ${lines} lines` } : { shown: lines, label: linesWord(lines) };
 };
 
 /** One proposal: its name and one line, what it is based on, the text as proposed, and the person's three acts. */
@@ -429,7 +430,7 @@ function ApproveConfirm({
           <b>Threads on it can use the skill</b>
           <span>Text</span>
           <b>
-            As proposed, {text.lines} lines.{" "}
+            As proposed, {linesWord(text.lines)}.{" "}
             <button
               type="button"
               className="cx-pptoggle"

@@ -124,17 +124,30 @@ function emptyCompaction(body: Record<string, JsonValue | undefined>, key: strin
 export function compactionEntriesOf(events: readonly WireThreadEvent[]): CompactionEntry[] {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   const entries: CompactionEntry[] = [];
-  let open: CompactionEntry | null = null;
+  const pending = new Map<string, Map<string | number, CompactionEntry>>();
   for (const wire of sorted) {
     if (wire.event.type !== "CUSTOM") continue;
     const name = wire.event.name;
+    if (name !== "context.compacting" && name !== "context.compacted" && name !== "context.compaction_failed" && name !== "context.compaction_stopped") continue;
     const body = asRecord(wire.event.value) ?? {};
+    const owner = JSON.stringify([wire.thread_id, wire.run_id]);
+    const id = asText(body.compactionId) ?? asText(body.compaction_id);
+    const starts = pending.get(owner);
     if (name === "context.compacting") {
-      open = emptyCompaction(body, "compact:" + wire.seq, "running", wire.ts, shortClock(wire.ts));
-      entries.push(open);
+      const entry = emptyCompaction(body, "compact:" + wire.seq, "running", wire.ts, shortClock(wire.ts));
+      // Numeric sequence keys keep unnamed starts distinct from each other and from string ids.
+      const key = id ?? wire.seq;
+      if (starts) starts.set(key, entry);
+      else pending.set(owner, new Map([[key, entry]]));
+      entries.push(entry);
       continue;
     }
-    if (name !== "context.compacted" && name !== "context.compaction_failed" && name !== "context.compaction_stopped") continue;
+    // Some providers omit the id on one side. Match only a single compatible
+    // start in this run, never the latest checkpoint of another run.
+    const only = starts?.size === 1 ? starts.keys().next().value : undefined;
+    const key = id !== null && starts?.has(id) ? id : id === null || typeof only === "number" ? only : undefined;
+    const open = key !== undefined ? starts?.get(key) : undefined;
+    if (key !== undefined) starts?.delete(key);
     const cancelled = name === "context.compaction_stopped" || body.cancelled === true;
     const status: CompactionStatus = name === "context.compacted" ? "committed" : cancelled ? "cancelled" : "failed";
     const trigger = triggerOf(body);
@@ -171,7 +184,6 @@ export function compactionEntriesOf(events: readonly WireThreadEvent[]): Compact
       open.summaryText = summaryText;
       open.at = wire.ts;
       open.clock = shortClock(wire.ts);
-      open = null;
       continue;
     }
     if (open && open.status === "running") {
@@ -180,7 +192,6 @@ export function compactionEntriesOf(events: readonly WireThreadEvent[]): Compact
       open.message = message;
       open.at = wire.ts;
       open.clock = shortClock(wire.ts);
-      open = null;
       continue;
     }
     entries.push({

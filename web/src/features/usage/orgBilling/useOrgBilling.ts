@@ -34,6 +34,7 @@ const ATTENTION_ON_RECONCILE: Record<string, string> = {
   key_binding_mismatch: "binding_mismatch",
   keychain_unavailable: "keychain_unavailable",
   keychain_blocked: "keychain_blocked",
+  keychain_access_denied: "keychain_access_denied",
   keychain_failed: "keychain_failed",
 };
 
@@ -45,9 +46,9 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 }
 
 // Sync timestamps and diagnostic messages can change without replacing the account.
-function binding(connection: OrgBillingConnection) {
-  const { status, org_id, label, base_url, connected_at } = connection;
-  return JSON.stringify([status, org_id, label, base_url, connected_at]);
+export function binding(connection: OrgBillingConnection) {
+  const { provider, status, org_id, label, base_url, connected_at } = connection;
+  return JSON.stringify([provider, status, org_id, label, base_url, connected_at]);
 }
 
 const disconnected = (provider: string): OrgBillingConnection => ({ provider, status: "disconnected" });
@@ -88,7 +89,7 @@ export function useOrgBilling(): OrgBillingController {
     };
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (retryProvider?: string) => {
     const read = ++overviewRead.current;
     const atStart = new Map(bindings.current);
     setLoading(true);
@@ -107,7 +108,8 @@ export function useOrgBilling(): OrgBillingController {
       const nextBindings = new Map(connections.map((entry) => [entry.provider, entry]));
       for (const [provider, previous] of bindings.current) {
         const updated = nextBindings.get(provider);
-        if (!updated || binding(updated) !== binding(previous)) invalidate(provider);
+        // A rotated key can leave every public connection field unchanged.
+        if (provider === retryProvider || !updated || binding(updated) !== binding(previous)) invalidate(provider);
       }
       bindings.current = nextBindings;
       setOverview({ ...next, connections });
@@ -161,6 +163,7 @@ export function useOrgBilling(): OrgBillingController {
           connections: current.connections.map((entry) => (entry.provider === provider ? replacement : entry)),
         } : current);
       } else {
+        if (issue.code === "org_billing_connection_changed") setReports((current) => without(current, provider));
         setReconcileErrors((current) => ({ ...current, [provider]: { code: issue.code, message: issue.message } }));
       }
     } finally {
@@ -219,9 +222,11 @@ export function useOrgBilling(): OrgBillingController {
     load,
     connect,
     disconnect,
-    // Only a confirmed binding change restarts reconciliation after an ID mismatch.
-    reconcile: (provider) => reconcileErrors[provider]?.code === "organization_changed"
-      ? load()
-      : reconcile(provider),
+    reconcile: (provider) => {
+      const code = reconcileErrors[provider]?.code;
+      if (code === "org_billing_connection_changed") return load(provider);
+      // Only a confirmed binding change restarts reconciliation after an ID mismatch.
+      return code === "organization_changed" ? load() : reconcile(provider);
+    },
   };
 }

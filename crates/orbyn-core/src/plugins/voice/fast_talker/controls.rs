@@ -243,6 +243,7 @@ fn apply_bound(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::driver_entry as observe_start;
     use super::*;
     use crate::plugins::voice::live_tests::live_test_core;
     use crate::plugins::voice::turn_arbitration::tests::{
@@ -277,7 +278,8 @@ mod tests {
 
     #[tokio::test]
     async fn edited_queue_promotion_rejects_spoken_cancellation_and_steering() {
-        let (first, release) = RunStep::gated("First finished.");
+        let (mut first, release) = RunStep::gated("First finished.");
+        let started = observe_start(&mut first);
         let (mut second, finish) = RunStep::gated("Edited task finished.");
         let steers = Arc::new(Mutex::new(Vec::new()));
         second.steerable = true;
@@ -297,7 +299,8 @@ mod tests {
             state: "queued".into(),
         };
         // Observe the gated turn before timing promotion of the edited item.
-        wait_for("busy task", || prompts.lock().unwrap().len() == 1).await;
+        started.await;
+        assert_eq!(prompts.lock().unwrap().len(), 1);
         release.notify_one();
         let promoted = || {
             core.store
@@ -367,11 +370,13 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_the_build_requires_one_confirmed_build() {
-        let (build, _gate) = RunStep::gated("Built.");
+        let (mut build, _gate) = RunStep::gated("Built.");
+        let started = observe_start(&mut build);
         let (driver, _, _) = ArbitrationDriver::new(vec![build]);
         let (_dir, core, _, tid) = live_test_core(driver).await;
         let mut receipt = handoff::enqueue_build_for_test(&core, &tid, "session");
         let id = receipt.run_id.clone().unwrap();
+        started.await;
         wait_for("active build", || {
             core.store.run(&id).unwrap().state == RunState::Running
         })
@@ -397,10 +402,12 @@ mod tests {
     async fn chat_steer_disarms_named_build_cancellation_but_not_explicit_run_stop() {
         let (mut build, _gate) = RunStep::gated("Built.");
         build.steerable = true;
+        let started = observe_start(&mut build);
         let (driver, _, _) = ArbitrationDriver::new(vec![build]);
         let (_dir, core, _, tid) = live_test_core(driver).await;
         let mut receipt = handoff::enqueue_build_for_test(&core, &tid, "session");
         let id = receipt.run_id.clone().unwrap();
+        started.await;
         wait_for("active build", || {
             core.store.run(&id).unwrap().state == RunState::Running
         })

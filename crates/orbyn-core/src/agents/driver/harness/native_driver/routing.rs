@@ -1,9 +1,6 @@
-//! Single-admission provider routing for [`super::OrbynHarnessDriver`].
-//!
-//! Resolves the effective provider profile and model once per run, validates
-//! session revision bindings (failing closed on destination changes or revoked
-//! credentials), pins an immutable [`AdmittedProviderPlan`], and constructs the
-//! matching native [`ModelTransport`] strictly from `plan.protocol`.
+//! Single-admission routing for [`super::OrbynHarnessDriver`]. Validate session
+//! revision bindings and pin the [`AdmittedProviderPlan`] before constructing
+//! the matching native [`ModelTransport`] strictly from `plan.protocol`.
 
 use std::sync::{Arc, Mutex};
 
@@ -19,11 +16,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::OrbynHarnessConfig;
-use super::TurnPolicy;
 use super::catalog::{anthropic_thinking_budget_for_effort, normalize_effort};
 use super::coding::CodingModePolicy;
-use crate::agents::driver::RunSpec;
+use super::{OrbynHarnessConfig, TurnPolicy};
 use crate::agents::driver::harness::connections::{
     EffectiveScope, HarnessConnectionError, HarnessConnectionsManager, ManagedProviderProfile,
 };
@@ -32,6 +27,7 @@ use crate::agents::driver::harness::credentials::HarnessCredentialResolver;
 use crate::agents::driver::harness::responses_transport::OpenAiResponsesTransport;
 use crate::agents::driver::harness::transport::{AnthropicMessagesTransport, OpenAiChatTransport};
 use crate::agents::driver::harness::verify_cmd::ApprovedVerificationProfile;
+use crate::agents::driver::{EngineEvent, RunSpec};
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
@@ -253,8 +249,15 @@ impl RoutedTransport {
     pub(crate) fn take_usage(&self) -> Option<NormalizedUsage> {
         self.take_meter().totals
     }
-    pub(super) fn take_thread_usage(&self, window: Option<u64>) -> orbyn_contracts::ThreadUsage {
-        self.take_meter().finish(window)
+    pub(super) fn thread_events(&self, window: Option<u64>) -> impl Iterator<Item = EngineEvent> {
+        let settings = match &self.inner {
+            TransportKind::OpenAiResponses(t) => {
+                t.take_settings().map(EngineEvent::ResponsesSettings)
+            }
+            _ => None,
+        };
+        let usage = EngineEvent::Usage(self.take_meter().finish(window));
+        settings.into_iter().chain([usage])
     }
 }
 

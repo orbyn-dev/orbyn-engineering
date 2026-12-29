@@ -367,3 +367,56 @@ async fn enqueue_delegated_and_run_manager_launch_stamps_fence_and_blocks_stale_
     assert_cleared(&f.core, &f.child_id);
     f.core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn tool_denial_evidence_belongs_only_to_the_failed_worker_run() {
+    use crate::store::AuditRecord;
+    use orbyn_contracts::{ActionKind, PolicyEffect};
+    for (same_run, same_thread, kind, expected) in [
+        (true, true, ActionKind::Tool, Some("tool_denied")),
+        (false, true, ActionKind::Tool, None),
+        (true, false, ActionKind::Tool, None),
+        (true, true, ActionKind::Command, None),
+    ] {
+        let dir = TempDir::new();
+        let f = setup_fixture(&dir, None).await;
+        let run = admit_run(&f.core, &f.child_id, "task 2");
+        f.core.note_crew_channel_run_admitted(&f.child_id, &run);
+        f.core
+            .store
+            .append_audit(&AuditRecord {
+                actor: "engine:alpha".into(),
+                action: "action.deny".into(),
+                target: "sensitive-target".into(),
+                decision: Some(PolicyEffect::Deny),
+                source: "crew_lease".into(),
+                thread_id: Some(
+                    if same_thread {
+                        &f.child_id
+                    } else {
+                        &f.parent_id
+                    }
+                    .clone(),
+                ),
+                run_id: Some(if same_run { &run } else { &f.r1_id }.clone()),
+                detail: serde_json::json!({"kind": kind}),
+            })
+            .unwrap();
+        f.core
+            .store
+            .finish_run(&run, RunState::Failed, Some("Worker failed."))
+            .unwrap();
+        f.core.crew_channel_run_ended(&f.child_id, &run).await;
+        let results = bot_results(&f.core, &f.parent_id);
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].get("recovery").and_then(|v| v.as_str()),
+            expected
+        );
+        assert_eq!(
+            results[0].get("parentThreadId").and_then(|v| v.as_str()),
+            expected.map(|_| f.parent_id.as_str())
+        );
+        assert!(!results[0].to_string().contains("sensitive-target"));
+    }
+}

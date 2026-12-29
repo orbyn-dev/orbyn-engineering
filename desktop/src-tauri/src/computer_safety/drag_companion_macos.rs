@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSDragOperation, NSDraggingContext, NSDraggingItem,
     NSDraggingSession, NSDraggingSource, NSEvent, NSFont, NSFontAttributeName, NSFontWeightMedium,
     NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSPanel, NSPasteboardWriting,
-    NSResponder, NSScreen, NSStringDrawing, NSView, NSWindowCollectionBehavior,
+    NSResponder, NSScreen, NSStringDrawing, NSView, NSWindow, NSWindowCollectionBehavior,
     NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
@@ -67,7 +67,9 @@ unsafe extern "C" {
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-type LivePanel = (Retained<NSPanel>, Retained<OrbynTccCardView>);
+const ESCAPE_KEY_CODE: u16 = 53;
+const DRAG_HINT: &str = "Drag this into the list above";
+type LivePanel = (Retained<OrbynTccCompanionPanel>, Retained<OrbynTccCardView>);
 thread_local! { static LIVE: RefCell<HashMap<u64, LivePanel>> = RefCell::new(HashMap::new()); }
 
 fn ns_rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -239,6 +241,26 @@ pub fn companion_collection_behavior() -> NSWindowCollectionBehavior {
         | NSWindowCollectionBehavior::IgnoresCycle
 }
 
+define_class!(
+    // SAFETY: Main-thread `NSPanel` subclass with no ivars or custom `Drop`.
+    #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OrbynTccCompanionPanel"]
+    struct OrbynTccCompanionPanel;
+    unsafe impl NSObjectProtocol for OrbynTccCompanionPanel {}
+    impl OrbynTccCompanionPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool { true }
+        #[unsafe(method(cancelOperation:))]
+        fn cancel_operation(&self, sender: Option<&AnyObject>) {
+            if let Some(v) = self.contentView() {
+                // SAFETY: Delegates Escape cancel to `OrbynTccCardView::cancelOperation:`.
+                unsafe { let _: () = msg_send![&v, cancelOperation: sender]; }
+            }
+        }
+    }
+);
+
 struct CardIvars {
     path: String,
     step: RefCell<TccStep>,
@@ -266,23 +288,31 @@ define_class!(
         }
     }
     impl OrbynTccCardView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool { true }
+        #[unsafe(method(needsPanelToBecomeKey))]
+        fn needs_panel_to_become_key(&self) -> bool { true }
         #[unsafe(method(acceptsFirstMouse:))]
-        fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
-            true
+        fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool { true }
+        #[unsafe(method(cancelOperation:))]
+        fn cancel_operation(&self, _: Option<&AnyObject>) { self.dismiss(); }
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, ev: &NSEvent) {
+            if ev.keyCode() == ESCAPE_KEY_CODE {
+                self.dismiss();
+            } else {
+                // SAFETY: Forward non-Escape key events to `NSView::keyDown:`.
+                unsafe { msg_send![super(self), keyDown: ev] }
+            }
         }
         #[unsafe(method(drawRect:))]
-        fn draw_rect(&self, _: NSRect) {
-            self.paint_card();
-        }
+        fn draw_rect(&self, _: NSRect) { self.paint_card(); }
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, ev: &NSEvent) {
             let p = self.convertPoint_fromView(ev.locationInWindow(), None);
             let b = self.bounds().size;
             if hit(p, close_button_rect(b.width, b.height)) {
-                self.ivars().dismissed.store(true, Ordering::SeqCst);
-                if let Some(w) = self.window() {
-                    w.orderOut(None);
-                }
+                self.dismiss();
                 return;
             }
             let in_pill = hit(p, drag_pill_rect(b.width, b.height));
@@ -324,6 +354,13 @@ impl OrbynTccCardView {
         });
         // SAFETY: Designated initializer `initWithFrame:` on `NSView`.
         unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn dismiss(&self) {
+        self.ivars().dismissed.store(true, Ordering::SeqCst);
+        if let Some(w) = self.window() {
+            w.orderOut(None);
+        }
     }
 
     fn set_step(&self, step: TccStep) {
@@ -398,52 +435,33 @@ impl OrbynTccCardView {
         ] {
             fill_rr(r, rad, col);
         }
-        let (c1, c2, copy) = match *self.ivars().step.borrow() {
-            TccStep::Accessibility => (&blue, &dim, "1/2 Accessibility  →  2/2 Screen Recording"),
-            TccStep::ScreenRecording => (&green, &blue, "✓ Accessibility  →  2/2 Screen Recording"),
-            TccStep::Complete => (&green, &green, "✓ Accessibility  ·  ✓ Screen Recording"),
+        let step = *self.ivars().step.borrow();
+        let (c1, c2) = match step {
+            TccStep::Accessibility => (&blue, &dim),
+            TccStep::ScreenRecording => (&green, &blue),
+            TccStep::Complete => (&green, &green),
         };
+        let copy = step.headline();
         fill_dot(64.0, 21.0, 7.0, c1);
         fill_dot(76.0, 21.0, 7.0, c2);
-        fill_dot(
-            c.origin.x,
-            c.origin.y,
-            c.size.width,
-            &rgba([1.0, 1.0, 1.0, 0.09]),
-        );
+        let c_bg = rgba([1.0, 1.0, 1.0, 0.09]);
+        fill_dot(c.origin.x, c.origin.y, c.size.width, &c_bg);
         for i in 0..6 {
-            fill_dot(
-                px + pw - 20.0 + f64::from(i / 3) * 5.0,
-                py + 12.5 + f64::from(i % 3) * 5.0,
-                2.4,
-                &dim,
-            );
+            let gx = px + pw - 20.0 + f64::from(i / 3) * 5.0;
+            fill_dot(gx, py + 12.5 + f64::from(i % 3) * 5.0, 2.4, &dim);
         }
         let w1 = [0.98, 0.98, 0.99, 1.0];
         let g1 = [0.68, 0.68, 0.73, 1.0];
         let dk = [0.094, 0.094, 0.106, 1.0];
-        draw_text(
-            "Drag this into the list above",
-            [64.0, h - 34.0],
-            13.0,
-            true,
-            w1,
-        );
-        draw_text(copy, [89.0, 17.5], 11.5, false, g1);
-        draw_text(
-            &bundle_pill_label(&self.ivars().path),
-            [px + 36.0, py + 12.0],
-            12.5,
-            true,
-            dk,
-        );
-        draw_text(
-            "×",
-            [c.origin.x + 7.5, c.origin.y + 3.0],
-            14.0,
-            false,
+        draw_text(copy, [64.0, h - 34.0], 13.0, true, w1);
+        draw_text(DRAG_HINT, [89.0, 17.5], 11.5, false, g1);
+        let lbl = bundle_pill_label(&self.ivars().path);
+        draw_text(&lbl, [px + 36.0, py + 12.0], 12.5, true, dk);
+        let (x_col, x_pos) = (
             [0.82, 0.82, 0.86, 1.0],
+            [c.origin.x + 7.5, c.origin.y + 3.0],
         );
+        draw_text("×", x_pos, 14.0, false, x_col);
     }
 }
 
@@ -482,13 +500,10 @@ impl MacCompanionHandle {
             };
             let t = initial_panel_frame(mtm);
             let rect = ns_rect(t.x, t.y, t.width, t.height);
-            let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc::<NSPanel>(),
-                rect,
-                companion_style_mask(),
-                NSBackingStoreType::Buffered,
-                false,
-            );
+            // SAFETY: Designated initializer `initWithContentRect:styleMask:backing:defer:` on `NSPanel`.
+            let panel: Retained<OrbynTccCompanionPanel> = unsafe {
+                msg_send![mtm.alloc::<OrbynTccCompanionPanel>(), initWithContentRect: rect, styleMask: companion_style_mask(), backing: NSBackingStoreType::Buffered, defer: false]
+            };
             panel.setFloatingPanel(true);
             panel.setBecomesKeyOnlyIfNeeded(true);
             panel.setLevel(WINDOW_LEVEL);
@@ -502,6 +517,7 @@ impl MacCompanionHandle {
             let view_r = ns_rect(0.0, 0.0, t.width, t.height);
             let card_view = OrbynTccCardView::new(mtm, view_r, path, step, dismissed);
             panel.setContentView(Some(&card_view));
+            panel.setInitialFirstResponder(Some(&card_view));
             panel.orderFrontRegardless();
             LIVE.with(|s| s.borrow_mut().insert(id, (panel, card_view)));
         })
@@ -576,5 +592,6 @@ mod tests {
         assert!(url.isFileURL());
         let w: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         let _ = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), w);
+        assert_eq!(ESCAPE_KEY_CODE, 53);
     }
 }

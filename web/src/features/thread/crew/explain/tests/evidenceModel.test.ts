@@ -178,6 +178,44 @@ describe("explain evidence model", () => {
     expect(entries[4]!.status).toBe("running");
   });
 
+  it("keeps summarize-call usage on its own run when a later completion has no start", () => {
+    const entries = compactionEntriesOf([
+      custom(1, "context.compacting", { trigger: "manual" }),
+      { ...custom(2, "context.compacted", { summarizationTokens: 0, summarizationCostUsd: 0 }), run_id: "r2" },
+      custom(3, "context.compaction_failed", { message: "Interrupted" }),
+    ]);
+    expect(entries).toMatchObject([
+      { key: "compact:1", status: "failed", trigger: "manual", summarizationTokens: null, summarizationCostUsd: null },
+      { key: "compact:2", status: "committed", trigger: null, summarizationTokens: 0, summarizationCostUsd: 0 },
+    ]);
+  });
+
+  it.each([{}, { compactionId: "b" }])("keeps an unnamed completion separate from ambiguous starts %j", (second) => {
+    const entries = compactionEntriesOf([
+      custom(1, "context.compacting", {}),
+      custom(2, "context.compacting", second),
+      custom(3, "context.compacted", { summarizationCostUsd: 0.03 }),
+    ]);
+    expect(entries).toMatchObject([
+      { status: "running", summarizationCostUsd: null },
+      { status: "running", summarizationCostUsd: null },
+      { status: "committed", summarizationCostUsd: 0.03 },
+    ]);
+  });
+
+  it("matches interleaved checkpoints by recorded id before applying costs or cancellation", () => {
+    const entries = compactionEntriesOf([
+      custom(1, "context.compacting", { compactionId: "a" }),
+      custom(2, "context.compacting", { compactionId: "b" }),
+      custom(3, "context.compacted", { compactionId: "a", summarizationTokens: { input: 100, cacheRead: 40 }, summarizationCostUsd: 0.02 }),
+      custom(4, "context.compaction_stopped", { compactionId: "b" }),
+    ]);
+    expect(entries).toMatchObject([
+      { key: "compact:1", status: "committed", summarizationTokens: 140, summarizationCostUsd: 0.02 },
+      { key: "compact:2", status: "cancelled", summarizationTokens: null, summarizationCostUsd: null },
+    ]);
+  });
+
   it("reads provider compaction provenance, estimate flags, prune and summarize-call usage without deriving covered counts", () => {
     const events = [
       // OpenCode: summarize-call usage is its own shape; no covered/before/after counts.

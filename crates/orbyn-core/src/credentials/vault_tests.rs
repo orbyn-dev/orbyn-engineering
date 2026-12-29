@@ -109,6 +109,14 @@ fn migration_161_and_keyfile_fallback_and_blocked_fail_closed() {
             .is_err()
             && !dir.join(".no.key").exists()
     );
+    let denied = Arc::new(MemoryBackend::default());
+    denied.fail_with(Some(Failure::AccessDenied));
+    let denied_kp = kp(denied, dir.join(".no_denied.key"));
+    let denied_err = denied_kp.load_or_create_master_key().unwrap_err();
+    assert_eq!(denied_err.code(), "keychain_access_denied");
+    assert_eq!(denied_err.status(), 409);
+    assert!(!dir.join(".no_denied.key").exists());
+    assert_eq!(denied_kp.backend_kind(), Backend::Keychain);
     let oth = Arc::new(MemoryBackend::default());
     oth.fail_with(Some(Failure::Other));
     assert_eq!(

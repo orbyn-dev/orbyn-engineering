@@ -94,7 +94,7 @@ describe("trusted Code Mode tool groups", () => {
 
     // Other tool calls keep today's operation-label grouping; the trusted parent is not regrouped heuristically.
     expect(screen.getByText("Grouped by operation label")).toBeInTheDocument();
-    expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
+    expect(screen.getByText("Searched the code 1 time")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by operation label: no trusted Code Mode parent mapping")).toBeNull();
     const heuristic = view.container.querySelectorAll("details.crew-tool-group:not([data-trusted])");
     expect(heuristic).toHaveLength(2);
@@ -110,7 +110,7 @@ describe("trusted Code Mode tool groups", () => {
     expect(await screen.findByText("Grouped by operation label.")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by Code Mode run")).toBeNull();
     expect(view.container.querySelectorAll("details.crew-tool-group[data-trusted='true']")).toHaveLength(0);
-    expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
+    expect(screen.getByText("Searched the code 1 time")).toBeInTheDocument();
     expect(view.container.querySelectorAll("details.crew-tool-group")).toHaveLength(3);
   });
 
@@ -121,7 +121,7 @@ describe("trusted Code Mode tool groups", () => {
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Tool calls" }));
     expect(await screen.findByText("Grouped by operation label (Code Mode grouping unavailable: Mapping unavailable.).")).toBeInTheDocument();
-    expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
+    expect(screen.getByText("Searched the code 1 time")).toBeInTheDocument();
     expect(screen.queryByText("Grouped by Code Mode run")).toBeNull();
   });
 
@@ -140,7 +140,7 @@ describe("trusted Code Mode tool groups", () => {
     expect(within(row).getByText("orbyn_thread_read")).toBeInTheDocument();
     expect(within(row).getByText("Failed")).toBeInTheDocument();
     // Timeline does not add the Tools-tab heuristic groups.
-    expect(screen.queryByText("Searched the code 1 times")).toBeNull();
+    expect(screen.queryByText("Searched the code 1 time")).toBeNull();
     expect(view.container.querySelectorAll(".crew-timeline li[data-trusted='true']")).toHaveLength(1);
   });
 });

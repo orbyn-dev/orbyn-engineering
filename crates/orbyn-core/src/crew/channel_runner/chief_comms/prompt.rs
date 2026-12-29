@@ -156,6 +156,7 @@ mod tests {
                 role: CrewBotRole::Builder,
                 task_id,
                 child_thread_id: None,
+                child_run: None,
                 worktree: None,
                 status: "Done",
                 summary: Some("Built cleanly"),

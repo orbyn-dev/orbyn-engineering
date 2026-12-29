@@ -79,6 +79,22 @@
   line-height: 1.4;
 }
 
+.crew-model-restriction-note {
+  margin: 2px 10px 6px;
+  color: var(--color-warnText);
+  font-size: var(--text-label);
+  line-height: 1.4;
+}
+
+.model-row[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.model-row[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
 .crew-model-setup-link {
   display: inline-flex;
   align-items: center;

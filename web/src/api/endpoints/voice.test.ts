@@ -89,7 +89,7 @@ describe("voice API endpoints", () => {
       }),
     );
 
-    const stopped = await api.voiceStop();
+    const stopped = await api.voiceStop({ session_id: started.session_id, cancel: false });
     expect(stopped).toEqual({
       stopped: true,
       session_id: "vs-42",
@@ -98,7 +98,10 @@ describe("voice API endpoints", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "/api/voice/stop",
-      expect.objectContaining({ method: "POST" }),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ session_id: "vs-42", cancel: false }),
+      }),
     );
   });
 
@@ -302,6 +305,9 @@ describe("mock plugins voice & computer-consent scenario", () => {
       vad_active: false,
     });
     expect(frames.some((f) => f.event === "transcript")).toBe(true);
+
+    const stale = mock.handle("POST", "/api/voice/stop", { session_id: "earlier" });
+    expect(stale.body).toEqual({ stopped: false });
 
     const stopRes = mock.handle("POST", "/api/voice/stop");
     expect(stopRes.status).toBe(200);

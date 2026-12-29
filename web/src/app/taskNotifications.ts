@@ -24,7 +24,8 @@ export function useTaskRunNotifications() {
     const known = new Map<string, "active" | "over">();
     /** Runs seen going, with their task, to look at again until they end. */
     const going = new Map<string, string>();
-    let primed = false;
+    // Each startup task needs its own successful history read before announcing.
+    let initial: Set<string> | undefined;
     let stopped = false;
     let inFlight = false;
     let nextDueAt = Date.now() + FIRST_POLL_MS;
@@ -51,8 +52,11 @@ export function useTaskRunNotifications() {
     };
     const settle = async (taskId: string, name: string) => {
       const runs = await api.taskRuns(taskId, abort.signal);
+      if (stopped) return;
+      const baseline = initial?.has(taskId);
       for (const run of runs) {
-        const before = known.get(run.id);
+        // A stale reconnect snapshot cannot reopen a terminal run.
+        if (known.get(run.id) === "over") continue;
         if (run.outcome === "queued" || run.outcome === "running") {
           known.set(run.id, "active");
           going.set(run.id, taskId);
@@ -60,7 +64,7 @@ export function useTaskRunNotifications() {
         }
         known.set(run.id, "over");
         going.delete(run.id);
-        if (primed && before !== "over") announce(run, name);
+        if (!baseline) announce(run, name);
       }
     };
     const schedule = () => {
@@ -84,13 +88,20 @@ export function useTaskRunNotifications() {
       try {
         const tasks = await api.tasks(abort.signal);
         if (stopped) return;
+        initial ??= new Set(tasks.map((task) => task.id));
         const watched = new Set(going.values());
         for (const task of tasks) {
+          if (stopped) return;
           const moved = lastRun.get(task.id) !== task.last_run_at;
-          lastRun.set(task.id, task.last_run_at);
-          if (!primed || moved || watched.has(task.id)) await settle(task.id, task.name);
+          if (!moved && !watched.has(task.id)) continue;
+          try {
+            await settle(task.id, task.name);
+            initial.delete(task.id);
+            lastRun.set(task.id, task.last_run_at);
+          } catch {
+            // Keep the previous marker so this task retries without delaying the others.
+          }
         }
-        primed = true;
       } catch {
         // The next poll tries again; a service that is down has its own banner.
       } finally {

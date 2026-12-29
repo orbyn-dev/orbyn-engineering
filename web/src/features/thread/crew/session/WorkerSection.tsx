@@ -26,11 +26,16 @@ const GROUP_TONE: Record<string, string> = {
   settled: "good",
 };
 
+function isRestartInterruptedWorker(row: WorkerRow): boolean {
+  return row.group !== "running" && (row.worker.stop_code ?? "") === "restart_interrupted";
+}
+
 function workerParallelState(row: WorkerRow): ParallelUnitState {
   if (row.group === "running") return "executing";
+  if (isRestartInterruptedWorker(row)) return "waiting";
   if (row.group === "waiting") return "waiting";
   const stopCode = row.worker.stop_code ?? "";
-  if (row.failureEventId || stopCode === "failed" || stopCode === "restart_interrupted") return "failed";
+  if (row.failureEventId || stopCode === "failed") return "failed";
   if (row.group === "attention") return "waiting";
   if (row.verifiedResult === true) return "verified";
   return "unknown";
@@ -119,8 +124,11 @@ export function WorkerSection({
           const detailId = detailBaseId + "-" + rowKey.replace(/[^A-Za-z0-9_-]/g, "_");
           const restore = restoreSummaryOf(row.worker);
           const restoreDetail = restore;
+          const restartInterrupted = isRestartInterruptedWorker(row);
           const unitState = workerParallelState(row);
-          const rowTone = unitState === "failed" ? "bad" : (GROUP_TONE[row.group] ?? "muted");
+          const unitLabel = restartInterrupted ? "Held · Restart interrupted" : PARALLEL_UNIT_LABELS[unitState];
+          const rowTone = unitState === "failed" ? "bad" : restartInterrupted ? "wait" : (GROUP_TONE[row.group] ?? "muted");
+          const rowPillLabel = restartInterrupted ? "Held" : workerGroupLabel(row.group);
           return (
             <div key={rowKey} role="listitem" className={expanded ? "crew-sp-worker is-expanded" : "crew-sp-worker"} data-worker-state={unitState}>
               <button
@@ -166,7 +174,7 @@ export function WorkerSection({
                   ) : null}
                 </span>
                 <span className="crew-sp-meta">
-                  <span className={"crew-sp-pill " + rowTone}>{workerGroupLabel(row.group)}</span>
+                  <span className={"crew-sp-pill " + rowTone}>{rowPillLabel}</span>
                   <span className="crew-sp-row-chev" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
                 </span>
               </button>
@@ -189,7 +197,7 @@ export function WorkerSection({
                   <div className="crew-sp-detail-head">
                     <b>{row.name}</b>
                     <span className="crew-sp-pstate" data-parallel-state={unitState}>
-                      {PARALLEL_UNIT_LABELS[unitState]}
+                      {unitLabel}
                     </span>
                   </div>
                   {row.group === "running" ? (

@@ -118,6 +118,7 @@ export function useSnapshotDraftFlow({
         capturing={capturing}
         platform={state.platform}
         shortcut={shortcut}
+        shortcutRegistered={state.shortcut_registered}
         threadId={threadId}
         menu={menu}
       />

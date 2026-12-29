@@ -148,6 +148,8 @@ test("a worker's merge lands through the forge and, while main is healthy, waits
 
   // The person queues it; then the service's own lane publishes the branch, opens the pull request, reads the required check and
   // asks the forge to merge.
+  const workerCommit = (await run(mergeTask)).commit;
+  expect(workerCommit).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
   const before = forgeTip(forge);
   expect(
     (
@@ -167,7 +169,11 @@ test("a worker's merge lands through the forge and, while main is healthy, waits
   expect(merged).not.toBe(before);
   expect(
     git(forge.bare, "rev-list", "--parents", "-n", "1", merged).split(" "),
-  ).toHaveLength(3);
+  ).toEqual([merged, before, workerCommit]);
+  // The note contains a per-task trailer. Compare blob ids to check every byte.
+  expect(git(forge.bare, "rev-parse", `${merged}:docs/note.md`)).toBe(
+    git(forge.bare, "rev-parse", `${workerCommit}:docs/note.md`),
+  );
   const calls = readFileSync(forge.log, "utf8");
   expect(calls).toMatch(/^pr create /m);
   expect(calls).toMatch(/^pr merge \d+ --merge /m);

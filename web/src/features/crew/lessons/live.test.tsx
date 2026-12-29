@@ -33,13 +33,19 @@ describe("the lessons list on the real route", () => {
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
 
-  it("draws nothing at all when the lessons routes answer 404 not_found", async () => {
+  it("UX-510: explains unavailable Lessons on 404 not_found with return path and no creation controls", async () => {
     answers.list = { status: 404, body: { code: "not_found", message: "Not found" } };
-    const { container } = render(<LiveLessons view="list" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/lessons?"))).toBe(true));
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    const user = userEvent.setup();
+    render(<LiveLessons view="list" initial="p-app" />);
+    expect(await screen.findByRole("heading", { name: "Lessons aren’t available on this service" })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("This service doesn’t include the Lessons feature yet.");
+    expect(screen.queryByRole("button", { name: "Add a lesson" })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText("Nothing learned yet")).toBeNull();
     expect(screen.queryByText("Can’t read the lessons")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to Crew" }));
+    expect(window.location.hash).toBe("#/settings/crew?repo=p-app");
   });
 
   it("groups the list by scope with its counts, and carries its intro and banner words", async () => {

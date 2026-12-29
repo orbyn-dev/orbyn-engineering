@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { Project } from "../../../../api/types";
 import type { EscapeGap } from "../../../../generated/EscapeGap";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
@@ -6,6 +7,7 @@ import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import { Ic } from "../../shared/parts";
 import { dayMoment, gapText, nameOf, sourceLabel, stateLabel } from "./model";
+import type { LoadMoreResult } from "./useEscapes";
 
 /** The state chip: a possible escape is neutral, a confirmed one strong, a dismissed one plain. */
 export function StateChip({ row }: { row: Pick<EscapeRow, "state"> }) {
@@ -19,8 +21,8 @@ export function GapChip({ gap, by }: { gap: EscapeGap | null; by: EscapeRow["gap
 
 /** The project chip. With several projects it opens a short menu: the one shown is checked, and choosing another reads that project. */
 export function ProjectChip({ name, projects, current, onPick }: { name: string; projects: readonly Project[]; current: string; onPick(id: string): void }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  if (projects.length < 2) return <span className="cx-t10sel"><Ic n="folder" sm />{name}</span>;
+  const [at, setAt] = useState<{ x: number; y: number; trigger: HTMLButtonElement } | null>(null);
+  if (projects.length < 2) return <span className="cx-t10sel"><Ic n="folder" sm /><span className="cx-t10lbl">{name}</span></span>;
   const items: MenuItem[] = projects.map((entry) => ({
     label: entry.name,
     icon: <Ic n="folder" sm />,
@@ -36,15 +38,16 @@ export function ProjectChip({ name, projects, current, onPick }: { name: string;
         aria-haspopup="menu"
         aria-expanded={at !== null}
         onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setAt(at ? null : { x: rect.left, y: rect.bottom + 4 });
+          const trigger = event.currentTarget;
+          const rect = trigger.getBoundingClientRect();
+          setAt(at ? null : { x: rect.left, y: rect.bottom + 4, trigger });
         }}
       >
         <Ic n="folder" sm />
-        {name}
+        <span className="cx-t10lbl">{name}</span>
         <Ic n="down" sm />
       </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Project" items={items} minWidth={230} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>{at ? <Menu x={at.x} y={at.y} trigger={at.trigger} label="Project" items={items} minWidth={230} onClose={() => setAt(null)} /> : null}</Presence>
     </>
   );
 }
@@ -60,7 +63,7 @@ function Row({ row, onOpen }: { row: EscapeRow; onOpen(id: string): void }) {
         <small>{sourceLabel(row.source)}</small>
       </div>
       <div>
-        <button type="button" className="cx-linkname" onClick={() => onOpen(row.id)}>
+        <button type="button" className="cx-linkname" data-escape-id={row.id} onClick={() => onOpen(row.id)}>
           <b>{nameOf(row)}</b>
         </button>
         {row.reason ? <small>{row.line}</small> : null}
@@ -107,6 +110,98 @@ export function EscapeTable({ rows, onOpen }: { rows: readonly EscapeRow[]; onOp
       {rows.map((row) => (
         <Row key={row.id} row={row} onOpen={onOpen} />
       ))}
+    </div>
+  );
+}
+
+/** Keyboard-accessible paging footer for older escape log rows, keeping focus on newly loaded rows or retry on failure. */
+export function EscapeLogPager({
+  hasMore,
+  loading,
+  error,
+  shown,
+  onLoadMore,
+  listRootRef,
+}: {
+  hasMore: boolean;
+  loading: boolean;
+  error: ApiFailure | null;
+  shown: number;
+  onLoadMore: () => Promise<LoadMoreResult>;
+  listRootRef: RefObject<HTMLElement | null>;
+}) {
+  const loadRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const movedRef = useRef(false);
+  const focusTargetRef = useRef<{ kind: "added"; id: string } | { kind: "retry" } | { kind: "exhausted" } | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+
+  useEffect(() => {
+    if (!loading) return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target !== loadRef.current && event.target !== retryRef.current) movedRef.current = true;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [loading]);
+
+  useEffect(() => {
+    if (loading || !focusTargetRef.current) return;
+    const target = focusTargetRef.current;
+    focusTargetRef.current = null;
+    const active = document.activeElement;
+    const stayed =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      active === loadRef.current ||
+      active === retryRef.current;
+    if (!stayed) return;
+    if (target.kind === "retry") {
+      retryRef.current?.focus();
+      return;
+    }
+    const buttons = [...(listRootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-escape-id]") ?? [])];
+    const next = target.kind === "added" ? buttons.find((btn) => btn.dataset.escapeId === target.id) : buttons[buttons.length - 1];
+    next?.focus();
+  }, [focusTick, loading, shown, error, hasMore, listRootRef]);
+
+  if (!hasMore && !error) return null;
+
+  const trigger = () => {
+    movedRef.current = false;
+    void onLoadMore().then((result) => {
+      if (result.cancelled || movedRef.current) return;
+      focusTargetRef.current = result.failed
+        ? { kind: "retry" }
+        : result.firstAddedId
+          ? { kind: "added", id: result.firstAddedId }
+          : { kind: "exhausted" };
+      setFocusTick((tick) => tick + 1);
+    });
+  };
+
+  if (error) {
+    const detail = error.code === NETWORK_ERROR ? error.message : `${error.code}: ${error.message}`;
+    return (
+      <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
+        <Ic n="alert" sm />
+        <span>Couldn’t load older escapes. {detail}</span>
+        <span className="cx-acts">
+          <button ref={retryRef} type="button" className="cx-btn" disabled={loading} onClick={trigger}>
+            {loading ? "Loading…" : "Try again"}
+          </button>
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cx-t14r">
+      <button ref={loadRef} type="button" className="cx-ghost" disabled={loading} aria-busy={loading || undefined} onClick={trigger}>
+        {loading ? "Loading older escapes…" : "Load more"}
+      </button>
     </div>
   );
 }

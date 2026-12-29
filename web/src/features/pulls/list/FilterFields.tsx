@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Segmented } from "../../../ui/Segmented";
 import { Button, IconButton } from "../../../ui/controls";
 import { clearedFilters, pullData, type PullFilters } from "../model/pullModel";
@@ -13,6 +13,11 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
   const [labelFind, setLabelFind] = useState("");
   const set = (patch: Partial<PullFilters>) => onFilters({ ...filters, ...patch });
   const [active, setActive] = useState(0);
+  const sheetBodyRef = useRef<HTMLDivElement>(null);
+  const authorInputWrapRef = useRef<HTMLDivElement>(null);
+  const authorListRef = useRef<HTMLDivElement>(null);
+  const activeAuthorRef = useRef<HTMLDivElement>(null);
+  const authorNoneRef = useRef<HTMLParagraphElement>(null);
   const find = authorFind.trim();
   // Choosing someone adds the chip; the search and its list stay, with focus where it was.
   const pick = (name: string) => set({ author: filters.author === name ? null : name, me: false });
@@ -21,6 +26,45 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
   const clearAll = () => {
     onFilters(clearedFilters(filters));
   };
+
+  // Reveal author matches or no-match feedback above the sticky footer without moving input focus.
+  const revealAuthorFeedback = useCallback(() => {
+    const target = find ? (activeAuthorRef.current ?? authorNoneRef.current) : null;
+    const container = target ? (sheet ? sheetBodyRef.current : target.closest<HTMLElement>(".pulls-pop")) : null;
+    if (!target || !container) return;
+    const box = container.getBoundingClientRect();
+    if (box.height <= 0) { target.scrollIntoView?.({ block: "nearest" }); return; }
+    const pad = 12;
+    const foot = sheet ? 0 : (container.querySelector<HTMLElement>(".pulls-mfoot")?.getBoundingClientRect().height ?? 0);
+    const top = box.top + pad, bottom = box.bottom - foot - pad;
+    const inputRect = authorInputWrapRef.current?.getBoundingClientRect();
+    const list = authorListRef.current, listRect = list?.getBoundingClientRect();
+    const preferList = Boolean(list && listRect && active === 0 && inputRect && listRect.bottom - inputRect.top <= Math.max(0, bottom - top));
+    const rect = (preferList ? list! : target).getBoundingClientRect();
+    if (rect.bottom > bottom) {
+      const delta = rect.bottom - bottom;
+      const applied = preferList && inputRect ? Math.min(delta, Math.max(0, inputRect.top - top)) : delta;
+      if (applied > 0) container.scrollTop += applied;
+      if (preferList && applied < delta) {
+        const opt = target.getBoundingClientRect();
+        if (opt.bottom > bottom) container.scrollTop += opt.bottom - bottom;
+      }
+    } else if (rect.top < top) {
+      container.scrollTop = Math.max(0, container.scrollTop - (top - rect.top));
+    }
+  }, [active, find, sheet]);
+
+  useLayoutEffect(() => { revealAuthorFeedback(); }, [revealAuthorFeedback, authors.length]);
+
+  useEffect(() => {
+    if (!sheet || !find) return;
+    let frame = 0;
+    const onResize = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(revealAuthorFeedback); };
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", onResize);
+    viewport?.addEventListener("resize", onResize);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("resize", onResize); viewport?.removeEventListener("resize", onResize); };
+  }, [find, revealAuthorFeedback, sheet]);
 
   const state = (
     <>
@@ -108,7 +152,7 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
   const author = (
     <>
       <div className="pulls-mh">Author</div>
-      <div className="pulls-msub">
+      <div ref={authorInputWrapRef} className="pulls-msub">
         <Segmented
           label="Author"
           value={filters.me ? "me" : filters.author ? "named" : "anyone"}
@@ -146,10 +190,11 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
         />
       </div>
       {authors.length > 0 ? (
-        <div id="pulls-author-list" role="listbox" aria-label={`Authors matching ${find}`} className="pulls-people">
+        <div ref={authorListRef} id="pulls-author-list" role="listbox" aria-label={`Authors matching ${find}`} className="pulls-people">
           {authors.map((name, at) => (
             <div
               key={name}
+              ref={at === active ? activeAuthorRef : undefined}
               id={`pulls-author-${name}`}
               role="option"
               aria-selected={at === active}
@@ -171,7 +216,7 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
           ))}
         </div>
       ) : null}
-      {find && authors.length === 0 ? <p className="pulls-none">No one matches “{find}”</p> : null}
+      {find && authors.length === 0 ? <p ref={authorNoneRef} className="pulls-none">No one matches “{find}”</p> : null}
       {filters.author ? (
         <div className="pulls-chipwrap">
           <span className="pulls-fchip">
@@ -214,7 +259,7 @@ export function FilterFields({ props, count, sheet, dismiss }: { props: ToolbarP
             </IconButton>
           </div>
         </div>
-        <div className="pulls-sheet-body">
+        <div ref={sheetBodyRef} className="pulls-sheet-body">
           {state}
           {draft}
           {review}

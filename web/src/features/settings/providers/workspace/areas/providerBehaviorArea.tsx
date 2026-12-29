@@ -14,7 +14,7 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import {
-  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf,
+  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf, resolveModelSwitchDraft, type ModelOptionDraft,
 } from "./providerBehaviorModel";
 
 export interface BehaviorAreaProps {
@@ -29,7 +29,10 @@ export interface BehaviorAreaProps {
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
 
-interface BehaviorDraft { modelChoice: string; effortChoice: string; optionChoices: Record<string, string> }
+interface BehaviorDraft extends ModelOptionDraft {
+  modelChoice: string;
+  byModel?: Record<string, ModelOptionDraft>;
+}
 
 const LAYER_LABEL: Record<string, string> = {
   turn_override: "Turn override",
@@ -57,6 +60,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const keys = useInstanceSecretKeys(instance?.id ?? null);
   const list = models?.models ?? [];
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreSaveFocusAccountRef = useRef<string | null>(null);
+  const [saveFocusNonce, setSaveFocusNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,7 +75,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     setModelChoice(next.modelChoice);
     setEffortChoice(next.effortChoice);
     setOptionChoices(next.optionChoices);
-    setStoredDraft(next);
+    setStoredDraft((previous) => {
+      const byModel = next.byModel ?? previous?.byModel;
+      return byModel ? { ...next, byModel } : next;
+    });
   };
 
   const query = {
@@ -151,6 +160,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
 
   useEffect(() => {
     activeAccountRef.current = account.id;
+    restoreSaveFocusAccountRef.current = null;
     setError(null);
     setRefreshError(null);
     setNotice(null);
@@ -161,6 +171,18 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       reloadControllerRef.current = null;
     };
   }, [engine.id, account.id]);
+
+  useEffect(() => {
+    if (busy !== null) return;
+    const expectedAccount = restoreSaveFocusAccountRef.current;
+    if (!expectedAccount) return;
+    restoreSaveFocusAccountRef.current = null;
+    if (expectedAccount !== account.id) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const button = saveButtonRef.current;
+    if (button && !button.disabled) button.focus();
+  }, [busy, saveFocusNonce, account.id]);
 
   const reloadView = async (): Promise<"ok" | "aborted" | string> => {
     reloadControllerRef.current?.abort();
@@ -190,6 +212,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const saveDefault = async () => {
     if (!view) return;
     const targetAccount = account.id;
+    if (document.activeElement === saveButtonRef.current) {
+      restoreSaveFocusAccountRef.current = targetAccount;
+    }
     setBusy("save");
     setError(null);
     setRefreshError(null);
@@ -225,7 +250,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
         );
       } else setError(apiFailure?.message ?? "The account default could not be saved.");
     } finally {
-      if (mountedRef.current && activeAccountRef.current === targetAccount) setBusy(null);
+      if (mountedRef.current && activeAccountRef.current === targetAccount) {
+        setBusy(null);
+        if (restoreSaveFocusAccountRef.current === targetAccount) {
+          setSaveFocusNonce((n) => n + 1);
+        }
+      }
     }
   };
 
@@ -252,7 +282,22 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   };
 
   const chooseModel = (next: string) => {
-    persistDraft({ modelChoice: next, effortChoice: "default", optionChoices: Object.fromEntries(otherRows.map((row) => [row.key, "default"])) });
+    if (next === modelChoice) return;
+    const prevByModel = storedDraft?.byModel ?? {};
+    const nextByModel: Record<string, ModelOptionDraft> = modelChoice
+      ? { ...prevByModel, [modelChoice]: { effortChoice, optionChoices: { ...optionChoices } } }
+      : prevByModel;
+    const nextDraft = resolveModelSwitchDraft({
+      nextModel: next,
+      current: { effortChoice, optionChoices },
+      stashed: nextByModel[next],
+      savedModel: view?.options.find((option) => option.id === "model")?.requested ?? null,
+      reasoningRow,
+      otherRows,
+      models,
+      matrix: effectiveMatrix,
+    });
+    persistDraft({ modelChoice: next, ...nextDraft, byModel: nextByModel });
   };
 
   const focusEditor = () => {
@@ -342,7 +387,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                   </label>
                 );
               })}
-              <NativeButton size="sm" variant="primary" busy={busy === "save"} disabled={busy !== null || modelChoice === ""} onClick={() => void saveDefault()}>Save account default</NativeButton>
+              <NativeButton ref={saveButtonRef} size="sm" variant="primary" busy={busy === "save"} disabled={busy !== null || modelChoice === ""} onClick={() => void saveDefault()}>Save account default</NativeButton>
               <NativeButton size="sm" busy={busy === "clear"} disabled={busy !== null || view.generation === "none"} onClick={() => void clearDefault()}>Clear account default</NativeButton>
             </div>
             {view.generation === "none" ? <p className="pw-muted">No Orbyn-only account default is saved; the harness default applies.</p> : null}

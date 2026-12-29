@@ -1,11 +1,19 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { forgetKept, writeKept } from "../../../../lib/keptData";
+import { needsApi } from "../../needsyou/api";
 import { renderPreviewFrame } from "../../shared/test-support";
 import { Act, UNAVAILABLE_REASON } from "./Parts";
 import { BatchReview } from "./Batch";
+import { mergeQueueOf } from "./liveMergeQueue";
+import { MergeQueueList } from "./MergeQueue";
+import { MergeQueueView } from "./MergeQueueView";
 import { ReviewItem } from "./ReviewItem";
 import { ReviewQueue, queueCounts } from "./ReviewQueue";
+import { placeRiskPopover } from "./Risk";
 import { batch, queue, queueOverdue, queueReverted } from "./sampleQueue";
 import { mergeItem, mergeItemWithDependents } from "./sampleMerge";
 
@@ -178,5 +186,230 @@ describe("keyboard and roles", () => {
     await act(async () => {});
     await userEvent.click(await screen.findByRole("button", { name: "Review queue" }));
     expect(window.location.hash).toBe("#/preview/crew/review-queue");
+  });
+
+  it("UX-565: opening the 4-change batch or reverted returnTo helper opens its matching sample instead of the auth redirect", async () => {
+    const first = await route("review-queue");
+    await userEvent.click(screen.getByRole("button", { name: /Open the 4:/ }));
+    expect(window.location.hash).toBe("#/preview/crew/review-batch?entry=low-batch");
+    expect(await screen.findByText("Batch review · 4 low-risk changes")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Use next in the auth redirect" })).toBeNull();
+    first.unmount();
+
+    const second = await route("review-reverted");
+    await userEvent.click(screen.getByRole("button", { name: "Rename the legacy returnTo helper" }));
+    expect(window.location.hash).toBe("#/preview/crew/review-item?entry=returnto-rename");
+    expect(await screen.findByRole("region", { name: "Rename the legacy returnTo helper" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Use next in the auth redirect" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    const commentDialog = screen.getByRole("dialog", { name: "Comment on this merge" });
+    expect(commentDialog).toHaveTextContent(/returnTo/);
+    expect(commentDialog).not.toHaveTextContent(/auth\/redirect\.ts/);
+    second.unmount();
+  });
+
+  it("UX-567: clamps Why Medium risk popover inside 390px and 200% visualViewport zoom and re-measures after wrap", async () => {
+    const placed = placeRiskPopover({ left: 255, top: 80, bottom: 98 }, { width: 390, height: 844 }, { width: 350, height: 220 });
+    expect(placed.left).toBe(32);
+    expect(placed.left + 350).toBeLessThanOrEqual(382);
+    expect(placed.maxWidth).toBe(374);
+    expect(placed.top).toBe(104);
+
+    const flipped = placeRiskPopover({ left: 255, top: 760, bottom: 778 }, { width: 390, height: 844 }, { width: 350, height: 220 });
+    expect(flipped.top).toBe(534);
+
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const vv = {
+      offsetLeft: 134, offsetTop: 0, width: 195, height: 422, scale: 2,
+      addEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.set(t, (vvListeners.get(t) ?? new Set()).add(fn)); }),
+      removeEventListener: vi.fn((t: string, fn: EventListener) => { vvListeners.get(t)?.delete(fn); }),
+    };
+    const origVV = Object.getOwnPropertyDescriptor(window, "visualViewport");
+    const origW = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origH = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    try {
+      await route("risk-popover");
+      const chip = screen.getByRole("button", { name: "Medium" });
+      vi.spyOn(chip, "getBoundingClientRect").mockReturnValue({ left: 255, right: 315, top: 320, bottom: 338, width: 60, height: 18, x: 255, y: 320, toJSON: () => ({}) });
+      await userEvent.keyboard("{Escape}");
+      expect(chip).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      const dialog = screen.getByRole("dialog", { name: "Why Medium" });
+      expect(dialog.style.maxWidth).toBe("179px");
+      expect(Number.parseFloat(dialog.style.left)).toBe(142);
+
+      // Re-measures taller post-wrap height after maxWidth narrows on visualViewport resize.
+      Object.defineProperty(dialog, "offsetWidth", { configurable: true, get: () => Number.parseFloat(dialog.style.maxWidth) || 380 });
+      Object.defineProperty(dialog, "offsetHeight", { configurable: true, get: () => (Number.parseFloat(dialog.style.maxWidth) <= 150 ? 220 : 100) });
+      vv.offsetLeft = 100; vv.width = 160; vv.height = 422;
+      act(() => { for (const fn of vvListeners.get("resize") ?? []) fn(new Event("resize")); });
+      expect(dialog.style.maxWidth).toBe("144px");
+      expect(Number.parseFloat(dialog.style.left)).toBe(108);
+      expect(Number.parseFloat(dialog.style.top)).toBe(94);
+    } finally {
+      if (origVV) Object.defineProperty(window, "visualViewport", origVV);
+      else delete (window as { visualViewport?: unknown }).visualViewport;
+      if (origW) Object.defineProperty(window, "innerWidth", origW);
+      if (origH) Object.defineProperty(window, "innerHeight", origH);
+    }
+  });
+
+  it("keeps .crew-seg, .crew-tabs, and .crew-tool horizontally scrollable without narrow-viewport overflow or focus-ring clipping", async () => {
+    const view = await route("review-queue");
+    try {
+      const pageTabs = view.container.querySelector(".crew-tabs > .crew-seg");
+      const toolTabs = view.container.querySelector(".crew-tool > .crew-seg");
+      expect(pageTabs).not.toBeNull();
+      expect(toolTabs).not.toBeNull();
+      expect(within(pageTabs as HTMLElement).getByRole("tab", { name: "Report" })).toBeInTheDocument();
+      expect(within(toolTabs as HTMLElement).getByRole("tab", { name: "Background" })).toBeInTheDocument();
+    } finally {
+      view.unmount();
+    }
+
+    const css = readFileSync(join(__dirname, "review.css"), "utf8");
+    const segRule = /\.crew-seg\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(segRule).toMatch(/min-width:\s*0;/);
+    expect(segRule).toMatch(/max-width:\s*100%;/);
+    expect(segRule).toMatch(/overflow-x:\s*auto;/);
+    expect(segRule).toMatch(/scrollbar-width:\s*none;/);
+    expect(segRule).toMatch(/scroll-padding-inline:/);
+    expect(segRule).not.toMatch(/overflow:\s*visible;/);
+
+    const segFocusRule = /\.crew-seg button:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(segFocusRule).toMatch(/outline:\s*2px solid var\(--color-focus\);/);
+    expect(segFocusRule).toMatch(/outline-offset:\s*0;/);
+
+    const narrowContainer = /@container \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    const narrowBarRule = /\.crew-tabs,\s*\.crew-tool\s*\{([^}]*)\}/.exec(narrowContainer)?.[1] ?? "";
+    expect(narrowBarRule).toMatch(/max-width:\s*100%;/);
+    expect(narrowBarRule).toMatch(/min-width:\s*0;/);
+    expect(narrowBarRule).toMatch(/overflow-x:\s*auto;/);
+    expect(narrowBarRule).toMatch(/scrollbar-width:\s*none;/);
+    expect(narrowContainer).not.toMatch(/\.crew-tabs\s*\{[^}]*overflow:\s*hidden;/);
+  });
+});
+
+describe("UX-513: merge queue provisional conflict forecast", () => {
+  const entry = (over: { task_id: string; state: string; ahead: number; files: number; lines: number; risk: "low" | "medium" | "high"; engine: string; note?: string | null }) => ({
+    crew_id: "crew-1", reasons: [], areas: [], samples: [], mode: "autopilot", released: false, queued_unix: 1_700_000_000, note: null, ...over,
+  });
+  const baseEntries = [
+    entry({ task_id: "task-alpha", state: "merging", ahead: 0, files: 2, lines: 34, risk: "low", engine: "codex" }),
+    entry({ task_id: "task-beta", state: "queued", ahead: 1, files: 5, lines: 120, risk: "medium", engine: "claude" }),
+    entry({ task_id: "task-gamma", state: "blocked", ahead: 2, files: 3, lines: 88, risk: "high", engine: "codex", note: "Waiting on CI" }),
+  ];
+
+  it("wires conflicting partial forecast strictly by task_id without changing queue order, positions, or risk tiers", () => {
+    const data = mergeQueueOf({
+      total: 3,
+      entries: baseEntries,
+      forecast: {
+        next_task_id: "task-beta",
+        queued: 2,
+        blocked: 1,
+        waiting_for_person: 0,
+        checked: 2,
+        conflict_forecast: true,
+        conflicts: [
+          { task_id: "task-beta", merge_commit: "abc1234", paths: ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"] },
+          { task_id: "task-gamma", merge_commit: "def5678", paths: [] },
+          { task_id: "task-unmatched", merge_commit: "fff0000", paths: ["src/orphan.ts"] },
+        ],
+      },
+    });
+    expect(data.forecast).toEqual({ state: "conflicting", checked: 2, candidates: 3, conflictCount: 3, partial: true });
+    expect(data.rows.map((r) => [r.n, r.title, r.tier])).toEqual([
+      [1, "Alpha", "low"],
+      [2, "Beta", "medium"],
+      [3, "Gamma", "high"],
+    ]);
+
+    const { rerender } = render(<MergeQueueList data={data} reloading />);
+    const bar = screen.getByRole("status");
+    expect(bar).toHaveTextContent("Conflict forecast · 3 conflicts");
+    expect(bar).toHaveTextContent("Provisional dry-run of 2 of 3 candidates — queue order and risk are unchanged.");
+    expect(bar).toHaveTextContent("Refreshing…");
+
+    const items = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(within(items[0]!).queryByText("Provisional conflict")).toBeNull();
+    expect(within(items[1]!).getByText("Provisional conflict")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("src/a.ts")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("src/c.ts")).toBeInTheDocument();
+    expect(within(items[1]!).queryByText("src/d.ts")).toBeNull();
+    expect(within(items[1]!).getByText("+1 more")).toBeInTheDocument();
+    expect(within(items[1]!).getByText("Medium")).toBeInTheDocument();
+    expect(within(items[2]!).getByText("Conflicting paths not reported")).toBeInTheDocument();
+    expect(within(items[2]!).getByText("High")).toBeInTheDocument();
+    expect(screen.queryByText("src/orphan.ts")).toBeNull();
+
+    // Compact / phone card view renders the same forecast status bar and provisional conflicts safely inside buttons.
+    rerender(<MergeQueueList data={data} compact onOpenInCrew={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Conflict forecast · 3 conflicts");
+    expect(screen.getAllByText("Provisional conflict")).toHaveLength(2);
+    expect(screen.getByText("+1 more")).toBeInTheDocument();
+    expect(screen.getByText("Conflicting paths not reported")).toBeInTheDocument();
+  });
+
+  it("renders clear (full & partial), unchecked, flag-only conflict, and MergeQueueView refreshing state cleanly", () => {
+    const clearFull = mergeQueueOf({
+      total: 2,
+      entries: baseEntries.slice(0, 2),
+      forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 2, conflict_forecast: false, conflicts: [] },
+    });
+    const { rerender, unmount } = render(<MergeQueueList data={clearFull} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast clear");
+    expect(screen.getByRole("status")).toHaveTextContent("2 candidates dry-run checked");
+
+    const clearPartial = mergeQueueOf({
+      total: 3,
+      entries: baseEntries,
+      forecast: { queued: 2, blocked: 1, waiting_for_person: 0, checked: 1, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={clearPartial} compact />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast clear (partial)");
+    expect(screen.getByRole("status")).toHaveTextContent("1 candidate dry-run checked of 3 candidates");
+
+    const flagOnly = mergeQueueOf({
+      total: 1, entries: baseEntries.slice(0, 1),
+      forecast: { queued: 0, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: true, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={flagOnly} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Conflict forecastProvisional dry-run — queue order and risk are unchanged.");
+
+    const unchecked = mergeQueueOf({
+      total: 2, entries: baseEntries.slice(0, 2),
+      forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={unchecked} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Forecast unchecked");
+    expect(screen.getByRole("status")).toHaveTextContent("No dry-run conflict check yet for queued candidates.");
+
+    const noneQueued = mergeQueueOf({
+      total: 1, entries: baseEntries.slice(0, 1),
+      forecast: { queued: 0, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+    });
+    rerender(<MergeQueueList data={noneQueued} />);
+    expect(screen.getByRole("status")).toHaveTextContent("No queued candidates to check.");
+    unmount();
+
+    const keptRead = { total: 2, entries: baseEntries.slice(0, 2), forecast: { queued: 2, blocked: 0, waiting_for_person: 0, checked: 2, conflict_forecast: false, conflicts: [] } };
+    writeKept("review-merge-queue-live", keptRead);
+    vi.spyOn(needsApi, "mergeQueue").mockReturnValue(new Promise(() => undefined));
+    try {
+      render(<MergeQueueView compact />);
+      expect(screen.getByRole("status")).toHaveTextContent("Refreshing…");
+    } finally {
+      forgetKept("review-merge-queue-live");
+      vi.restoreAllMocks();
+    }
+
+    const css = readFileSync(join(__dirname, "review.css"), "utf8");
+    expect(css).toMatch(/\.crew-mq-fc\s*\{[^}]*min-width:\s*0;/);
+    expect(css).toMatch(/\.crew-mq-paths\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/\.crew-mq-path\s*\{[^}]*overflow-wrap:\s*anywhere;/);
   });
 });

@@ -24,6 +24,7 @@ export function SignedInPage({
   onSignOut,
   onSignOutEverywhere,
   syncHeadingRef,
+  connectButtonRef,
   manageDevicesRef,
 }: {
   view: AccountView;
@@ -36,6 +37,7 @@ export function SignedInPage({
   onSignOut(): void;
   onSignOutEverywhere(): void;
   syncHeadingRef?: RefObject<HTMLHeadingElement | null>;
+  connectButtonRef?: RefObject<HTMLButtonElement | null>;
   manageDevicesRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const session = view.session;
@@ -74,7 +76,7 @@ export function SignedInPage({
           {pause?.off && !stale ? <small>{pause.off}</small> : null}
         </div>
         {view.connect !== "connected" ? (
-          <NativeButton size="sm" disabled={stale} onClick={onConnect}>Connect settings</NativeButton>
+          <NativeButton ref={connectButtonRef} size="sm" disabled={stale} onClick={onConnect}>Connect settings</NativeButton>
         ) : pausedAny || (isSyncing(sync) && !stale) ? null : offline ? (
           <NativeButton size="sm" disabled>Waiting for a connection</NativeButton>
         ) : (

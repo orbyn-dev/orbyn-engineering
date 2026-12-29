@@ -12,6 +12,7 @@ import {
   buildPopoverGroups,
   extractPlanUsage,
   parsePlanUsageText,
+  PLAN_USAGE_UNAVAILABLE,
   type PlanUsageView,
   type PopoverThreadItem,
 } from "./model";
@@ -133,27 +134,50 @@ export function MenubarPopover({
   const [usage, setUsage] = useState<PlanUsageView>(() =>
     usageTextOverride !== undefined ? parsePlanUsageText(usageTextOverride) : CHECKING_USAGE,
   );
+  const [retrying, setRetrying] = useState(false);
   const limitsAbortRef = useRef<AbortController | null>(null);
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openOrbynRef = useRef<HTMLButtonElement | null>(null);
+  const pendingRecoveryFocusRef = useRef(false);
 
-  const refreshLimits = useCallback(() => {
+  const refreshLimits = useCallback((force = false) => {
     if (usageTextOverride !== undefined) {
+      setRetrying(false);
       setUsage(parsePlanUsageText(usageTextOverride));
       return;
     }
+    if (force) setRetrying(true);
     limitsAbortRef.current?.abort();
     const controller = new AbortController();
     limitsAbortRef.current = controller;
     const fetchLimits = loadLimits
       ? () => loadLimits(controller.signal)
-      : () => readLimits("overview", (force) => api.limits(force, controller.signal), { signal: controller.signal });
+      : () => readLimits("overview", (forced) => api.limits(forced, controller.signal), { force, signal: controller.signal });
     void fetchLimits()
       .then((overview) => {
-        if (!controller.signal.aborted) setUsage(extractPlanUsage(overview));
+        if (controller.signal.aborted) return;
+        const next = extractPlanUsage(overview, now ?? Date.now());
+        if (document.activeElement === retryBtnRef.current && !next.unavailable) {
+          pendingRecoveryFocusRef.current = true;
+        }
+        setRetrying(false);
+        setUsage(next);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setUsage(extractPlanUsage(null));
+        if (controller.signal.aborted) return;
+        setRetrying(false);
+        setUsage(PLAN_USAGE_UNAVAILABLE);
       });
-  }, [usageTextOverride, loadLimits]);
+  }, [usageTextOverride, loadLimits, now]);
+
+  useEffect(() => {
+    if (!pendingRecoveryFocusRef.current || usage.unavailable || retrying) return;
+    pendingRecoveryFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || !active.isConnected) {
+      openOrbynRef.current?.focus();
+    }
+  }, [usage.unavailable, retrying]);
 
   useEffect(() => {
     refreshLimits();
@@ -261,15 +285,28 @@ export function MenubarPopover({
             ariaLabel="Plan usage"
           />
         ) : (
-          <div className="menubar-usage-sub">
-            <span className="menubar-usage-text">{usage.text}</span>
-            {usage.resetsLabel ? <span className="menubar-usage-reset">{usage.resetsLabel}</span> : null}
+          <div className="menubar-usage-sub" role="status" aria-live="polite">
+            <span className="menubar-usage-text">{retrying ? CHECKING_USAGE.text : usage.text}</span>
+            {usage.unavailable || retrying ? (
+              <button
+                ref={retryBtnRef}
+                type="button"
+                className="menubar-usage-retry"
+                aria-disabled={retrying || undefined}
+                aria-busy={retrying || undefined}
+                onClick={() => { if (!retrying) refreshLimits(true); }}
+              >
+                {retrying ? "Retrying…" : "Retry"}
+              </button>
+            ) : usage.resetsLabel ? (
+              <span className="menubar-usage-reset">{usage.resetsLabel}</span>
+            ) : null}
           </div>
         )}
       </div>
 
       <div className="menubar-menu">
-        <button type="button" className="menubar-action" onClick={openOrbyn}>
+        <button ref={openOrbynRef} type="button" className="menubar-action" onClick={openOrbyn}>
           <span>Open Orbyn</span>
           <span className="menubar-shortcut">{mod}O</span>
         </button>

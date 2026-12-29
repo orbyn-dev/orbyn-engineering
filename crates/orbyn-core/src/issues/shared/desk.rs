@@ -231,6 +231,12 @@ pub(in crate::issues) fn credential_error(error: CredentialError) -> CoreError {
         CredentialError::Blocked => {
             CoreError::Unsupported("The keychain refused for now. Unlock it and try again.".into())
         }
+        CredentialError::AccessDenied => CoreError::Refused {
+            status: 409,
+            code: "keychain_access_denied",
+            message: crate::credentials::KEYCHAIN_ACCESS_DENIED_MESSAGE.into(),
+            detail: serde_json::Value::Null,
+        },
         CredentialError::UnknownEngine | CredentialError::Off | CredentialError::Failed => {
             CoreError::Internal("The keychain failed.".into())
         }

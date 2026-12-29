@@ -1,13 +1,14 @@
 import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
-import { useModelStore } from "../../../product/state/modelStore";
+import { TurnModelDetails } from "./details/TurnModelDetails";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { failureWantsResend } from "../prompts/runFailures";
 import { Brain, Check, ChevronRight, Info, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
-import { memo, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ReturningWorkerCall } from "../background/workerReturn";
+import { memo, use, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { clockTime, elapsed, usageLimitCopy } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
 import { EngineGlyph } from "../../../product/ui/badges";
@@ -206,21 +207,11 @@ function Activity({ item }: { item: ActivityItem }) {
   );
 }
 
-const FALLBACK_WARNING_RE = /^(.+?)\s+is not available,\s*so this turn runs on\s+(.+?)\.?$/i;
-
-function formatEngineWarning(text: string, engine: string | undefined, labels: Readonly<Record<string, string>>): string {
-  const match = FALLBACK_WARNING_RE.exec(text.trim());
-  if (!match) return text;
-  const labelFor = (modelId: string) => (engine ? labels[`${engine}:${modelId}`] : undefined) || modelId;
-  return `Ran on ${labelFor(match[2]!.trim())} — ${labelFor(match[1]!.trim())} unavailable`;
-}
-
 function Notice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
   const timestampFormat = useUi((state) => state.timestampFormat);
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engines = useWorkspace((state) => state.engines.data);
-  const modelLabels = useModelStore((state) => state.labels);
   const bannerMounted = useSyncExternalStore(subscribeErrorBannerState, () => isErrorBannerMounted(threadId, item.key));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
   // Preserve the history and provider reason without offering a direct send.
@@ -252,7 +243,7 @@ function Notice({ item }: { item: NoticeItem }) {
     return (
       <div className="notice-info" role="status" data-notice-kind="engine_warning" data-minimap={item.key}>
         <Info size={14} aria-hidden />
-        <span>{formatEngineWarning(item.text, thread?.engine, modelLabels)}</span>
+        <span>Engine warning: {item.text}</span>
       </div>
     );
   }
@@ -362,7 +353,8 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
   const threadId = useThreadOfTimeline();
   const [focus, setFocus] = useState<{ copy: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const call = use(ReturningWorkerCall);
+  const [showAll, setShowAll] = useState(() => !!call && group.items.some((item) => item.kind === "tool" && item.callId === call));
   const sectionRef = useRef<HTMLElement>(null);
   // Reasoning stands where it happened; the calls between are read as rows by kind, once per change.
   const segments = useMemo(() => workSegments(group.items), [group.items]);
@@ -445,8 +437,9 @@ export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) 
  */
 function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
   const threadId = useThreadOfTimeline();
-  const [open, setOpen] = useOpenState(`fold:${fold.key}`, false);
-  const [showAll, setShowAll] = useState(false);
+  const returning = use(ReturningWorkerCall) !== null;
+  const [open, setOpen] = useOpenState(`fold:${fold.key}`, returning);
+  const [showAll, setShowAll] = useState(returning);
   const workRef = useRef<HTMLDivElement>(null);
   const tools = useMemo(() => foldTools(fold.entries), [fold.entries]);
   const hiddenCount = !showAll && fold.entries.length > FOLD_ENTRY_WINDOW ? fold.entries.length - FOLD_ENTRY_WINDOW : 0;
@@ -473,6 +466,7 @@ function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
       >
         {open ? (
           <div className="work-fold">
+            {fold.routing && <TurnModelDetails routes={fold.routing} />}
             <ShowAllControl hiddenCount={hiddenCount} onReveal={(event) => { markExpandFocus(event); setShowAll(true); }} />
             {visibleEntries.map((entry) => (
               <TimelineRow key={entry.key} entry={entry} live={false} tools={NO_TOOLS} />

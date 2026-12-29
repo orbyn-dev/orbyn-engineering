@@ -113,13 +113,18 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 0;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 .empty-title {
+  max-width: 100%;
   color: var(--color-text);
   font-size: var(--text-title);
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .banner {
   display: flex;
@@ -190,18 +195,33 @@
   }
 }
 .dialog-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 20px 22px 0;
 }
+.dialog-head:has(.dialog-head-copy) {
+  align-items: flex-start;
+}
+.dialog-head-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .dialog-head h2 {
   font-size: 16px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.dialog-subtitle > p {
+  margin: 0;
+}
 .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -241,6 +261,7 @@
   outline-offset: 1px;
 }
 .dialog-foot {
+  flex: none;
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;

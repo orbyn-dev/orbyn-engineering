@@ -20,9 +20,9 @@ export interface DropTarget {
 
 const position = (thread: Thread) => thread.lifecycle?.position ?? 0;
 
-/** The server's saved order: activity never moves a thread. */
-const savedOrder = (a: Thread, b: Thread) =>
-  position(a) - position(b) || b.created_at.localeCompare(a.created_at);
+/** The server's saved order: explicit positions hold, ties break by the active chat sort. */
+const savedOrder = (sort: ThreadSort) => (a: Thread, b: Thread) =>
+  position(a) - position(b) || b[sort].localeCompare(a[sort]) || b.created_at.localeCompare(a.created_at);
 
 const newest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
 
@@ -117,6 +117,8 @@ export function arrangeThreads(
   needsYouFirst = false,
   /** Threads whose terminal is waiting for the person: they sit in "Needs you" too. */
   waiting: ReadonlySet<string> = NO_WAITING,
+  /** How ties at the same saved position sort in flat conversation-list mode. */
+  threadSort: ThreadSort = "created_at",
 ): ThreadSections {
   const sections: ThreadSections = { pinned: [], active: [], working: [], snoozed: [], settled: [] };
   const shelf = { enabled: workingSection, waiting: waitingOnDelegates(threads) };
@@ -124,14 +126,15 @@ export function arrangeThreads(
     const section = sectionOf(thread, now, shelf);
     if (section) sections[section].push(thread);
   }
-  sections.pinned.sort(savedOrder);
+  const order = savedOrder(threadSort);
+  sections.pinned.sort(order);
   // Ledger draws its sections in this order, so a drop position in `active` is a position on screen.
   sections.active.sort(
     needsYouFirst
       ? (a, b) =>
           LEDGER_ORDER.indexOf(ledgerKey(a, waiting.has(a.id))) - LEDGER_ORDER.indexOf(ledgerKey(b, waiting.has(b.id))) ||
-          savedOrder(a, b)
-      : savedOrder,
+          order(a, b)
+      : order,
   );
   sections.working.sort(newest);
   sections.snoozed.sort((a, b) =>

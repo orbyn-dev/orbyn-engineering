@@ -86,6 +86,26 @@ it("picks a model on the same engine, keeps the returned effort and remembers th
   expect(setError).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  { engine: "claude", model: "opus" },
+  { engine: "codex", model: "gpt-5" },
+])("rejects a stale $engine pick if the thread changes provider before the write", async (next) => {
+  const patch = vi.spyOn(api, "patchThread").mockResolvedValue(thread);
+  const switchEngine = vi.spyOn(api, "switchEngine").mockResolvedValue(thread);
+  const { result, setError } = setup();
+  const current = { ...thread, engine: "codex", model: "gpt-5-mini" };
+  await act(async () => {
+    const saving = result.current.pickModel(next);
+    useWorkspace.setState({ threads: { t: current } });
+    await saving;
+  });
+  expect(patch).not.toHaveBeenCalled();
+  expect(switchEngine).not.toHaveBeenCalled();
+  expect(useWorkspace.getState().threads.t).toBe(current);
+  expect(useUi.getState().lastModel).toBeNull();
+  expect(setError).toHaveBeenLastCalledWith(expect.stringContaining("selection changed"));
+});
+
 it("clears a same-engine model with an empty patch and remembers the null effort", async () => {
   const updated = { ...thread, model: null, effort: undefined };
   const patch = vi.spyOn(api, "patchThread").mockResolvedValue(updated);

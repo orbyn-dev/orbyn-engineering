@@ -319,10 +319,8 @@ async fn select_and_cancel_are_idempotent_and_enforce_one_pending_and_caps() {
     assert_eq!(replay.selection_id, "sel-a");
     assert_eq!(replay.state, "requested");
     let events = w.core.store.thread_event_tail(&f.worker, 500).unwrap();
-    let requested: Vec<_> = events
-        .iter()
-        .filter(|row| matches!(&row.event, AgUiEvent::Custom { name, .. } if name == "crew.context_restore"))
-        .collect();
+    let is_restore = |row: &&orbyn_contracts::ThreadEvent| matches!(&row.event, AgUiEvent::Custom { name, .. } if name == "crew.context_restore");
+    let requested: Vec<_> = events.iter().filter(is_restore).collect();
     assert_eq!(requested.len(), 1, "one requested audit event");
     let audit = serde_json::to_string(&requested[0].event).unwrap();
     assert!(
@@ -359,6 +357,30 @@ async fn select_and_cancel_are_idempotent_and_enforce_one_pending_and_caps() {
     let selected = w.core.crew_context_restore_select(&w.lead, &next).unwrap();
     assert_eq!(selected.state, "requested");
     assert_eq!(selected.selection_id, "sel-c");
+    // Late retries for A must not return C's metadata or change its pending state.
+    for retry in [
+        w.core
+            .crew_context_restore_select(&w.lead, &request)
+            .unwrap(),
+        w.core
+            .crew_context_restore_cancel(&w.lead, &cancel)
+            .unwrap(),
+    ] {
+        assert_eq!(retry.selection_id, "sel-a");
+        assert_eq!(retry.state, "cancelled");
+        assert_eq!(retry.requested_at, cancelled.requested_at);
+        assert_eq!(retry.item_count, 2);
+    }
+    let events = w.core.store.thread_event_tail(&f.worker, 500).unwrap();
+    assert_eq!(
+        events.iter().filter(is_restore).count(),
+        3,
+        "retries add no audit events"
+    );
+    let pending = crate::crew::channel_runner::context_restore::read_state(&events).unwrap();
+    assert_eq!(pending.selection_id, "sel-c");
+    assert_eq!(pending.state, "requested");
+    assert_eq!(pending.item_count, 1);
     let cancel_c = CancelContextRestoreRequest {
         worker_thread_id: f.worker.clone(),
         episode: list.episode.clone(),

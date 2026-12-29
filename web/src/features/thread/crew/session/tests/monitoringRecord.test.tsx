@@ -99,7 +99,8 @@ describe("Chief-thread SessionPanel monitoring record", () => {
     expect(within(section).getByText(/Delivered to the Chief's run context as data/)).toBeInTheDocument();
     expect(screen.getByText("Chief monitoring notices")).toBeInTheDocument();
     expect(screen.getByText(/Orbyn monitoring/)).toBeInTheDocument();
-    expect(screen.getByText(/1 items/)).toBeInTheDocument();
+    expect(screen.getByText(/1 item\b/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 items/)).toBeNull();
     expect(screen.getAllByText(/does not prove the model used or acted on it/).length).toBeGreaterThan(0);
   });
 

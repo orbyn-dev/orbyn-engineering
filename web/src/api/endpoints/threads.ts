@@ -266,6 +266,7 @@ export const threadEndpoints = {
   startSideChat: (threadId: string) => request<Thread>("POST", `/api/threads/${q(threadId)}/fork`, { side: true }),
   bringBack: (sideId: string) => request<void>("POST", `/api/threads/${q(sideId)}/bring-back`),
 
+  recentApprovals: () => request<Approval[]>("GET", "/api/approvals"),
   pendingApprovals: (signal?: AbortSignal) =>
     request<Approval[]>("GET", "/api/approvals?state=pending", undefined, signal),
   decideApproval: (id: string, allow: boolean, remember: boolean, feedback?: string) =>

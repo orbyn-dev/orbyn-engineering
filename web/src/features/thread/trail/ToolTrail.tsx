@@ -1,4 +1,5 @@
 import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
+import { ReturningWorkerCall } from "../background/workerReturn";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { callDuration } from "../../../lib/format";
 import { useLayoutWidth } from "../../../lib/useLayout";
@@ -140,6 +141,7 @@ function SheetCopyButton({ value }: { value: string }) {
 export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
   const threadId = useThreadOfTimeline();
   const phone = useLayoutWidth() === "phone";
+  const returning = use(ReturningWorkerCall) === item.callId;
   const [sheet, setSheet] = useState<{ anchor: HTMLElement; seq: number } | null>(null);
   const sheetSeq = useRef(0);
   const contextRuns = useTimelineRuns();
@@ -230,6 +232,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
             type="button"
             className={rowClassName}
             aria-label={spoken}
+            data-worker-summary={item.callId}
             aria-haspopup="dialog"
             aria-expanded={sheet !== null}
             onClick={(event) => {
@@ -250,6 +253,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
         <Collapsible
           className="tcw"
           persistId={`tool:${item.key}`}
+          defaultOpen={returning}
           data-live={running || undefined}
           summaryClassName={rowClassName}
           summaryProps={{ ...props, "aria-label": spoken }}
@@ -307,9 +311,11 @@ const TRAIL_STEP_WINDOW = 40;
 
 /** Consecutive calls of one kind: a header, then the calls one indent in. One call is just its own row. */
 export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
-  const [open, setOpen] = useOpenState(`tg:${run.key}`, false);
+  const call = use(ReturningWorkerCall);
+  const returning = !!call && run.items.some((item) => item.callId === call);
+  const [open, setOpen] = useOpenState(`tg:${run.key}`, returning);
   const [shownCount, setShownCount] = useState(TRAIL_STEP_WINDOW);
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(returning);
   const summaryRef = useRef<HTMLSpanElement>(null);
   const trailRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {

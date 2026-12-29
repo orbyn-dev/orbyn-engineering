@@ -362,10 +362,13 @@ describe("models, behavior and connections", () => {
     await openTab(user, "Connections");
     // The binding comes from GET .../binding: saved alias, host and bound state, never a value.
     await waitFor(() => expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible());
-    expect(screen.getByRole("heading", { name: "Work · compatible endpoint" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Personal · native login" })).toBeVisible();
+    expect(screen.getByText(/Local CLI or external server/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Work · External OpenCode server" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Personal · Local OpenCode" })).toBeVisible();
+    expect(screen.getByText("External OpenCode server · https://api.example.com")).toBeVisible();
+    expect(screen.queryByText("https://api.example.com/v1")).toBeNull();
+    expect(screen.getAllByText("Not reported by OpenCode")).toHaveLength(2);
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
-    expect(screen.getAllByText("https://api.example.com/v1").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Add an account" })).toBeVisible();
     // OpenCode is already signed in and has no in-app sign-in card, so the empty Sign in section and dead Native login button are omitted.
     expect(screen.queryByRole("heading", { name: "Sign in and connection" })).toBeNull();

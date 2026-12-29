@@ -1,3 +1,5 @@
+import { ApiFailure } from "../../../api/client";
+import * as flow from "../flow/live/useFlow";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +74,7 @@ describe("the Run page", () => {
     await publish(user, "Save as file");
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
-    expect(clicks[0]!.download).toBe("use-next-in-the-auth-redirect-run.html");
+    expect(clicks[0]!.download).toBe("engineering-report-run.html");
     expect(clicks[0]!.getAttribute("href")).toBe("blob:run-page");
     const text = await created[0]!.text();
     expect(text).toContain("<!doctype html>");
@@ -342,7 +344,7 @@ describe("Verify signed proof (frame `runpage-verify`)", () => {
         verifySignal = init.signal ?? undefined;
         return new Promise<Response>((resolve) => { resolveTaskA = resolve; });
       }
-      return Promise.resolve(answer(runPage()));
+      return Promise.resolve(answer(runPage({ task: String(url).includes("task-a") ? "task-a" : "task-b" })));
     }));
     const taskA = taskDetail({ row: { ...taskDetail().row, id: "task-a" } });
     const taskB = taskDetail({ row: { ...taskDetail().row, id: "task-b" } });
@@ -474,4 +476,27 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     act(() => { vi.advanceTimersByTime(MOTION.wait); });
     expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
   });
+});
+
+it.each([403, 404])("retires retained evidence on a failed live read (%i) but allows a saved snapshot", async (status) => {
+  const detail = taskDetail();
+  detail.findings[0]!.evidence = "Saved review observation";
+  const original = flow.useRunPage;
+  let denied = false;
+  const data = runPage();
+  vi.spyOn(flow, "useRunPage").mockImplementation((id) => {
+    const state = original(id, false);
+    return denied
+      ? { ...state, data, status: "error", error: new ApiFailure("not_found", "Unavailable", status) }
+      : { ...state, data, status: "ready", error: null };
+  });
+  const view = await renderPage(<RunPage detail={detail} />);
+  expect(screen.getByText("Saved review observation")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Show finding · f1" }));
+  expect(screen.getByText(detail.findings[0]!.claim).closest("li")).toHaveFocus();
+  denied = true;
+  view.rerender(<RunPage detail={detail} />);
+  expect(screen.queryByText("Saved review observation")).toBeNull();
+  view.rerender(<RunPage detail={detail} savedRun={data} fromSavedFile liveTaskAbsent />);
+  expect(screen.getByText("Saved review observation")).toBeVisible();
 });

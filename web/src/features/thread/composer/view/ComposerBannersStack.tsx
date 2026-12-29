@@ -86,8 +86,9 @@ export function ComposerBannersStack({
   const heldTask = heldQueue ? heldTaskOf(session.view) : null;
   const heldByTask = heldQueue && threadHeldByTask(session.view);
   const inspectHeldTask = () => {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (useFocusView.getState().threadId === thread.id) useFocusView.getState().leave();
-    if (heldTask) useSessionTaskFocus.getState().focus(thread.id, heldTask.id);
+    if (heldTask) useSessionTaskFocus.getState().focus(thread.id, heldTask.id, trigger);
     useUi.getState().openPanelTab(crewPreview ? SESSION_TAB : "activity");
   };
 
@@ -98,7 +99,7 @@ export function ComposerBannersStack({
           {error}
         </p>
       ) : null}
-      {busy ? <SubagentChips agents={log?.subagents ?? []} /> : null}
+      {busy ? <SubagentChips parentId={thread.id} agents={log?.subagents ?? []} /> : null}
       <QueuedMessages
         threadId={thread.id}
         items={queued}

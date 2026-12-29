@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import {
   BotFaceStyleButton,
@@ -20,6 +21,7 @@ import {
   type CrewRoleConfig,
 } from "../home/crewProfileStore";
 import { CrewModelPicker } from "../home/picker/CrewModelPicker";
+import { reviewerOnlyBlockedReason } from "../home/picker/crewModelPickerModel";
 import { CrewEffortSelect } from "../home/selection/CrewEffortSelect";
 import type { CrewSelectionEffortOverrides } from "../home/selection/crewSelection";
 
@@ -48,6 +50,7 @@ export function CrewTemplateTable({
   selectionEfforts,
   onEffortChange,
 }: CrewTemplateTableProps) {
+  const engines = useWorkspace((state) => state.engines.data);
   const hasRemovableRole = roles.some((role) => !isCoreRoleId(role.id));
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const pendingRemoveFocusRef = useRef<{ removedId: string; fallbackId: string | null } | null>(null);
@@ -92,6 +95,7 @@ export function CrewTemplateTable({
         const canonicalRole = toCanonicalBotRole(roleEntry.role);
         const roleShape = normalizeBotSilhouette(roleEntry.savedFace?.face_shape, canonicalRole);
         const roleColor = resolveBotColor(roleEntry.savedFace?.face_color, canonicalRole);
+        const providerBlocked = reviewerOnlyBlockedReason(engines, roleEntry.provider, roleEntry.role);
         return (
           <div
             key={roleEntry.id}
@@ -164,6 +168,7 @@ export function CrewTemplateTable({
                 providerOptions={providerOptions}
                 liveModelsFor={liveModelsFor}
                 ariaLabel={`Model for ${roleLabel}`}
+                roleType={roleEntry.role}
                 wrapperClassName="crew-model-combo"
                 compact
                 onSelect={(nextProvider, nextModel) => {
@@ -181,6 +186,7 @@ export function CrewTemplateTable({
                   });
                 }}
               />
+              {providerBlocked ? <p className="field-error" role="alert">{providerBlocked}</p> : null}
             </div>
 
             <div className="crew-template-cell" role="cell" data-label="Effort">

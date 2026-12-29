@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { captureFocusReturn, moveFocus, type CloseCause } from "../../../ui/focusReturn";
 import { closingProps } from "../../../ui/Presence";
-import { usePopover, viewportBounds } from "../../../ui/usePopover";
+import { hasOpenOwnedPopover, isOwnedPopoverTarget, usePopover, usePortalOwner, viewportBounds } from "../../../ui/usePopover";
 import { MOTION } from "../../../lib/motion";
 import { usePrefersReducedMotion } from "../../../lib/useLayout";
 
@@ -110,6 +110,7 @@ export function ToolbarPopover({
     closing,
     onClose: exit,
   });
+  const sheetOwnerId = usePortalOwner(ref, layout === "sheet");
   const leave = (cause: CloseCause, target?: EventTarget | null) => {
     if (layout === "popover") return popover.dismiss(cause, target);
     if (leaving.current) return;
@@ -269,13 +270,22 @@ export function ToolbarPopover({
   // The modal sheet keeps its own close plumbing: a tap on the scrim, Escape, and a Tab trap.
   useEffect(() => {
     if (layout !== "sheet") return;
+    const hasNestedOverlay = () =>
+      document.querySelector("dialog[open], [data-menu-root]:not([data-closing]):not([inert])") !== null ||
+      hasOpenOwnedPopover(sheetOwnerId);
     const away = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (target && (ref.current?.contains(target) || anchor.contains(target))) return;
+      if (target instanceof Element) {
+        if (target.closest("dialog[open], [data-menu-root]")) return;
+        if (isOwnedPopoverTarget(sheetOwnerId, target)) return;
+      }
       leave("outside", event.target);
     };
     const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasNestedOverlay()) return;
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         leave("escape");
       } else if (event.key === "Tab" && ref.current) {
@@ -311,7 +321,7 @@ export function ToolbarPopover({
     };
     // `leave` only reads refs and props that cannot change while the sheet is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor, layout]);
+  }, [anchor, layout, sheetOwnerId]);
 
   // Dragging the sheet's handle or header down follows the finger; on release it closes past 30% of
   // its height or faster than 0.5px/ms, else springs back. The body never starts a drag, so it scrolls.

@@ -189,7 +189,10 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     await user.click(screen.getByRole("button", { name: "Approve next step for Deploy staging preview" }));
     expect(onApprove).toHaveBeenCalledWith(sampleBriefing.routines[0], sampleBriefing.pausedRoutineReceipts?.[0]);
-    await user.click(screen.getByRole("button", { name: "Stop routine Deploy staging preview" }));
+    await user.click(screen.getByRole("button", { name: "Delete routine Deploy staging preview" }));
+    expect(onStop).not.toHaveBeenCalled();
+    const confirmDialog = await screen.findByRole("dialog", { name: /Delete routine “Deploy staging preview”\?/ });
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete routine" }));
     expect(onStop).toHaveBeenCalledWith(sampleBriefing.routines[0]);
   });
 

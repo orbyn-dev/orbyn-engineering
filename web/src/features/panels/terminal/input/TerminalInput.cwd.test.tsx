@@ -77,6 +77,22 @@ describe("path completion follows the shell's folder", () => {
     expect(field.value).toBe("cat .\\src\\lib\\util.ts ");
   });
 
+  it("keeps new typing ahead of a delayed folder completion frame", async () => {
+    const { field, user } = setup("th:main");
+    await user.type(field, "cat src/li");
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      await user.keyboard("{ArrowDown}{Tab}u");
+      expect(field.value).toBe("cat src/lib/u");
+      act(() => vi.advanceTimersToNextFrame());
+      expect(field.selectionStart).toBe(field.value.length);
+      await user.keyboard("{ArrowDown}{Tab}");
+      expect(field.value).toBe("cat src/lib/util.ts ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("only asks the explorer for relative Windows folders inside the worktree", async () => {
     const { field, user } = setup("th:main", "D:\\tree");
     await user.type(field, "cat ..\\outside\\");

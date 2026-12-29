@@ -6,6 +6,7 @@ import { chipLabel, chipPrompt } from "../../../product/composer/composerContext
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as panelApi from "../api";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
 import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
@@ -262,6 +263,31 @@ it("opens a primary tab's HTML in its repository, while reading the primary with
   await userEvent.click(await screen.findByRole("button", { name: "Open in browser" }));
   await waitFor(() => expect(previews).toEqual([{ path: "index.html", repo_id: PRIMARY }]));
   expect(contentAsk(asked).has("repo_id")).toBe(false);
+});
+
+it.each(["switched", "unmounted", "current"])("checks the viewer before revealing a delayed browser preview (%s)", async (state) => {
+  serve({ content: "<p>file</p>" });
+  const previous = useUi.getState();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const open = vi.spyOn(panelApi, "openThreadFileInBrowser").mockReturnValue(pending);
+  try {
+    previous.setLayoutKey("t");
+    const view = render(<Viewer threadId="t" path="index.html" line={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open in browser" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    if (state === "unmounted") view.unmount();
+    act(() => {
+      if (state === "switched") useUi.getState().setLayoutKey("other");
+      if (state !== "current") useUi.getState().showInBrowser("https://example.test/new");
+      useUi.getState().openPanelTab("terminal");
+    });
+    await act(async () => { finish(); await pending; });
+    expect(useUi.getState().panelTab).toBe(state === "current" ? "browser" : "terminal");
+    expect(useUi.getState().previewRequest).toBe(state === "current" ? "" : "https://example.test/new");
+  } finally {
+    act(() => useUi.setState(previous));
+  }
 });
 
 it("keeps browser previews scoped for a foreign file and unchanged for an ordinary thread", async () => {

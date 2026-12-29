@@ -172,6 +172,7 @@ impl RunManager {
                         scope,
                         started.handle,
                         started.events,
+                        retry,
                         stops,
                         expects_reply,
                         started.is_compact,

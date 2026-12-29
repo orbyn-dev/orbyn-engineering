@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type FocusEvent, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type FocusEvent as ReactFocusEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import type { MenuItem } from "../../ui/Menu";
 
@@ -28,8 +28,22 @@ export function useHoldAppMenu() {
 /** Snapshots what had focus before a menu button takes it, whether by pointer or Tab. */
 export function useFocusCapture<T>(snapshot: (from: EventTarget | null) => T | null) {
   const previous = useRef<T | null>(null);
-  const pointerCaptured = useRef(false);
-  const release = () => { pointerCaptured.current = false; };
+  const captured = useRef(false);
+  const id = useId();
+  const latest = useRef(snapshot);
+  useLayoutEffect(() => { latest.current = snapshot; });
+  // Keyboard focus also clears contenteditable selections before onFocus.
+  useEffect(() => {
+    const capture = (event: FocusEvent) => {
+      const to = event.relatedTarget;
+      if (captured.current || !(to instanceof HTMLElement) || to.dataset.focusCapture !== id) return;
+      previous.current = latest.current(event.target);
+      captured.current = true;
+    };
+    document.addEventListener("blur", capture, true);
+    return () => document.removeEventListener("blur", capture, true);
+  }, [id]);
+  const release = () => { captured.current = false; };
   return {
     /** The snapshot for a menu opening from `trigger`, taken once. */
     take(trigger: HTMLElement | null): T | null {
@@ -39,18 +53,19 @@ export function useFocusCapture<T>(snapshot: (from: EventTarget | null) => T | n
       return taken;
     },
     handlers: (open: boolean) => ({
+      "data-focus-capture": id,
       // Capture before pointer focus can collapse a contenteditable selection.
       onPointerDown(event: PointerEvent<HTMLButtonElement>) {
         if (open || !event.isPrimary || event.button !== 0) return;
         if (document.activeElement !== event.currentTarget) previous.current = snapshot(document.activeElement);
-        pointerCaptured.current = true;
+        captured.current = true;
       },
       onPointerUp: release,
       onPointerCancel: release,
       onBlur: release,
       // Focus moves to the button before click.
-      onFocus(event: FocusEvent<HTMLButtonElement>) {
-        if (pointerCaptured.current) return release();
+      onFocus(event: ReactFocusEvent<HTMLButtonElement>) {
+        if (captured.current) return release();
         if (event.relatedTarget !== event.currentTarget) previous.current = snapshot(event.relatedTarget);
       },
     }),

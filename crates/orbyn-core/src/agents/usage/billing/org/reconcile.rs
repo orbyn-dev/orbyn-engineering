@@ -523,10 +523,10 @@ pub(crate) async fn reconcile_provider_at(
         &statement,
     )?;
 
-    // Update only `last_synced_at` in one transaction, and only if the connection was neither
-    // disconnected nor rebound while the paginated HTTP fetch was in flight.
+    // The same transaction gates both the sync timestamp and the report. A key
+    // rotation can preserve every public field while replacing the connection ID.
     let synced_at = report.reconciled_at.clone();
-    store
+    let current = store
         .update_setting(&setting_key(&provider), move |current| {
             let text = current
                 .map(|s| s.trim().to_owned())
@@ -544,5 +544,8 @@ pub(crate) async fn reconcile_provider_at(
         })
         .map_err(|err| OrgBillingError::Store(err.to_string()))?;
 
+    if !current {
+        return Err(OrgBillingError::ConnectionChanged);
+    }
     Ok(report)
 }

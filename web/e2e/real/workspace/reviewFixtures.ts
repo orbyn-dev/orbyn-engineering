@@ -2,6 +2,15 @@ import { execFileSync } from "node:child_process";
 import { startProject, type PullFixture, type Service } from "../service";
 
 const githubOrigin = "https://github.com/o/r.git";
+
+/** Identify the fixture to the forge while keeping all Git writes local. */
+export function configureReviewOrigin(cwd: string, remote: string, origin = githubOrigin) {
+  const run = (...args: string[]) => execFileSync("git", args, { cwd });
+  run("config", "protocol.https.allow", "never");
+  run("remote", "set-url", "--push", "origin", remote);
+  run("remote", "set-url", "origin", origin);
+}
+
 const git = (service: Service, ...args: string[]) => execFileSync("git", args, { cwd: service.repo });
 
 /** Resolve the same account as the stand-in viewer. Only the local bare fixture can receive pushes. */
@@ -9,9 +18,7 @@ export async function startReviewProject(pulls: PullFixture[], path: string[] = 
   const project = await startProject({ fakeEngines: true, forge: pulls, path, env: { ORBYN_E2E_GH_ACCOUNT: "me" } });
   const { service } = project;
   try {
-    git(service, "config", "protocol.https.allow", "never");
-    git(service, "remote", "set-url", "--push", "origin", service.remote);
-    git(service, "remote", "set-url", "origin", githubOrigin);
+    configureReviewOrigin(service.repo, service.remote);
     return project;
   } catch (error) {
     await service.stop();

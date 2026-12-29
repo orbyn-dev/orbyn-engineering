@@ -256,7 +256,7 @@ async fn the_same_place_twice_stops_the_loop() {
     })
     .await;
     let status = w.status(&subject);
-    // The re-review files the reworded claim at the same place, so its row is the one that is not the first finding.
+    assert_eq!(finding_row(&status, &first)["own_check"], "confirmed");
     let again = status["findings"]
         .as_array()
         .expect("the review status lists its findings")
@@ -264,6 +264,7 @@ async fn the_same_place_twice_stops_the_loop() {
         .find(|row| row["id"].as_str() != Some(first.as_str()))
         .unwrap_or_else(|| panic!("the re-review's new finding"));
     assert_eq!(again["status"], "open");
+    assert_eq!(again["own_check"], "unchecked");
     assert_eq!(
         again["check"], "confirmed",
         "the confirmation of the same finding carries"
@@ -767,9 +768,7 @@ async fn a_second_review_that_agrees_confirms_a_finding() {
     }
 }
 
-/// #1864: a lane run's cost is read from the usage its stored result carries, so the second blind lane's cost
-/// can be stated from the record instead of assumed absent. The numbers here are a fake engine's; a real engine
-/// is what reports real tokens, and `tokens_reported` keeps a test's numbers from passing for a measurement.
+/// #1864: the fake engine tests stored usage coverage, not real provider spend.
 #[tokio::test]
 async fn the_second_blind_lane_reports_the_cost_its_runs_recorded() {
     let (w, subject, second) = second_review(6).await;
@@ -783,6 +782,7 @@ async fn the_second_blind_lane_reports_the_cost_its_runs_recorded() {
     let status = w.status(&subject);
     let cost = &status["cost"]["second_lane"];
     assert_eq!(cost["runs"], 1, "{status}");
+    assert_eq!(cost["reported_runs"]["turns"], 1);
     assert_eq!(cost["turns"], json!(stored.usage.turns));
     assert_eq!(cost["minutes"], json!(stored.usage.minutes));
     assert_eq!(cost["tokens_in"], json!(stored.usage.tokens_in));

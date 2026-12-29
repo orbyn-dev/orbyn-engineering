@@ -5,7 +5,7 @@ import {
   type DiscoverHarnessModelsResult,
   type HarnessModelSettings,
 } from "../../../api/endpoints/harness";
-import { formatHarnessError } from "./harnessPresets";
+import { formatHarnessError, scrubHarnessSecret } from "./harnessPresets";
 
 function sameRoute(a: DiscoverHarnessModelsPayload, b: DiscoverHarnessModelsPayload) {
   const left = a.extra_headers ?? {};
@@ -60,10 +60,10 @@ export function useHarnessDiscovery(
     try {
       const result = await discoverHarnessModels(route, request.signal);
       if (request.signal.aborted) return;
-      if (result.error) setError(result.error);
+      if (result.error) setError(scrubHarnessSecret(result.error, route.api_key));
       else setPreview({ route: { ...route, api_key: undefined }, result });
     } catch (error) {
-      if (!request.signal.aborted) setError(formatHarnessError(error));
+      if (!request.signal.aborted) setError(formatHarnessError(error, route.api_key));
     } finally {
       if (pending.current === request) {
         pending.current = null;

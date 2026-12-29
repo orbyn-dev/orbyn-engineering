@@ -52,4 +52,36 @@ describe("PanelHost Session launcher", () => {
     expect(useUi.getState().panelTabOrder).toContain(SESSION_TAB);
     expect(await screen.findByText("Thread session body")).toBeInTheDocument();
   });
+
+  it("UX-553: focuses the phone sheet heading when opened from Session details inside the hidden thread", () => {
+    useUi.setState({ panelTab: SESSION_TAB, panelTabOrder: [SESSION_TAB] });
+    const { rerender } = render(
+      <div className="thread-layout">
+        <div className="thread-main">
+          <button type="button">Session details</button>
+        </div>
+      </div>,
+    );
+    screen.getByRole("button", { name: "Session details" }).focus();
+    rerender(
+      <div className="thread-layout">
+        <div className="thread-main" hidden>
+          <button type="button">Session details</button>
+        </div>
+        <PanelHost
+          thread={thread}
+          mode="sheet"
+          closing={false}
+          moves={false}
+          maximized={false}
+          onToggleMaximize={() => {}}
+          onReturn={() => {}}
+          renderSessionPanel={() => <div>Thread session body</div>}
+        />
+      </div>,
+    );
+    const heading = document.querySelector<HTMLElement>(".context > h1[tabindex='-1']");
+    expect(heading).not.toBeNull();
+    expect(heading).toHaveFocus();
+  });
 });

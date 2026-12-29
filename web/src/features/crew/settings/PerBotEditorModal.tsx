@@ -5,6 +5,7 @@ import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import { useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useUi, type BotEditorPrefs } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { CURATED_VOICE_PRESETS } from "../../../product/voice/voiceCatalog";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect } from "../../../ui/native";
@@ -13,6 +14,7 @@ import { toCanonicalBotRole } from "../home/botRole";
 import { toWireProvider } from "../home/crewProfileCodec";
 import { defaultEffortForModel, type CrewRoleConfig } from "../home/crewProfileStore";
 import { CrewModelPicker } from "../home/picker/CrewModelPicker";
+import { reviewerOnlyBlockedReason } from "../home/picker/crewModelPickerModel";
 import { CrewEffortSelect } from "../home/selection/CrewEffortSelect";
 import type { CrewSelectionEffortOverrides } from "../home/selection/crewSelection";
 import "./perBotEditor.css";
@@ -34,6 +36,7 @@ export interface PerBotEditorModalProps {
 export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsFor, selectionView, selectionEfforts, onUpdateRole, onEffortChange, onClose }: PerBotEditorModalProps) {
   const savedMap = useUi((state) => state.botCustomizations);
   const setPrefs = useUi((state) => state.setPrefs);
+  const engines = useWorkspace((state) => state.engines.data);
   const isChief = role.id === "chief" || role.role === "chief";
   const existing = savedMap[role.id] ?? DEFAULT_BOT_PREFS;
   const initialLive = useMemo(() => (isChief ? readLiveVoicePrefs() : {}), [isChief]);
@@ -56,8 +59,10 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
   const roleShape = normalizeBotSilhouette(draftRole.savedFace?.face_shape, canonicalRole);
   const roleColor = resolveBotColor(draftRole.savedFace?.face_color, canonicalRole);
   const providerOptions = providerChoices.includes(draftRole.provider) ? providerChoices : [draftRole.provider, ...providerChoices];
+  const providerBlockReason = reviewerOnlyBlockedReason(engines, draftRole.provider, draftRole.role);
   const patchDraftRole = (_id: string, patch: Partial<CrewRoleConfig>) => { setDraftRole((prev) => ({ ...prev, ...patch })); setDirtyRole(true); };
   const saveAndClose = () => {
+    if (providerBlockReason) return;
     if (dirtyRole) onUpdateRole(role.id, { provider: draftRole.provider, model: draftRole.model, effort: draftRole.effort, faceStyle: draftRole.faceStyle, savedFace: draftRole.savedFace, sunglasses: draftRole.sunglasses });
     if (dirtyEffort && onEffortChange) onEffortChange(role.id, draftEffortId ?? null);
     const voiceChanged = voiceName !== initVoice || voiceSpeed !== initSpeed || voiceLanguage !== initLang;
@@ -70,7 +75,7 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
 
   return (
     <Dialog title={`Per-Bot Editor · ${roleLabel}`} className="per-bot-dialog" data-per-bot-editor="true" showClose onClose={onClose}
-      footer={<><NativeButton size="sm" variant="ghost" onClick={onClose}>Cancel</NativeButton><NativeButton size="sm" variant="primary" onClick={saveAndClose}>Save bot</NativeButton></>}>
+      footer={<><NativeButton size="sm" variant="ghost" onClick={onClose}>Cancel</NativeButton><NativeButton size="sm" variant="primary" disabled={Boolean(providerBlockReason)} onClick={saveAndClose}>Save bot</NativeButton></>}>
       <div className="per-bot-editor-body">
         <section className="per-bot-section" aria-label="Avatar">
           <h3>Avatar</h3>
@@ -82,8 +87,9 @@ export function PerBotEditorModal({ role, providerChoices, byEngine, liveModelsF
         <section className="per-bot-section per-bot-grid2" aria-label="Model and effort">
           <div className="per-bot-field">
             <span className="per-bot-label">Model</span>
-            <CrewModelPicker provider={draftRole.provider} model={draftRole.model} providerOptions={providerOptions} liveModelsFor={liveModelsFor} ariaLabel={`Editor model for ${roleLabel}`} wrapperClassName="crew-model-combo" compact
+            <CrewModelPicker provider={draftRole.provider} model={draftRole.model} providerOptions={providerOptions} liveModelsFor={liveModelsFor} ariaLabel={`Editor model for ${roleLabel}`} roleType={draftRole.role} wrapperClassName="crew-model-combo" compact
               onSelect={(p, m) => patchDraftRole(role.id, { provider: p, model: m, effort: defaultEffortForModel(p, m, draftRole.effort, byEngine[toWireProvider(p)]) })} />
+            {providerBlockReason ? <p className="field-error" role="alert">{providerBlockReason}</p> : null}
           </div>
           <div className="per-bot-field">
             <span className="per-bot-label">Effort</span>

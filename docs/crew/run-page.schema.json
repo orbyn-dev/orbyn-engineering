@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Orbyn Crew run page snapshot v1",
+  "description": "One local report. Outcomes describe recorded work, never authorization or signature verification. Missing optional sections were excluded, while null means no record was available.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "title", "owner", "crew", "round", "generatedAt", "outcome", "commit", "publishedHead", "proofHead", "currentHead", "pullNumber", "notVerified", "truncated"],
+  "properties": {
+    "version": { "const": 1 },
+    "title": { "type": "string" },
+    "owner": { "type": "string" },
+    "crew": { "type": "string" },
+    "round": { "type": "integer", "minimum": 0 },
+    "generatedAt": { "type": "string" },
+    "outcome": { "enum": ["Passed", "Failed", "Cancelled", "Stopped", "In progress", "Historical", "Needs review"] },
+    "commit": { "$ref": "#/definitions/revision" },
+    "publishedHead": { "$ref": "#/definitions/revision" },
+    "proofHead": { "$ref": "#/definitions/revision" },
+    "currentHead": { "$ref": "#/definitions/revision" },
+    "pullNumber": { "type": ["integer", "null"], "minimum": 1 },
+    "notVerified": { "type": ["array", "null"], "items": { "type": "string" } },
+    "truncated": { "type": "boolean" },
+    "route": { "type": ["string", "null"] },
+    "prompt": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["text", "hidden", "truncated", "note"],
+      "properties": {
+        "text": { "type": "string" }, "hidden": { "type": "boolean" },
+        "truncated": { "type": "boolean" }, "note": { "type": "string" }
+      }
+    },
+    "plan": {
+      "type": ["array", "null"], "maxItems": 30,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["text", "engine", "status"],
+        "properties": {
+          "text": { "type": "string" }, "engine": { "type": "string" },
+          "status": { "enum": ["pending", "running", "completed"] }
+        }
+      }
+    },
+    "checks": {
+      "type": ["array", "null"], "maxItems": 50,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["command", "proves", "outcome", "exitCode", "duration", "commit", "withheld", "evidence"],
+        "properties": {
+          "command": { "type": "string" }, "proves": { "type": "string" }, "outcome": { "type": "string" },
+          "exitCode": { "type": ["integer", "null"], "minimum": 0 }, "duration": { "type": ["string", "null"] },
+          "commit": { "type": ["string", "null"] }, "withheld": { "type": "boolean" },
+          "evidence": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "findings": {
+      "type": "array", "maxItems": 50,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["where", "claim", "who", "severity", "check", "status", "blocks"],
+        "properties": {
+          "where": { "type": "string" }, "claim": { "type": "string" }, "who": { "type": "string" },
+          "severity": { "type": "string" }, "check": { "type": "string" }, "status": { "type": "string" },
+          "blocks": { "type": "boolean" }
+        }
+      }
+    },
+    "diff": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["base", "files", "filesTotal", "added", "removed", "truncated"],
+      "properties": {
+        "base": { "type": "string" }, "filesTotal": { "type": "integer", "minimum": 0 },
+        "added": { "type": "integer", "minimum": 0 }, "removed": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "files": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["path", "status", "added", "removed"],
+            "properties": {
+              "path": { "type": "string" }, "status": { "enum": ["added", "deleted", "modified"] },
+              "added": { "type": "integer", "minimum": 0 }, "removed": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": { "revision": { "type": ["string", "null"], "pattern": "^[0-9A-Fa-f]{7,64}$" } }
+}

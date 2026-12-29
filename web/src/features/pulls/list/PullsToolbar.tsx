@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Pause, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "../../../ui/Segmented";
 import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
@@ -14,7 +14,18 @@ export function PullsToolbar(props: ToolbarProps) {
   const [menu, setMenu] = useState<{ kind: Kind; anchor: HTMLElement; sheet: boolean } | null>(null);
   const [repoFind, setRepoFind] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const filtersTriggerRef = useRef<HTMLButtonElement>(null);
+  const pendingClearFocus = useRef<{ origin: Element | null } | null>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
+  useLayoutEffect(() => {
+    const pending = pendingClearFocus.current;
+    if (!pending || chips.length > 0) return;
+    pendingClearFocus.current = null;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement || !active.isConnected;
+    if (!focusLost && active !== pending.origin) return;
+    filtersTriggerRef.current?.focus({ preventScroll: true });
+  }, [chips.length]);
   const count = chips.length;
   const filtersLabel = count > 0 ? `Filters · ${count}` : "Filters";
   const project = props.projects.find((entry) => entry.id === filters.project);
@@ -160,7 +171,7 @@ export function PullsToolbar(props: ToolbarProps) {
                 <ChevronDown size={14} aria-hidden />
               </button>
             ) : null}
-            <button type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
+            <button ref={filtersTriggerRef} type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
               <SlidersHorizontal size={14} aria-hidden />
               {filtersLabel}
             </button>
@@ -212,7 +223,18 @@ export function PullsToolbar(props: ToolbarProps) {
               chipEl
             );
           })}
-          <button type="button" className="pulls-ghost" onClick={() => onFilters(clearedFilters(filters))}>
+          <button
+            type="button"
+            className="pulls-ghost"
+            onClick={(event) => {
+              const button = event.currentTarget;
+              const active = document.activeElement;
+              if (active === button || (active && button.closest(".pulls-chiprow")?.contains(active))) {
+                pendingClearFocus.current = { origin: active };
+              }
+              onFilters(clearedFilters(filters));
+            }}
+          >
             Clear all
           </button>
         </div>

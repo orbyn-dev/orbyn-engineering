@@ -2,7 +2,7 @@
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
 import { NativeButton } from "../../../../../ui/native";
 import { Callout } from "../providerReadinessUi";
-import { initialFor, type ConfigOwnershipCopy } from "./providerConfigParts";
+import { initialFor, resetBlockedReasonOf, type ConfigOwnershipCopy } from "./providerConfigParts";
 import { priorVersionFact, restoreFact } from "./providerConfigRestore";
 
 const lockTitleOf = (own: ConfigOwnershipCopy): string => own.lockedKeys.length === 1
@@ -160,6 +160,7 @@ export function ConfigOwnershipEditBox({
   const invalid = Object.keys(errors).length > 0;
   const mcpPending = mcpPendingCount ?? 0;
   const noPending = pendingCount === 0 && mcpPending === 0;
+  const resetBlockedReason = readOnly ? null : resetBlockedReasonOf(view);
   return (
     <>
       <h3 className="pw-h">{readOnly ? "Managed keys" : "Edit managed keys"}</h3>
@@ -230,8 +231,11 @@ export function ConfigOwnershipEditBox({
       {!readOnly ? (
         <div className="pw-controls">
           <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || noPending || invalid || mcpBlocked === true} onClick={onPreview}>Preview changes</NativeButton>
-          <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
+          <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation || resetBlockedReason !== null} aria-describedby={resetBlockedReason ? "pw-config-reset-reason" : undefined} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
         </div>
+      ) : null}
+      {!readOnly && resetBlockedReason ? (
+        <p id="pw-config-reset-reason" className="pw-muted" data-config-reset-blocked>{resetBlockedReason}</p>
       ) : null}
       {readOnly ? (
         <p className="pw-muted" role="status" data-ownership-readonly-note>
@@ -243,7 +247,7 @@ export function ConfigOwnershipEditBox({
         <p className="pw-muted" role="alert" data-mcp-validation="true">Fix the highlighted MCP server value before previewing. Nothing is written.</p>
       ) : pendingCount > 0 || mcpPending > 0 ? (
         <p className="pw-muted" role="status">{pendingCount > 0 ? `${pendingCount} managed key${pendingCount === 1 ? "" : "s"} changed in the draft` : ""}{pendingCount > 0 && mcpPending > 0 ? " and " : ""}{mcpPending > 0 ? `${mcpPending} MCP server change${mcpPending === 1 ? "" : "s"} staged` : ""}; nothing is written until the preview is applied.</p>
-      ) : own.lockedKeys.length > 0 ? (
+      ) : !resetBlockedReason && own.lockedKeys.length > 0 ? (
         <p className="pw-muted">Locked keys are never written; preview and reset cannot bypass a lock. Only editable keys are written.</p>
       ) : null}
     </>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { NETWORK_ERROR } from "../../../../api/client";
 import { useLayoutWidth } from "../../../../lib/useLayout";
@@ -27,6 +27,7 @@ import {
   STALE_APPROVE_OFF_WAITING,
   activeLessons,
   lessonsWord,
+  linesWord,
   proposalName,
   skillText,
   staleWords,
@@ -82,6 +83,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const here = useRef(true);
   const attemptedApprove = useRef(false);
   const alertRef = useRef<HTMLDivElement>(null);
+  const refusalId = useId();
   useEffect(() => {
     here.current = true;
     return () => {
@@ -148,7 +150,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const title = parsed.name ?? proposalName(proposal);
   const active = lessons.status === "ready" ? activeLessons(proposal, lessons.list.lessons) : null;
   const padding = text ?? proposal.text;
-  const lines = padding.split("\n").length;
+  const lines = padding.length === 0 ? 0 : padding.split("\n").length;
   const send = async () => {
     if (busy) return;
     attemptedApprove.current = true;
@@ -179,7 +181,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
       <div className="cx-cwsheet">
         {head}
         {failure?.secret ? (
-          <div ref={alertRef} tabIndex={-1} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+          <div id={refusalId} ref={alertRef} tabIndex={-1} className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
             <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
             <span>
               <Lead colon>{failure.message}</Lead>
@@ -254,12 +256,17 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
             aria-label="Skill text"
             aria-multiline="true"
             aria-readonly={busy || undefined}
+            aria-invalid={failure?.secret ? "true" : undefined}
+            aria-describedby={failure?.secret ? refusalId : undefined}
             readOnly={busy}
             value={padding}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setText(event.target.value);
+              if (failure?.secret) setFailure(null);
+            }}
           />
           <span className="cx-t12lb" style={{ textAlign: "right" }}>
-            {lines} lines · {padding.length} characters
+            {linesWord(lines)} · {padding.length} characters
           </span>
         </div>
         <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>

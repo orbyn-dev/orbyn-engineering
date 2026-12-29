@@ -102,13 +102,16 @@ function MenuList({
     (element.querySelector<HTMLElement>(":scope > button:not(:disabled)") ?? element).focus();
   }, []);
 
-  // A menu may open before its actions are available. Keep Escape and Tab
-  // inside it while waiting, then hand focus over only if it is still ours.
+  // A menu may grow while open (e.g. a keepOpen radio revealing extra controls) or open
+  // before its actions are available. Always re-clamp inside the viewport, and hand focus
+  // to the first enabled item only when the menu container itself still holds focus.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (closing || !element || document.activeElement !== element) return;
+    if (closing || !element) return;
     placed(element, before);
-    element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+    if (document.activeElement === element) {
+      element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+    }
   }, [items, closing, before]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {

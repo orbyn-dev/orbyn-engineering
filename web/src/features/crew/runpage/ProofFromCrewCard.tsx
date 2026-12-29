@@ -166,7 +166,7 @@ export function ProofFromCrewCard({
 
   const taskRead = useFlowTask(activeTaskId, hasTask);
   const runRead = useRunPage(activeTaskId, hasTask);
-  const verify = useRunVerify(hasTask ? activeTaskId : null);
+  const verify = useRunVerify(hasTask ? activeTaskId : null, null, runRead.data);
   const [notVerifiedOpen, setNotVerifiedOpen] = useState(false);
 
   useEffect(() => {

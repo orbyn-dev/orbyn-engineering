@@ -5,6 +5,7 @@
 //! - `GET /api/usage/billing/org/{provider}/reconcile`
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::Query;
@@ -13,6 +14,7 @@ use axum::routing::get;
 use orbyn_core::store::{NewUsageRequest, Store};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Barrier;
 
 use crate::support::{Options, Service, TempDir};
 
@@ -39,7 +41,7 @@ fn start_with_memory_keychain(dir: &TempDir) -> Service {
     )
 }
 
-async fn start_fake_openai_server() -> String {
+async fn start_fake_openai_server(cost_gate: Option<Arc<Barrier>>) -> String {
     let d: i64 = 1_791_590_400; // 2026-10-10T00:00:00Z
     let app = Router::new()
         .route(
@@ -65,9 +67,16 @@ async fn start_fake_openai_server() -> String {
         )
         .route(
             "/v1/organization/costs",
-            get(move || async move {
-                let raw = format!(r#"{{"data":[{{"start_time":{d},"results":[{{"amount":{{"value":1.5,"currency":"usd"}}}}]}}],"has_more":false}}"#);
-                axum::Json(serde_json::from_str::<Value>(&raw).unwrap())
+            get(move || {
+                let gate = cost_gate.clone();
+                async move {
+                    if let Some(gate) = gate {
+                        gate.wait().await;
+                        gate.wait().await;
+                    }
+                    let raw = format!(r#"{{"data":[{{"start_time":{d},"results":[{{"amount":{{"value":1.5,"currency":"usd"}}}}]}}],"has_more":false}}"#);
+                    axum::Json(serde_json::from_str::<Value>(&raw).unwrap())
+                }
             }),
         );
 
@@ -151,7 +160,7 @@ async fn usage_org_billing_connect_reconcile_and_disconnect_via_http() {
     assert_eq!(bad.status().as_u16(), 400);
 
     // 3. Connect OpenAI pointing at fake local HTTP server.
-    let fake_base = start_fake_openai_server().await;
+    let fake_base = start_fake_openai_server(None).await;
     let connect_res = req(
         &service,
         reqwest::Method::PUT,
@@ -224,4 +233,44 @@ async fn usage_org_billing_connect_reconcile_and_disconnect_via_http() {
         .await
         .unwrap();
     assert_eq!(after.status().as_u16(), 404);
+}
+
+#[tokio::test]
+async fn disconnect_during_cost_fetch_returns_conflict_without_a_statement() {
+    let dir = TempDir::new();
+    let service = start_with_memory_keychain(&dir);
+    let gate = Arc::new(Barrier::new(2));
+    let base = start_fake_openai_server(Some(Arc::clone(&gate))).await;
+    let path = "/api/usage/billing/org/openai";
+    req(&service, reqwest::Method::PUT, path)
+        .json(&json!({ "admin_api_key": TEST_ADMIN_KEY, "base_url": base }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // Hold the last provider page until a second client disconnects.
+    let read = service.get(&format!("{path}/reconcile")).send();
+    let disconnect = async {
+        gate.wait().await;
+        req(&service, reqwest::Method::DELETE, path)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        gate.wait().await;
+    };
+    let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(read, disconnect)
+    })
+    .await
+    .expect("provider fetch and disconnect should both finish");
+    let response = response.unwrap();
+    assert_eq!(response.status().as_u16(), 409);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "org_billing_connection_changed");
+    assert!(body.get("org_statement").is_none());
+    assert!(!body.to_string().contains(TEST_ADMIN_KEY));
 }

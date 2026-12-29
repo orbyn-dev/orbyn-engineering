@@ -35,11 +35,19 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
   const [attempt, setAttempt] = useState(0);
   const open = shown.state === "waiting" || shown.state === "enter_digits";
   const spinning = useWaited(shown.state === "waiting" || shown.state === "approved");
-  // The waiting card takes the focus once; when looks fail and then succeed it must not take it back.
-  const focused = useRef(false);
+  // The waiting card takes the focus once; keeping tabIndex=-1 via headingRef prevents spinner or poll re-renders from dropping it.
+  const waitingHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusedWaitingRef = useRef(false);
   useEffect(() => {
-    if (shown.state === "waiting") focused.current = true;
-  }, [shown.state]);
+    if (shown.state !== "waiting" || failures >= LOOK_FAILURES || focusedWaitingRef.current) return;
+    focusedWaitingRef.current = true;
+    const heading = waitingHeadingRef.current;
+    if (!heading) return;
+    const active = document.activeElement;
+    const card = heading.closest("section");
+    if (active && active !== document.body && active !== document.documentElement && !(card?.contains(active) ?? false)) return;
+    heading.focus();
+  }, [shown.state, failures]);
   const changed = useRef(onChanged);
   changed.current = onChanged;
   const visible = useDocumentVisible();
@@ -172,7 +180,7 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
     );
   }
   return (
-    <Card focus={!focused.current} title="Approve this sign-in on another device" lead="We asked your other devices to approve this one. Open Orbyn on a device you trust and allow it. That device then shows six digits to type here." label="Sign in · approve this device">
+    <Card headingRef={waitingHeadingRef} title="Approve this sign-in on another device" lead="We asked your other devices to approve this one. Open Orbyn on a device you trust and allow it. That device then shows six digits to type here." label="Sign in · approve this device">
       <p className="ac-wait">
         {spinning ? <Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden /> : null}
         <span role="status">Waiting for approval</span> · this request expires after ten minutes

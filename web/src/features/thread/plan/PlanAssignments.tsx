@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionPlanAssignment } from "../../../generated/SessionPlanAssignment";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { fullTime } from "../../../lib/format";
@@ -21,7 +21,10 @@ interface Props {
   canWrite: boolean;
   detaching?: boolean;
   onNavigate(): void;
+  onHandoffChange?(open: boolean): void;
   onLatest(next: SessionPlanState): void;
+  restoreHandoffFocus?: boolean;
+  onHandoffFocusRestored?(outcome: "restored" | "unavailable"): void;
 }
 
 export function PlanAssignments(props: Props) {
@@ -47,7 +50,7 @@ export function PlanAssignments(props: Props) {
   </>;
 }
 
-function AssignmentList({ threadId, project, summary, current, detaching, canWrite, onNavigate, onLatest, choice, choose, onReceipt }: Props & {
+function AssignmentList({ threadId, project, summary, current, detaching, canWrite, onNavigate, onLatest, onHandoffChange, restoreHandoffFocus, onHandoffFocusRestored, choice, choose, onReceipt }: Props & {
   onReceipt(receipt: HandoffReceipt): void;
   project: string | null; choice: string | undefined; choose(id: string): void;
 }) {
@@ -62,6 +65,25 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
   const outstanding = rows.filter((row) => row.active && row.plan_id === plan?.id);
   const ready = !!data && read.status === "ready" && !read.refreshing;
   const checking = read.refreshing || read.status === "loading" || (read.status === "ready" && !data);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const willRenderHandoff = Boolean(project && !detaching && canWrite && plan && data);
+  useLayoutEffect(() => {
+    if (!restoreHandoffFocus || willRenderHandoff) return;
+    if (project && checking) return;
+    const active = document.activeElement;
+    const nowhereOrDialog =
+      !active || active === document.body || active === document.documentElement || active.tagName === "DIALOG";
+    if (!nowhereOrDialog) {
+      onHandoffFocusRestored?.("restored");
+      return;
+    }
+    if (read.status === "error" && retryRef.current && !retryRef.current.disabled) {
+      retryRef.current.focus({ preventScroll: true });
+      onHandoffFocusRestored?.("restored");
+      return;
+    }
+    onHandoffFocusRestored?.("unavailable");
+  }, [restoreHandoffFocus, willRenderHandoff, project, checking, read.status, onHandoffFocusRestored]);
   return <>
     {summary?.(project && ready
       ? { status: "ready", active: outstanding, revision, project, onNavigate }
@@ -69,7 +91,7 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
     {project && <>
       {read.status === "loading" && <p role="status">Checking Crew handoffs…</p>}
       {read.status === "error" && <p role="alert">Couldn’t check Crew handoffs. {detaching && "Outstanding work may continue. "}
-        <Button small onClick={read.reloadNow}>Retry handoffs</Button>
+        <Button ref={retryRef} small onClick={read.reloadNow}>Retry handoffs</Button>
       </p>}
       {detaching && outstanding.length > 0 && <p role="alert">
         {outstanding.length} active Crew {outstanding.length === 1 ? "task" : "tasks"} linked; detaching won’t cancel running work.
@@ -79,7 +101,7 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
         <p className="sp-note">Dispatch and acceptance don’t mark a step verified.</p>
         {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
       </section>}
-      {!detaching && canWrite && plan && data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
+      {!detaching && canWrite && plan && data && <PlanHandoff onHandoffChange={onHandoffChange} restoreFocus={restoreHandoffFocus} onFocusRestored={onHandoffFocusRestored} choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
         onLatest={(latest) => {
           if (latest.revision === revision) void read.reloadNow();
           onLatest(latest);

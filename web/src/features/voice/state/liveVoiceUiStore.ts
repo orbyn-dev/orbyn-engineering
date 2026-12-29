@@ -7,6 +7,7 @@ export interface LiveVoiceUiState {
   speakerMuted: boolean;
   handedOffToPill: boolean;
   autoHandedOff: boolean;
+  manualHandoffPending: boolean;
   mainWindowFocused: boolean;
   sessionStartedAt: number | null;
 
@@ -16,6 +17,10 @@ export interface LiveVoiceUiState {
   setSpeakerMuted(muted: boolean): void;
   setMainWindowFocused(focused: boolean): void;
   handOffToPill(auto?: boolean): void;
+  beginManualPopOut(): number | null;
+  completeManualPopOut(token: number): boolean;
+  failManualPopOut(token: number): boolean;
+  cancelManualPopOut(): void;
   dockInApp(): void;
   ensureSessionStarted(now?: number): void;
   clearSession(): void;
@@ -34,11 +39,14 @@ const INITIAL_LIVE_VOICE_UI = {
   speakerMuted: false,
   handedOffToPill: false,
   autoHandedOff: false,
+  manualHandoffPending: false,
   sessionStartedAt: null as number | null,
 };
 
+let handoffSeq = 0;
+
 /** Companion UI store for the docked `LiveVoiceHeader` and main <-> floating-pill handoff. */
-export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
+export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set, get) => ({
   ...INITIAL_LIVE_VOICE_UI,
   mainWindowFocused: readInitialMainFocus(),
 
@@ -69,13 +77,31 @@ export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
     set({ mainWindowFocused });
   },
 
-  handOffToPill(auto = false) {
-    set({ handedOffToPill: true, autoHandedOff: auto });
+  handOffToPill(auto = false) { handoffSeq += 1; set({ handedOffToPill: true, autoHandedOff: auto, manualHandoffPending: false }); },
+  beginManualPopOut() {
+    if (get().manualHandoffPending || get().handedOffToPill) return null;
+    handoffSeq += 1;
+    set({ manualHandoffPending: true });
+    return handoffSeq;
   },
-
-  dockInApp() {
-    set({ handedOffToPill: false, autoHandedOff: false });
+  completeManualPopOut(token) {
+    if (token !== handoffSeq || !get().manualHandoffPending) return false;
+    handoffSeq += 1;
+    set({ manualHandoffPending: false, handedOffToPill: true, autoHandedOff: false });
+    return true;
   },
+  failManualPopOut(token) {
+    if (token !== handoffSeq || !get().manualHandoffPending) return false;
+    handoffSeq += 1;
+    set({ manualHandoffPending: false });
+    return true;
+  },
+  cancelManualPopOut() {
+    if (!get().manualHandoffPending) return;
+    handoffSeq += 1;
+    set({ manualHandoffPending: false });
+  },
+  dockInApp() { handoffSeq += 1; set({ handedOffToPill: false, autoHandedOff: false, manualHandoffPending: false }); },
 
   ensureSessionStarted(now = Date.now()) {
     set((state) =>
@@ -84,15 +110,18 @@ export const useLiveVoiceUiStore = create<LiveVoiceUiState>((set) => ({
   },
 
   clearSession() {
+    handoffSeq += 1;
     set({
       micMuted: false,
       handedOffToPill: false,
       autoHandedOff: false,
+      manualHandoffPending: false,
       sessionStartedAt: null,
     });
   },
 
   reset() {
+    handoffSeq += 1;
     set({ ...INITIAL_LIVE_VOICE_UI, mainWindowFocused: readInitialMainFocus() });
   },
 }));

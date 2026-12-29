@@ -155,7 +155,7 @@ describe("ExplainPanel", () => {
     setup();
     await user.click(screen.getByRole("button", { name: /Explain execution/ }));
     await user.click(screen.getByRole("tab", { name: "Tool calls" }));
-    expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
+    expect(screen.getByText("Searched the code 1 time")).toBeInTheDocument();
     expect(screen.getByText("1 call · search")).toBeInTheDocument();
     expect(screen.getByText(/Grouped by operation label/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Outline" }));

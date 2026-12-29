@@ -1,6 +1,6 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
-import { usageTotals, type UsageDays } from "./usageModel";
-import { formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
+import { formatUsd, usageTotals, type UsageDays } from "./usageModel";
+import { costByCurrency, formatCost, formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
@@ -41,6 +41,7 @@ export function UsageTokensOverview({
   only,
   now,
   nameOf,
+  onSelectTab,
 }: {
   report: UsageReport;
   requests: UsageRequestPage | null;
@@ -48,6 +49,7 @@ export function UsageTokensOverview({
   only: string | null;
   now: number;
   nameOf(engine: string): string;
+  onSelectTab?: (tab: "cost" | "billing") => void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
@@ -84,6 +86,49 @@ export function UsageTokensOverview({
     ...(requestPage?.coverage ?? []),
   ].filter((note, at, all) => all.indexOf(note) === at);
 
+  const pricedCurrencies = costByCurrency(models).filter((entry) => entry.estimated !== null || entry.reported !== null);
+  const hasUnpriced = totals.unpriced || models.some((model) => (model.unpriced_tokens ?? 0) > 0);
+  const hasPositiveCost = pricedCurrencies.some((entry) => (entry.estimated ?? 0) + (entry.reported ?? 0) > 0);
+  const costModels = models.filter(
+    (model) =>
+      model.estimated_cost !== null ||
+      (model.reported_cost ?? null) !== null ||
+      (model.costs_by_currency ?? []).some((row) => row.estimated_cost !== null || row.reported_cost !== null),
+  );
+  const allFree = models.length > 0 && models.every((model) => model.pricing_source === "free") && !hasPositiveCost;
+  const hasReported = pricedCurrencies.some((entry) => entry.reported !== null) || costModels.some((m) => m.pricing_source === "reported" || m.pricing_source === "mixed");
+  const hasEstimated = pricedCurrencies.some((entry) => entry.estimated !== null) || costModels.some((m) => m.pricing_source === "rate_card" || m.pricing_source === "built_in" || m.pricing_source === "mixed");
+  const costSource = hasReported && hasEstimated ? "Reported and estimated" : hasReported ? "Reported by provider" : "API rate-card estimate";
+  const formatPriced = () =>
+    pricedCurrencies.length > 0
+      ? pricedCurrencies.map((entry) => formatCost((entry.estimated ?? 0) + (entry.reported ?? 0), entry.currency)).join(" · ")
+      : formatCost(totals.cost, "USD");
+
+  const costSummary =
+    models.length === 0
+      ? { value: "Unavailable", note: "No model usage in this range" }
+      : allFree
+        ? { value: pricedCurrencies.length > 0 ? formatPriced() : "Free", note: "Free tier or local models" }
+        : pricedCurrencies.length === 0 && totals.cost === null
+          ? { value: "Unpriced", note: "Pricing unavailable for these models" }
+          : { value: formatPriced(), note: hasUnpriced ? `${costSource} · some usage is unpriced` : costSource };
+
+  const providerList = totals.engines
+    .filter((engine) => engine.billedCents !== null || engine.billedPartial)
+    .map((engine) => nameOf(engine.engine))
+    .join(", ");
+  const statementSummary =
+    totals.billedPartial && (totals.billedCents ?? 0) === 0
+      ? { value: "Partial read", note: providerList ? `${providerList} · Reported events only; full statement unavailable` : "Reported events only; full statement unavailable" }
+      : totals.billedCents !== null
+        ? {
+            value: formatUsd(totals.billedCents / 100),
+            note: totals.billedPartial
+              ? providerList ? `${providerList} · Partial read · reported events only` : "Partial read · reported events only"
+              : providerList ? `Reported by ${providerList}` : "Reported by provider",
+          }
+        : { value: "Not reported", note: "No provider statement in this range" };
+
   return (
     <div className="usage-reading">
       <h2 className="usage-reading-h">Measured tokens</h2>
@@ -109,6 +154,36 @@ export function UsageTokensOverview({
           label="Cache hit"
           value={formatHit(hit)}
           note={cacheReadValue === null ? "Cache reads unavailable" : "Share of input served from cache"}
+        />
+      </section>
+      <section className="usage-reading-grid" aria-label="Cost and billing summary">
+        <ReadingCard
+          label="Estimated cost"
+          value={costSummary.value}
+          note={costSummary.note}
+          action={
+            onSelectTab ? (
+              <div className="usage-reading-controls">
+                <button type="button" className="usage-tab-link" onClick={() => onSelectTab("cost")}>
+                  Cost details
+                </button>
+              </div>
+            ) : undefined
+          }
+        />
+        <ReadingCard
+          label="Account statement"
+          value={statementSummary.value}
+          note={statementSummary.note}
+          action={
+            onSelectTab ? (
+              <div className="usage-reading-controls">
+                <button type="button" className="usage-tab-link" onClick={() => onSelectTab("billing")}>
+                  Account billing
+                </button>
+              </div>
+            ) : undefined
+          }
         />
       </section>
       {malformed ? (

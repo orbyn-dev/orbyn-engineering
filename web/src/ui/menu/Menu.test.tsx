@@ -184,4 +184,43 @@ describe("Menu scaled viewport clamping", () => {
 
     trigger.remove();
   });
+
+  it("re-clamps inside the viewport when keepOpen items grow without stealing focus from the focused child", () => {
+    setViewport(800, 400, "");
+    let height = 140;
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 200 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("popup-menu")) {
+        const left = Number.parseFloat(this.style.left || "0");
+        const top = Number.parseFloat(this.style.top || "0");
+        return new DOMRect(left, top, 200, height);
+      }
+      return new DOMRect(0, 0, 0, 0);
+    });
+
+    const compact: MenuItem[] = [
+      { label: "By project", keepOpen: true, radio: true, selected: false, onSelect: vi.fn() },
+      { label: "Conversation list", keepOpen: true, radio: true, selected: true, onSelect: vi.fn() },
+    ];
+    const expanded: MenuItem[] = [
+      { label: "By project", keepOpen: true, radio: true, selected: true, onSelect: vi.fn() },
+      { label: "Conversation list", keepOpen: true, radio: true, selected: false, onSelect: vi.fn() },
+      { label: "Project grouping", onSelect: vi.fn() },
+      { label: "Project order", onSelect: vi.fn() },
+    ];
+
+    const { rerender } = render(<Menu x={120} y={240} label="Sidebar display options" items={compact} onClose={vi.fn()} />);
+    const menu = screen.getByRole("menu", { name: "Sidebar display options" });
+    const convRadio = screen.getByRole("menuitemradio", { name: "Conversation list" });
+    convRadio.focus();
+    expect(convRadio).toHaveFocus();
+    expect(menu.getBoundingClientRect().bottom).toBe(380);
+
+    // Growing the menu taller while a child radio holds focus re-clamps top without stealing focus.
+    height = 240;
+    rerender(<Menu x={120} y={240} label="Sidebar display options" items={expanded} onClose={vi.fn()} />);
+    expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(392);
+    expect(convRadio).toHaveFocus();
+  });
 });

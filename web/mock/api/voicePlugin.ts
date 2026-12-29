@@ -181,7 +181,12 @@ export function createVoicePluginMock(
     return err(400, "invalid_input", voiceUnavailableMessage(voice.engine));
   }
 
-  function handleStop(): MockResponse {
+  function handleStop(body: unknown): MockResponse {
+    // The mock has no active recognizer. A scoped stop cannot read a cached transcript.
+    if (isRecord(body) && body.session_id != null) {
+      if (typeof body.session_id !== "string") return err(400, "invalid_input", "Invalid voice stop request.");
+      return { status: 200, body: { stopped: false } };
+    }
     emitVoiceStatus(voiceSnapshot());
     const response: VoiceStopResponse = {
       stopped: false,
@@ -322,7 +327,7 @@ export function createVoicePluginMock(
   function handleRoute(method: string, seg: string[], body: unknown): MockResponse | null {
     if (method === "GET" && seg[2] === "status" && seg.length === 3) return { status: 200, body: voiceSnapshot() };
     if (method === "POST" && seg[2] === "start" && seg.length === 3) return handleStart(body);
-    if (method === "POST" && seg[2] === "stop" && seg.length === 3) return handleStop();
+    if (method === "POST" && seg[2] === "stop" && seg.length === 3) return handleStop(body);
     if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) return { status: 200, body: { stopped: true } };
     if (method === "GET" && seg[2] === "catalog" && seg.length === 3) return handleCatalog();
     if (method === "POST" && seg[2] === "preview" && seg.length === 3) return handlePreview(body);

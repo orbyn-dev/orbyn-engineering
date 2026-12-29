@@ -41,22 +41,34 @@ type WsPage =
 
 interface Opener { row?: string; label?: string }
 
-function MissingProvider({ id, catalog, headingRef, onBack, onAddProvider, onRecheckAll }: {
-  id: string;
-  catalog: ProviderList | null;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  onBack(): void;
-  onAddProvider(): void;
-  onRecheckAll(): Promise<void>;
+function MissingProvider({ id, catalog, headingRef, onBack, onAddProvider, onRecheckAll, onRecheckStart }: {
+  id: string; catalog: ProviderList | null; headingRef: RefObject<HTMLHeadingElement | null>;
+  onBack(): void; onAddProvider(): void; onRecheckAll(): Promise<void>; onRecheckStart(hadFocus: boolean): void;
 }) {
   const [rechecking, setRechecking] = useState(false);
+  const recheckBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreRef = useRef(false);
+  const prevBusyRef = useRef(false);
+  useEffect(() => {
+    const done = prevBusyRef.current && !rechecking;
+    prevBusyRef.current = rechecking;
+    if (!done || !restoreRef.current) return;
+    restoreRef.current = false;
+    onRecheckStart(false);
+    const btn = recheckBtnRef.current, active = document.activeElement;
+    if ((!active || active === document.body || active === document.documentElement || active === btn) && btn?.isConnected && !btn.disabled) btn.focus();
+  }, [rechecking, onRecheckStart]);
   const family = PRIORITY_PROVIDERS.find((provider) => provider.id === id) ?? null;
   const entry = catalog?.providers.find((provider) => provider.id === id);
   const name = family?.name ?? entry?.name ?? (id === "__custom" ? "Custom adapter" : id);
   const kind = family?.kind ?? (id === "__custom" ? "Custom ACP" : "External");
   const cantStart = entry?.labels.includes("cant_start") ?? false;
   const status = id === "__custom" ? { tone: "muted" as const, label: "Not added" } : cantStart ? { tone: "wait" as const, label: "Can't start" } : { tone: "muted" as const, label: "Not found" };
-  const recheck = async () => { setRechecking(true); try { await onRecheckAll(); } finally { setRechecking(false); } };
+  const recheck = async () => {
+    const hadFocus = document.activeElement === recheckBtnRef.current;
+    restoreRef.current = hadFocus; onRecheckStart(hadFocus);
+    setRechecking(true); try { await onRecheckAll(); } finally { setRechecking(false); }
+  };
   return (
     <div className="pw-provider">
       <div className="pw-back-bar">
@@ -73,7 +85,7 @@ function MissingProvider({ id, catalog, headingRef, onBack, onAddProvider, onRec
         <TonePill tone={status.tone} label={status.label} />
         <span className="pw-head-actions">
           <NativeButton size="sm" variant="primary" onClick={onAddProvider}>Add provider</NativeButton>
-          <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
+          <NativeButton ref={recheckBtnRef} size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
         </span>
       </div>
       {id === "__custom" ? (
@@ -207,6 +219,18 @@ export function ProviderWorkspace({
     if (next !== "Account & Connection") setSignInToken(0);
   };
 
+  const selectedId = page.kind === "provider" ? page.id : null;
+  const selectedEngine = selectedId ? (engines.find((entry) => entry.id === selectedId) ?? engines.find((entry) => entry.instance_of === selectedId) ?? null) : null;
+  const missingRecheckFocusRef = useRef(false);
+  const prevMissingId = useRef<string | null>(selectedId && !selectedEngine ? selectedId : null);
+  useEffect(() => {
+    const restore = selectedId !== null && prevMissingId.current === selectedId && selectedEngine !== null && missingRecheckFocusRef.current;
+    prevMissingId.current = selectedId && !selectedEngine ? selectedId : null;
+    if (selectedId === null || selectedEngine !== null) missingRecheckFocusRef.current = false;
+    const active = document.activeElement;
+    if (restore && (!active || active === document.body || active === document.documentElement)) headingRef.current?.focus();
+  }, [selectedId, selectedEngine]);
+
   let content: ReactNode;
   if (page.kind === "index") {
     content = (
@@ -226,7 +250,7 @@ export function ProviderWorkspace({
       />
     );
   } else {
-    const engine = engines.find((entry) => entry.id === page.id) ?? engines.find((entry) => entry.instance_of === page.id);
+    const engine = selectedEngine;
     content = engine ? (
       <ProviderPage
         key={engine.id}
@@ -255,6 +279,7 @@ export function ProviderWorkspace({
         onBack={goBack}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
+        onRecheckStart={(hadFocus) => { missingRecheckFocusRef.current = hadFocus; }}
       />
     );
   }

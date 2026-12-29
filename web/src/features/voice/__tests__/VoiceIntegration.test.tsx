@@ -257,7 +257,7 @@ describe("Voice shell & composer integration", () => {
     expect(stop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done, insert dictation" }));
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Existing text merge this now"));
-    expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "draft" });
     expect(send).not.toHaveBeenCalled();
     expect(transport.requestsFor("POST", /\/(runs|queue|steer|tools)(\/|$)/)).toEqual([]);
   });
@@ -295,7 +295,7 @@ describe("Voice shell & composer integration", () => {
         fireEvent.keyUp(document, { code: "Space", key: " " });
         fireEvent.keyUp(document, shortcut);
       });
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "held" });
       expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "Review the draft", []);
       expect(useVoiceStore.getState().phase).toBe("idle");
     });
@@ -308,7 +308,7 @@ describe("Voice shell & composer integration", () => {
         if (reason === "unmount") view.unmount();
         if (reason === "thread") useVoiceStore.getState().setActiveThreadId("other");
       });
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true, session_id: "held" });
       fireEvent.keyUp(document, shortcut);
       expect(deliver).not.toHaveBeenCalled();
     });
@@ -330,7 +330,7 @@ describe("Voice shell & composer integration", () => {
         }
         ready();
       });
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "held" });
       expect(deliver).toHaveBeenCalledExactlyOnceWith(thread.id, "Review the draft", []);
     });
 
@@ -375,7 +375,7 @@ describe("Voice shell & composer integration", () => {
       await act(async () => { fireEvent.keyDown(document, shortcut); });
       expect(useVoiceStore.getState().activeSessionId).toBe("held");
       await act(async () => { fireEvent.keyUp(document, shortcut); });
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "held" });
       expect(deliver).not.toHaveBeenCalled();
     });
 
@@ -405,7 +405,7 @@ describe("Voice shell & composer integration", () => {
         await useVoiceStore.getState().startListening(thread.id);
         fireEvent.keyUp(document, shortcut);
       });
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true, session_id: "held" });
       expect(useVoiceStore.getState().phase).toBe("listening");
     });
 
@@ -433,7 +433,7 @@ describe("Voice shell & composer integration", () => {
       await act(async () => { fireEvent.keyDown(document, { altKey: true, code: "Digit2", key: "2" }); });
       await act(async () => { fireEvent.keyUp(document, { code: "Digit2", key: "2" }); });
       expect(start).toHaveBeenCalledTimes(1);
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: false, session_id: "held" });
     });
 
     it.each(["blur", "unmount", "thread", "release-blur", "release-unmount", "release-thread"])(
@@ -496,7 +496,7 @@ describe("Voice shell & composer integration", () => {
       const immediate = stop.mock.calls.slice();
       await act(async () => { ready(); });
       expect(immediate).toEqual([]);
-      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true });
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ cancel: true, session_id: "held" });
       expect(deliver).not.toHaveBeenCalled();
     });
 
@@ -506,7 +506,7 @@ describe("Voice shell & composer integration", () => {
       start.mockImplementationOnce(() => new Promise((_, reject) => {
         fail = () => reject(new Error("Microphone unavailable"));
       }));
-      // The HTTP stop endpoint targets whichever capture is currently active.
+      // A stop without a session ID would target the other tab.
       stop.mockResolvedValueOnce({ stopped: true, session_id: "other-tab", last_transcript: "private" });
       await act(async () => { fireEvent.keyDown(document, shortcut); });
       await act(async () => { fireEvent.blur(window); });
@@ -524,7 +524,7 @@ describe("Voice shell & composer integration", () => {
       try {
         await act(async () => { fireEvent.blur(window); });
         await act(async () => { await useVoiceStore.getState().stopListening({ cancel: true }); });
-        expect(stop.mock.calls).toEqual([[{ cancel: true }], [{ cancel: true }]]);
+        expect(stop.mock.calls).toEqual([[{ cancel: true, session_id: "held" }], [{ cancel: true, session_id: "held" }]]);
         expect(invoke.mock.calls.some(([cmd]) => cmd === "voice_cancel")).toBe(false);
         expect(deliver).not.toHaveBeenCalled();
       } finally {
@@ -546,7 +546,7 @@ describe("Voice shell & composer integration", () => {
         await useVoiceStore.getState().stopListening({ send: true });
       });
       expect(deliver).not.toHaveBeenCalled();
-      expect(stop.mock.calls).toEqual([[{ cancel: !released }], [{ cancel: true }]]);
+      expect(stop.mock.calls).toEqual([[{ cancel: !released, session_id: "held" }], [{ cancel: true, session_id: "held" }]]);
       expect(useVoiceStore.getState().phase).toBe("idle");
     });
 

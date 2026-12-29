@@ -78,8 +78,31 @@ describe("Chief monitoring notice record in Explain", () => {
     await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(screen.getByText("Chief monitoring notices")).toBeInTheDocument();
     expect(screen.getByText(/Orbyn monitoring/)).toBeInTheDocument();
-    expect(screen.getByText(/1 items/)).toBeInTheDocument();
+    expect(screen.getByText(/1 item\b/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 items/)).toBeNull();
     expect(screen.getAllByText(/Delivered to the Chief's run context as data/).length).toBeGreaterThan(0);
+  });
+
+  it("UX-183: singularizes 1 item while preserving 0 and plural counts in Context source metadata", async () => {
+    const withCounts = (count: number): WireThreadEvent[] => [{
+      seq: 1, thread_id: "t-done", run_id: "r-done", ts: at,
+      event: {
+        type: "CUSTOM", name: "context.injection",
+        value: {
+          schema: 1, at, attempt: "r-done", engine: "claude", context_sent: true, after_compaction: false,
+          instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+          sources: [{ kind: "monitoring", name: "chief_monitoring_notices", origin: "orbyn", bytes: 42, count, evidence: "included_by_orbyn", included: true }],
+        },
+      },
+    }];
+    const user = userEvent.setup();
+    for (const [count, expected] of [[0, "0 items"], [1, "1 item"], [3, "3 items"]] as const) {
+      const view = render(<ExplainPanel botName="U2 · Builder" items={[]} evidenceEvents={withCounts(count)} entries={[]} live={false} cancelled={false} trusted workerThreadId={null} sessionContext={null} questions={null} />);
+      await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+      await user.click(screen.getByRole("tab", { name: "Context" }));
+      expect(screen.getByText(new RegExp(`· ${expected} ·`))).toBeInTheDocument();
+      view.unmount();
+    }
   });
 });
 

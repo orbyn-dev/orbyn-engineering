@@ -13,6 +13,7 @@ impl RunManager {
         scope: &RunScope,
         handle: RunHandle,
         mut events: mpsc::Receiver<EngineEvent>,
+        retry: bool,
         stops: &Stops,
         expects_reply: bool,
         is_compact: bool,
@@ -360,6 +361,14 @@ impl RunManager {
                             EngineEvent::Files(paths) => {
                                 crate::conversation::file_changes::finished(&self.store, scope, &paths).await;
                             }
+                            EngineEvent::ResponsesSettings(settings) => {
+                                if own_turn && thread.engine == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID
+                                    && let Err(error) = self.store.append_run_event(
+                                        &scope.run_id, &super::selection::responses_event(settings, retry),
+                                    ) {
+                                    tracing::warn!(%error, "could not record Responses settings");
+                                }
+                            }
                             EngineEvent::Usage(usage) => {
                                 if let Some(outcome) = state.handle_usage_event(self, thread, scope, usage) {
                                     break outcome;
@@ -448,7 +457,7 @@ impl RunManager {
             .into_iter()
             .filter(|event| {
                 // Only the service may attest a skill read, context, plan, attachment block,
-                // monitoring notice delivery/clearance or restored-context record.
+                // worker outcome, monitoring notice delivery/clearance or restored-context record.
                 !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name))
             })
             .collect();
@@ -518,8 +527,12 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "context.injection"
             | "context.recovery"
             | "instructions.read"
+            | "engine.selection"
+            | "engine.routing"
+            | "engine.responses_settings"
             | "session_plan.prepared"
             | "session_plan.included"
+            | "crew.bot_result"
             | "crew.monitoring"
             | "crew_attachments"
             | "crew.plan_restore"
@@ -553,6 +566,7 @@ mod tests {
             "context.recovery",
             "instructions.read",
             "crew.monitoring",
+            "crew.bot_result",
             "crew_attachments",
             "crew.plan_restore",
             "crew.context_restore",

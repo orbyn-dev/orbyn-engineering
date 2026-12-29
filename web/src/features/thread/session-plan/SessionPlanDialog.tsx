@@ -147,6 +147,8 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const thread = useWorkspace((state) => state.threads[threadId]);
   const connection = useConnectionKind();
   const [current, setCurrent] = useState(initial);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [restoreHandoffFocus, setRestoreHandoffFocus] = useState(false);
   const [view, setView] = useState<View>(correction ? "correction" : canWrite && proposal && !initial.plan ? "edit" : "summary");
   const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
   const [error, setError] = useState("");
@@ -155,16 +157,51 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
   const [attempt, setAttempt] = useState<SessionPlan | null>(null);
   const writing = useRef(false);
   const prevView = useRef<View | null>(null);
+  const wasHandoffOpen = useRef(false);
   const returnTrigger = useRef<SummaryTrigger | null>(null);
   const compareTriggerRef = useRef<HTMLButtonElement>(null);
   const forkTriggerRef = useRef<HTMLButtonElement>(null);
   const detachTriggerRef = useRef<HTMLButtonElement>(null);
   const editTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (view === "summary" && initial.revision > current.revision) {
+    const wasOpen = wasHandoffOpen.current;
+    wasHandoffOpen.current = handoffOpen;
+    // A new revision remounts the assignments list. Keep the draft and its
+    // original reference until the person closes or finishes the handoff.
+    if (view === "summary" && !handoffOpen && initial.revision > current.revision) {
+      const dialog = document.getElementById(dialogId);
+      const active = document.activeElement;
+      const focusInHandoff = Boolean(
+        dialog && active instanceof Element && dialog.contains(active) && active.closest("[data-plan-handoff]"),
+      );
+      if ((wasOpen && shouldManageFocus(dialog)) || focusInHandoff) {
+        setRestoreHandoffFocus(true);
+      }
       setCurrent(initial);
     }
-  }, [initial, current.revision, view]);
+  }, [initial, current.revision, view, handoffOpen, dialogId]);
+  useEffect(() => {
+    if (!restoreHandoffFocus) return;
+    const cancelOnDeliberateMove = (event: FocusEvent) => {
+      const targetNode = event.target;
+      if (targetNode instanceof HTMLElement && targetNode.tagName !== "DIALOG") {
+        setRestoreHandoffFocus(false);
+      }
+    };
+    document.addEventListener("focusin", cancelOnDeliberateMove, true);
+    return () => document.removeEventListener("focusin", cancelOnDeliberateMove, true);
+  }, [restoreHandoffFocus]);
+  const handleHandoffFocusRestored = useCallback((outcome: "restored" | "unavailable") => {
+    setRestoreHandoffFocus(false);
+    if (outcome !== "unavailable") return;
+    const dialog = document.getElementById(dialogId);
+    if (!shouldManageFocus(dialog)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== dialog) return;
+    if (focusableButton(compareTriggerRef.current)) compareTriggerRef.current.focus();
+    else if (focusableButton(editTriggerRef.current)) editTriggerRef.current.focus();
+    else focusViewTarget(dialog);
+  }, [dialogId]);
   useLayoutEffect(() => {
     const previous = prevView.current;
     prevView.current = view;
@@ -261,7 +298,10 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;
-  return <Dialog id={dialogId} title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
+  const subtitle = view !== "summary" && view !== "history" && !conflict
+    ? <p className="sp-note">Current revision {current.revision}</p>
+    : undefined;
+  return <Dialog id={dialogId} title={title} subtitle={subtitle} onClose={close} busy={busy} className="session-plan" footer={footer}>
     {view === "summary" && (
       <div className="sp-meta-row" aria-label="Session metadata">
         {thread?.worktree?.branch && (
@@ -283,7 +323,6 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       </div>
     )}
     {notice && <p role="status">{notice}</p>}
-    {view !== "summary" && view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
     {editing && <fieldset className="sp-stack" disabled={busy}>
       <p className="sp-note">Saved plans guide future turns without starting work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
@@ -296,8 +335,11 @@ function PlanView({ dialogId, threadId, initial, target, proposal, correction, b
       <p>Removes the plan from this session while keeping history and active work.</p>
     </>}
     {view === "summary" && <>
-      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onHandoffChange={setHandoffOpen} restoreHandoffFocus={restoreHandoffFocus} onHandoffFocusRestored={handleHandoffFocusRestored} onNavigate={onNavigate} onLatest={(latest) => {
         setNotice("");
+        if (latest.revision > current.revision && shouldManageFocus(document.getElementById(dialogId))) {
+          setRestoreHandoffFocus(true);
+        }
         setCurrent((before) => latest.revision > before.revision ? latest : before);
       }} summary={(ownership) => plan ? <div className="sp-plan-section">
         <strong className="sp-plan-title">{plan.title}</strong>

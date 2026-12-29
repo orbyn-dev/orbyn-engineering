@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { installMockFetch } from "../../../test-support";
 import { wire } from "../../../wire.test-support";
 import type { QuestionRequest, Thread } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { QuestionCard } from "./QuestionCard";
 
@@ -53,6 +54,40 @@ it("renders prose as Markdown, including headerless questions, and preserves ans
   await user.click(screen.getByRole("button", { name: "Submit answers" }));
   expect(settled()).toEqual([{ method: "POST", path: "/api/questions/request%2F1/answer", body: { answers: { choice: ["B"], followup: ["Keep this"] } } }]);
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+});
+
+it("keeps answers for the same pending request, never a replacement reusing the question keys", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const user = userEvent.setup();
+  const draft = useUi.getState().drafts.t ?? "";
+  useUi.getState().setDraft("t", "Unsent chat draft");
+  try {
+    renderCard();
+    const choice = await screen.findByRole("button", { name: /A\s*First/ });
+    await user.click(choice);
+    await user.type(screen.getByRole("textbox"), "First request only");
+    await user.upload(screen.getByLabelText("Attach a file to Choose **follow-up**."), new File(["example"], "first.txt", { type: "text/plain" }));
+    expect(await screen.findByText("first.txt")).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(screen.getByRole("textbox")).toHaveValue("First request only");
+    expect(choice).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("first.txt")).toBeVisible();
+
+    mock.questions.reset();
+    mock.questions.ask({ ...ask, id: "request/2", questions: [
+      ask.questions[0]!, { ...ask.questions[1]!, question: "New follow-up?" },
+    ] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(await screen.findByRole("textbox", { name: "New follow-up?" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: /A\s*First/ })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+    expect(screen.queryByText("first.txt")).toBeNull();
+    expect(useUi.getState().drafts.t).toBe("Unsent chat draft");
+    expect(settled()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    useUi.getState().setDraft("t", draft);
+  }
 });
 
 it("keeps picks and a custom answer after a failed submission", async () => {

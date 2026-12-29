@@ -24,6 +24,7 @@ fn a_keychain_failure_never_carries_a_token() {
         CredentialError::InvalidKey,
         CredentialError::Unavailable,
         CredentialError::Blocked,
+        CredentialError::AccessDenied,
         CredentialError::Failed,
     ] {
         let message = credential_error(error).public_message();

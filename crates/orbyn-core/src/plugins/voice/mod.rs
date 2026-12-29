@@ -80,6 +80,8 @@ const STREAM_CHANNEL_CAPACITY: usize = 128;
 pub(super) struct VoiceRuntimeState {
     pub(super) listening: bool,
     pub(super) session_id: Option<String>,
+    // The driver clears session_id on completion, but the result remains until the next start.
+    result_session_id: Option<String>,
     pub(super) finish_flag: Option<Arc<AtomicBool>>,
     pub(super) cancel_flag: Option<Arc<AtomicBool>>,
     pub(super) done_notify: Option<Arc<tokio::sync::Notify>>,
@@ -327,94 +329,6 @@ impl VoiceService {
         })
     }
 
-    /// Requests graceful finalization of the active session (flushes ASR and emits `Final`).
-    pub fn stop(&self) -> VoiceStopResponse {
-        self.stop_with_options(VoiceStopRequest { cancel: false })
-    }
-
-    /// Immediately cancels the active session without emitting a final transcript.
-    pub fn cancel(&self) -> VoiceStopResponse {
-        self.stop_with_options(VoiceStopRequest { cancel: true })
-    }
-
-    /// Stops or cancels the active session according to `req.cancel` without waiting.
-    pub fn stop_with_options(&self, req: VoiceStopRequest) -> VoiceStopResponse {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stopped = state.listening || state.session_id.is_some();
-        if req.cancel {
-            state.finish_flag = None;
-            if let Some(flag) = state.cancel_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            if let Some(notify) = state.done_notify.take() {
-                notify.notify_waiters();
-            }
-            state.listening = false;
-            let session_id = state.session_id.take();
-            let last_transcript = state.last_transcript.clone();
-            let routed_turn_id = state.last_routed_turn_id.clone();
-            VoiceStopResponse {
-                stopped,
-                session_id,
-                last_transcript,
-                routed_turn_id,
-            }
-        } else {
-            if let Some(flag) = state.finish_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            state.listening = false;
-            let session_id = state.session_id.clone();
-            let last_transcript = state.last_transcript.clone();
-            let routed_turn_id = state.last_routed_turn_id.clone();
-            VoiceStopResponse {
-                stopped,
-                session_id,
-                last_transcript,
-                routed_turn_id,
-            }
-        }
-    }
-
-    /// Stops or cancels the active session, waiting up to 3.5s for graceful `Final` flush when `!req.cancel`.
-    pub async fn stop_with_options_async(&self, req: VoiceStopRequest) -> VoiceStopResponse {
-        if req.cancel {
-            return self.stop_with_options(req);
-        }
-        let (stopped, session_id, notify) = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let stopped = state.listening || state.session_id.is_some();
-            if let Some(flag) = state.finish_flag.take() {
-                flag.store(true, Ordering::SeqCst);
-            }
-            state.listening = false;
-            (stopped, state.session_id.clone(), state.done_notify.clone())
-        };
-        if let Some(notify) = notify {
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(3500), notify.notified())
-                .await;
-        }
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        VoiceStopResponse {
-            stopped,
-            session_id,
-            last_transcript: state.last_transcript.clone(),
-            routed_turn_id: state.last_routed_turn_id.clone(),
-        }
-    }
-
     fn prepare_session(
         &self,
         config: &VoiceConfig,
@@ -461,6 +375,7 @@ impl VoiceService {
             }
             state.listening = true;
             state.session_id = Some(session_id.clone());
+            state.result_session_id = Some(session_id.clone());
             state.finish_flag = Some(finish_handle);
             state.cancel_flag = Some(cancel_handle);
             state.done_notify = Some(Arc::new(tokio::sync::Notify::new()));

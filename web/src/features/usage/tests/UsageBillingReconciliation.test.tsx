@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { EngineBilledRead, LimitsOverview, UsageReport } from "../../../api/types";
 import { UsageBilling } from "../UsageBilling";
 import { LimitsView } from "../UsageLimits";
+import { UsagePage } from "../UsagePage";
+import { UsageTokensOverview } from "../UsageTokensOverview";
 import { UsageView } from "../UsageView";
 import { defaultProviderLabel, usageTotals } from "../usageModel";
 import { createFakeUsageServer } from "../support/fakeUsageServer";
@@ -225,5 +227,77 @@ describe("account billing reconciliation: Cursor statement vs local estimates an
     rerender(<UsageView report={usageReport([localEngine(), cursorEngine(500, read(false))])} metric="cost" days={30} only={null} nameOf={defaultProviderLabel} onSaved={() => undefined} />);
     expect(screen.getByText(/\$5\.00 billed · partial/)).toBeVisible();
     expect(screen.getByText("Partial read; reported events only")).toBeVisible();
+  });
+});
+
+describe("UX-370: UsageTokensOverview Estimated cost and Account statement summary cards", () => {
+  const overviewNode = (report: UsageReport, onSelectTab?: (tab: "cost" | "billing") => void) => (
+    <UsageTokensOverview report={report} requests={null} days={30} only={null} now={NOW} nameOf={defaultProviderLabel} onSelectTab={onSelectTab} />
+  );
+  const summary = () => screen.getByRole("region", { name: "Cost and billing summary" });
+
+  it("shows empty, free, priced, unpriced, mixed, reported+unpriced, and multi-currency cost summaries honestly", () => {
+    const { rerender } = render(overviewNode(usageReport([])));
+    expect(summary()).toHaveTextContent("Estimated costUnavailableNo model usage in this range");
+    expect(summary()).toHaveTextContent("Account statementNot reportedNo provider statement in this range");
+
+    rerender(overviewNode(usageReport([engine({ models: [model({ estimated_cost: null, pricing_source: "free", costs_by_currency: [], unpriced_tokens: 0 })] })])));
+    expect(summary()).toHaveTextContent("FreeFree tier or local models");
+
+    rerender(overviewNode(usageReport([localEngine()])));
+    expect(summary()).toHaveTextContent("Estimated cost$0.0020API rate-card estimate");
+
+    rerender(overviewNode(usageReport([engine({ models: [model({ estimated_cost: null, costs_by_currency: [], unpriced_tokens: 1200 })] })])));
+    expect(summary()).toHaveTextContent("UnpricedPricing unavailable for these models");
+    expect(summary()).not.toHaveTextContent("$0.00");
+
+    rerender(overviewNode(usageReport([engine({
+      models: [
+        model({ estimated_cost: 1.5, cost_currency: "USD", pricing_source: "rate_card", unpriced_tokens: 0, costs_by_currency: [{ currency: "USD", tokens: 1000, estimated_cost: 1.5, reported_cost: null }] }),
+        model({ model: "custom", estimated_cost: null, costs_by_currency: [], unpriced_tokens: 400 }),
+      ],
+    })])));
+    expect(summary()).toHaveTextContent("$1.50API rate-card estimate · some usage is unpriced");
+
+    rerender(overviewNode(usageReport([engine({
+      models: [
+        model({ estimated_cost: null, reported_cost: 2, pricing_source: "reported", unpriced_tokens: 0, costs_by_currency: [{ currency: "USD", tokens: 800, estimated_cost: null, reported_cost: 2 }, { currency: "EUR", tokens: 400, estimated_cost: null, reported_cost: 3 }] }),
+        model({ model: "custom", estimated_cost: null, costs_by_currency: [], unpriced_tokens: 300 }),
+      ],
+    })])));
+    expect(summary()).toHaveTextContent("$2.00 · €3.00Reported by provider · some usage is unpriced");
+
+    rerender(overviewNode(usageReport([engine({
+      models: [model({ estimated_cost: 1, reported_cost: 2, pricing_source: "mixed", unpriced_tokens: 0, costs_by_currency: [{ currency: "USD", tokens: 1200, estimated_cost: 1, reported_cost: 2 }] })],
+    })])));
+    expect(summary()).toHaveTextContent("$3.00Reported and estimated");
+  });
+
+  it("shows reported, partial, and partial-zero account statements honestly without adding to local estimate", () => {
+    const { rerender } = render(overviewNode(usageReport([localEngine(), cursorEngine(500, read(true))])));
+    expect(summary()).toHaveTextContent("$0.0020");
+    expect(summary()).toHaveTextContent("$5.00Reported by Grok Build (Cursor)");
+
+    rerender(overviewNode(usageReport([localEngine(), cursorEngine(500, read(false))])));
+    expect(summary()).toHaveTextContent("$5.00");
+    expect(summary()).toHaveTextContent("Grok Build (Cursor) · Partial read · reported events only");
+
+    rerender(overviewNode(usageReport([localEngine(), cursorEngine(0, read(false))])));
+    const statementCard = within(summary()).getByText("Account statement").closest(".usage-reading-card") as HTMLElement;
+    expect(statementCard).toHaveTextContent("Partial readGrok Build (Cursor) · Reported events only; full statement unavailable");
+    expect(statementCard).not.toHaveTextContent("$0.00");
+  });
+
+  it("switches to Cost and Account billing tabs when clicking card links on UsagePage", async () => {
+    const user = userEvent.setup();
+    const server = createFakeUsageServer();
+    server.setUsage(usageReport([localEngine(), cursorEngine(500, read(true))]));
+    render(<UsagePage />);
+    const region = await screen.findByRole("region", { name: "Cost and billing summary" });
+    await user.click(within(region).getByRole("button", { name: "Cost details" }));
+    expect(screen.getByRole("tab", { name: "Cost" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Tokens" }));
+    await user.click(within(await screen.findByRole("region", { name: "Cost and billing summary" })).getByRole("button", { name: "Account billing" }));
+    expect(screen.getByRole("tab", { name: "Account billing" })).toHaveAttribute("aria-selected", "true");
   });
 });

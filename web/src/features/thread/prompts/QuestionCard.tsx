@@ -1,8 +1,8 @@
 import { Lock, Paperclip, X } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { answerQuestion, api, pendingQuestions } from "../api";
 import { ApiFailure, request } from "../../../api/client";
-import type { Question } from "../../../api/types";
+import type { Question, QuestionRequest } from "../../../api/types";
 import type { NeedsYouList } from "../../../generated/NeedsYouList";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnectionKind } from "../../../product/state/connection";
@@ -220,7 +220,6 @@ function QuestionAttachControl({
  * worker's text, so it is drawn as plain characters and, when the service hid it, as one line saying so with a masked answer box.
  */
 export function QuestionCard({ threadId, waiting, worker }: { threadId: string; waiting: boolean; worker?: { bar: ReactNode } }) {
-  const connection = useConnectionKind();
   const list = useAsync(`questions:${threadId}:${waiting}`, (signal) =>
     waiting ? pendingQuestions(threadId, signal) : Promise.resolve([]),
   );
@@ -238,14 +237,6 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
     return () => abort.abort();
   }, [threadId, checking]);
   const { reload } = list;
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const [others, setOthers] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  /** Files carried by a custom answer, kept per question. */
-  const [files, setFiles] = useState<Record<string, { id: string; name: string }[]>>({});
-  const [uploading, setUploading] = useState<string | null>(null);
-
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(reload, POLL_MS);
@@ -253,24 +244,107 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
   }, [waiting, reload]);
 
   const more = (list.data?.length ?? 0) - 1;
-  // A worker's text is held back until the service has said whether it hid it.
-  if (worker && first && verdict?.request !== first.id) return <>{worker.bar}</>;
   const hidden = worker !== undefined && verdict?.hidden === true;
-  const open = first && hidden
-    ? {
-        ...first,
-        questions: first.questions.map((question) => ({
-          ...question,
-          header: "",
-          question: HIDDEN_QUESTION,
-          options: [],
-          multi_select: false,
-          allow_other: true,
-          secret: true,
-        })),
+  const open = worker && first && verdict?.request !== first.id
+    ? undefined
+    : first && hidden
+      ? {
+          ...first,
+          questions: first.questions.map((question) => ({
+            ...question,
+            header: "",
+            question: HIDDEN_QUESTION,
+            options: [],
+            multi_select: false,
+            allow_other: true,
+            secret: true,
+          })),
+        }
+      : first;
+  const requestKey = open ? JSON.stringify([threadId, open.run_id, open.id]) : null;
+  const headingRef = useRef<HTMLParagraphElement>(null);
+  const focusInsideRef = useRef(false);
+  const lastRequestRef = useRef<{ threadId: string; key: string } | null>(null);
+  const settledRequestKeyRef = useRef<string | null>(null);
+  const [replacementNotice, setReplacementNotice] = useState<{ key: string; count: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!first) {
+      lastRequestRef.current = null;
+      settledRequestKeyRef.current = null;
+      focusInsideRef.current = false;
+      setReplacementNotice(null);
+      return;
+    }
+    if (!requestKey) return;
+    const prev = lastRequestRef.current;
+    lastRequestRef.current = { threadId, key: requestKey };
+    if (prev && prev.threadId === threadId && prev.key !== requestKey) {
+      const active = document.activeElement;
+      const focusLost =
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        !active.isConnected;
+      const hadFocus = focusInsideRef.current;
+      const settled = settledRequestKeyRef.current === prev.key;
+      if (settled) settledRequestKeyRef.current = null;
+      focusInsideRef.current = false;
+      if (hadFocus && focusLost) headingRef.current?.focus();
+      if (settled) {
+        setReplacementNotice(null);
+      } else {
+        setReplacementNotice((current) => ({ key: requestKey, count: (current?.count ?? 0) + 1 }));
       }
-    : first;
-  if (!open) return worker ? <>{worker.bar}</> : null;
+    } else if (!prev || prev.threadId !== threadId) {
+      setReplacementNotice(null);
+    }
+  }, [threadId, first, requestKey]);
+
+  if (!open || !requestKey) return worker ? <>{worker.bar}</> : null;
+
+  // Question IDs can repeat across requests. Keep the entire draft and its
+  // in-flight callbacks attached to the exact request the person reviewed.
+  return (
+    <>
+      <span className="sr-only" role="status" aria-live="polite">
+        {replacementNotice?.key === requestKey
+          ? `New question from the agent. Previous draft was cleared.${replacementNotice.count % 2 === 0 ? "\u00a0" : ""}`
+          : ""}
+      </span>
+      <QuestionForm
+        key={requestKey}
+        threadId={threadId}
+        open={open}
+        more={more}
+        plain={worker !== undefined}
+        reload={reload}
+        headingRef={headingRef}
+        onFocusInsideChange={(inside) => { focusInsideRef.current = inside; }}
+        onSettled={() => { settledRequestKeyRef.current = requestKey; }}
+      />
+    </>
+  );
+}
+
+function QuestionForm({ threadId, open, more, plain, reload, headingRef, onFocusInsideChange, onSettled }: {
+  threadId: string;
+  open: QuestionRequest;
+  more: number;
+  plain: boolean;
+  reload: () => void;
+  headingRef: RefObject<HTMLParagraphElement | null>;
+  onFocusInsideChange: (inside: boolean) => void;
+  onSettled: () => void;
+}) {
+  const connection = useConnectionKind();
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [others, setOthers] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Files carried by a custom answer, kept per question. */
+  const [files, setFiles] = useState<Record<string, { id: string; name: string }[]>>({});
+  const [uploading, setUploading] = useState<string | null>(null);
 
   const { visible, companionParent, pairedPrimaries } = collapseCompanionOtherQuestions(open.questions);
   const answers = Object.fromEntries(
@@ -295,6 +369,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
     setError(null);
     try {
       await answerQuestion(open.id, path, body);
+      onSettled();
       setPicked({});
       setOthers({});
       setFiles({});
@@ -331,9 +406,15 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
       className="question-card"
       aria-label="Question from the agent"
       tabIndex={-1}
+      onFocusCapture={() => onFocusInsideChange(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          onFocusInsideChange(false);
+        }
+      }}
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
-        if (target.closest("select, textarea, input:not([type=radio]):not([type=checkbox])")) return;
+        if (target.closest("select, textarea, input:not([type=radio]):not([type=checkbox]), [data-question-heading]")) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (/^[1-9]$/.test(event.key)) {
           const group = target.closest("fieldset") ?? event.currentTarget.querySelector("fieldset");
@@ -368,7 +449,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
         }
       }}
     >
-      <p className="ask-label">
+      <p ref={headingRef} className="ask-label" data-question-heading tabIndex={-1}>
         <span className="status-dot" aria-hidden />
         The agent asks
         {more > 0 ? <span className="ask-more"> first (and {more} more)</span> : null}
@@ -379,7 +460,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
           question={question}
           picked={picked[question.id] ?? []}
           other={others[question.id] ?? ""}
-          plain={worker !== undefined}
+          plain={plain}
           onPick={(labels) => {
             setPicked((current) => ({ ...current, [question.id]: labels }));
             setOthers((current) => ({ ...current, [question.id]: "" }));

@@ -211,6 +211,7 @@ impl Core {
         }
 
         Ok(wire::FlowRunPage {
+            follow_up: store.crew_follow_up(id)?,
             task: facts.task.id.clone(),
             crew: facts.task.crew_id.clone(),
             state: facts.task.state.clone(),

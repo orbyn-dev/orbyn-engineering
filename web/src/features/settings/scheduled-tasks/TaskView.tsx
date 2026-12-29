@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { usePendingRuns, useTaskRefresh } from "./manualRuns";
+import { submitTaskAction, useTaskActions, useTaskRefresh } from "../../../product/tasks/taskActions";
 import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { EngineStatus, PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
@@ -328,12 +328,12 @@ export function TaskTargetFields({ engine, model, permissionMode, engineValue, e
 }
 
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
-export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack(): void; onEdit(): void }) {
+export function TaskView({ task, refreshing = false, onBack, onEdit }: { task: ScheduledTask; refreshing?: boolean; onBack(): void; onEdit(): void }) {
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const engines = useWorkspace((state) => state.engines.data);
-  const running = usePendingRuns((ids) => ids.has(task.id));
+  const pending = useTaskActions((actions) => actions.get(task.id));
   const [tab, setTab] = useState<Tab>("runs");
   const hook = task.schedule.kind === "webhook";
   const tabs: { id: Tab; label: string }[] = hook
@@ -341,24 +341,12 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
     : [{ id: "runs", label: "Runs" }];
   const activeTab: Tab = hook ? tab : "runs";
   const [runsVersion, setRunsVersion] = useState(0);
-  useLayoutEffect(() => usePendingRuns.subscribe((now, before) => {
-    if (before.has(task.id) && !now.has(task.id)) setRunsVersion((version) => version + 1);
+  useLayoutEffect(() => useTaskActions.subscribe((now, before) => {
+    if (before.get(task.id) === "run" && !now.has(task.id)) setRunsVersion((version) => version + 1);
   }), [task.id]);
-  const run = async () => {
-    if (offline || usePendingRuns.getState().has(task.id)) return;
-    usePendingRuns.setState((ids) => new Set(ids).add(task.id), true);
-    try {
-      await api.runTask(task.id);
-    } catch (failure) {
-      pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
-    } finally {
-      usePendingRuns.setState((ids) => {
-        const next = new Set(ids);
-        next.delete(task.id);
-        return next;
-      }, true);
-    }
-  };
+  const run = () => submitTaskAction(task.id, "run", () => api.runTask(task.id)).catch((failure: unknown) => {
+    pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
+  });
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
   return (
     <>
@@ -367,7 +355,7 @@ export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack
         <h2 className="set-back-title">{task.name}</h2>
         <span className="set-back-end set-task-actions">
           <NativeButton size="sm" onClick={onEdit}>Edit</NativeButton>
-          <NativeButton size="sm" variant="primary" busy={running} disabled={offline} icon={<Play size={13} strokeWidth={1.5} aria-hidden />} onClick={run}>Run now</NativeButton>
+          <NativeButton size="sm" variant="primary" busy={pending === "run"} disabled={offline || refreshing || pending !== undefined} icon={<Play size={13} strokeWidth={1.5} aria-hidden />} onClick={run}>Run now</NativeButton>
         </span>
       </div>
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. Run now is unavailable.</p> : null}

@@ -130,6 +130,21 @@ export interface BatchData {
 
 export type RowState = "merged" | "running" | "waiting" | "removed";
 
+export type ForecastState = "conflicting" | "clear" | "unchecked";
+
+export interface MergeQueueForecast {
+  state: ForecastState;
+  checked: number;
+  candidates: number;
+  conflictCount: number;
+  partial: boolean;
+}
+
+export interface MergeQueueConflict {
+  paths: string[];
+  mergeCommit: string;
+}
+
 export interface MergeQueueRow {
   n: number;
   title: string;
@@ -137,12 +152,14 @@ export interface MergeQueueRow {
   state: RowState;
   status: string;
   tier: Tier;
+  conflict?: MergeQueueConflict;
 }
 
 export interface MergeQueueData {
   heading: string;
   summary: string;
   rows: MergeQueueRow[];
+  forecast?: MergeQueueForecast;
   notes: { heading: string; items?: string[]; text?: string }[];
 }
 

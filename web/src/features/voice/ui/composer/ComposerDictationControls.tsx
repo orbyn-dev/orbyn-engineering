@@ -28,7 +28,8 @@ export function dictateShortcutInfo(rules?: readonly KeybindingRule[] | null): {
 export function matchesDictateShortcut(event: KeyboardEvent, rules?: readonly KeybindingRule[] | null): boolean {
   const active = rules === undefined ? getActiveKeybindingRules() : rules;
   const chord = resolveActiveCommandChord(active ?? FALLBACK_RULES, "composer.dictate");
-  return !event.isComposing && chord !== null && matchesKey(chord, event);
+  // WebKit may report an IME processing key before isComposing becomes true.
+  return !event.isComposing && event.keyCode !== 229 && chord !== null && matchesKey(chord, event);
 }
 
 export interface ComposerDictateButtonProps {

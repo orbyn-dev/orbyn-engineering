@@ -1,3 +1,4 @@
+import { applyResponsesSettings, applyTurnRouting } from "./state/turnRouting";
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleComparison, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
@@ -95,7 +96,7 @@ function warningText(value: JsonValue): string {
   return text || "The engine reported a warning.";
 }
 
-function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null, attribution: RunErrorAttribution): void {
+function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null, attribution: RunErrorAttribution, previous?: WireThreadEvent): void {
   const event: AgUiEvent = wire.event;
   // Forked threads copy parent events with wire.run_id = null; track openRunId from RUN_STARTED..RUN_FINISHED/ERROR.
   const eventRunId = (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED") && event.runId ? event.runId : null;
@@ -261,6 +262,8 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       break;
     }
     case "CUSTOM": {
+      if (event.name === "engine.responses_settings") return applyResponsesSettings(fold, wire);
+      if (event.name === "engine.routing") return applyTurnRouting(fold, wire, previous);
       if (applyChiefCommsEvent(fold, wire, effectiveRunId, base, log)) break;
       const warning = event.name === "engine.warning" ? warningText(event.value) : null;
       const note = lifecycleNote(event.name, event.value, engineName);
@@ -299,7 +302,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
           }
         }
       } else if (event.name === "crew.bot_result") {
-        const result = readBotResult(event.value, base);
+        const result = readBotResult(event.value, base, wire.thread_id === fold.threadId ? fold.threadId : null);
         if (result) {
           put(fold, result);
           fold.botResultTaskIds.add(result.taskId);
@@ -500,7 +503,11 @@ function fold(threadId: string, log: ThreadLog, events: readonly WireThreadEvent
   if (incremental && !reusedMeta) seedChiefCommsMeta(working, withoutRewound(log.events));
   const activeEvents = incremental ? events : withoutRewound(events);
   const attribution = incremental ? seedAttribution(log.events) : { signInByRun: new Map(), runEngineByRun: new Map() };
-  for (let i = 0; i < activeEvents.length; i += 1) applyEvent(working, activeEvents[i]!, engineName, attribution);
+  let previous = incremental ? log.events.at(-1) : undefined;
+  for (const wire of activeEvents) {
+    applyEvent(working, wire, engineName, attribution, previous);
+    previous = wire;
+  }
   const { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent, internalWork } = working;
   return {
     projected: { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent, internalWork },

@@ -4,7 +4,7 @@ import type { EngineCredentialsOptIn } from "../../generated/EngineCredentialsOp
 import type { EngineCredentialsRevoked } from "../../generated/EngineCredentialsRevoked";
 import type { EngineCredentialsState } from "../../generated/EngineCredentialsState";
 import type { EngineCredentialsStatus } from "../../generated/EngineCredentialsStatus";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice } from "./contract";
+import { KEYCHAIN_ACCESS_DENIED, KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice } from "./contract";
 
 /**
  * The real client for API key storage: `/api/settings/engine-credentials/{engine}` (docs/architecture.md). The status read is `Local`;
@@ -38,12 +38,19 @@ function choiceOf(state: EngineCredentialsState, declined: boolean, optedIn: boo
   }
 }
 
-/** The key as it could appear in an error: raw, URL-encoded, JSON-escaped and base64. */
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
+}
+
+/** The key as it could appear in an error: raw, URL-encoded, JSON-escaped and base64 (padded or unpadded). */
 function forms(key: string): string[] {
   const out = new Set<string>([key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1)]);
-  try { out.add(btoa(key)); } catch { /* not Latin-1: base64 of the raw text cannot be built here */ }
-  try { out.add(btoa(String.fromCharCode(...new TextEncoder().encode(key)))); } catch { /* too long to spread */ }
-  return [...out].filter((form) => form !== "");
+  const addB64 = (b64: string) => { out.add(b64); out.add(b64.replace(/=+$/, "")); };
+  try { addB64(btoa(key)); } catch { /* not Latin-1: base64 of the raw text cannot be built here */ }
+  try { addB64(encodeBase64(new TextEncoder().encode(key))); } catch { /* unavailable */ }
+  return [...out].filter((form) => form !== "").sort((a, b) => b.length - a.length);
 }
 
 function scrub(text: string, key: string): string {
@@ -83,11 +90,17 @@ export function createCredentialsApi(): CredentialsApi {
     return request<EngineCredentialsStatus>("PUT", path(engine), body);
   };
 
-  /** Blocked and unavailable keychains are the two answers the screen has words for; everything else keeps its own code. */
+  /** Blocked, unavailable, and ACL-denied keychains are the answers the screen has words for; everything else keeps its own code. */
   const refused = (failure: unknown, key?: string): never => {
     const clean = (text: string) => (key === undefined ? text : scrub(text, key));
     if (failure instanceof ApiFailure) {
-      const code = failure.code === "keychain_blocked" ? KEYCHAIN_LOCKED : failure.code === "keychain_unavailable" ? KEYCHAIN_DENIED : failure.code;
+      const code = failure.code === "keychain_blocked"
+        ? KEYCHAIN_LOCKED
+        : failure.code === "keychain_unavailable"
+          ? KEYCHAIN_DENIED
+          : failure.code === "keychain_access_denied"
+            ? KEYCHAIN_ACCESS_DENIED
+            : failure.code;
       // `detail` is dropped: nothing but the code, the status and the cleaned sentence leaves.
       throw new ApiFailure(code, clean(failure.message), failure.status);
     }

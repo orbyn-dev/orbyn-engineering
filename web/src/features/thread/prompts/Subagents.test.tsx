@@ -1,4 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import * as family from "../../family";
+import * as returns from "../background/workerReturn";
+import { makeTestThread } from "../tests/threadFixtures";
+import { useWorkspace } from "../../../product/state/workspace";
+import { WorkerTranscript } from "../trail/blocks/WorkerTranscript";
+import { useRef } from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -61,6 +67,20 @@ it("subagents: draws one chip per subagent with its name and status word, and qu
   }
 });
 
+it("keeps same-name siblings with a shared activity id distinct after replay and reordering", async () => {
+  const user = userEvent.setup();
+  const agent = { id: "call-b", tool: "Task", status: "completed", agentPath: "Reviewer" };
+  const first = { ...agent, parentToolCallId: "call-a", agentThreadId: "a", recentText: "First result" };
+  const second = { ...agent, agentThreadId: "b", recentText: "Second result" };
+  const { rerender } = render(<SubagentChips agents={[first, second]} />);
+  const buttons = screen.getAllByRole("button", { name: /Reviewer/ });
+  await user.click(buttons[1]!);
+  expect(screen.getByRole("region", { name: "Reviewer details" })).toHaveTextContent("Second result");
+  expect(buttons[0]).toHaveAttribute("aria-expanded", "false");
+  rerender(<SubagentChips agents={[second, first]} />);
+  expect(screen.getByRole("region", { name: "Reviewer details" })).toHaveTextContent("Second result");
+});
+
 it("subagents: shows subagent model/effort on chips and toggles inspectable details on click", async () => {
   const user = userEvent.setup();
   render(
@@ -97,9 +117,9 @@ it("subagents: shows subagent model/effort on chips and toggles inspectable deta
     "Read, Grep",
     "Activity",
     "Scanning redirect handlers",
-    "Transcript",
-    "/tmp/subagents/s1.jsonl",
   ]);
+  expect(details).toHaveTextContent("Transcript unavailable.");
+  expect(details).not.toHaveTextContent(".jsonl");
 
   await user.click(trigger);
   expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -196,9 +216,9 @@ it("tc-subagent: classifies native harness subagent tool names and shows model, 
     "Read, Grep",
     "Activity",
     "Checked stream_mux.rs",
-    "Transcript",
-    "/tmp/subagents/explore.jsonl",
   ]);
+  expect(block).toHaveTextContent("Transcript unavailable.");
+  expect(block).not.toHaveTextContent(".jsonl");
 });
 
 it("UX-485: SubagentBar renders model, effort, state, nowrap autonomy note, and Open parent navigation", async () => {
@@ -228,4 +248,70 @@ it("UX-485: SubagentBar renders model, effort, state, nowrap autonomy note, and 
   rerender(<SubagentBar thread={{ ...baseThread, effort: undefined, lifecycle: { relation: "subagent", parent_thread_id: null } } as unknown as Thread} />);
   expect(within(screen.getByRole("status")).queryByRole("button", { name: "Open parent" })).toBeNull();
   expect(container.querySelector(".subagent-bar-note")).toHaveTextContent("Runs on its own");
+});
+
+it.each(["a", "b", "denied", "wrong project", "retry", "race", "live", "completed while away"])("checks the exact reviewer on activation · %s", async (choice) => {
+  const parent = makeTestThread({ id: "parent", project_id: "project" });
+  const subagents = ["a", "b"].map((id) => ({
+    id: "shared", parentToolCallId: "call-" + id, agentThreadId: id, agentPath: "Reviewer", tool: "Task", status: "completed",
+  }));
+  const children = subagents.map(({ agentThreadId }) => makeTestThread({
+    id: agentThreadId, project_id: "project", lifecycle: { parent_thread_id: parent.id, relation: "subagent" },
+  }));
+  const tree = { thread_id: parent.id, root_thread_id: parent.id, threads: [parent, ...children] };
+  const read = vi.spyOn(family, "readFamily").mockResolvedValue(tree);
+  const open = vi.spyOn(returns, "openWorkerTranscript").mockImplementation(() => {});
+  window.location.hash = "#/threads/parent";
+  useWorkspace.setState({ threads: { parent }, missingThreads: {} });
+  useThreadLogs.setState({ logs: { parent: { ...emptyLog, subagents } } });
+  if (choice === "live" || choice === "completed while away") {
+    open.mockRestore();
+    function LiveParent({ busy = true }: { busy?: boolean }) {
+      const box = useRef<HTMLDivElement>(null);
+      const origin = returns.useWorkerReturn("parent", box);
+      return <div className="thread-layout">
+        <div className="transcript" tabIndex={0} ref={box} data-restored={origin?.anchor?.key}><div data-entry="reading" /></div>
+        {busy && <SubagentChips parentId="parent" agents={subagents} />}
+      </div>;
+    }
+    const view = render(<LiveParent />);
+    await userEvent.click(screen.getAllByRole("button", { name: /Reviewer/ })[1]!);
+    const trigger = await screen.findByRole("button", { name: "Open transcript for Reviewer" });
+    await userEvent.click(trigger);
+    expect(location.hash).toBe("#/threads/b");
+    view.rerender(<SubagentBar thread={children[1]!} />);
+    history.back();
+    await waitFor(() => expect(location.hash).toBe("#/threads/parent"));
+    view.rerender(<LiveParent busy={choice === "live"} />);
+    expect(view.container.querySelector(".transcript")).toHaveAttribute("data-restored", "reading");
+    await waitFor(() => expect(choice === "live"
+      ? screen.getAllByRole("button", { name: /Reviewer/ })[1]
+      : view.container.querySelector(".transcript")).toHaveFocus());
+    return;
+  }
+  render(<>{subagents.map((agent) => <WorkerTranscript key={agent.agentThreadId} parentId="parent"
+    agent={agent} callId={agent.parentToolCallId} task={"Check " + agent.agentThreadId} />)}</>);
+  const id = choice === "b" ? "b" : "a";
+  const button = await screen.findByRole("button", { name: "Open transcript for Check " + id });
+  if (choice === "race") {
+    let finish!: (answer: typeof tree) => void;
+    read.mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    await userEvent.click(button);
+    const newer = screen.getByRole("button", { name: "Open transcript for Check b" });
+    await userEvent.click(newer);
+    await act(async () => finish(tree));
+    expect(open).toHaveBeenCalledExactlyOnceWith("parent", "call-b", "b", newer);
+    return;
+  }
+  if (choice === "denied") read.mockRejectedValueOnce(new Error("403"));
+  if (choice === "wrong project") read.mockResolvedValueOnce({ ...tree, threads: [parent, { ...children[0]!, project_id: "other" }] });
+  if (choice === "retry") useThreadLogs.setState({ logs: { parent: { ...emptyLog, subagents: subagents.slice(1) } } });
+  await userEvent.click(button);
+  if (choice === "a" || choice === "b") {
+    expect(open).toHaveBeenCalledWith("parent", "call-" + id, id, button);
+    expect(read).toHaveBeenCalledTimes(3);
+  } else {
+    expect(await screen.findByRole("status")).toHaveTextContent("Transcript unavailable.");
+    expect(open).not.toHaveBeenCalled();
+  }
 });

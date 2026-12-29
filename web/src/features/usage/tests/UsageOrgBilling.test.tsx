@@ -6,6 +6,7 @@ import type {
   OrgReconciliationBucket, OrgReconciliationDay,
 } from "../api";
 import { UsageBilling } from "../UsageBilling";
+import { connectErrorMessage } from "../orgBilling/orgBillingFormat";
 import { apiError, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
 import { day, engine, model, orgBig as big, orgUsd as usd, usageReport } from "../support/usageTestData";
 import { defaultProviderLabel } from "../usageModel";
@@ -227,6 +228,7 @@ describe("organization billing: connect dialog details", () => {
     ["unsupported_provider", 400, "not supported", "OpenAI Organization Usage & Costs API (requires a separate Admin API key)."],
     ["keychain_unavailable", 503, "there is no usable keychain on this computer", "There is no usable keychain on this computer. Nothing was saved."],
     ["keychain_blocked", 409, "the keychain refused access for now", "The system keychain refused access for now. Unlock it or allow Orbyn access, then try again. Nothing was saved."],
+    ["keychain_access_denied", 409, "macOS refused this build access", "macOS refused this build access to the saved Admin API key. Re-enter and save the key, or allow Orbyn in Keychain Access, then try again. Nothing was saved."],
     ["keychain_failed", 500, "the keychain failed", "The system keychain failed to write the Admin API key. Nothing was saved."],
     ["store_error", 500, "failed to read or write organization billing metadata", "Organization billing metadata could not be saved. The new keychain entry was rolled back; the previous connection is intact."],
 ] as const)("shows the connect %s error inline and keeps entered values", async (code, status, message, expected) => {
@@ -242,6 +244,27 @@ describe("organization billing: connect dialog details", () => {
     expect(screen.getByRole("dialog", { name: "Connect OpenAI organization billing" })).toBeVisible();
     expect(server.orgConnectCalls).toHaveLength(1);
     expect(server.orgReconcileCalls).toHaveLength(0);
+  });
+
+  it("scrubs the submitted Admin API key from fallback connect error messages", async () => {
+    const secret = "sk-admin-scrub+key/π";
+    const b64NoPad = btoa(String.fromCharCode(...new TextEncoder().encode(secret))).replace(/=+$/, "");
+    server.setOrgBilling(overview());
+    server.onOrgBillingConnect(() => apiError("invalid_input", `Bad value ${secret} (${b64NoPad})`, 400));
+    renderBilling();
+    await userEvent.click(await screen.findByRole("button", { name: "Connect OpenAI" }));
+    const dialog = screen.getByRole("dialog", { name: "Connect OpenAI organization billing" });
+    await userEvent.type(within(dialog).getByLabelText("Admin API key"), secret);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Bad value [removed] ([removed])");
+    expect(within(dialog).getByRole("alert").textContent).not.toContain(secret);
+    expect(within(dialog).getByRole("alert").textContent).not.toContain(b64NoPad);
+
+    server.onOrgBillingConnect(() => apiError("unexpected_code", `Server boom ${encodeURIComponent(secret)}`, 500));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Connect OpenAI" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Server boom [removed]");
+    expect(within(dialog).getByRole("alert").textContent).not.toContain(encodeURIComponent(secret));
+    expect(connectErrorMessage(new Error(`Boom ${secret}`), "openai", providers(), secret)).toBe("Boom [removed]");
   });
 
   it("reopens with existing metadata for Update Admin API key and cancels without saving", async () => {
@@ -462,7 +485,7 @@ describe("organization billing: connected reconciliation", () => {
 
   it.each([
     ["key_binding_mismatch", 409, "binding_mismatch"], ["keychain_unavailable", 503, "keychain_unavailable"],
-    ["keychain_blocked", 409, "keychain_blocked"], ["keychain_failed", 500, "keychain_failed"],
+    ["keychain_blocked", 409, "keychain_blocked"], ["keychain_access_denied", 409, "keychain_access_denied"], ["keychain_failed", 500, "keychain_failed"],
 ] as const)("switches to Needs attention on %s without claiming a statement", async (code, status, expectedStatus) => {
     server.setOrgBilling(overview([connected(), disconnected("anthropic")]));
     server.onOrgBillingReconcile(() => apiError(code, "needs attention", status));
@@ -492,6 +515,17 @@ describe("organization billing: connected reconciliation", () => {
     expect(within(section).getByRole("button", { name: "Disconnect" })).toBeVisible();
     expect(within(section).queryByRole("button", { name: "Retry" })).toBeNull();
     expect(server.orgReconcileCalls).toHaveLength(0);
+  });
+
+  it("shows distinct recovery guidance and Retry for keychain_access_denied overview status", async () => {
+    server.setOrgBilling(overview([{ provider: "openai", status: "keychain_access_denied" }]));
+    const { container } = renderBilling();
+    await waitFor(() => expect(container.querySelector('section[aria-label="Organization reporting"]')).toHaveAttribute("data-org-status", "keychain_access_denied"));
+    const section = orgSection();
+    expect(within(section).getByText(/macOS refused this build access to the saved Admin API key/)).toBeVisible();
+    expect(within(section).getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(within(section).getByRole("button", { name: "Reconnect" })).toBeVisible();
+    expect(within(section).getByRole("button", { name: "Disconnect" })).toBeVisible();
   });
 });
 

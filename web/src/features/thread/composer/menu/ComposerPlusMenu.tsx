@@ -1,10 +1,7 @@
-import { Archive, BookOpen, Crosshair, Paperclip, Repeat, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Archive, BookOpen, Paperclip, Repeat, Search, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { snapshotShortcutLabel } from "../../../../product/shell/shortcutLabels";
-import { useUi } from "../../../../product/state/ui";
 import { usePopover } from "../../../../ui/usePopover";
-import { useSnapshot } from "../../../snapshot";
-import { openSkillsWorkflows, triggerPointAndChat } from "./composerQuickActions";
+import { openSkillsWorkflows } from "./composerQuickActions";
 
 /** The composer + menu: attach, model, effort, permissions, Chief and reply scope, optional actions and stashes. */
 export function ComposerPlusMenu({
@@ -14,7 +11,6 @@ export function ComposerPlusMenu({
   trigger,
   onClose,
   onAttach,
-  onPointAndChat = triggerPointAndChat,
   onCreateRoutine,
   onOpenSkills = openSkillsWorkflows,
   modelValue,
@@ -30,6 +26,7 @@ export function ComposerPlusMenu({
   onOpenAccess,
   stashCount,
   onOpenStash,
+  onSearchHistory,
   children,
 }: {
   id: string;
@@ -54,18 +51,11 @@ export function ComposerPlusMenu({
   onOpenAccess(trigger: HTMLElement): void;
   stashCount: number;
   onOpenStash(): void;
+  onSearchHistory(): void;
   /** The action contributions, in their registered order. */
   children?: ReactNode;
 }) {
   const popover = usePopover({ kind: "menu", root: panelRef, trigger, active: open, onClose });
-  const snapshotShortcut = useUi((state) => state.snapshotShortcut);
-  const snapshotStatus = useSnapshot((state) => state.status);
-  const snapshotSupported = useSnapshot((state) => state.state?.supported ?? false);
-  const snapshotPlatform = useSnapshot((state) => state.state?.platform);
-  // An enabled composer already contributes its own capture action.
-  const snapshotEnabled = useSnapshot((state) => state.state?.enabled);
-  const showPointAndChat = snapshotStatus === "ready" && snapshotSupported && !snapshotEnabled;
-  const pointAndChatBadge = snapshotShortcutLabel(snapshotShortcut, snapshotPlatform ? snapshotPlatform === "macos" : undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -128,21 +118,6 @@ export function ComposerPlusMenu({
           <Paperclip size={17} aria-hidden />
           <span className="composer-plus-label">Attach files</span>
         </button>
-        {showPointAndChat ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="composer-plus-item"
-            onClick={() => {
-              popover.dismiss("select");
-              onPointAndChat();
-            }}
-          >
-            <Crosshair size={17} aria-hidden />
-            <span className="composer-plus-label">Point and Chat</span>
-            <kbd className="composer-plus-kbd">{pointAndChatBadge}</kbd>
-          </button>
-        ) : null}
         {onCreateRoutine ? (
           <button
             type="button"
@@ -233,6 +208,10 @@ export function ComposerPlusMenu({
           <span className="composer-plus-val">{stashCount}</span>
         </button>
       ) : null}
+      <button type="button" role="menuitem" className="composer-plus-item" aria-haspopup="dialog" onClick={onSearchHistory}>
+        <Search size={17} aria-hidden />
+        <span className="composer-plus-label">Search previous prompts</span>
+      </button>
     </div>
   );
 }

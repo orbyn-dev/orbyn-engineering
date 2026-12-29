@@ -9,6 +9,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::{TranscriptRouteFn, VoiceServiceInner, VoiceStartRequest, VoiceStreamEvent};
 
 mod playback;
+mod stop;
 pub(super) use playback::MuteAwareTts;
 
 fn is_active_session(inner: &VoiceServiceInner, session_id: &str) -> bool {

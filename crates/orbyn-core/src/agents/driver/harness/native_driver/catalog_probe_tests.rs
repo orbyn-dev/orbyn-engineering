@@ -1,3 +1,4 @@
+mod agreement;
 mod readiness;
 
 use std::collections::BTreeMap;
@@ -232,13 +233,19 @@ fn multi_model_catalog_emits_all_allowed_models_respects_default_and_routes_non_
     assert_eq!(admitted.plan.requested_model, "deepseek-r1:14b");
 }
 
-#[tokio::test]
-async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
-    #[derive(Clone)]
-    struct Seen {
-        headers: BTreeMap<String, String>,
-        body: Value,
-    }
+#[derive(Clone)]
+struct Seen {
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Value,
+}
+
+async fn recorder() -> (
+    u16,
+    Arc<Mutex<Vec<Seen>>>,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
     let seen_srv = Arc::clone(&seen);
 
@@ -293,10 +300,17 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
                 let json_body: Value =
                     serde_json::from_slice(&body[..cl.min(body.len())]).unwrap_or(Value::Null);
                 seen_c.lock().unwrap().push(Seen {
+                    path: path.clone(),
                     headers,
                     body: json_body,
                 });
-                let sse = if path.ends_with("/responses") {
+                let sse = if path == "/east/v1/responses" {
+                    r#"data: {"type":"response.output_text.delta","output_index":0,"delta":"ok"}
+
+data: {"type":"response.completed","response":{"model":"served-v2","reasoning":{"effort":"low"}}}
+
+"#
+                } else if path.ends_with("/responses") {
                     "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"ok\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"
                 } else if path.ends_with("/messages") {
                     "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
@@ -311,6 +325,12 @@ async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
         }
     });
 
+    (port, seen, stop, task)
+}
+
+#[tokio::test]
+async fn extra_headers_and_reasoning_effort_reach_all_three_transports() {
+    let (port, seen, stop, task) = recorder().await;
     let creds = Arc::new(MemoryHarnessCredentialResolver::new());
     let extra = BTreeMap::from([
         ("HTTP-Referer".into(), "https://orbyn.dev".into()),

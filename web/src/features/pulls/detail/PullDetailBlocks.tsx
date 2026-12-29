@@ -370,8 +370,8 @@ export function PullBlock({ icon, title, children, actions }: { icon: ReactNode;
   );
 }
 
-/** Nothing cached to show: the page says it could not load, and offers to try again. */
-export const UnreachableBlock = ({ onRetry }: { onRetry(): void }) => (
+/** Nothing cached to show: the page says it could not load, and offers to try again or return to pull requests. */
+export const UnreachableBlock = ({ onRetry, onBack }: { onRetry(): void; onBack?(): void }) => (
   <div className="pulls-block pull-block">
     <X size={16} aria-hidden />
     <p>Couldn{"\u2019"}t load details.</p>
@@ -379,8 +379,27 @@ export const UnreachableBlock = ({ onRetry }: { onRetry(): void }) => (
       <Button tone="primary" icon={<RefreshCw size={14} aria-hidden />} onClick={onRetry}>
         Try again
       </Button>
+      {onBack ? <Button onClick={onBack}>Back to pull requests</Button> : null}
     </div>
   </div>
+);
+
+/** The pull request could not be found or is inaccessible: explain safely without disclosing repository existence. */
+export const MissingPullBlock = ({ number, onBack, onRetry }: { number: number; onBack?(): void; onRetry(): void }) => (
+  <PullBlock
+    icon={<GitPullRequest size={16} aria-hidden />}
+    title="Pull request unavailable"
+    actions={
+      <>
+        {onBack ? <Button tone="primary" onClick={onBack}>Back to pull requests</Button> : null}
+        <Button tone={onBack ? "secondary" : "primary"} icon={<RefreshCw size={14} aria-hidden />} onClick={onRetry}>
+          Try again
+        </Button>
+      </>
+    }
+  >
+    Pull request #{number} couldn{"\u2019"}t be found or you don{"\u2019"}t have access to it.
+  </PullBlock>
 );
 
 export const SignedOutBlock = ({ forge, number, onSignIn, onLater }: { forge: string; number: number; onSignIn(): void; onLater(): void }) => (

@@ -8,6 +8,7 @@ import { useConnection } from "../../../../../product/state/connection";
 import { SESSION_TAB, useUi } from "../../../../../product/state/ui";
 import { installMockFetch } from "../../../../../test-support";
 import { ComposerBannersStack } from "../../../composer/view/ComposerBannersStack";
+import { resetThreadSessionStoreForTests } from "../../../session-plan/threadSessionStore";
 import { SessionPanel } from "../SessionPanel";
 import { RecoverySection } from "../NoticeSection";
 import { WorkerSection } from "../WorkerSection";
@@ -18,6 +19,7 @@ import { sessionPlanRecoveryOf } from "../sessionTypes";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  resetThreadSessionStoreForTests();
   useSessionTaskFocus.getState().clear();
   useConnection.setState({ crewPreview: false });
 });
@@ -194,7 +196,66 @@ describe("W3 crash-loop held state rendering", () => {
     await waitFor(() => {
       const taskRow = document.querySelector('[data-task-id="inspect-crash"] button.crew-sp-row');
       expect(taskRow).toHaveAttribute("aria-expanded", "true");
+      expect(taskRow).toHaveFocus();
     });
+  });
+
+  it("UX-553: focuses the revealed held task after delayed load, respects deliberate focus moves, and handles absent tasks", async () => {
+    const mock = installMockFetch();
+    mock.reset("crew-crash-loop");
+    useConnection.setState({ crewPreview: true });
+    const thread = { id: "t-interrupted", project_id: "p-app", title: "Backfill", engine: "claude", model: "claude-opus-5-5", cwd: "/w", scratch: false, active_run: null, last_run_state: "interrupted", created_at: "", updated_at: "" } as unknown as Thread;
+    const freshView = mock.handle("GET", "/api/crew/threads/t-interrupted/session").body as ThreadSessionView;
+    const absentView: ThreadSessionView = { ...freshView, shared_tasks: freshView.shared_tasks.filter((task) => task.id !== "inspect-crash") };
+
+    // 1. Delayed load with deliberate focus move preserves the user's new focus.
+    let resolveDelayed: ((response: Response) => void) | null = null;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/api/crew/threads/t-interrupted/session")) {
+        return new Promise<Response>((res) => { resolveDelayed = res; });
+      }
+      return baseFetch(input, init);
+    }));
+
+    const trigger = document.createElement("button");
+    trigger.textContent = "Inspect held task";
+    const other = document.createElement("button");
+    other.textContent = "Other control";
+    document.body.append(trigger, other);
+    try {
+      trigger.focus();
+      useSessionTaskFocus.getState().focus(thread.id, "inspect-crash", trigger);
+      const view = render(<SessionPanel thread={thread} goal={null} />);
+      await waitFor(() => expect(resolveDelayed).not.toBeNull());
+      other.focus();
+      expect(other).toHaveFocus();
+      resolveDelayed!(new Response(JSON.stringify(freshView), { status: 200, headers: { "Content-Type": "application/json" } }));
+      await waitFor(() => {
+        const taskRow = document.querySelector('[data-task-id="inspect-crash"] button.crew-sp-row');
+        expect(taskRow).toHaveAttribute("aria-expanded", "true");
+      });
+      expect(other).toHaveFocus();
+      view.unmount();
+
+      // 2. Absent task clears pending focus cleanly without stealing focus.
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/api/crew/threads/t-interrupted/session")) {
+          return Promise.resolve(new Response(JSON.stringify(absentView), { status: 200, headers: { "Content-Type": "application/json" } }));
+        }
+        return baseFetch(input, init);
+      }));
+      trigger.focus();
+      useSessionTaskFocus.getState().focus(thread.id, "inspect-crash", trigger);
+      const absentRender = render(<SessionPanel thread={thread} goal={null} />);
+      await waitFor(() => expect(useSessionTaskFocus.getState().target).toBeNull());
+      expect(document.querySelector('[data-task-id="inspect-crash"]')).toBeNull();
+      expect(trigger).toHaveFocus();
+      absentRender.unmount();
+    } finally {
+      trigger.remove();
+      other.remove();
+    }
   });
 
   it("refreshes an already-mounted SessionPanel with a stale view when pendingTaskFocus arrives and expands the newly loaded held task", async () => {

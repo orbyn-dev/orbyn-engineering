@@ -10,3 +10,6 @@
   .ch-pv-list .ch-pv-actions { grid-column: 2; justify-content: flex-start; max-width: 100%; }
   .ch-pv-list .ch-pv-actions:empty { display: none; }
 }
+.ch-drawer-stage-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ch-drawer-stage-note { font-size: var(--text-caption); color: var(--color-muted); overflow-wrap: anywhere; }
+.ch-drawer-stage .ch-status-pill { flex-shrink: 0; }

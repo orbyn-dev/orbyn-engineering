@@ -1,3 +1,4 @@
+import { Info } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toFailure } from "../../../../lib/useAsync";
 import { ConfirmDialog } from "../../../../ui/Dialog";
@@ -62,7 +63,11 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
   const [codeOrUrl, setCodeOrUrl] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemoveRuntime, setConfirmRemoveRuntime] = useState(false);
+  const [showCancelNotice, setShowCancelNotice] = useState(false);
   const mountedRef = useRef(true);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const signInBtnRef = useRef<HTMLButtonElement | null>(null);
+  const restoreSignInFocusRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -95,14 +100,25 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
   }, [applyStatus, instanceId]);
 
   useEffect(() => {
+    restoreSignInFocusRef.current = false;
+    setShowCancelNotice(false);
     const controller = new AbortController();
     void loadStatus(controller.signal);
     return () => controller.abort();
-  }, [loadStatus]);
+  }, [loadStatus, instanceId]);
 
   const phase = status?.auth_flow.phase ?? "idle";
   const flowActive = ACTIVE_PHASES.has(phase);
   const signedIn = status?.signed_in ?? false;
+
+  useEffect(() => {
+    if (!restoreSignInFocusRef.current || busy !== null) return;
+    restoreSignInFocusRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    if (!flowActive && !signedIn) signInBtnRef.current?.focus();
+    else if (flowActive) cancelBtnRef.current?.focus();
+  }, [busy, flowActive, signedIn]);
 
   useEffect(() => {
     if (!flowActive || signedIn) return;
@@ -146,6 +162,7 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
 
   const runAction = async (tag: string, work: () => Promise<void>) => {
     if (busy !== null) return;
+    if (tag !== "cancel") setShowCancelNotice(false);
     setBusy(tag);
     setActionError(null);
     try {
@@ -161,6 +178,7 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
     const nextMethod = value as AntigravityAuthMethod;
     setMethod(nextMethod);
     setActionError(null);
+    setShowCancelNotice(false);
     if (nextMethod === "oauth-personal" && status?.auth_method !== "oauth-personal") {
       void runAction("config", async () => {
         const next = await saveAntigravityConfig({ instance_id: instanceId, auth_method: nextMethod });
@@ -223,8 +241,10 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
   });
 
   const handleCancelAuth = () => runAction("cancel", async () => {
+    if (cancelBtnRef.current?.contains(document.activeElement)) restoreSignInFocusRef.current = true;
     const next = await cancelAntigravityAuth({ instance_id: instanceId });
     setCodeOrUrl("");
+    if (next.auth_flow.phase === "cancelled") setShowCancelNotice(true);
     applyStatus(next);
   });
 
@@ -311,7 +331,7 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
                     Open Google sign-in
                   </a>
                 ) : null}
-                <NativeButton size="sm" variant="ghost" busy={busy === "cancel"} disabled={busy !== null} onClick={() => void handleCancelAuth()}>
+                <NativeButton ref={cancelBtnRef} size="sm" variant="ghost" busy={busy === "cancel"} disabled={busy !== null} onClick={() => void handleCancelAuth()}>
                   Cancel
                 </NativeButton>
               </>
@@ -320,7 +340,7 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
                 Sign out
               </NativeButton>
             ) : (
-              <NativeButton size="sm" variant="primary" busy={busy === "start"} disabled={busy !== null} onClick={() => void handleStartAuth()}>
+              <NativeButton ref={signInBtnRef} size="sm" variant="primary" busy={busy === "start"} disabled={busy !== null} onClick={() => void handleStartAuth()}>
                 Sign in
               </NativeButton>
             )}
@@ -351,6 +371,12 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
 
         {phase === "failed" && status.auth_flow.message ? (
           <SettingsBanner tone="err">{status.auth_flow.message}</SettingsBanner>
+        ) : null}
+
+        {showCancelNotice && phase === "cancelled" && !signedIn ? (
+          <SettingsBanner tone="info" icon={<Info size={16} aria-hidden />}>
+            {status.auth_flow.message || "Sign-in cancelled."}
+          </SettingsBanner>
         ) : null}
 
         {supportsProject ? (

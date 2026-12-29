@@ -485,9 +485,9 @@ export function runLabel(run: CallRun, running: boolean | number): RunLabel {
       return { verb: `Edited ${pluralize(files.size || n, "file", "files")}`, note: sign(total) };
     }
     case "search":
-      return { verb: `Searched the code ${n} times`, note: null };
+      return { verb: `Searched the code ${pluralize(n, "time", "times")}`, note: null };
     case "mcp":
-      return { verb: `${n} MCP calls`, note: null };
+      return { verb: pluralize(n, "MCP call", "MCP calls"), note: null };
     case "fetch":
       return { verb: `Fetched ${pluralize(n, "page", "pages")}`, note: null };
     default:

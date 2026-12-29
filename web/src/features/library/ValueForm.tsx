@@ -8,6 +8,7 @@ import { plain, scrubValue } from "./model";
 /** What each refusal means, in this page's own words. The service's text is used only for a code this page does not know, and only after the value is taken out of it. */
 const OWN_TEXT = new Map<string, string>([
   ["keychain_blocked", "The keychain is locked or the prompt was cancelled. Unlock it, then try again."],
+  ["keychain_access_denied", "macOS refused this build access to the saved value. Allow Orbyn in Keychain Access, then save the value again."],
   ["keychain_failed", "The keychain could not finish. Try again."],
   ["key_refused", "That variable name is refused or is no longer in the set."],
   ["invalid_input", `A value is 1 to ${LIMITS.value.toLocaleString("en-US")} bytes.`],

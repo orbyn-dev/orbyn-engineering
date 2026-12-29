@@ -1,9 +1,46 @@
 import { KeyRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { api, ApiFailure } from "../../api";
 import { toFailure } from "../../../../lib/useAsync";
 import { NativeButton } from "../../../../ui/native";
 import { validEnvKey } from "../providerInstanceData";
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
+  return btoa(binary);
+}
+
+function secretForms(secret: string): string[] {
+  const out = new Set<string>([secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]);
+  const addB64 = (b64: string) => { out.add(b64); out.add(b64.replace(/=+$/, "")); };
+  try { addB64(btoa(secret)); } catch { /* non-Latin-1 */ }
+  try { addB64(encodeBase64(new TextEncoder().encode(secret))); } catch { /* unavailable */ }
+  return [...out].filter((form) => form !== "").sort((a, b) => b.length - a.length);
+}
+
+function scrubSecret(text: string, secret?: string): string {
+  if (!secret) return text;
+  let clean = text;
+  for (const form of secretForms(secret)) clean = clean.split(form).join("[removed]");
+  return clean;
+}
+
+function formatInstanceSecretError(failure: unknown, secret?: string): string {
+  if (failure instanceof ApiFailure) {
+    if (failure.code === "keychain_access_denied") {
+      return "macOS refused this build access to the saved keychain item. Re-enter and save the key, or allow Orbyn in Keychain Access.";
+    }
+    if (failure.code === "keychain_blocked") {
+      return "The OS keychain is locked or refused access. Unlock it, then try again.";
+    }
+    const clean = scrubSecret(failure.message, secret).trim();
+    if (failure.code === "keychain_unavailable") return clean || "There is no usable keychain on this computer.";
+    if (failure.code === "keychain_failed") return clean || "The keychain could not be used. Try again.";
+    return clean || "Something went wrong.";
+  }
+  return scrubSecret(toFailure(failure).message, secret);
+}
 
 /**
  * Write-only OS keychain secrets for a saved provider instance.
@@ -43,7 +80,7 @@ export function InstanceSecretsSection({
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
-        setError(toFailure(failure).message);
+        setError(formatInstanceSecretError(failure));
         setLoading(false);
       },
     );
@@ -67,7 +104,7 @@ export function InstanceSecretsSection({
       setKeys(next.keys);
       setSecretKey("");
     } catch (failure) {
-      setError(toFailure(failure).message);
+      setError(formatInstanceSecretError(failure, valueToSave));
     } finally {
       setBusy(false);
     }
@@ -82,7 +119,7 @@ export function InstanceSecretsSection({
       setAvailable(next.available);
       setKeys(next.keys);
     } catch (failure) {
-      setError(toFailure(failure).message);
+      setError(formatInstanceSecretError(failure));
     } finally {
       setBusy(false);
     }

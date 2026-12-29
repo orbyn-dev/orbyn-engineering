@@ -228,7 +228,7 @@ function LiveVoiceCallOverlayBody({
   }, [silence]);
 
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;
-  const voiceName = catalog.find((entry) => entry.id === voiceId)?.name ?? voiceId;
+  const voiceName = catalog.find((entry) => entry.id === voiceId)?.name?.trim() || voiceId;
   const badge = statusCopy(status, micMuted);
   const canInterrupt = speaking || canInterruptStatus(status, micMuted);
   const waveActive = !micMuted && (status === "listening" || status === "waiting_for_more" || status === "speaking");
@@ -338,7 +338,7 @@ function LiveVoiceCallOverlayBody({
         ) : null}
 
         <div className="lvo-switcher-wrap">
-          <button ref={switcherRef} type="button" className="lvo-btn" aria-label="Switch voice" aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
+          <button ref={switcherRef} type="button" className="lvo-btn" aria-label={voiceName ? `Switch voice, current: ${voiceName}` : "Switch voice"} aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}>
             <SlidersHorizontal size={13} aria-hidden /><span>{voiceName}</span><ChevronDown size={13} aria-hidden />
           </button>
           <VoicePickerPopover open={pickerOpen} trigger={() => switcherRef.current} onClose={() => setPickerOpen(false)} />

@@ -71,6 +71,18 @@ async fn codex_invalid_encrypted_content_recovers_session_and_retries_once() {
         f.core.store.engine_session(&f.thread).unwrap().as_deref(),
         Some("codex-sess-2")
     );
+    let attempts: Vec<_> = routing(&f)
+        .into_iter()
+        .map(|(run, route)| (run, route["attempt"].clone()))
+        .collect();
+    assert_eq!(
+        attempts,
+        vec![
+            (first.id, json!(1)),
+            (second.id.clone(), json!(1)),
+            (second.id, json!(2)),
+        ]
+    );
     let lost_events: Vec<_> = f
         .core
         .store
@@ -217,6 +229,25 @@ async fn codex_model_switch_rotates_session_proactively_while_same_model_resumes
         f.core.store.engine_session(&f.thread).unwrap().as_deref(),
         Some("codex-sess-2")
     );
+    let routes = routing(&f);
+    assert_eq!(routes.len(), 3);
+    for ((run, route), (expected, spec)) in
+        routes.iter().zip([r1.id, r2.id, r3.id].iter().zip(&specs))
+    {
+        assert_eq!(run, expected);
+        assert_eq!(
+            *route,
+            json!({
+                "attempt": 1,
+                "requested": {"model": spec.model},
+                "driver": ModelSelection {
+                    model: spec.model.clone(),
+                    effort: spec.effort.clone(),
+                    ..Default::default()
+                }
+            })
+        );
+    }
     let rotated: Vec<_> = f
         .core
         .store
@@ -397,4 +428,60 @@ async fn goal_clear_still_reaches_engines_with_native_goal_control() {
     let specs = seen.lock().unwrap().clone();
     assert_eq!(specs.len(), 1);
     assert_eq!(specs[0].kind, RunKind::Goal(GoalAction::Clear));
+}
+
+fn routing(f: &Fixture) -> Vec<(String, Value)> {
+    let mut selections = Vec::new();
+    let mut routes = Vec::new();
+    for entry in f.core.store.events_after(&f.thread, 0, 200).unwrap() {
+        if let AgUiEvent::Custom { name, value } = entry.event {
+            match name.as_str() {
+                "engine.selection" => selections.push(entry.run_id.unwrap()),
+                "engine.routing" => routes.push((entry.run_id.unwrap(), value)),
+                _ => {}
+            }
+        }
+    }
+    assert!(selections.iter().eq(routes.iter().map(|(run, _)| run)));
+    routes
+}
+
+#[tokio::test]
+async fn a_driver_cannot_supply_a_second_selection_or_confirm_its_own_route() {
+    let f = fixture(Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            for name in [
+                "engine.selection",
+                "engine.routing",
+                "engine.responses_settings",
+            ] {
+                let value = json!({"confirmed":"fake", "attempt":42});
+                events
+                    .send(
+                        AgUiEvent::Custom {
+                            name: name.into(),
+                            value,
+                        }
+                        .into(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            events.send(text("done")).await.unwrap();
+            events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await
+                .unwrap();
+        })
+    }))
+    .await;
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    assert!(!f.core.store.events_after(&f.thread, 0, 200).unwrap().iter().any(|entry| {
+        matches!(&entry.event, AgUiEvent::Custom { name, .. } if name == "engine.responses_settings")
+    }));
+    assert_eq!(
+        routing(&f),
+        vec![(run.id, json!({"attempt":1, "requested":{}, "driver":{}}))]
+    );
 }

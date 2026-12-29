@@ -160,8 +160,8 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
             </div>
           </div>
           <div className="cx-col">
-            <h5 style={{ margin: "0", fontSize: "12px", fontWeight: 500, color: "var(--color-text)" }}>
-              Escape counts in {area}{project ? " · " : ""}
+            <h5 className="cx-rtc-head">
+              <span className="cx-rtc-area">Escape counts in {area}{project ? " · " : ""}</span>
               {project ? <ProjectChip name={project.name} projects={projects ?? []} current={project.id} onPick={setChosen} /> : null}
             </h5>
             {projects === null ? (

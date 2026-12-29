@@ -36,6 +36,20 @@ file list and line counts in HTML and Markdown exports), and disabled with the r
 
 Planned and shown as such (`post-beta`): hosted `Share a link` (disabled with tooltip `"Requires a hosted share link"` when no hosted share link is configured).
 
+## Local JSON report
+
+The [version 1 schema](crew/run-page.schema.json) describes a snapshot of the task.
+`runPageJson` uses the cleaned Run page model and the same section choices as HTML.
+The prompt starts off. Omitted sections were excluded. A selected section with
+`null` has no recorded data. The report carries the limits under `notVerified`
+even when the check details are excluded.
+
+`outcome` describes the recorded task. A different known current revision makes
+a passing result historical. Missing or conflicting checks require review.
+The task commit, published head, proof head and current pull request head are
+separate. Unknown revisions stay null. Export never runs a check or verifies
+a signature. The worker protocol uses a different report schema.
+
 ## The read (built)
 
 `GET /api/crew/flow/tasks/{id}/run` (`Core::crew_flow_run`) answers one work task's page. A Local read behind Crew Preview

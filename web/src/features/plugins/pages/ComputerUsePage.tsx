@@ -10,13 +10,14 @@ import type {
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned } from "../../computer";
+import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned, useComputerControlStore } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
+import { NETWORK_ERROR } from "../api";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner } from "../ui/PluginDetailChrome";
 import { useListRemovalFocus } from "../ui/useListRemovalFocus";
 import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
@@ -124,7 +125,9 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     });
   }, [applyPermissionsUpdate, pollingPermissions]);
 
-  const controlsDisabled = saving || !overviewLoaded;
+  const stoppingComputer = useComputerControlStore((state) => state.stopping);
+  const tccStatus = useComputerControlStore((state) => state.tccStatus);
+  const controlsDisabled = saving || stoppingComputer || !overviewLoaded;
 
   const handleModeChange = (nextMode: ComputerMode) => {
     if (controlsDisabled) return;
@@ -244,30 +247,24 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       }
     >
       <BotsComputerCard
-        desktopSupported={isDesktop}
+        desktopSupported={desktopSupported && tccStatus?.supported !== false}
+        backendDisconnected={storeError?.code === NETWORK_ERROR}
         enabled={config.enabled && config.mode !== "off"}
         accessibilityGranted={permissions?.accessibility === true}
         screenRecordingGranted={permissions?.screen_recording === true}
         helperBundlePath={permissions?.helper_bundle_path}
         onWake={() => handleModeChange("controlled")}
         onTccUpdated={() => void refreshPermissions()}
-        onControlChange={() => void loadOverview()}
+        onOpenManualSettings={desktopSupported ? (pane) => void openPermissionPane(pane) : undefined}
       />
 
-      {storeError && storeError.message !== grantServerError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{storeError.message}</span>
-          <Button
-            small
-            onClick={() => {
-              void loadOverview();
-              void loadComputerDetails();
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      ) : null}
+      <PluginErrorBanner
+        message={storeError && storeError.message !== grantServerError ? storeError.message : null}
+        onRetry={() => {
+          void loadOverview();
+          void loadComputerDetails();
+        }}
+      />
 
       <section className="plugins-detail-card" aria-label="Operating mode">
         <div className="plugins-card-head">

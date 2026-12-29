@@ -145,9 +145,8 @@ pub enum EngineEvent {
     Agui(AgUiEvent),
     /// The engine refused a message sent mid-turn.
     SteerFailed(SteerMessage),
-    /// The engine says the turn stopped on a usage or rate limit.
+    /// Usage or rate limit, with reset time in Unix seconds when known.
     Limited {
-        /// Unix seconds, when it says.
         resets_at: Option<i64>,
     },
     /// The engine's resumable session id.
@@ -160,6 +159,7 @@ pub enum EngineEvent {
     /// Files a tool just finished writing.
     Files(Vec<String>),
     Usage(orbyn_contracts::ThreadUsage),
+    ResponsesSettings(harness::responses_transport::ResponsesSettings),
     /// Slash commands the engine says it has, as `(name, description)`.
     Commands(Vec<(String, String)>),
     Question(QuestionAsk),

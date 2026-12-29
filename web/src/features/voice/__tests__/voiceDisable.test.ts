@@ -234,7 +234,7 @@ describe("useVoiceStore disable lifecycle", () => {
     expect(await useVoiceStore.getState().startListening("t-after-idle")).toBe(true);
     expect(await useVoiceStore.getState().stopListening({ cancel: true })).toBe(true);
     expect(stop).toHaveBeenCalledTimes(1);
-    expect(stop).toHaveBeenCalledWith({ cancel: true });
+    expect(stop).toHaveBeenCalledWith({ cancel: true, session_id: "vs-after-idle" });
     expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null });
   });
 

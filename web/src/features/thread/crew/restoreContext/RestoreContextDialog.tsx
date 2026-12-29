@@ -82,11 +82,13 @@ export function RestoreContextDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [cancelFailureSeq, setCancelFailureSeq] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const stateHeadingRef = useRef<HTMLHeadingElement>(null);
   const cancelSelectionRef = useRef<HTMLButtonElement>(null);
   const cancellingRef = useRef<RestoreSummary | null>(null);
+  const restoreCancelFocusRef = useRef(false);
   const loadingRef = useRef<HTMLParagraphElement>(null);
   const loadErrorRef = useRef<HTMLDivElement>(null);
   const candidatesRef = useRef<HTMLDivElement>(null);
@@ -140,6 +142,17 @@ export function RestoreContextDialog({
     }
   }, [current, choosing]);
 
+  // Restore focus to Cancel selection when a cancellation fails and the person did not move focus elsewhere.
+  useEffect(() => {
+    if (busy || !restoreCancelFocusRef.current) return;
+    restoreCancelFocusRef.current = false;
+    if (!error || choosing || current?.state !== "requested") return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== cancelSelectionRef.current && active.isConnected) return;
+    const button = cancelSelectionRef.current;
+    if (button && !button.disabled && button.isConnected) button.focus();
+  }, [busy, cancelFailureSeq, error, current, choosing]);
+
   // A worker can consume the selection while this dialog stays open. Only advance
   // the matching pending selection, never roll back a local confirmation or cancellation.
   useEffect(() => {
@@ -147,6 +160,7 @@ export function RestoreContextDialog({
     if (initialRestore.episode !== current.episode || initialRestore.selectionId !== current.selectionId) return;
     pendingStateFocusRef.current = document.activeElement === cancelSelectionRef.current || cancellingRef.current === current;
     cancellingRef.current = null;
+    restoreCancelFocusRef.current = false;
     setBusy(false);
     setCurrent(initialRestore);
     setError(null);
@@ -223,12 +237,14 @@ export function RestoreContextDialog({
   const cancelPending = async () => {
     if (!current || busy || current.state !== "requested") return;
     cancellingRef.current = current;
+    restoreCancelFocusRef.current = true;
     setBusy(true);
     setError(null);
     setErrorCode(null);
     try {
       const result = await cancelRestore(threadId, { workerThreadId, episode: current.episode, selectionId: current.selectionId });
       if (!mountedRef.current || cancellingRef.current !== current) return;
+      restoreCancelFocusRef.current = false;
       pendingStateFocusRef.current = true;
       setCurrent(result);
       onChanged?.();
@@ -236,6 +252,7 @@ export function RestoreContextDialog({
       if (!mountedRef.current || cancellingRef.current !== current) return;
       setErrorCode(failure instanceof ApiFailure ? failure.code : null);
       setError(failureCopy(failure, "Couldn't cancel the pending selection. It may still apply to the next run; check the state before retrying."));
+      setCancelFailureSeq((seq) => seq + 1);
     } finally {
       if (mountedRef.current && cancellingRef.current === current) {
         cancellingRef.current = null;
@@ -323,7 +340,10 @@ export function RestoreContextDialog({
     <Dialog
       id={id} describedBy={describedBy} title="Restore recorded context" onClose={close}
       busy={busy} showClose footer={footer} className="crew-restore-dialog"
-      onFocusCapture={(event) => { if (loading && !loadingRef.current?.contains(event.target)) focusAfterLoadRef.current = false; }}
+      onFocusCapture={(event) => {
+        if (loading && !loadingRef.current?.contains(event.target)) focusAfterLoadRef.current = false;
+        if (busy && !cancelSelectionRef.current?.contains(event.target)) restoreCancelFocusRef.current = false;
+      }}
     >
       <p className="crew-restore-announcement" role="status" aria-live="polite" data-restore-announcement={current && !choosing ? current.state : undefined}>{announcement}</p>
       <div className="crew-restore" data-restore-context="dialog" data-restore-mode={current && !choosing ? "state" : "choose"} data-restore-state={current && !choosing ? current.state : undefined}>

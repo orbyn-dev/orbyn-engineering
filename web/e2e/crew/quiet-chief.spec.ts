@@ -202,7 +202,8 @@ test("Quiet Chief transcript hides scratchpad/clutter, supports Inspector & Sess
   await expect(transcript).toContainText("Recovered summary from work log.");
   await expect(transcript).toContainText("Chief finished without posting an update.");
   await expect(transcript).not.toContainText("Open Activity to inspect");
-  await expect(transcript).toContainText("Auth lint failed on guard.rs");
+  await expect(transcript).toContainText("The worker couldn’t finish this task.");
+  await expect(transcript).not.toContainText("Auth lint failed on guard.rs");
 
   await expect(transcript.locator('[data-chief-message-kind="update"]')).toHaveCount(1);
   await expect(transcript.locator('[data-chief-message-kind="question"] [data-decision-pill="true"]')).toHaveText("Needs your decision");

@@ -338,7 +338,7 @@ describe("K9-a Restore context dialog", () => {
     const applied = { ...restoreSummaryOf(targetWorker())!, selectionId: pending.selectionId };
     const props = { threadId: "t-done", workerThreadId: "w-trace-replay-1", onClose: () => {} };
     const { rerender } = render(<RestoreContextDialog {...props} restore={pending} />);
-    const cancel = screen.getByRole("button", { name: "Cancel selection" });
+    const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel selection" });
     cancel.focus();
 
     rerender(<RestoreContextDialog {...props} restore={{ ...applied, episode: "compaction:41" }} />);
@@ -373,6 +373,53 @@ describe("K9-a Restore context dialog", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Applied");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Close" })[0]).toBeEnabled();
+  });
+
+  it("UX-496: restores focus to Cancel selection after failed cancellation unless focus moved elsewhere", async () => {
+    const user = userEvent.setup();
+    api.reset("crew-restore-context-pending");
+    render(<RestoreContextDialog threadId="t-done" workerThreadId="w-trace-replay-1" restore={restoreSummaryOf(targetWorker())} onClose={() => {}} />);
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel selection" });
+    cancel.focus();
+    await user.keyboard("{Enter}");
+    expect(cancel).toBeDisabled();
+    // Simulate a real browser dropping focus to BODY when the active button disables.
+    cancel.disabled = false;
+    cancel.blur();
+    cancel.disabled = true;
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      finish(new Response(JSON.stringify({ code: "service_unavailable", message: "Service temporarily unavailable." }), { status: 503, headers: { "content-type": "application/json" } }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service temporarily unavailable.");
+    await waitFor(() => expect(cancel).toHaveFocus());
+    expect(cancel).toBeEnabled();
+
+    // A deliberate focus move while waiting is preserved on failure.
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    await user.keyboard("{Enter}");
+    const close = screen.getAllByRole("button", { name: "Close" })[0]!;
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    try {
+      outside.focus();
+      expect(outside).toHaveFocus();
+      await act(async () => {
+        finish(new Response(JSON.stringify({ code: "service_unavailable", message: "Still unavailable." }), { status: 503, headers: { "content-type": "application/json" } }));
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Still unavailable.");
+      expect(outside).toHaveFocus();
+      expect(close).toBeEnabled();
+    } finally {
+      outside.remove();
+    }
+
+    // Retrying succeeds and moves focus to the Cancelled heading.
+    await user.click(cancel);
+    const cancelledHeading = await screen.findByRole("heading", { name: "Cancelled" });
+    expect(cancelledHeading).toHaveFocus();
   });
 
   it("shows pre-seeded pending and applied states with metadata only and no raw body", async () => {
@@ -465,6 +512,35 @@ describe("K9-a worker action availability", () => {
     act(() => { screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true })); });
     await waitFor(() => expect(trigger()).toHaveFocus());
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["current", "history"])("rechecks a missing action after compaction in the %s record", async (source) => {
+    const worker = targetWorker();
+    const action = (at: string, after: boolean) => {
+      const injection = { at, after_compaction: after };
+      const latest = { at: "2026-12-01T10:04:00Z", after_compaction: false };
+      const context = source === "history" && after ? { ...latest, attempts: [injection, latest] } : injection;
+      return <RestoreContextAction threadId="t-done" worker={{ ...worker, context }} trusted />;
+    };
+    candidatesOverride = () => new Response(JSON.stringify({ code: "restore_no_compaction" }), { status: 409 });
+    const { rerender } = render(action("2026-12-01T10:00:00Z", false));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Restore context…" })).toBeNull();
+    candidatesOverride = null;
+    rerender(action("2026-12-01T10:01:00Z", false));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    rerender(action("2026-12-01T10:02:00Z", true));
+    const trigger = await screen.findByRole("button", { name: "Restore context…" });
+    rerender(action("2026-12-01T10:02:00Z", true));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const item = await screen.findByRole("checkbox", { name: "Select User message message:m-restore-user" });
+    await user.click(item);
+    rerender(action("2026-12-01T10:03:00Z", true));
+    expect(item).toBeChecked();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("does not offer restoration when a worker has no completed compaction episode", async () => {

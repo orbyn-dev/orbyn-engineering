@@ -87,6 +87,77 @@ it("re-checks every run that was going, so an older run ending after a newer one
   expect(texts()).toEqual(["Task “Daily review” finished.", "Task “Daily review” failed."]);
 });
 
+it("retries a missed completion without blocking another task or replaying either alert", async () => {
+  const other = { ...task(null), id: "weekly", name: "Weekly review" };
+  const list = vi.spyOn(api, "tasks").mockResolvedValue([task(null), other]);
+  const history = vi.spyOn(api, "taskRuns").mockResolvedValue([]);
+  render(<Probe />);
+  await poll(5_000);
+
+  const at = "2026-10-31T09:00:00Z";
+  list.mockResolvedValue([task(at), { ...other, last_run_at: at }]);
+  history.mockRejectedValueOnce(new Error("Disconnected")).mockImplementation(async (id) =>
+    id === other.id ? [{ ...run("weekly-run", "refused"), task_id: id }] : [run("daily-run", "completed")],
+  );
+  await poll(30_000);
+  expect(texts()).toEqual(["Task “Weekly review” failed."]);
+  await poll(30_000);
+  expect(texts()).toEqual(["Task “Weekly review” failed.", "Task “Daily review” finished."]);
+  await poll(30_000);
+  expect(history.mock.calls.map(([id]) => id)).toEqual([base.id, other.id, base.id, other.id, base.id]);
+  expect(texts()).toHaveLength(2);
+});
+
+it("keeps startup history silent while a different task finishes during recovery", async () => {
+  const other = { ...task(null), id: "weekly", name: "Weekly review" };
+  vi.spyOn(api, "tasks").mockResolvedValue([task(null), other]);
+  const history = vi.spyOn(api, "taskRuns").mockRejectedValueOnce(new Error("Disconnected"))
+    .mockResolvedValueOnce([{ ...run("live", "running"), task_id: other.id }]);
+  render(<Probe />);
+  await poll(5_000);
+  history.mockImplementation(async (id) => id === other.id
+    ? [{ ...run("live", "completed"), task_id: other.id }]
+    : [run("old", "completed")]);
+  await poll(30_000);
+  expect(texts()).toEqual(["Task “Weekly review” finished."]);
+});
+
+it("ignores a history response arriving after notifications were disabled", async () => {
+  const list = vi.spyOn(api, "tasks").mockResolvedValue([task(null)]);
+  const history = vi.spyOn(api, "taskRuns").mockResolvedValue([]);
+  render(<Probe />);
+  await poll(5_000);
+  let finish!: (runs: TaskRun[]) => void;
+  history.mockReturnValueOnce(new Promise<TaskRun[]>((resolve) => { finish = resolve; }));
+  list.mockResolvedValue([task("2026-10-31T09:00:00Z")]);
+  await poll(30_000);
+  expect(history).toHaveBeenCalledTimes(2);
+  act(() => { useUi.setState({ taskRunNotifications: false }); });
+  await act(async () => { finish([run("late", "completed")]); });
+  expect(texts()).toEqual([]);
+});
+
+it("never reopens an announced completion when a reconnect replays an older running snapshot", async () => {
+  const list = vi.spyOn(api, "tasks").mockResolvedValue([task(null)]);
+  const history = vi.spyOn(api, "taskRuns").mockResolvedValue([]);
+  render(<Probe />);
+  await poll(5_000);
+  const complete = task("2026-10-31T09:00:00Z");
+  list.mockResolvedValue([complete]);
+  history.mockResolvedValue([run("once", "completed")]);
+  await poll(30_000);
+  expect(texts()).toEqual(["Task “Daily review” finished."]);
+
+  list.mockResolvedValue([task("2026-10-31T08:59:00Z")]);
+  history.mockResolvedValue([run("once", "running")]);
+  await poll(30_000);
+  list.mockResolvedValue([complete]);
+  history.mockResolvedValue([run("once", "completed")]);
+  await poll(30_000);
+  expect(history).toHaveBeenCalledTimes(4);
+  expect(texts()).toEqual(["Task “Daily review” finished."]);
+});
+
 it("asks nothing when the setting is off", async () => {
   useUi.setState({ taskRunNotifications: false });
   const list = vi.spyOn(api, "tasks").mockResolvedValue([task("2026-10-31T08:00:00Z")]);

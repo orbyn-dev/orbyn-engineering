@@ -124,4 +124,4 @@ stageVoiceModels({ root, buildDir: build });
 
 // Computer Use helper .app: build and stage `build/helpers/Orbyn Computer Use.app` on macOS targets;
 // write a README placeholder on Windows/Linux so Tauri's `../../build/helpers` resource always resolves.
-stageComputerUseHelper({ root, buildDir: build, target, profile, flags });
+stageComputerUseHelper({ root, buildDir: build, target, profile, flags, env: process.env });

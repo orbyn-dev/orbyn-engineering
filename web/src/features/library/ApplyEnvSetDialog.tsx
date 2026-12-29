@@ -12,6 +12,7 @@ const FAILURE = new Map<string, string>([
   ["desktop_required", "Applying an environment set needs the Orbyn desktop app."],
   ["keychain_unavailable", "There is no usable keychain on this computer yet, so values cannot be read."],
   ["keychain_blocked", "The keychain is locked or the prompt was cancelled. Unlock it, then try again."],
+  ["keychain_access_denied", "macOS refused this build access to the saved value. Replace the value or allow Orbyn in Keychain Access, then try again."],
   ["not_found", "That environment set is gone. Reload the library."],
 ]);
 
