@@ -364,4 +364,152 @@ describe("PermissionsSafetySection", () => {
     act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
     expect(document.activeElement).toBe(document.body);
   });
+
+  it("UX-623: reveals focused Dismiss guide (including outline) under root CSS zoom when clipped, preserves scroll when visible, and restores focus cleanly", async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    const origZoom = document.documentElement.style.getPropertyValue("zoom");
+    const setViewport = (width: number, height: number, zoom: string) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      document.documentElement.style.setProperty("zoom", zoom);
+    };
+
+    let openPendingResolve: ((v: unknown) => void) | null = null;
+    let holdOpen = false;
+    let paneErr: string | undefined;
+    const tcc = (open: boolean) => ({
+      supported: true, open, accessibility: false, screen_recording: false, all_granted: false,
+      step: "accessibility", step_index: 1, total_steps: 2, ...(paneErr ? { pane_open_error: paneErr } : {}),
+    });
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === "computer_permissions_status") {
+        return { platform: "macos", accessibility: false, screen_recording: false, microphone: false, all_granted: false, polling: false, panes: [] };
+      }
+      if (cmd === "computer_use_tcc_status") return tcc(false);
+      if (cmd === "open_computer_use_grant_companion") {
+        paneErr = undefined;
+        if (holdOpen) return new Promise((resolve) => { openPendingResolve = resolve; });
+        return tcc(true);
+      }
+      if (cmd === "close_computer_use_grant_companion") return tcc(false);
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    try {
+      setViewport(390, 844, "1.25");
+      const user = userEvent.setup();
+      const { container } = render(
+        <div className="settings-scroll" style={{ overflowY: "auto" }}>
+          <PermissionsSafetySection />
+        </div>,
+      );
+      const scroller = container.querySelector<HTMLElement>(".settings-scroll")!;
+      let scrollTop = 100;
+      const scrollerTopPx = 56;
+      const scrollerHeightPx = 788;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => scrollerHeightPx / 1.25 });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1200 });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => { scrollTop = Math.min(Math.max(0, v), 1200 - scrollerHeightPx / 1.25); },
+      });
+
+      // Content coordinates at initial scrollTop=100, zoom=1.25:
+      // Grant at y=731.05..786.05 (fits), Dismiss guide at y=796.05..851.05 (bottom 7px + 5px outline clip past 844).
+      const grantContentTop = 584.84 + 100;
+      const dismissContentTop = 636.84 + 100;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const scale = document.documentElement.style.getPropertyValue("zoom") === "1.25" ? 1.25 : 1;
+        if (this === scroller) {
+          const top = scale === 1.25 ? scrollerTopPx : 56;
+          const height = scale === 1.25 ? scrollerHeightPx : 704;
+          return new DOMRect(0, top, window.innerWidth, height);
+        }
+        const label = this.textContent?.trim();
+        if (this.tagName === "BUTTON" && (label === "Grant Computer Access" || label === "Companion open" || label === "Retry System Settings")) {
+          const localTop = grantContentTop - scrollTop;
+          return new DOMRect(16 * scale, localTop * scale, 180 * scale, 44 * scale);
+        }
+        if (this.tagName === "BUTTON" && label === "Dismiss guide") {
+          const localTop = dismissContentTop - scrollTop;
+          return new DOMRect(16 * scale, localTop * scale, 140 * scale, 44 * scale);
+        }
+        return new DOMRect(0, 0, 0, 0);
+      });
+
+      const grantBtn = await screen.findByRole("button", { name: "Grant Computer Access" });
+      grantBtn.focus();
+      await user.keyboard("{Enter}");
+
+      const dismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(document.activeElement).toBe(dismissBtn);
+      // 4px local outline (2px outline + 2px offset) = 5px scaled viewport px under zoom 1.25.
+      const outlinePx = 4 * 1.25;
+      const dismissRect = dismissBtn.getBoundingClientRect();
+      expect(scrollTop).toBeGreaterThan(100);
+      expect(dismissRect.top - outlinePx).toBeGreaterThanOrEqual(scrollerTopPx);
+      expect(dismissRect.bottom + outlinePx).toBeLessThanOrEqual(844);
+
+      // Dismissing restores focus to Grant without unnecessary scrolling when Grant already fits.
+      const scrollAfterOpen = scrollTop;
+      await user.keyboard("{Enter}");
+      const returnedGrant = await screen.findByRole("button", { name: "Grant Computer Access" });
+      expect(document.activeElement).toBe(returnedGrant);
+      expect(scrollTop).toBe(scrollAfterOpen);
+
+      // If user scrolled down so Grant clipped above the top edge, dismissing reveals Grant + outline cleanly.
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Dismiss guide" });
+      scrollTop = grantContentTop - 30;
+      await user.keyboard("{Enter}");
+      const grantAfterTopClip = await screen.findByRole("button", { name: "Grant Computer Access" });
+      expect(document.activeElement).toBe(grantAfterTopClip);
+      expect(grantAfterTopClip.getBoundingClientRect().top - outlinePx).toBeGreaterThanOrEqual(scrollerTopPx);
+
+      // Enter on Retry System Settings from the same clipped starting position also reveals Dismiss guide + outline.
+      scrollTop = 100;
+      paneErr = "Could not open System Settings (Accessibility).";
+      act(() => useComputerControlStore.getState().applyTccStatus(tcc(false)));
+      const retryBtn = await screen.findByRole("button", { name: "Retry System Settings" });
+      retryBtn.focus();
+      await user.keyboard("{Enter}");
+      const retryDismissBtn = await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(document.activeElement).toBe(retryDismissBtn);
+      expect(scrollTop).toBeGreaterThan(100);
+      expect(retryDismissBtn.getBoundingClientRect().bottom + outlinePx).toBeLessThanOrEqual(844);
+
+      // Control case: desktop 1400x760 at default zoom (1.0) where Dismiss guide already fits -> zero scroll.
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Grant Computer Access" });
+      setViewport(1400, 760, "");
+      scrollTop = 300;
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(scrollTop).toBe(300);
+
+      // Deliberate focus move while open is pending preserves both focus and scroll position.
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Grant Computer Access" });
+      setViewport(390, 844, "1.25");
+      scrollTop = 100;
+      holdOpen = true;
+      screen.getByRole("button", { name: "Grant Computer Access" }).focus();
+      await user.keyboard("{Enter}");
+      const addAppInput = screen.getByRole("textbox", { name: "Add protected app" });
+      addAppInput.focus();
+      act(() => { openPendingResolve?.(tcc(true)); });
+      await screen.findByRole("button", { name: "Dismiss guide" });
+      expect(document.activeElement).toBe(addAppInput);
+      expect(scrollTop).toBe(100);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: origHeight });
+      if (origZoom) document.documentElement.style.setProperty("zoom", origZoom);
+      else document.documentElement.style.removeProperty("zoom");
+    }
+  });
 });
