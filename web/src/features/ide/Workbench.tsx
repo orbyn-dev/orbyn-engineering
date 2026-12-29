@@ -216,10 +216,10 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     gridRef, narrow, toolVisible, diffActive: Boolean(diff), sidebarWidth: width, uiSize,
     onCollapseTool: () => { if (session.store.getState().tool) set({ tool: null }); },
   });
-  const blocked = (narrow || toolOverlay) && (toolVisible || terminalVisible);
+  const blocked = (narrow && (toolVisible || terminalVisible)) || (toolOverlay && toolVisible);
   const closeDoc = docs.find((doc) => doc.file.path === closing);
   const split = docs.find((doc) => doc !== primary);
-  const reveal = () => { if (narrow || toolOverlay) set({ tool: null, terminal: false }); };
+  const reveal = () => { if (narrow) set({ tool: null, terminal: false }); else if (toolOverlay) set({ tool: null }); };
   const diffSync = useWorkbenchDiffSync(session, diff, reveal, narrow);
   const scmThreadId = resolveCheckoutThreadId(row, files.target);
 
@@ -522,7 +522,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
         )}
         {terminalVisible && (
           <>
-            {!narrow && !toolOverlay && (
+            {!narrow && (
               <TerminalResizer
                 height={terminalHeight}
                 min={TERMINAL_MIN_HEIGHT}

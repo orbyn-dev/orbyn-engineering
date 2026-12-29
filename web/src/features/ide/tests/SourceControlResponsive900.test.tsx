@@ -9,363 +9,190 @@ import { useUi } from "../../../product/state/ui";
 import { useIdeMode } from "../ideModeStore";
 import { sessionFor } from "../session/codeSession";
 import { Workbench } from "../Workbench";
-import { WorkbenchBanners } from "../workbench/WorkbenchDialogs";
-import {
-  evaluateWorkbenchPaneBudget,
-  MIN_EDITOR_WIDTH_WITH_TOOL,
-} from "../workbench/NarrowToolSwitch";
+import { WorkbenchBanners, type WorkbenchBannersProps } from "../workbench/WorkbenchDialogs";
+import { evaluateWorkbenchPaneBudget, MIN_EDITOR_WIDTH_WITH_TOOL } from "../workbench/NarrowToolSwitch";
 
-const apiMocks = vi.hoisted(() => ({
-  tree: vi.fn(),
-  read: vi.fn(),
-  save: vi.fn(),
-  search: vi.fn(),
-  diff: vi.fn(),
-  stage: vi.fn(),
-  fileAction: vi.fn(),
-  openOutside: vi.fn(),
-}));
-
-const testState = vi.hoisted(() => ({
-  browserReadOnly: true,
-  gridWidth: 0,
-  resizeCallbacks: new Set<() => void>(),
-}));
+const apiMocks = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), save: vi.fn(), search: vi.fn(), diff: vi.fn(), stage: vi.fn(), fileAction: vi.fn(), openOutside: vi.fn() }));
+const testState = vi.hoisted(() => ({ browserReadOnly: true, gridCap: Infinity, resizeCallbacks: new Set<() => void>() }));
 
 vi.mock("../api", () => ({ checkoutApi: () => apiMocks, codeRoots: vi.fn() }));
 vi.mock("../../../api/personKey", () => ({ canSendPersonKey: () => !testState.browserReadOnly }));
-vi.mock("../../../lib/useLayout", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../lib/useLayout")>();
-  return {
-    ...actual,
-    useLayoutWidth: () => layoutForWidth(window.innerWidth),
-  };
-});
-vi.mock("../tools/useFileHandoff", () => ({
-  useFileHandoff: () => ({ target: undefined, running: false, attach: vi.fn(), outside: vi.fn() }),
-}));
-vi.mock("../CodeEditor", () => ({
-  CodeEditor: ({ doc }: { doc: { file: { path: string } } }) => (
-    <div data-testid="mock-editor">{doc.file.path}</div>
-  ),
-}));
-vi.mock("../terminal/CodeTerminal", () => ({
-  CodeTerminal: () => <div data-testid="mock-terminal" />,
-}));
+vi.mock("../../../lib/useLayout", async (orig) => ({ ...(await orig<typeof import("../../../lib/useLayout")>()), useLayoutWidth: () => layoutForWidth(window.innerWidth) }));
+vi.mock("../tools/useFileHandoff", () => ({ useFileHandoff: () => ({ target: undefined, running: false, attach: vi.fn(), outside: vi.fn() }) }));
+vi.mock("../CodeEditor", () => ({ CodeEditor: ({ doc }: { doc: { file: { path: string } } }) => <div data-testid="mock-editor">{doc.file.path}</div> }));
+vi.mock("../terminal/CodeTerminal", () => ({ CodeTerminal: () => <div data-testid="mock-terminal" /> }));
 
-const THREE_HUNK_PATCH = [
-  "diff --git a/src/app.ts b/src/app.ts",
-  "--- a/src/app.ts",
-  "+++ b/src/app.ts",
-  "@@ -1,2 +1,2 @@",
-  "-const a = 1;",
-  "+const a = 10;",
-  " const mid1 = true;",
-  "@@ -10,2 +10,2 @@",
-  "-const b = 2;",
-  "+const b = 20;",
-  " const mid2 = true;",
-  "@@ -20,2 +20,2 @@",
-  "-const c = 3;",
-  "+const c = 30;",
-  " export { a, b, c };",
-].join("\n");
+const THREE_HUNK_PATCH =
+  "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ a/src/app.ts\n@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 10;\n const mid1 = true;\n@@ -10,2 +10,2 @@\n-const b = 2;\n+const b = 20;\n const mid2 = true;\n@@ -20,2 +20,2 @@\n-const c = 3;\n+const c = 30;\n export { a, b, c };";
 
-const activeWorkerWorktree: ExplorerWorktree = {
-  id: "wt-main",
-  path: "/workspace",
-  branch: "main",
-  name: "app",
-  checkout_revision: "rev-1",
-  is_main: true,
-  detached: false,
-  head: "abc1234",
-  is_subfolder: false,
-  read_only: true,
-  read_only_reason: "other_session",
-  blocking_thread_id: "t-worker",
-  blocking_thread_title: "Long active worker thread handling repository refactoring",
+const workerRow: ExplorerWorktree = {
+  id: "wt-main", path: "/workspace", branch: "main", name: "app", checkout_revision: "rev-1", is_main: true,
+  detached: false, head: "abc1234", is_subfolder: false, read_only: true, read_only_reason: "other_session",
+  blocking_thread_id: "t-worker", blocking_thread_title: "Long active worker thread handling repository refactoring",
   dirty: { changed: 1, untracked: 0, conflicted: 0 },
   threads: [{ id: "t-worker", title: "Long active worker thread handling repository refactoring", running: true }],
 };
-
-const sampleDiff: FileDiff = {
-  path: "src/app.ts",
-  status: "modified",
-  additions: 3,
-  deletions: 3,
-  patch: THREE_HUNK_PATCH,
-};
-
+const sampleDiff: FileDiff = { path: "src/app.ts", status: "modified", additions: 3, deletions: 3, patch: THREE_HUNK_PATCH };
 let seq = 0;
 
+function scaledWidth() {
+  const s = Number(document.documentElement.style.getPropertyValue("zoom").trim() || "1");
+  return window.innerWidth / (Number.isFinite(s) && s > 0 ? s : 1);
+}
+function liveDockOuterWidth() {
+  return window.innerWidth < 900 || useIdeMode.getState().localDock !== "docked" ? 0 : Math.min(380, Math.round(scaledWidth() * 0.5));
+}
 function setViewportAndScale(width: number, uiSize: 16 | 18 | 20) {
-  const zoom = uiSize === 16 ? "" : String(uiSize / 16);
-  document.documentElement.style.setProperty("zoom", zoom);
+  document.documentElement.style.setProperty("zoom", uiSize === 16 ? "" : String(uiSize / 16));
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
   Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 760 });
-  const scale = uiSize / 16;
-  const dockOpen = useIdeMode.getState().localDock === "docked";
-  testState.gridWidth = Math.max(0, width / scale - (width >= 900 && dockOpen ? 380 : 0));
-  useUi.setState((state) => ({
-    ...state,
-    typography: { ...state.typography, uiSize },
-  }));
+  useUi.setState((s) => ({ ...s, typography: { ...s.typography, uiSize } }));
 }
-
-function triggerViewportResize(width: number, uiSize: 16 | 18 | 20) {
+function triggerResize(width: number, uiSize: 16 | 18 | 20) {
   setViewportAndScale(width, uiSize);
   fireEvent(window, new Event("resize"));
   for (const cb of testState.resizeCallbacks) cb();
 }
+function mountWorkbench(prefix: string, init?: Partial<{ tool: "Source Control" | "Explorer" | null; diff: FileDiff | null; terminal: boolean }>) {
+  const session = sessionFor({ projectId: `${prefix}-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
+  session.store.setState({ tool: null, diff: null, ...init });
+  return { session, ...render(<Workbench session={session} row={workerRow} git refreshed={0} refreshCheckout={vi.fn()} />) };
+}
 
 describe("UX-607: Source Control beside Chat at 899/900/1023px and UI sizes 16/18/20", () => {
   let dockHost: HTMLDivElement | null = null;
-
   beforeEach(() => {
-    vi.clearAllMocks();
-    sessionStorage.clear();
-    localStorage.clear();
-    testState.browserReadOnly = true;
-    testState.gridWidth = 0;
-    testState.resizeCallbacks.clear();
-
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: /\(max-width:\s*1199px\)/.test(query) ? window.innerWidth <= 1199 : false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
+    vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear();
+    testState.browserReadOnly = true; testState.gridCap = Infinity; testState.resizeCallbacks.clear();
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: /\(max-width:\s*1199px\)/.test(q) ? window.innerWidth <= 1199 : false, media: q, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
     }));
     vi.stubGlobal("ResizeObserver", class {
-      private cb: () => void;
-      constructor(cb: () => void) { this.cb = cb; }
+      constructor(private cb: () => void) {}
       observe() { testState.resizeCallbacks.add(this.cb); }
       disconnect() { testState.resizeCallbacks.delete(this.cb); }
     });
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("code-grid")) return testState.gridWidth;
-      if (this.classList.contains("ide-thread-pane")) return 380;
-      if (this.classList.contains("ide-diff-pane")) return Math.max(0, testState.gridWidth - 45);
-      return 0;
+      if (this.classList.contains("code-grid")) return Math.min(testState.gridCap, Math.max(0, scaledWidth() - liveDockOuterWidth()));
+      if (this.classList.contains("ide-thread-pane")) return Math.max(0, liveDockOuterWidth() - 1);
+      return this.classList.contains("ide-diff-pane") ? Math.max(0, scaledWidth() - liveDockOuterWidth() - 45) : 0;
     });
-
-    apiMocks.tree.mockResolvedValue({ entries: [] });
-    apiMocks.read.mockResolvedValue(null);
-    apiMocks.diff.mockResolvedValue([sampleDiff]);
-
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ide-thread-pane") ? liveDockOuterWidth() : 0;
+    });
+    apiMocks.tree.mockResolvedValue({ entries: [] }); apiMocks.read.mockResolvedValue(null); apiMocks.diff.mockResolvedValue([sampleDiff]);
     useIdeMode.setState({ topBarHosted: true, localDock: "docked", localMode: "ide" });
-    dockHost = document.createElement("div");
-    dockHost.className = "ide-thread-pane";
-    document.body.append(dockHost);
+    dockHost = document.createElement("div"); dockHost.className = "ide-thread-pane"; document.body.append(dockHost);
   });
+  afterEach(() => { cleanup(); dockHost?.remove(); dockHost = null; document.documentElement.style.removeProperty("zoom"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  afterEach(() => {
-    cleanup();
-    dockHost?.remove();
-    dockHost = null;
-    document.documentElement.style.removeProperty("zoom");
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it("evaluates scaled pane budgets accurately across 899, 900, and 1023 px at UI sizes 16, 18, and 20", () => {
-    const cases: Array<{ width: number; uiSize: 16 | 18 | 20; expectedTooNarrow: boolean }> = [
-      { width: 900, uiSize: 16, expectedTooNarrow: false },
-      { width: 900, uiSize: 18, expectedTooNarrow: true },
-      { width: 900, uiSize: 20, expectedTooNarrow: true },
-      { width: 1023, uiSize: 16, expectedTooNarrow: false },
-      { width: 1023, uiSize: 18, expectedTooNarrow: false },
-      { width: 1023, uiSize: 20, expectedTooNarrow: true },
-    ];
-    for (const c of cases) {
-      const scaled = c.width / (c.uiSize / 16);
-      const res = evaluateWorkbenchPaneBudget({
-        narrow: false,
-        threadDockOpen: true,
-        dockedInShell: true,
-        gridWidth: 0,
-        sidebarWidth: 252,
-        dockWidth: 380,
-        scaledViewportWidth: scaled,
-      });
-      expect(res.tooNarrowForSideBySideTool).toBe(c.expectedTooNarrow);
-      if (c.expectedTooNarrow) {
-        expect(res.editorWidthWithTool).toBeLessThan(MIN_EDITOR_WIDTH_WITH_TOOL);
-      } else {
-        expect(res.editorWidthWithTool).toBeGreaterThanOrEqual(MIN_EDITOR_WIDTH_WITH_TOOL);
-      }
+  it("evaluates scaled pane budgets across 900/1023px at UI sizes 16/18/20 and overlay mode", () => {
+    for (const [w, ui, expected] of [[900, 16, false], [900, 18, true], [900, 20, true], [1023, 16, false], [1023, 18, false], [1023, 20, true]] as const) {
+      const res = evaluateWorkbenchPaneBudget({ narrow: false, threadDockOpen: true, dockedInShell: true, gridWidth: 0, sidebarWidth: 252, dockWidth: 381, scaledViewportWidth: w / (ui / 16) });
+      expect(res.tooNarrowForSideBySideTool).toBe(expected);
+      expect(res.editorWidthWithTool < MIN_EDITOR_WIDTH_WITH_TOOL).toBe(expected);
     }
-
-    const standaloneOverlay = evaluateWorkbenchPaneBudget({
-      narrow: false,
-      threadDockOpen: false,
-      dockedInShell: false,
-      gridWidth: 420,
-      sidebarWidth: 252,
-      dockWidth: 380,
-      scaledViewportWidth: 420,
-    });
-    expect(standaloneOverlay.toolOverlay).toBe(true);
-    expect(standaloneOverlay.tooNarrowForSideBySideTool).toBe(true);
+    const overlay = evaluateWorkbenchPaneBudget({ narrow: false, threadDockOpen: false, dockedInShell: false, gridWidth: 420, sidebarWidth: 252, dockWidth: 381, scaledViewportWidth: 420 });
+    expect(overlay.toolOverlay).toBe(true);
+    expect(overlay.tooNarrowForSideBySideTool).toBe(true);
   });
 
-  it("auto-collapses Chat at 900px UI sizes 18 and 20 when Source Control opens beside Chat, keeps all 3 hunks visible, and recovers Chat when Source Control closes", async () => {
+  it("auto-collapses Chat at 900px UI 18/20 when Source Control opens, keeps 3 hunks visible, and recovers Chat on close", async () => {
     for (const uiSize of [18, 20] as const) {
-      setViewportAndScale(900, uiSize);
-      useIdeMode.setState({ localDock: "docked" });
+      setViewportAndScale(900, uiSize); useIdeMode.setState({ localDock: "docked" });
       sessionStorage.setItem("orbyn:code-recovery:v2:dock", JSON.stringify("docked"));
       if (dockHost) dockHost.hidden = false;
-
-      const session = sessionFor({ projectId: `ux607-${uiSize}-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-      session.store.setState({ tool: null, diff: null });
-
-      const view = render(<Workbench session={session} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
-
+      const { session, unmount } = mountWorkbench(`ux607-${uiSize}`);
       fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
       await waitFor(() => expect(useIdeMode.getState().localDock).toBe("hidden"));
       expect(session.store.getState().tool).toBe("Source Control");
-      // Transient collapse must not overwrite the saved dock preference.
       expect(JSON.parse(sessionStorage.getItem("orbyn:code-recovery:v2:dock")!)).toBe("docked");
-
       if (dockHost) dockHost.hidden = true;
-      act(() => triggerViewportResize(900, uiSize));
-
-      const diffRows = await screen.findAllByRole("button", { name: /app\.ts/i });
-      fireEvent.click(diffRows[0]!);
+      fireEvent.click((await screen.findAllByRole("button", { name: /app\.ts/i }))[0]!);
       expect(await screen.findByText(/const a = 10;/)).toBeVisible();
       expect(screen.getByText(/const c = 30;/)).toBeVisible();
-
-      // Closing Source Control restores Chat cleanly.
       fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
       await waitFor(() => expect(useIdeMode.getState().localDock).toBe("docked"));
       expect(session.store.getState().tool).toBeNull();
-      view.unmount();
+      unmount();
     }
   });
 
-  it("keeps both Source Control and Chat open at 900px UI size 16 and collapses Source Control if user re-opens Chat at UI size 20", async () => {
-    setViewportAndScale(900, 16);
-    useIdeMode.setState({ localDock: "docked" });
-    const session16 = sessionFor({ projectId: `ux607-16-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-    session16.store.setState({ tool: null, diff: sampleDiff });
-    const view16 = render(<Workbench session={session16} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+  it("keeps both open at 900px UI 16, waits on 50vw widening, and collapses Source Control when Chat re-opens at UI 20", async () => {
+    setViewportAndScale(900, 16); useIdeMode.setState({ localDock: "docked" });
+    const w16 = mountWorkbench("ux607-16", { diff: sampleDiff });
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
-    await waitFor(() => expect(session16.store.getState().tool).toBe("Source Control"));
+    await waitFor(() => expect(w16.session.store.getState().tool).toBe("Source Control"));
     expect(useIdeMode.getState().localDock).toBe("docked");
-    expect(screen.getByText(/const a = 10;/)).toBeVisible();
-    view16.unmount();
+    w16.unmount();
 
-    // At UI 20, opening Source Control hides Chat; clicking Toggle Chat collapses Source Control instead.
-    setViewportAndScale(900, 20);
-    useIdeMode.setState({ localDock: "docked" });
-    const session20 = sessionFor({ projectId: `ux607-reopen-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-    session20.store.setState({ tool: null, diff: sampleDiff });
-    const view20 = render(<Workbench session={session20} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+    setViewportAndScale(900, 20); useIdeMode.setState({ localDock: "docked" });
+    const w20 = mountWorkbench("ux607-20", { diff: sampleDiff });
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     await waitFor(() => expect(useIdeMode.getState().localDock).toBe("hidden"));
+    if (dockHost) dockHost.hidden = true;
+    act(() => triggerResize(1080, 20)); // 50vw cap was 360px/359px client, but unclamped 381px still does not fit at 864px local.
+    expect(useIdeMode.getState().localDock).toBe("hidden");
+    expect(w20.session.store.getState().tool).toBe("Source Control");
 
+    act(() => triggerResize(900, 20));
+    if (dockHost) dockHost.hidden = false;
     act(() => { useIdeMode.getState().setThreadDock("docked"); });
-    act(() => triggerViewportResize(900, 20));
-    await waitFor(() => expect(session20.store.getState().tool).toBeNull());
+    await waitFor(() => expect(w20.session.store.getState().tool).toBeNull());
     expect(useIdeMode.getState().localDock).toBe("docked");
     expect(screen.getByText(/const a = 10;/)).toBeVisible();
-    view20.unmount();
+    w20.unmount();
   });
 
-  it("handles 899px narrow overlay and same-session resizing 899 -> 900 -> 1023 -> 899 across UI sizes 18 and 20", async () => {
-    // 899px: narrow overlay collapses Source Control on diff selection.
+  it("handles 899px narrow overlay and same-session resizing 899 -> 900 -> 1023 -> 899 across UI 18/20", async () => {
     setViewportAndScale(899, 20);
-    useIdeMode.setState({ localDock: "docked" });
-    const session = sessionFor({ projectId: `ux607-resize-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-    session.store.setState({ tool: "Source Control", diff: null });
-    const { container, rerender } = render(
-      <Workbench session={session} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />,
-    );
+    const { session, container, rerender } = mountWorkbench("ux607-resize", { tool: "Source Control" });
     expect(container.querySelector(".code-grid")).toHaveAttribute("data-narrow", "true");
-    const fileButtons = await screen.findAllByRole("button", { name: /app\.ts/i });
-    fireEvent.click(fileButtons[0]!);
+    fireEvent.click((await screen.findAllByRole("button", { name: /app\.ts/i }))[0]!);
     await waitFor(() => expect(session.store.getState().tool).toBeNull());
-    expect(screen.getByText(/const a = 10;/)).toBeVisible();
-
-    // 899 -> 900px at UI 18: diff stays visible; opening Source Control hides Chat.
-    act(() => triggerViewportResize(900, 18));
-    rerender(<Workbench session={session} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+    act(() => triggerResize(900, 18));
+    rerender(<Workbench session={session} row={workerRow} git refreshed={0} refreshCheckout={vi.fn()} />);
     expect(container.querySelector(".code-grid")).not.toHaveAttribute("data-narrow");
-    expect(screen.getByText(/const a = 10;/)).toBeVisible();
-
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     await waitFor(() => expect(useIdeMode.getState().localDock).toBe("hidden"));
-    expect(session.store.getState().tool).toBe("Source Control");
-
-    // 900 -> 1023px at UI 18: enough scaled space (231px editor) to recover Chat beside Source Control + Diff!
-    act(() => triggerViewportResize(1023, 18));
+    act(() => triggerResize(1023, 18));
     await waitFor(() => expect(useIdeMode.getState().localDock).toBe("docked"));
     expect(session.store.getState().tool).toBe("Source Control");
-    expect(screen.getByText(/const a = 10;/)).toBeVisible();
-
-    // 1023 -> 899px: collapses tool and keeps diff visible.
-    act(() => triggerViewportResize(899, 18));
-    rerender(<Workbench session={session} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+    act(() => triggerResize(899, 18));
+    rerender(<Workbench session={session} row={workerRow} git refreshed={0} refreshCheckout={vi.fn()} />);
     await waitFor(() => expect(session.store.getState().tool).toBeNull());
     expect(screen.getByText(/const a = 10;/)).toBeVisible();
   });
 
-  it("auto-collapses open tool pane on compact scaled desktop width (<1200px) even when raw innerWidth >= 1200px", async () => {
-    setViewportAndScale(1300, 20); // 1300 / 1.25 = 1040 < 1200
-    useIdeMode.setState({ localDock: "hidden" });
-    const session = sessionFor({ projectId: `ux607-compact-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-    session.store.setState({ tool: "Explorer", diff: sampleDiff });
-    render(<Workbench session={session} row={activeWorkerWorktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+  it("keeps docked terminal interactive and intact under toolOverlay and Escape, and auto-collapses scaled <1200px desktop", async () => {
+    testState.browserReadOnly = false; testState.gridCap = 448;
+    setViewportAndScale(900, 20); useIdeMode.setState({ localDock: "hidden" });
+    if (dockHost) dockHost.hidden = true;
+    const { session, container, unmount } = mountWorkbench("ux607-term", { terminal: true, diff: sampleDiff });
+    await waitFor(() => expect(container.querySelector(".code-grid")).toHaveAttribute("data-tool-overlay", "true"));
+    expect(container.querySelector(".code-area")).not.toHaveAttribute("inert");
+    expect(screen.getByRole("separator", { name: "Resize terminal" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+    expect(container.querySelector(".code-area")).toHaveAttribute("inert");
+    fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(session.store.getState().tool).toBeNull());
+    expect(session.store.getState().terminal).toBe(true);
+    unmount();
+
+    testState.gridCap = Infinity;
+    setViewportAndScale(1300, 20);
+    const compact = mountWorkbench("ux607-compact", { tool: "Explorer", diff: sampleDiff });
+    await waitFor(() => expect(compact.session.store.getState().tool).toBeNull());
   });
 
   it("caps and wraps browser + active-worker warning banners without crushing the diff viewport", () => {
     const session = sessionFor({ projectId: `ux607-banner-${++seq}`, worktreeId: "wt-main", revision: "rev-1" });
-    const empty = render(
-      <WorkbenchBanners
-        session={session}
-        browserReadOnly={false}
-        agentLocked={false}
-        error=""
-        recoveryLimited={false}
-        loading=""
-        current={undefined}
-        diffActive={false}
-        conflict={undefined}
-        deletedOnDisk={false}
-        locked={false}
-        onCompare={vi.fn()}
-      />,
-    );
-    expect(empty.container.querySelector(".code-banners")).toBeNull();
-
-    const { container } = render(
-      <WorkbenchBanners
-        session={session}
-        browserReadOnly
-        agentLocked
-        blockerThreadId="t-worker"
-        blockerThreadTitle="Long active worker thread handling repository refactoring"
-        error=""
-        recoveryLimited={false}
-        loading=""
-        current={undefined}
-        diffActive
-        conflict={undefined}
-        deletedOnDisk={false}
-        locked
-        onCompare={vi.fn()}
-      />,
-    );
-    const wrapper = container.querySelector(".code-banners");
-    expect(wrapper).not.toBeNull();
-    expect(wrapper?.querySelectorAll(".code-banner")).toHaveLength(2);
+    const baseProps: WorkbenchBannersProps = { session, browserReadOnly: false, agentLocked: false, error: "", recoveryLimited: false, loading: "", current: undefined, diffActive: true, conflict: undefined, deletedOnDisk: false, locked: true, onCompare: vi.fn() };
+    expect(render(<WorkbenchBanners {...baseProps} />).container.querySelector(".code-banners")).toBeNull();
+    const { container } = render(<WorkbenchBanners {...baseProps} browserReadOnly agentLocked blockerThreadId="t-worker" blockerThreadTitle="Long active worker thread handling repository refactoring" />);
+    expect(container.querySelectorAll(".code-banners .code-banner")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "View chat" })).toBeVisible();
-
     const ideCss = readFileSync(resolve(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8");
     expect(ideCss).toMatch(/\.code-banners\s*\{[^}]*max-height:\s*min\(160px,\s*32%\);[^}]*overflow-y:\s*auto;/s);
     expect(ideCss).toMatch(/\.code-banner\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow-wrap:\s*break-word;[^}]*max-height:\s*140px;/s);

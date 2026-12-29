@@ -7,6 +7,7 @@ import { clampSidebarWidth } from "./tabUtils";
 import "./narrowToolSwitch.css";
 
 export const CODE_RAIL_WIDTH = 45;
+export const DOCK_SPLITTER_WIDTH = 1;
 export const MIN_EDITOR_WIDTH_WITH_TOOL = 200;
 export const COMPACT_DESKTOP_WIDTH = 1200;
 
@@ -122,11 +123,12 @@ export function evaluateWorkbenchPaneBudget(input: PaneBudgetInput): PaneBudgetR
 }
 
 function measureVisibleDockWidth(): { dockedInShell: boolean; dockWidth: number } {
-  const stored = readStoredThreadDockWidth();
+  const stored = readStoredThreadDockWidth() + DOCK_SPLITTER_WIDTH;
   if (typeof document === "undefined") return { dockedInShell: false, dockWidth: stored };
   const pane = document.querySelector<HTMLElement>(".ide-thread-pane:not([hidden])");
   if (!pane) return { dockedInShell: false, dockWidth: stored };
-  return { dockedInShell: true, dockWidth: pane.clientWidth > 0 ? pane.clientWidth : stored };
+  const measured = pane.offsetWidth || pane.clientWidth;
+  return { dockedInShell: true, dockWidth: measured > 0 ? measured + DOCK_SPLITTER_WIDTH : stored };
 }
 
 /**
@@ -203,6 +205,7 @@ export function useWorkbenchPaneBudget({
     }
 
     const liveGridWidth = gridRef.current?.clientWidth || gridWidth;
+    if (liveGridWidth > 0 && liveGridWidth !== gridWidth) setGridWidth(liveGridWidth);
     const liveBudget = evaluateWorkbenchPaneBudget({
       narrow,
       threadDockOpen,
@@ -214,21 +217,20 @@ export function useWorkbenchPaneBudget({
     });
 
     const toolJustOpened = Boolean(prev && !prev.toolVisible && toolVisible);
-    const dockJustOpened = Boolean(prev && !prev.threadDockOpen && threadDockOpen);
     if (toolVisible && threadDockOpen && liveBudget.tooNarrowForSideBySideTool) {
       if (toolJustOpened) {
-        autoCollapsedDockWidthRef.current = liveDockWidth;
+        autoCollapsedDockWidthRef.current = Math.max(liveDockWidth, readStoredThreadDockWidth() + DOCK_SPLITTER_WIDTH);
         setThreadDock("hidden", { persist: false });
-      } else if (dockJustOpened) {
-        autoCollapsedDockWidthRef.current = null;
-        collapseToolRef.current();
       } else {
+        autoCollapsedDockWidthRef.current = null;
         collapseToolRef.current();
       }
       return;
     }
 
-    if (autoCollapsedDockWidthRef.current !== null && (!toolVisible || liveBudget.canFitToolAndDock)) {
+    if (threadDockOpen) {
+      autoCollapsedDockWidthRef.current = null;
+    } else if (autoCollapsedDockWidthRef.current !== null && (!toolVisible || liveBudget.canFitToolAndDock)) {
       autoCollapsedDockWidthRef.current = null;
       setThreadDock("docked", { persist: false });
     }
