@@ -5,11 +5,13 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { PullsToolbar } from "./PullsToolbar";
-import { defaultSort, noFilters, pullData, type PullData, type PullFilters } from "../model/pullModel";
+import { defaultSort, noFilters, pullData, type PullData, type PullFilters, type PullSort } from "../model/pullModel";
 
 function Harness({
   initial = noFilters,
+  initialSort = defaultSort,
   onQuery,
+  onSortChange,
   phone = false,
   oneRepo = true,
   has = pullData,
@@ -18,7 +20,9 @@ function Harness({
   viewer,
 }: {
   initial?: PullFilters;
+  initialSort?: PullSort;
   onQuery?(query: string): void;
+  onSortChange?(next: PullSort): void;
   phone?: boolean;
   oneRepo?: boolean;
   has?: PullData;
@@ -27,7 +31,7 @@ function Harness({
   viewer?: string | null;
 }) {
   const [filters, setFilters] = useState(initial);
-  const [sort, setSort] = useState(defaultSort);
+  const [sort, setSort] = useState(initialSort);
   const [text, setText] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
   return (
@@ -38,7 +42,10 @@ function Harness({
       filters={filters}
       onFilters={setFilters}
       sort={sort}
-      onSort={setSort}
+      onSort={(next) => {
+        setSort(next);
+        onSortChange?.(next);
+      }}
       text={text}
       onText={setText}
       tokens={tokens}
@@ -150,18 +157,23 @@ describe("pull requests toolbar", () => {
     expect(screen.getByRole("radio", { name: "Me" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: /^Sort:/ }));
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated", "Created", "Most comments", "Oldest"]);
+    const groupItems = (name: string) => within(screen.getByRole("group", { name })).getAllByRole("menuitemradio").map((item) => item.textContent);
+    expect(groupItems("Sort by")).toEqual(["Updated", "Created", "Most comments", "Oldest"]);
+    expect(groupItems("Direction")).toEqual(["Newest first", "Oldest first"]);
   });
 
   it("offers Created and Oldest for one repository and not across several", async () => {
     const user = userEvent.setup();
+    const groupItems = (name: string) => within(screen.getByRole("group", { name })).getAllByRole("menuitemradio").map((item) => item.textContent);
     const { unmount } = render(<Harness oneRepo={false} />);
     await user.click(screen.getByRole("button", { name: /^Sort:/ }));
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated"]);
+    expect(groupItems("Sort by")).toEqual(["Updated"]);
+    expect(groupItems("Direction")).toEqual(["Newest first", "Oldest first"]);
     unmount();
     render(<Harness oneRepo />);
     await user.click(screen.getByRole("button", { name: /^Sort:/ }));
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated", "Created", "Oldest"]);
+    expect(groupItems("Sort by")).toEqual(["Updated", "Created", "Oldest"]);
+    expect(groupItems("Direction")).toEqual(["Newest first", "Oldest first"]);
   });
 });
 
@@ -352,15 +364,160 @@ describe("the toolbar frames", () => {
     render(<Harness has={all} />);
     await user.click(screen.getByRole("button", { name: "Sort: Updated" }));
     const menu = within(screen.getByRole("menu", { name: "Sort" }));
-    expect(menu.getByText("Sort by")).toBeInTheDocument();
-    expect(menu.getByText("Direction")).toBeInTheDocument();
-    expect(menu.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated", "Created", "Most comments", "Oldest"]);
-    expect(menu.getByRole("menuitemradio", { name: "Updated" })).toHaveAttribute("aria-checked", "true");
+    const sortByGroup = menu.getByRole("group", { name: "Sort by" });
+    const dirGroup = menu.getByRole("group", { name: "Direction" });
+    expect(within(sortByGroup).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated", "Created", "Most comments", "Oldest"]);
+    expect(within(sortByGroup).getByRole("menuitemradio", { name: "Updated" })).toHaveAttribute("aria-checked", "true");
     // The frame says Newest and Oldest; the app says Newest first and Oldest first.
-    expect(menu.getByRole("radio", { name: "Newest first" })).toHaveAttribute("aria-checked", "true");
-    expect(menu.getByRole("radio", { name: "Oldest first" })).toBeInTheDocument();
+    expect(within(dirGroup).getByRole("menuitemradio", { name: "Newest first" })).toHaveAttribute("aria-checked", "true");
+    expect(within(dirGroup).getByRole("menuitemradio", { name: "Oldest first" })).toHaveAttribute("aria-checked", "false");
     await user.click(menu.getByRole("menuitemradio", { name: "Most comments" }));
     expect(screen.getByRole("button", { name: "Sort: Most comments" })).toBeInTheDocument();
+  });
+
+  it("UX-582: cycles ArrowDown and ArrowUp across all sort fields and both direction choices in single-repo and multi-repo views", async () => {
+    const user = userEvent.setup();
+    const focusedName = () => document.activeElement?.textContent;
+    const stepThrough = async (key: "{ArrowDown}" | "{ArrowUp}", expected: string[]) => {
+      for (const name of expected) {
+        await user.keyboard(key);
+        expect(focusedName()).toBe(name);
+      }
+    };
+
+    // Single-repo with Most comments available: 6 items total.
+    const single = render(<Harness oneRepo has={all} />);
+    screen.getByRole("button", { name: "Sort: Updated" }).focus();
+    await user.keyboard("{Enter}");
+    expect(focusedName()).toBe("Updated");
+    await stepThrough("{ArrowDown}", ["Created", "Most comments", "Oldest", "Newest first", "Oldest first", "Updated"]);
+    await stepThrough("{ArrowUp}", ["Oldest first", "Newest first", "Oldest", "Most comments", "Created", "Updated"]);
+
+    // Home / End and ArrowLeft / ArrowRight inside Direction move focus without changing selection.
+    await user.keyboard("{End}");
+    expect(focusedName()).toBe("Oldest first");
+    expect(screen.getByRole("menuitemradio", { name: "Oldest first" })).toHaveAttribute("aria-checked", "false");
+    await user.keyboard("{ArrowLeft}");
+    expect(focusedName()).toBe("Newest first");
+    await user.keyboard("{ArrowRight}");
+    expect(focusedName()).toBe("Oldest first");
+    await user.keyboard("{Home}");
+    expect(focusedName()).toBe("Updated");
+    single.unmount();
+
+    // Multi-repo without commentCount: Updated -> Newest first -> Oldest first -> Updated.
+    const multi = render(<Harness oneRepo={false} has={pullData} />);
+    screen.getByRole("button", { name: "Sort: Updated" }).focus();
+    await user.keyboard("{Enter}");
+    await stepThrough("{ArrowDown}", ["Newest first", "Oldest first", "Updated"]);
+    await stepThrough("{ArrowUp}", ["Oldest first", "Newest first", "Updated"]);
+    multi.unmount();
+
+    // Multi-repo with commentCount: Updated -> Most comments -> Newest first -> Oldest first -> Updated.
+    render(<Harness oneRepo={false} has={{ ...pullData, commentCount: true }} />);
+    screen.getByRole("button", { name: "Sort: Updated" }).focus();
+    await user.keyboard("{Enter}");
+    await stepThrough("{ArrowDown}", ["Most comments", "Newest first", "Oldest first", "Updated"]);
+  });
+
+  it("UX-582: toggles sort direction via Enter, Space, and pointer with matching aria-checked and onSort payloads", async () => {
+    const user = userEvent.setup();
+    const onSortChange = vi.fn();
+    const { unmount } = render(<Harness oneRepo has={all} onSortChange={onSortChange} />);
+    screen.getByRole("button", { name: "Sort: Updated" }).focus();
+    await user.keyboard("{Enter}");
+
+    const menu = screen.getByRole("menu", { name: "Sort" });
+    const newest = within(menu).getByRole("menuitemradio", { name: "Newest first" });
+    const oldest = within(menu).getByRole("menuitemradio", { name: "Oldest first" });
+
+    // Reach Oldest first via ArrowUp (wraps to last item) and activate with Enter.
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(onSortChange).toHaveBeenLastCalledWith({ by: "updated", dir: "oldest" });
+    expect(oldest).toHaveAttribute("aria-checked", "true");
+    expect(newest).toHaveAttribute("aria-checked", "false");
+    expect(oldest).toHaveFocus();
+    expect(menu).not.toHaveAttribute("inert");
+
+    // Move to Newest first via ArrowLeft and activate with Space.
+    await user.keyboard("{ArrowLeft} ");
+    expect(onSortChange).toHaveBeenLastCalledWith({ by: "updated", dir: "newest" });
+    expect(newest).toHaveAttribute("aria-checked", "true");
+    expect(oldest).toHaveAttribute("aria-checked", "false");
+
+    // Pointer parity: clicking Oldest first behaves identically.
+    await user.click(oldest);
+    expect(onSortChange).toHaveBeenLastCalledWith({ by: "updated", dir: "oldest" });
+    expect(oldest).toHaveAttribute("aria-checked", "true");
+    expect(newest).toHaveAttribute("aria-checked", "false");
+    expect(menu).not.toHaveAttribute("inert");
+    unmount();
+
+    // Toggling direction while Created is active keeps the menu open even when the trigger text resizes (Created <-> Oldest).
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; callbacks.add(cb); }
+      observe() {}
+      disconnect() { callbacks.delete(this.cb); }
+    });
+    try {
+      const createdCalls = vi.fn();
+      render(<Harness oneRepo has={all} initialSort={{ by: "created", dir: "newest" }} onSortChange={createdCalls} />);
+      const sortBtn = screen.getByRole("button", { name: "Sort: Created" });
+      vi.spyOn(sortBtn, "getBoundingClientRect").mockImplementation(() => {
+        const width = (sortBtn.textContent ?? "").includes("Created") ? 120 : 108;
+        return new DOMRect(900 - width, 64, width, 28);
+      });
+      await user.click(sortBtn);
+      const sortMenu = screen.getByRole("menu", { name: "Sort" });
+      await user.click(within(sortMenu).getByRole("menuitemradio", { name: "Oldest first" }));
+      act(() => { for (const cb of [...callbacks]) cb(); });
+      expect(createdCalls).toHaveBeenLastCalledWith({ by: "created", dir: "oldest" });
+      expect(screen.getByRole("button", { name: "Sort: Oldest" })).toBeInTheDocument();
+      expect(sortMenu).not.toHaveAttribute("inert");
+      expect(within(sortMenu).getByRole("menuitemradio", { name: "Oldest" })).toHaveAttribute("aria-checked", "true");
+      expect(within(sortMenu).getByRole("menuitemradio", { name: "Oldest first" })).toHaveAttribute("aria-checked", "true");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("UX-582: Escape restores focus to Sort trigger and Tab / Shift+Tab dismiss cleanly from direction controls", async () => {
+    const user = userEvent.setup();
+    render(<><Harness oneRepo has={{ ...pullData, commentCount: true }} /><button type="button">After toolbar</button></>);
+    const sortTrigger = screen.getByRole("button", { name: "Sort: Updated" });
+    const filtersTrigger = screen.getByRole("button", { name: "Filters" });
+    const afterButton = screen.getByRole("button", { name: "After toolbar" });
+
+    // Escape from Oldest first restores focus to Sort trigger.
+    sortTrigger.focus();
+    await user.keyboard("{Enter}{ArrowUp}");
+    const menu1 = screen.getByRole("menu", { name: "Sort" });
+    expect(within(menu1).getByRole("menuitemradio", { name: "Oldest first" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(menu1).toHaveAttribute("inert");
+    expect(sortTrigger).toHaveFocus();
+    await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+    // Tab from Newest first dismisses menu and moves focus after Sort trigger.
+    sortTrigger.focus();
+    await user.keyboard("{Enter}{ArrowUp}{ArrowUp}");
+    const menu2 = screen.getByRole("menu", { name: "Sort" });
+    expect(within(menu2).getByRole("menuitemradio", { name: "Newest first" })).toHaveFocus();
+    await user.keyboard("{Tab}");
+    expect(menu2).toHaveAttribute("inert");
+    expect(afterButton).toHaveFocus();
+    await waitFor(() => expect(document.querySelector(".pulls-pop")).toBeNull());
+
+    // Shift+Tab from Oldest first dismisses menu and moves focus to Filters trigger before Sort.
+    sortTrigger.focus();
+    await user.keyboard("{Enter}{End}");
+    const menu3 = screen.getByRole("menu", { name: "Sort" });
+    expect(within(menu3).getByRole("menuitemradio", { name: "Oldest first" })).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(menu3).toHaveAttribute("inert");
+    expect(filtersTrigger).toHaveFocus();
   });
 
   it("pr-tb-project: the Project menu lists All projects with the total and each project with its count, and choosing one names it on the button", async () => {
