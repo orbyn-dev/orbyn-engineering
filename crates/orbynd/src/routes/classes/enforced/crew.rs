@@ -139,6 +139,14 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/rules/{rule_id}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/immunity/evaluate",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
