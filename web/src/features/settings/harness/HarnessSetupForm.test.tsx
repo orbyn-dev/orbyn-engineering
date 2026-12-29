@@ -20,7 +20,7 @@ const result = {
 
 function setup(preset = "ollama") {
   const save = vi.fn(async (_spec: api.UpsertProfileSpec) => {});
-  render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
+  render(<HarnessSetupForm localStore preset={HARNESS_PRESETS.find((p) => p.id === preset)} existingProfileIds={[]}
     saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
   return { save, user: userEvent.setup() };
 }
@@ -296,14 +296,14 @@ it("disables the custom header remove button when the form is offline", async ()
   const user = userEvent.setup();
   const preset = HARNESS_PRESETS.find((p) => p.id === "ollama");
   const { rerender } = render(
-    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={false} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    <HarnessSetupForm localStore preset={preset} existingProfileIds={[]} saving={false} offline={false} onSubmit={vi.fn()} onCancel={vi.fn()} />,
   );
   await user.click(screen.getByText("Advanced"));
   await user.click(screen.getByRole("button", { name: "Add header" }));
   expect(screen.getByRole("button", { name: "Remove header 1" })).toBeEnabled();
 
   rerender(
-    <HarnessSetupForm preset={preset} existingProfileIds={[]} saving={false} offline={true} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    <HarnessSetupForm localStore preset={preset} existingProfileIds={[]} saving={false} offline={true} onSubmit={vi.fn()} onCancel={vi.fn()} />,
   );
   expect(screen.getByRole("button", { name: "Add header" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove header 1" })).toBeDisabled();
@@ -322,9 +322,7 @@ it("labels Set default buttons with the model ID and moves focus to that row's c
   expect(screen.getByRole("button", { name: "Set default model qwen2.5-coder:14b" })).toBeVisible();
 });
 
-it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edit DeepSeek without echoing the API key", async () => {
-  const secret = "sk-ds-test-ACL+secret/9876";
-  const deepseekProfile: api.ManagedProviderProfile = {
+const deepseekProfile: api.ManagedProviderProfile = {
     profile_id: "deepseek", name: "DeepSeek", protocol: "open_ai_chat_completions", url_mode: "base_url",
     endpoint_url: "https://api.deepseek.com", normalized_route: "https://api.deepseek.com/chat/completions",
     is_local_loopback: false, explicit_local_trust: false, auth_mode: "bearer_key", credential_ref: null,
@@ -334,10 +332,52 @@ it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edi
     verification: "tools_verified", endpoint_capabilities: { streaming: "verified", tools: "verified", model_listing: "verified" },
     tools_permitted: true, revision: 1, probe_generation: "pg-1",
   };
-  const onReplaceSecret = vi.fn<(_profileId: string, _key: string) => Promise<void>>();
+
+it("blocks managed key writes without the storage capability", async () => {
+  const save = vi.fn();
+  const { rerender } = render(<HarnessSetupForm preset={HARNESS_PRESETS.find((p) => p.id === "deepseek")}
+    existingProfileIds={[]} saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
+  expect(screen.getByLabelText("API key")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save provider" })).toBeDisabled();
+  expect(screen.queryByText(/auth.json/)).toBeNull();
+  rerender(<HarnessSetupForm localStore preset={HARNESS_PRESETS.find((p) => p.id === "deepseek")}
+    existingProfileIds={[]} saving={false} offline={false} onSubmit={save} onCancel={vi.fn()} />);
+  await userEvent.type(screen.getByLabelText("API key"), "fixture");
+  await userEvent.click(screen.getByRole("button", { name: "Save provider" }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ expected_revision: 0 }));
+});
+
+it("only imports a legacy key after confirmation on the original route", async () => {
+  const user = userEvent.setup();
+  const replace = vi.fn().mockRejectedValue(new Error("private detail"));
+  const initial = { ...deepseekProfile, credential_status: "legacy" as const, has_credential: false };
+  render(<HarnessSetupForm localStore initial={initial} existingProfileIds={[]} saving={false} offline={false}
+    onSubmit={vi.fn()} onReplaceSecret={replace} onCancel={vi.fn()} />);
+  const key = screen.getByLabelText("API key");
+  expect(key).toHaveFocus();
+  expect(screen.getByText(/Saved as plain text/)).toBeVisible();
+  const importer = () => screen.queryByRole("button", { name: "Import from Keychain for DeepSeek" });
+  await user.type(key, "test-draft");
+  expect(importer()).toBeNull();
+  await user.clear(key);
+  const endpoint = screen.getByLabelText("Endpoint URL");
+  await user.type(endpoint, "x");
+  expect(importer()).toBeNull();
+  await user.keyboard("{Backspace}");
+  await user.click(importer()!);
+  expect(replace).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Import key" }));
+  expect(replace).toHaveBeenCalledWith("deepseek", { action: "import_legacy", expected_revision: 1 });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t import");
+  expect(document.body.textContent).not.toContain("private detail");
+});
+
+it("surfaces distinct keychain_access_denied vs keychain_blocked recovery in Edit DeepSeek without echoing the API key", async () => {
+  const secret = "sk-ds-test-ACL+secret/9876";
+  const onReplaceSecret = vi.fn<(_profileId: string, _key: api.HarnessSecretUpdate) => Promise<void>>();
   const onSubmit = vi.fn<(_spec: api.UpsertProfileSpec) => Promise<void>>();
   const user = userEvent.setup();
-  render(<HarnessSetupForm initial={deepseekProfile} existingProfileIds={["deepseek"]} saving={false} offline={false} onSubmit={onSubmit} onReplaceSecret={onReplaceSecret} onCancel={vi.fn()} />);
+  render(<HarnessSetupForm localStore initial={deepseekProfile} existingProfileIds={["deepseek"]} saving={false} offline={false} onSubmit={onSubmit} onReplaceSecret={onReplaceSecret} onCancel={vi.fn()} />);
 
   await user.click(screen.getByRole("button", { name: "Replace key" }));
   await user.type(screen.getByLabelText("API key"), secret);

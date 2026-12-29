@@ -204,7 +204,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     // 5. Inline Edit directly inside this card (never jumping to top of list).
     await user.click(within(card).getByRole("button", { name: "Edit Anthropic" }));
     const inlineForm = within(card).getByRole("form", { name: "Edit Anthropic" });
-    expect(within(inlineForm).getByText("Saved in OS Keychain")).toBeVisible();
+    expect(within(inlineForm).getByText("Key saved in this profile")).toBeVisible();
 
     // A probe advances the saved capability version and would invalidate the open editor's detected facts.
     for (const name of ["Test connection for Anthropic", "Verify coding tools for Anthropic"]) {
@@ -229,7 +229,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.click(within(inlineForm).getByRole("button", { name: "Replace key" }));
     await user.type(within(inlineForm).getByLabelText("API key"), "sk-ant-rotated-key");
     await user.click(within(inlineForm).getByRole("button", { name: "Save key" }));
-    expect(await within(inlineForm).findByText("API key saved to OS Keychain.")).toBeVisible();
+    expect(await within(inlineForm).findByText("API key saved.")).toBeVisible();
 
     // Expand Advanced disclosure and add a custom HTTP header.
     await user.click(within(inlineForm).getByRole("button", { name: "Advanced" }));
@@ -482,7 +482,7 @@ describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", 
     await user.type(within(inlineForm).getByLabelText("API key"), "sk-ant-rotated-sync");
     const beforeReplace = syncCounts();
     await user.click(within(inlineForm).getByRole("button", { name: "Save key" }));
-    expect(await within(inlineForm).findByText("API key saved to OS Keychain.")).toBeVisible();
+    expect(await within(inlineForm).findByText("API key saved.")).toBeVisible();
     await waitFor(() => {
       const after = syncCounts();
       expect(after.models).toBeGreaterThan(beforeReplace.models);

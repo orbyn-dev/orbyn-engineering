@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { KeyRound, Pencil, ShieldAlert, Trash2, Wrench, Zap } from "lucide-react";
-import type { ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
+import type { HarnessSecretUpdate, ManagedProviderProfile, UpsertProfileSpec } from "../../../api/endpoints/harness";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { HarnessSetupForm } from "./HarnessSetupForm";
@@ -22,6 +22,7 @@ export interface ProbeFeedback {
 }
 
 export interface HarnessProfileCardProps {
+  localStore: boolean;
   profile: ManagedProviderProfile;
   existingProfileIds: readonly string[];
   isEditing: boolean;
@@ -35,7 +36,7 @@ export interface HarnessProfileCardProps {
   onStartEdit(): void;
   onCancelEdit(): void;
   onSaveEdit(spec: UpsertProfileSpec): Promise<void>;
-  onReplaceSecret(profileId: string, apiKey: string): Promise<void>;
+  onReplaceSecret(profileId: string, apiKey: HarnessSecretUpdate): Promise<void>;
   onProbe(profile: ManagedProviderProfile, model: string, kind: ProbeKind): Promise<void>;
   onStopProbe(): void;
   onRevokeKey(profile: ManagedProviderProfile): Promise<void>;
@@ -57,6 +58,7 @@ function keyBadge(profile: ManagedProviderProfile): { label: string; kind: "ok" 
 }
 
 export function HarnessProfileCard({
+  localStore,
   profile,
   existingProfileIds,
   isEditing,
@@ -156,7 +158,7 @@ export function HarnessProfileCard({
           ) : !usable ? (
             <>
               <KeyRound size={14} aria-hidden />
-              <span>No API key saved yet. Edit this provider to save a key in your OS Keychain.</span>
+              <span>No API key saved yet. Edit this provider to add an API key.</span>
             </>
           ) : (
             <>
@@ -278,7 +280,7 @@ export function HarnessProfileCard({
       {isEditing ? (
         <div className="oh-inline-edit-wrap">
           <HarnessSetupForm
-            key={`${profile.profile_id}:${profile.revision}:${profile.has_credential ? "k" : "n"}:${profile.credential_revoked ? "r" : "a"}`}
+            localStore={localStore}
             initial={profile}
             existingProfileIds={existingProfileIds}
             saving={saving}
