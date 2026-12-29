@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { BriefingItem } from "../../../generated/BriefingItem";
+import type { CrewMaintenanceState } from "../../../generated/CrewMaintenanceState";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
@@ -13,6 +14,7 @@ import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
 import type { ProofRow } from "../home/proof/proofRowsModel";
 import { crewNextGenApi, getBriefing } from "./api";
+import { AutonomousOutcomesSummary } from "./futures";
 import "./nextgen.css";
 
 export interface ReturnBriefingCardProps {
@@ -25,6 +27,8 @@ export interface ReturnBriefingCardProps {
   outcomeDigest?: OutcomeDigestReport | null;
   /** Optional live outcome digest fetcher; hides cleanly on 404 when absent on server. */
   outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+  /** Optional autonomous maintenance state to surface SQLite-aggregated maintenance outcomes. */
+  maintenance?: CrewMaintenanceState | null;
   onApproveRoutine?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onKeepRoutinePaused?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void | Promise<unknown>;
@@ -87,6 +91,7 @@ export function ReturnBriefingCard({
   runRows = [],
   outcomeDigest,
   outcomeDigestFetcher,
+  maintenance,
   onApproveRoutine,
   onKeepRoutinePaused,
   onStopRoutine,
@@ -196,6 +201,10 @@ export function ReturnBriefingCard({
         />
       ) : null}
 
+      {maintenance && (maintenance.policy || (maintenance.jobs && maintenance.jobs.length > 0)) ? (
+        <AutonomousOutcomesSummary policy={maintenance.policy} jobs={maintenance.jobs} />
+      ) : null}
+
       {pausedEntries.map(({ routine, receipt }) => (
         <div
           key={`${routine.id}:${receipt.sourceRevision}`}
@@ -300,16 +309,21 @@ export function ProjectReturnBriefing({
   proofRows = [],
   runRows = [],
   outcomeDigestFetcher,
+  maintenance,
+  maintenanceFetcher,
   onBriefingChanged,
 }: {
   projectId: string;
   proofRows?: readonly ProofRow[];
   runRows?: readonly ActivityRunRow[];
   outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+  maintenance?: CrewMaintenanceState | null;
+  maintenanceFetcher?: (projectId: string, signal: AbortSignal) => Promise<CrewMaintenanceState>;
   onBriefingChanged?: () => void;
 }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
+  const [loadedMaintenance, setLoadedMaintenance] = useState<CrewMaintenanceState | null>(null);
   const [error, setError] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -321,6 +335,7 @@ export function ProjectReturnBriefing({
   const restoreFocusRef = useRef(false);
   useEffect(() => {
     setBriefing(null);
+    setLoadedMaintenance(null);
     setError(false);
     setWriteError(null);
     setStatusMessage(null);
@@ -336,8 +351,13 @@ export function ProjectReturnBriefing({
       setError(false);
       setLoadedVersion(version);
     }).catch(() => { if (!controller.signal.aborted) { setBriefing(null); setError(true); } });
+    if (maintenanceFetcher) {
+      void maintenanceFetcher(projectId, controller.signal).then((value) => {
+        if (!controller.signal.aborted && value.projectId === projectId) setLoadedMaintenance(value);
+      }).catch(() => undefined);
+    }
     return () => controller.abort();
-  }, [projectId, version]);
+  }, [projectId, version, maintenanceFetcher]);
   useEffect(() => {
     if (!restoreFocusRef.current || pending > 0 || loadedVersion < version || !statusMessage) return;
     restoreFocusRef.current = false;
@@ -378,12 +398,14 @@ export function ProjectReturnBriefing({
       throw new ApiFailure("routine_delete_failed", "Could not delete routine.", 0);
     }).finally(() => { setPending((count) => count - 1); });
   };
+  const effectiveMaintenance = maintenance ?? loadedMaintenance;
+  const hasMaintenance = Boolean(effectiveMaintenance?.policy || (effectiveMaintenance?.jobs?.length ?? 0) > 0);
   if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
   if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
   return <div ref={containerRef} className="cng-section">{writeError ? <p className="cng-rec-alert" role="alert">{writeError} <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
     {statusMessage ? <p ref={statusRef} className="cng-card cng-card-surface cng-body" role="status" tabIndex={-1} data-testid="routine-approval-status">{statusMessage}</p> : null}
-    {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
-      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
+    {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) || hasMaintenance ? (
+      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} maintenance={effectiveMaintenance} disabled={pending > 0}
         onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }), "Could not approve routine.", `Approved next step for ${routine.name}.`)}
         onStopRoutine={deleteRoutine} />
     ) : (

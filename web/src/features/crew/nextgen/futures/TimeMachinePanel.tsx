@@ -1,0 +1,174 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from "react";
+import type { TimeMachineReplayResponse } from "../../../../generated/TimeMachineReplayResponse";
+import { runTimeMachineReplay } from "../api/engineeringFuturesApi";
+import "./engineeringFutures.css";
+
+export interface TimeMachinePanelProps {
+  projectId: string;
+  initialResponse?: TimeMachineReplayResponse | null;
+  disabled?: boolean;
+}
+
+export function TimeMachinePanel({
+  projectId, initialResponse = null, disabled = false,
+}: TimeMachinePanelProps): JSX.Element {
+  const headingId = useId();
+  const [targetCommit, setTargetCommit] = useState("");
+  const [tipRef, setTipRef] = useState("HEAD");
+  const [maxCommits, setMaxCommits] = useState("16");
+  const [response, setResponse] = useState<TimeMachineReplayResponse | null>(initialResponse);
+  const [running, setRunning] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tokenRef = useRef(0);
+
+  useEffect(() => {
+    tokenRef.current += 1;
+    setResponse(initialResponse); setRunning(false); setCancelled(false); setError(null);
+    return () => { tokenRef.current += 1; };
+  }, [projectId, initialResponse]);
+
+  const executeReplay = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const target = targetCommit.trim();
+    if (!target) return;
+    const token = ++tokenRef.current;
+    setRunning(true); setCancelled(false); setError(null);
+    try {
+      const next = await runTimeMachineReplay(projectId, {
+        targetCommit: target,
+        ...(tipRef.trim() ? { tipRef: tipRef.trim() } : {}),
+        maxCommits: Math.max(1, Number(maxCommits) || 16),
+      });
+      if (tokenRef.current !== token) return;
+      setResponse(next);
+    } catch (err) {
+      if (tokenRef.current !== token) return;
+      setError(err instanceof Error ? err.message : "Replay stopped — disposable workspace cleaned up.");
+    } finally {
+      if (tokenRef.current === token) setRunning(false);
+    }
+  };
+
+  const cancelReplay = () => {
+    tokenRef.current += 1;
+    setRunning(false);
+    setCancelled(true);
+  };
+
+  const incompatible = response?.firstIncompatibleCommit ?? null;
+
+  return (
+    <section className="ef-panel" aria-labelledby={headingId} aria-busy={running || undefined}>
+      <div className="cng-line">
+        <h4 id={headingId} className="cng-title">Engineering time machine</h4>
+        <span className="ef-pill ef-pill-good">Disposable checkout · Source Git history untouched</span>
+      </div>
+
+      <form className="cng-form" aria-label="Bounded time machine replay" onSubmit={(e) => void executeReplay(e)}>
+        <label className="cng-field">Target commit<input className="cng-input" value={targetCommit} placeholder="a19f02d" disabled={disabled || running} onChange={(e) => setTargetCommit(e.target.value)} required /></label>
+        <label className="cng-field">Tip ref<input className="cng-input" value={tipRef} disabled={disabled || running} onChange={(e) => setTipRef(e.target.value)} /></label>
+        <label className="cng-field">Max commits<input className="cng-input" type="number" min="1" max="64" value={maxCommits} disabled={disabled || running} onChange={(e) => setMaxCommits(e.target.value)} /></label>
+        <div className="cng-actions">
+          <button type="submit" className="cng-btn cng-btn-primary" disabled={disabled || running || !targetCommit.trim()}>
+            {running ? "Replaying…" : "Run bounded replay"}
+          </button>
+          {running ? <button type="button" className="cng-btn cng-btn-danger" onClick={cancelReplay}>Cancel replay</button> : null}
+        </div>
+      </form>
+
+      {running ? <><div className="ef-skel" role="status" aria-label="Replaying commits" /><div className="ef-skel ef-skel-short" /></> : null}
+      {error ? <div className="ef-banner ef-banner-bad" role="alert"><span>{error}</span><button type="button" className="cng-btn" disabled={disabled || !targetCommit.trim()} onClick={() => void executeReplay()}>Retry</button></div> : null}
+      {cancelled ? <div className="ef-banner ef-banner-warn" role="status"><strong>Replay cancelled</strong><span>Completed surviving capabilities kept; remaining commits not verified.</span></div> : null}
+
+      {!running && !response && !error && !cancelled ? (
+        <p className="cng-muted">No regression replay active. Enter a target commit to replay surviving capabilities in a disposable checkout.</p>
+      ) : null}
+
+      {response && !cancelled ? (
+        <div className="cng-stack">
+          <div className="cng-line">
+            <strong className="cng-lead">Replay summary · target <span className="cng-mono">{response.targetCommit}</span></strong>
+            <div className="cng-row">
+              <span className={response.status === "completedClean" ? "ef-pill ef-pill-good" : "ef-pill ef-pill-warn"}>
+                Git replay: {response.status === "completedClean" ? "Clean apply" : response.conflictFiles.length > 0 ? "Conflict halted" : "Ambiguous"}
+              </span>
+              <span className={incompatible ? "ef-pill ef-pill-bad" : "ef-pill ef-pill-warn"}>
+                Build/test verification: {incompatible ? "Not run (Conflict)" : "Not run (Git replay only)"}
+              </span>
+            </div>
+          </div>
+
+          <ol className="ef-commits" aria-label="Bounded commit replay">
+            {response.survivingCapabilities.map((cap) => (
+              <li key={cap} className="ef-commit">
+                <strong>{cap}</strong>
+                <span className="ef-pill ef-pill-good">Git replay: Clean apply</span>
+                <span className="ef-pill ef-pill-warn">Build/test verification: Not run (Git replay only)</span>
+              </li>
+            ))}
+            {incompatible ? (
+              <li className="ef-commit ef-commit-conflict">
+                <strong>{incompatible.commitId} · {incompatible.capabilityId}</strong>
+                <span className="ef-pill ef-pill-bad">Git replay: Conflict</span>
+                <span className="ef-pill ef-pill-warn">Build/test verification: Not run</span>
+                <small>firstIncompatibleCommit</small>
+              </li>
+            ) : null}
+          </ol>
+
+          {incompatible ? (
+            <div className="ef-panel ef-panel-red" role="region" aria-label="First incompatible commit">
+              <div className="cng-line">
+                <strong className="cng-lead">Halted at firstIncompatibleCommit · <span className="cng-mono">{incompatible.commitId}</span></strong>
+                <span className="ef-pill ef-pill-bad">{incompatible.capabilityId}</span>
+              </div>
+              <p className="cng-muted">
+                Conflicting paths: <span className="cng-mono">{incompatible.conflictingPaths.join(", ") || "none"}</span>
+                {incompatible.missingSymbols.length > 0 ? <> · Missing symbols: <span className="cng-mono">{incompatible.missingSymbols.join(", ")}</span></> : null}
+              </p>
+              {response.dependencyTrace.length > 0 ? (
+                <ul className="cng-list" aria-label="Dependency trace">
+                  {response.dependencyTrace.map((edge, idx) => (
+                    <li key={`${edge.fromCommit}-${edge.toCommit}-${idx}`} className="cng-item">
+                      <span><span className="cng-mono">{edge.fromCommit}</span> → <span className="cng-mono">{edge.toCommit}</span> · {edge.reason}</span>
+                      <span className="cng-mono">{edge.sharedPaths.join(", ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {response.conflictFiles.length > 0 ? (
+                <pre className="ef-diff" tabIndex={0} aria-label="Redacted conflict files">
+                  {response.conflictFiles.map((file) => (
+                    <span key={file} className="ef-diff-del">CONFLICT (read-only · secrets redacted): {file}</span>
+                  ))}
+                </pre>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="ef-panes">
+            <div className="ef-pane">
+              <strong className="cng-lead">Direct git revert</strong>
+              <p className="cng-muted">
+                {response.directRevertComparison.clean ? "Clean revert" : `Conflicts: ${response.directRevertComparison.conflictFiles.join(", ") || "yes"}`}
+              </p>
+              <p className="cng-muted">
+                Lost capabilities: {response.directRevertComparison.lostCapabilities.join(", ") || "none"}
+              </p>
+            </div>
+            <div className="ef-pane">
+              <strong className="cng-lead">Time machine replay</strong>
+              <p className="cng-body">
+                Preserved over direct revert: {response.directRevertComparison.preservedOverDirectRevert.join(", ") || "none"}
+              </p>
+              <p className="cng-muted">
+                {response.sourceRepoUntouched ? "Source Git repository untouched." : "Disposable checkout isolated."}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

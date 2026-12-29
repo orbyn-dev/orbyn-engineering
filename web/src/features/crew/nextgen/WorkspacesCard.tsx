@@ -6,6 +6,7 @@ import type { CrewRoleWorkspace } from "../../../generated/CrewRoleWorkspace";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
 import type { RoleGrantScope } from "../../../generated/RoleGrantScope";
 import type { WorkspaceRole } from "../../../generated/WorkspaceRole";
+import { TimeMachinePanel } from "./futures";
 import { formatLocaleTimestamp } from "./ReturnBriefingCard";
 import "./nextgen.css";
 
@@ -288,6 +289,8 @@ export function WorkspacesCard({
           </div>
         );
       })}
+
+      <TimeMachinePanel projectId={state.projectId} disabled={disabled} />
     </section>
   );
 }

@@ -6,6 +6,7 @@ import type { GateProfile } from "../../../generated/GateProfile";
 import type { RealityBindingSummary } from "../../../generated/RealityBindingSummary";
 import type { StartRealityRunRequest } from "../../../generated/StartRealityRunRequest";
 import { crewNextGenApi } from "./api";
+import { ComplexityReductionPanel } from "./futures";
 import { RealityCompareCard } from "./RealityCompareCard";
 import "./nextgen.css";
 
@@ -287,6 +288,7 @@ function RealityRunCard({ projectId, run, write, busy }: { projectId: string; ru
         onCancelRun={current.status === "running" || current.status === "proposed" ? () => write(() => api.cancelRealityRun(run.id)) : undefined}
         onInspectCandidate={(candidate) => inspect(candidate.id)} />
       {inspected ? <CandidateDetail candidate={inspected} loading={inspectingId === inspected.id} /> : null}
+      <ComplexityReductionPanel projectId={projectId} run={current} disabled={busy} />
       {proposed ? (
         <details className="cng-disclosure">
           <summary className="cng-disclosure-summary">Bind and import Counterexamples measurements</summary>
