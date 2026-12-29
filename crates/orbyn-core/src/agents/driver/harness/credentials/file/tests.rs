@@ -43,3 +43,21 @@ fn hard_links_and_truncated_stores_never_reach_an_editor() {
     assert!(save(&path).is_err());
     assert_eq!(fs::metadata(path).unwrap().len(), 0);
 }
+
+#[test]
+fn sync_failure_after_rename_leaves_both_revisions_for_recovery() {
+    let home = TempDir::new();
+    let path = home.path().join("harness/auth.json");
+    save(&path).unwrap();
+    let result = update_with_sync(
+        &path,
+        |old| {
+            let mut bytes = old.unwrap().to_vec();
+            bytes.extend_from_slice(b"+staged");
+            Ok((bytes, ()))
+        },
+        |_| Err(ErrorKind::Other.into()),
+    );
+    assert_eq!(result, Err(CredentialError::PublicationUncertain));
+    assert_eq!(read(&path).unwrap().unwrap(), b"initial+staged");
+}
