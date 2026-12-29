@@ -1,0 +1,86 @@
+.file-drop,
+.file-drop-flight {
+  position: fixed;
+  z-index: 65;
+  pointer-events: none;
+}
+.file-drop {
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-backdrop);
+}
+.file-drop::before {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border: 2px dashed var(--color-primary);
+  border-radius: var(--radius-xl);
+}
+.file-drop-card,
+.file-drop-flight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-meta);
+}
+.file-drop-card {
+  flex-direction: column;
+  max-width: min(360px, calc(100vw - 56px));
+  padding: 20px 28px;
+  border-radius: var(--radius-xl);
+}
+.file-drop-card strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-drop-flight {
+  display: none;
+  max-width: 240px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  translate: -50% -50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .file-drop,
+  .attachment-strip li {
+    transition: opacity var(--m-base) var(--m-out), scale var(--m-base) var(--m-out);
+  }
+  @starting-style {
+    .file-drop,
+    .attachment-strip li {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+  .file-drop[data-closing] {
+    opacity: 0;
+    scale: 0.98;
+    transition-duration: var(--m-base-out);
+  }
+  .file-drop-card svg {
+    animation: file-drop-bob 900ms var(--m-io) 3;
+  }
+  .file-drop-flight {
+    display: flex;
+    animation: file-drop-fly var(--m-slow) var(--m-io) forwards;
+  }
+}
+@keyframes file-drop-bob {
+  50% { translate: 0 -5px; }
+}
+@keyframes file-drop-fly {
+  to {
+    translate: calc(var(--fly-x) - 50%) calc(var(--fly-y) - 50%);
+    scale: 0.6;
+    opacity: 0;
+  }
+}
