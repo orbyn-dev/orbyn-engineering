@@ -105,6 +105,8 @@ test("with the flag on and no tracker connected the page offers the five tracker
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     expect(writes).toEqual([]);
   } finally {
-    await service.stop();
+    // Settings can still be fetching trackers when its tab becomes active.
+    try { await page.unrouteAll({ behavior: "wait" }); }
+    finally { await service.stop(); }
   }
 });
