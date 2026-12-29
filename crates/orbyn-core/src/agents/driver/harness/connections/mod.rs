@@ -316,9 +316,10 @@ impl HarnessConnectionsManager {
         Ok(())
     }
 
-    pub fn revoke_profile_credential(
+    pub fn revoke_profile_credential_if_revision(
         &self,
         profile_id: &str,
+        expected_revision: Option<u64>,
     ) -> Result<ManagedProviderProfile, HarnessConnectionError> {
         let _guard = self.lock_writes()?;
         let mut state = self.load_state()?;
@@ -326,6 +327,10 @@ impl HarnessConnectionsManager {
             .profiles
             .get_mut(profile_id.trim())
             .ok_or_else(|| HarnessConnectionError::NotFound(profile_id.to_owned()))?;
+        revision::check(profile_id.trim(), expected_revision, entry.revision)?;
+        if self.credentials.uses_local_store() && entry.owns_key() {
+            entry.revision = revision::next(entry.revision.max(self.retired_revision()?))?;
+        }
         entry.credential_revoked = true;
         entry.credential_status = CredentialStatus::Revoked;
         entry.has_credential = false;

@@ -309,7 +309,7 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     (
         "PUT",
         "/api/harness/profiles/{id}/secret",
-        "saves a write-only API key in the OS keychain bound to a direct harness provider profile's route",
+        "saves a route-bound local Harness key or explicitly imports or removes its legacy keychain copy",
     ),
     (
         "POST",

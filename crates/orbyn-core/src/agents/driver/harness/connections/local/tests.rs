@@ -398,3 +398,42 @@ fn stale_editor_cannot_replace_a_rotated_key_or_recreate_a_deleted_profile() {
     ));
     assert!(mgr.list_profiles().unwrap().is_empty());
 }
+
+#[test]
+fn revoke_retires_open_editors_and_stale_confirmations_cannot_touch_a_recreated_key() {
+    let f = Fixture::new();
+    let mgr = f.open();
+    let initial = mgr
+        .upsert_profile(keyed_spec("one", "One", URL, Some(FIRST)))
+        .unwrap();
+    let stale = Some(initial.revision);
+    mgr.retire_revision(initial.revision + 5).unwrap();
+    let revoked = mgr
+        .revoke_profile_credential_if_revision("one", stale)
+        .unwrap();
+    assert!(revoked.revision > initial.revision + 5);
+    let mgr = f.open();
+    assert!(matches!(
+        mgr.save_profile_secret_if_revision("one", RedactedSecret::new(NEXT), stale),
+        Err(HarnessConnectionError::EndpointChangedRebindRequired { .. })
+    ));
+    assert!(matches!(
+        mgr.upsert_profile_if_revision(keyed_spec("one", "One", URL, Some(NEXT)), stale),
+        Err(HarnessConnectionError::EndpointChangedRebindRequired { .. })
+    ));
+    assert!(mgr.get_profile("one").unwrap().credential_revoked);
+    let confirmed = Some(revoked.revision);
+    mgr.delete_profile_if_revision("one", confirmed).unwrap();
+    let new = mgr
+        .upsert_profile(keyed_spec("one", "One", URL, Some(NEXT)))
+        .unwrap();
+    assert!(matches!(
+        mgr.delete_profile_if_revision("one", confirmed),
+        Err(HarnessConnectionError::EndpointChangedRebindRequired { .. })
+    ));
+    assert!(matches!(
+        mgr.revoke_profile_credential_if_revision("one", confirmed),
+        Err(HarnessConnectionError::EndpointChangedRebindRequired { .. })
+    ));
+    check_key(&f.open(), &new, NEXT);
+}
