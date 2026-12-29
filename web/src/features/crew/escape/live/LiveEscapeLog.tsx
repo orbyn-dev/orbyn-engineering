@@ -11,8 +11,8 @@ import { Ic } from "../../shared/parts";
 import { useCrewHref } from "../../shared/nav";
 import { asOf, count, dayMoment, ESCAPES_LIMIT, merges, nameOf, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
-import { EscapeLogPager, EscapeTable, GapChip, StateChip } from "./parts";
-import { useEscapeLogPages } from "./useEscapes";
+import { EscapeLogPager, EscapeTable, GapChip, StateChip, useEscapeReturnFocus } from "./parts";
+import { rememberEscapeOpen, useEscapeLogPages } from "./useEscapes";
 
 /** How many escape cards the 320 px panel draws, as `escape-narrow-panel` does: the first four, and its line says so. */
 const PANEL_CARDS = 4;
@@ -192,7 +192,7 @@ function LimitBanner() {
 function LogEmpty({ log, project }: { log: EscapeLog; project: string }) {
   return (
     <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
-      <b>No escapes in the last {log.window_days} days</b>
+      <b data-escape-heading="list" tabIndex={-1}>No escapes in the last {log.window_days} days</b>
       <p>
         {merges(log.merges)}, and no possible, confirmed or dismissed escape. A revert appears here at once as a
         possible escape; so can a later fix or a failed check Crew notices. A merge you mark is confirmed at once.
@@ -260,13 +260,25 @@ export function LiveEscapeLog({
   const route = useRoute();
   const inSettings = route.name === "settings";
   const variant: LogVariant = panel ? "panel" : narrow ? "window" : "full";
-  const pages = useEscapeLogPages(project);
+  const pages = useEscapeLogPages(project, undefined, panel ? undefined : "log");
   const read = pages.read;
   const log = read.status === "ready" ? read.data : null;
   const rows = pages.rows;
   const total = pages.total;
   const href = useCrewHref();
+  useEscapeReturnFocus({
+    returnTarget: pages.returnTarget,
+    ready: read.status === "ready",
+    settling: pages.settling,
+    rows,
+    listRootRef,
+    layoutKey: variant,
+  });
   const open = (id: string) => {
+    const snapshot = pages.snapshotState();
+    if (!panel && snapshot) {
+      rememberEscapeOpen({ view: "log", project, lastOpenedId: id, snapshot });
+    }
     window.location.hash = href({ page: "escape", id });
   };
   return (
@@ -303,7 +315,7 @@ export function LiveEscapeLog({
               ) : variant === "full" ? (
                 <>
                   <Tiles log={log} />
-                  <h5 className="cx-t10h5">
+                  <h5 className="cx-t10h5" data-escape-heading="list" tabIndex={-1}>
                     The escapes <span className="cx-t10r">{count(total)} in all</span>
                     {total > rows.length ? <span className="cx-t10r"> · Showing {count(rows.length)} of {count(total)}</span> : null}
                   </h5>
