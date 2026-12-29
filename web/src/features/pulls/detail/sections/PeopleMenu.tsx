@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AsyncState } from "../../../../lib/useAsync";
 import { closingProps } from "../../../../ui/Presence";
@@ -12,15 +12,23 @@ function peopleMenuHost(): HTMLElement {
   return modals.at(-1) ?? document.body;
 }
 
-function clampMenu(element: HTMLElement) {
+function triggerAvailable(trigger: HTMLElement): boolean {
+  if (!trigger.isConnected) return false;
+  if (trigger.closest("[inert], [hidden]") || trigger.matches(":disabled")) return false;
+  for (let node: HTMLElement | null = trigger; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none") return false;
+    if (node === trigger && style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+function placeMenu(element: HTMLElement, x: number, y: number) {
   const bounds = viewportBounds();
-  const rect = element.getBoundingClientRect();
-  const left = rect.left / bounds.scale;
-  const top = rect.top / bounds.scale;
   const maxLeft = Math.max(8, bounds.width - element.offsetWidth - 8);
   const maxTop = Math.max(8, bounds.height - element.offsetHeight - 8);
-  if (left < 8 || left + element.offsetWidth > bounds.width - 8) element.style.left = `${Math.min(Math.max(8, left), maxLeft)}px`;
-  if (top < 8 || top + element.offsetHeight > bounds.height - 8) element.style.top = `${Math.min(Math.max(8, top), maxTop)}px`;
+  element.style.left = `${Math.min(Math.max(8, x / bounds.scale), maxLeft)}px`;
+  element.style.top = `${Math.min(Math.max(8, y / bounds.scale), maxTop)}px`;
 }
 
 export function PeopleMenu({
@@ -50,7 +58,7 @@ export function PeopleMenu({
   const hadFocusRef = useRef(false);
   const statusId = useId();
   const [host] = useState(peopleMenuHost);
-  const { dismiss } = usePopover({ kind: "menu", root: menuRef, trigger: () => trigger, closing, onClose });
+  const { dismiss } = usePopover({ kind: "menu", root: menuRef, trigger: () => trigger, closing, resize: "keep", onClose });
 
   const noun = title.toLowerCase();
   const loading = state.status === "loading" || (state.status === "error" && state.refreshing);
@@ -58,6 +66,18 @@ export function PeopleMenu({
   const list = !loading && !failed ? (state.data ?? []) : [];
   const empty = !loading && !failed && list.length === 0;
   const kind = loading ? "loading" : failed ? "error" : empty ? "empty" : "ready";
+
+  const syncAnchor = useCallback(() => {
+    const element = menuRef.current;
+    if (closing || !element) return true;
+    if (trigger && !triggerAvailable(trigger)) {
+      dismiss("escape");
+      return false;
+    }
+    const rect = trigger ? trigger.getBoundingClientRect() : null;
+    placeMenu(element, rect ? rect.left : x, rect ? rect.bottom + 4 : y);
+    return true;
+  }, [closing, dismiss, trigger, x, y]);
 
   useLayoutEffect(() => {
     const element = menuRef.current;
@@ -69,11 +89,7 @@ export function PeopleMenu({
 
   useLayoutEffect(() => {
     const element = menuRef.current;
-    if (closing || !element) return;
-    const { scale } = viewportBounds();
-    element.style.left = `${x / scale}px`;
-    element.style.top = `${y / scale}px`;
-    clampMenu(element);
+    if (closing || !element || !syncAnchor()) return;
 
     const active = document.activeElement;
     const inside = active !== null && element.contains(active);
@@ -83,7 +99,38 @@ export function PeopleMenu({
     const first = element.querySelector<HTMLElement>(":scope > button:not(:disabled)");
     if (first && (active === element || lostToBody)) first.focus({ preventScroll: true });
     else if (!first && (inside || lostToBody)) element.focus({ preventScroll: true });
-  }, [kind, state.data, closing, x, y]);
+  }, [kind, state.data, state.error, chosen, closing, syncAnchor]);
+
+  useLayoutEffect(() => {
+    if (closing) return;
+    const onChange = () => { syncAnchor(); };
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", onChange);
+    viewport?.addEventListener("resize", onChange);
+    window.addEventListener("scroll", onChange, true);
+
+    const resizeObserver = typeof ResizeObserver === "undefined" || !trigger ? null : new ResizeObserver(onChange);
+    for (let node: Element | null = trigger; node && node !== document.body; node = node.parentElement) {
+      resizeObserver?.observe(node);
+    }
+
+    const mutationObserver = typeof MutationObserver === "undefined" || !trigger ? null : new MutationObserver(onChange);
+    if (mutationObserver && trigger) {
+      mutationObserver.observe(trigger, { attributes: true, attributeFilter: ["hidden", "inert", "disabled", "style", "class"] });
+      for (let node = trigger.parentElement; node; node = node.parentElement) {
+        mutationObserver.observe(node, { childList: true, attributes: true, attributeFilter: ["hidden", "inert", "style", "class"] });
+        if (node === document.body) break;
+      }
+    }
+
+    return () => {
+      window.removeEventListener("resize", onChange);
+      viewport?.removeEventListener("resize", onChange);
+      window.removeEventListener("scroll", onChange, true);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [closing, syncAnchor, trigger]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
