@@ -150,6 +150,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/futures/rehearsal",
+        "Crew Futures: person key, local only, Preview, run a bounded disposable SQLite future-state rehearsal",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/futures/{experiment}/start",
         "Crew Futures: person key, local only, Preview, start only the matching frozen input",
     ),
