@@ -10,8 +10,7 @@ use crate::source_control::branch_names;
 use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::cache::DetailCache;
 use crate::source_control::forge::{
-    self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull,
-    forge_of,
+    self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull, forge_of,
 };
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
