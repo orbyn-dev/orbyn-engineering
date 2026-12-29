@@ -100,7 +100,7 @@ export function useTccGuideFocus({
     };
     const onBlur = (event: FocusEvent) => {
       const target = event.currentTarget as HTMLButtonElement;
-      if (!target.isConnected) return;
+      if (!target.isConnected || document.activeElement === target) return;
       const next = event.relatedTarget;
       if (next instanceof Node && buttons.some((btn) => btn === next)) return;
       guideOwnedFocusRef.current = false;

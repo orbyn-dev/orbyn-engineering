@@ -389,9 +389,11 @@ describe("BotsComputerCard & live preview/TCC events (#4640)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open Accessibility in System Settings.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
 
-    // Reopen and verify another step-2 failure again returns focus to Retry.
+    // Reopen and verify OS window blur (activeElement stays on Dismiss guide) preserves step-2 Retry focus.
     await user.keyboard("{Enter}");
-    await screen.findByRole("button", { name: "Dismiss guide" });
+    const windowBlurDismiss = await screen.findByRole("button", { name: "Dismiss guide" });
+    act(() => { windowBlurDismiss.dispatchEvent(new FocusEvent("blur")); });
+    expect(document.activeElement).toBe(windowBlurDismiss);
     act(() => useComputerControlStore.getState().applyTccStatus(tccErr(true, "Could not open Screen Recording in System Settings.")));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retry System Settings" }));
 
