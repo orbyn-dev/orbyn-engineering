@@ -188,6 +188,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Decisions: person key, local only, Preview, attach revision-bound verification evidence to a decision",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+        "Crew Decisions: person key, local only, Preview, run a strictly read-only architectural intent investigation on a project decision",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/decisions/{decision_id}",
         "Crew Decisions: person key, local only, Preview, hard-delete a project decision and cascade derived rows",

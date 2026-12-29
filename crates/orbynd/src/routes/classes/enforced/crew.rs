@@ -148,6 +148,10 @@ pub(super) const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+    ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     (
         "POST",

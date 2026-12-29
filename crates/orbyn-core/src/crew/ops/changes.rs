@@ -217,6 +217,11 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
     ),
+    // Read-only intent analysis in a POST: marked so an agent cannot call it and local only.
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+    ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     ("POST", "/api/crew/projects/{id}/reality"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),

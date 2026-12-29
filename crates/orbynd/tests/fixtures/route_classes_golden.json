@@ -562,6 +562,7 @@
     ["POST","/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run","person"],
     ["POST","/api/crew/projects/{id}/decisions","person"],
     ["POST","/api/crew/projects/{id}/decisions/{decision_id}/evidence","person"],
+    ["POST","/api/crew/projects/{id}/decisions/{decision_id}/intent-debug","person"],
     ["POST","/api/crew/projects/{id}/decisions/{decision_id}/supersede","person"],
     ["POST","/api/crew/projects/{id}/futures/preview","person"],
     ["POST","/api/crew/projects/{id}/futures/{experiment}/cancel","person"],

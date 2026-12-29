@@ -244,6 +244,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/intent-debug",
+        "core crew_decision_intent_debug: Preview, person transport, trusted project, strictly read-only architectural intent investigation with human_amendment_required=true and zero mutation; local only",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/decisions/{decision_id}",
         "core crew_delete_decision: Preview, person transport, trusted project, cascading hard delete, audited before mutation; local only",
