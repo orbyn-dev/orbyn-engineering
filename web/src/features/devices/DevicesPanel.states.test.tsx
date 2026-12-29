@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
@@ -451,14 +451,16 @@ it("closes a tab without shutting the device down and keeps the other tab open",
   expect(mock.writes).toEqual([]);
 });
 
+const setMetrics = (el: HTMLElement, metrics: Partial<Record<"clientWidth" | "scrollLeft" | "offsetLeft" | "offsetWidth", number>>, writable = false) => {
+  for (const [key, value] of Object.entries(metrics)) Object.defineProperty(el, key, { configurable: true, writable, value });
+};
+
 it("keeps Open another device outside the scrollable tablist, scrolls focused controls into view in both directions, and preserves selection and Escape focus return (UX-606)", async () => {
   const devices = deviceFixtures().slice(0, 2);
   setDevicesApi(createDevicesMock({ devices }));
   setDevicesPlannedApi(createDevicesPlannedMock());
   prefs(devices.map((one) => one.id), devices[0]!.id);
-  const scrollIntoView = vi.fn();
-  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
-  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
   try {
     const user = userEvent.setup();
     render(<DevicesPanel />);
@@ -505,37 +507,89 @@ it("keeps Open another device outside the scrollable tablist, scrolls focused co
     }
 
     const css = readFileSync(join(process.cwd(), "src/features/devices/devices.css"), "utf8");
-    expect(css).toMatch(/\.dev-tab-bar\s*\{[^}]*display:\s*flex;/s);
-    expect(css).toMatch(/\.dev-tab-row\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*overflow-x:\s*auto;/s);
-    expect(css).toMatch(/\.dev-tab-add\s*\{[^}]*flex:\s*none;/s);
-    expect(css).toMatch(/\.dev-tab-add:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/s);
+    const ruleFor = (selector: string) =>
+      [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter(([, sel]) => sel!.split(",").some((part) => part.trim() === selector))
+        .map(([, , body]) => body!)
+        .join(";");
+    expect(ruleFor(".dev-tab-bar")).toMatch(/\bdisplay:\s*flex\b/);
+    const rowRule = ruleFor(".dev-tab-row");
+    expect(rowRule).toMatch(/\bposition:\s*relative\b/);
+    expect(rowRule).toMatch(/\bflex:\s*0 1 auto\b/);
+    expect(rowRule).toMatch(/\bmin-width:\s*0\b/);
+    expect(rowRule).toMatch(/\boverflow-x:\s*auto\b/);
+    expect(ruleFor(".dev-tab-add")).toMatch(/\bflex:\s*none\b/);
+    expect(ruleFor(".dev-tab-add:focus-visible")).toMatch(/\boutline-offset:\s*-2px\b/);
   } finally {
-    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    scrollIntoView.mockRestore();
   }
 });
 
-it("scrolls a newly opened device tab into view when selected from the Open another device menu (UX-606)", async () => {
+it("horizontally scrolls a newly opened active device tab into view via scrollLeft without calling scrollIntoView on background updates (UX-606)", async () => {
   const devices = deviceFixtures();
   setDevicesApi(createDevicesMock({ devices }));
   setDevicesPlannedApi(createDevicesPlannedMock());
   prefs([devices[0]!.id, devices[1]!.id], devices[0]!.id);
-  const scrollIntoView = vi.fn();
-  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
-  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
   try {
     const user = userEvent.setup();
     render(<DevicesPanel />);
-    await screen.findByRole("tab", { name: "Pixel Fold" });
+    const tablist = await screen.findByRole("tablist", { name: "Device tabs" });
+    setMetrics(tablist, { clientWidth: 200, scrollLeft: 0 }, true);
     scrollIntoView.mockClear();
 
     await user.click(screen.getByRole("button", { name: "Open another device" }));
     await user.click(await screen.findByRole("menuitem", { name: /iPhone 17 Pro/ }));
-
     const newTab = await screen.findByRole("tab", { name: "iPhone 17 Pro" });
+    const newSlot = newTab.closest<HTMLElement>(".dev-tab-slot")!;
+    setMetrics(newSlot, { offsetLeft: 220, offsetWidth: 110 });
     expect(newTab).toHaveAttribute("aria-selected", "true");
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
-    expect(scrollIntoView.mock.instances).toContain(newTab.closest(".dev-tab-slot"));
+
+    await user.click(screen.getByRole("button", { name: "Open another device" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Pixel 9 Pro Fold/ }));
+    const fourthTab = await screen.findByRole("tab", { name: "Pixel 9 Pro Fold" });
+    setMetrics(fourthTab.closest<HTMLElement>(".dev-tab-slot")!, { offsetLeft: 330, offsetWidth: 120 });
+
+    await user.click(newTab);
+    expect(tablist.scrollLeft).toBe(130);
+    expect(scrollIntoView.mock.instances).not.toContain(newSlot);
+
+    screen.getByRole("button", { name: "Devices menu" }).focus();
+    scrollIntoView.mockClear();
+    tablist.scrollLeft = 0;
+    act(() => prefs(useUi.getState().devices.open, devices[2]!.id));
+    expect(fourthTab).toHaveAttribute("aria-selected", "true");
+    expect(tablist.scrollLeft).toBe(250);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   } finally {
-    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    scrollIntoView.mockRestore();
+  }
+});
+
+it("keeps focus and scrollLeft on the adjacent tab when closing an inactive tab instead of jumping back to the active tab (UX-606)", async () => {
+  const devices = deviceFixtures().slice(0, 3);
+  setDevicesApi(createDevicesMock({ devices }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs(devices.map((one) => one.id), devices[0]!.id);
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+  try {
+    const user = userEvent.setup();
+    render(<DevicesPanel />);
+    const tablist = await screen.findByRole("tablist", { name: "Device tabs" });
+    const firstSlot = screen.getByRole("tab", { name: "Pixel Fold" }).closest<HTMLElement>(".dev-tab-slot")!;
+    const thirdSlot = screen.getByRole("tab", { name: "Pixel 9 Pro Fold" }).closest<HTMLElement>(".dev-tab-slot")!;
+    setMetrics(tablist, { clientWidth: 200, scrollLeft: 100 }, true);
+    setMetrics(firstSlot, { offsetLeft: 0, offsetWidth: 100 });
+    setMetrics(thirdSlot, { offsetLeft: 220, offsetWidth: 100 });
+    scrollIntoView.mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Close Pixel 8 tab" }));
+    const nextTab = screen.getByRole("tab", { name: "Pixel 9 Pro Fold" });
+    expect(nextTab).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Pixel Fold" })).toHaveAttribute("aria-selected", "true");
+    expect(tablist.scrollLeft).toBe(120);
+    expect(scrollIntoView.mock.instances).not.toContain(firstSlot);
+  } finally {
+    scrollIntoView.mockRestore();
   }
 });

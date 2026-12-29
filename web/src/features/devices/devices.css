@@ -42,7 +42,7 @@
 /* Per-device tabs inside the Devices tab. A long label is cut on its tab and kept as a title. */
 .dev-tabs { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .dev-tab-bar { display: flex; align-items: center; gap: 2px; min-width: 0; padding-bottom: 4px; border-bottom: 1px solid var(--color-border); }
-.dev-tab-row { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 4px; }
+.dev-tab-row { position: relative; display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 4px; }
 .dev-tab-row::-webkit-scrollbar { display: none; }
 .dev-tab-slot { display: inline-flex; align-items: center; min-width: 0; flex: none; border-radius: var(--radius-sm); }
 .dev-tab-slot[data-on] { background: var(--color-selected); }

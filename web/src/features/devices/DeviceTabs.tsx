@@ -76,10 +76,15 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   useEffect(() => {
     const list = tabListRef.current;
     if (!list) return;
-    const activeSlot = list.querySelector<HTMLElement>(".dev-tab-slot[data-on]");
-    if (activeSlot && typeof activeSlot.scrollIntoView === "function") {
-      activeSlot.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    // Prefer whichever tab holds focus (e.g. after closing an inactive tab) and only adjust horizontal scrollLeft.
+    const target =
+      list.querySelector<HTMLElement>(".dev-tab-slot:focus-within") ??
+      list.querySelector<HTMLElement>(".dev-tab-slot[data-on]");
+    if (!target) return;
+    const left = target.offsetLeft;
+    const right = left + target.offsetWidth;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
   }, [active, openKey]);
   useEffect(() => {
     if (!initialMenu || menuOpened.current || !active) return;
