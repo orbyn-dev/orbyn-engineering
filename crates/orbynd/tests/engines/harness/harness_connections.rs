@@ -505,4 +505,5 @@ async fn secret_save_discover_models_multi_model_catalog_and_engine_invalidation
     task.abort();
 }
 
+mod consumers;
 mod local;
